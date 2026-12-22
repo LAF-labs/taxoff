@@ -18,6 +18,8 @@ export interface LedgerPortInput {
   pageUrl(): string;
   verifyRef(verifyStepId: string): string | null;
   baseline?(verifyStepId: string): ReadonlySet<string> | undefined;
+  /** 지금의 포털 시각(epoch ms), 모르면 null. */
+  portalNow?(): number | null;
   journal(type: string, payload?: Record<string, string | number | boolean>): void;
 }
 
@@ -125,7 +127,8 @@ export class LedgerCommitPort implements CommitPort {
   private withBaseline(row: ArmRow, x: string): ArmRow {
     const v = this.verifyOf.get(x);
     const b0 = v ? this.i.baseline?.(v) : undefined;
-    return { ...row, baselineRefs: b0 ? [...b0] : null };
+    const at = this.i.portalNow?.() ?? null;
+    return { ...row, baselineRefs: b0 ? [...b0] : null, portalAt: at === null ? null : new Date(at).toISOString() };
   }
 
   private closeAmbiguous(xs: string[], kind: string): void {

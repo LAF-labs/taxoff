@@ -664,4 +664,9 @@ CREATE TABLE agent_memory (
     name: 'counterparty_deleted',
     sql: `ALTER TABLE counterparties ADD COLUMN deleted_at TEXT;`,
   },
+  {
+    version: 35,
+    name: 'ledger_portal_time',
+    sql: `ALTER TABLE irreversible_log ADD COLUMN portal_at TEXT;`,
+  },
 ];

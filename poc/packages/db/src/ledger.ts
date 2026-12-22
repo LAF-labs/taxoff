@@ -26,11 +26,14 @@ export interface ArmRow {
   recipientEmailHmac: string | null;
   issueKey?: string | null;
   baselineRefs?: readonly string[] | null;
+  /** 무장한 때의 포털 시각(ISO). 포털이 알려 주지 않으면 null이다. */
+  portalAt?: string | null;
 }
 
 export interface LedgerRow extends ArmRow {
   issueKey: string | null;
   baselineRefs: readonly string[] | null;
+  portalAt: string | null;
   reverifyDay: string | null;
   attempt: number;
   state: LedgerState;
@@ -83,6 +86,7 @@ const toLedger = (r: Row): LedgerRow => ({
   recipientEmailHmac: (r.recipient_email_hmac as string) ?? null,
   issueKey: (r.issue_key as string) ?? null,
   baselineRefs: refsOf(r.baseline_refs),
+  portalAt: (r.portal_at as string) ?? null,
   reverifyDay: (r.reverify_day as string) ?? null,
   state: r.state as LedgerState,
   reason: (r.reason as string) ?? null,
@@ -129,6 +133,11 @@ export class RunRepo {
   /** 그 뒤에 같은 플레이북을 같은 입력으로 돌린 실행이 보관함에 넣은 서류가 아직 있는가. */
   savedDocument(q: { playbookId: string; inputsHash: string; profileId: string; sinceIso: string }): boolean {
     return this.db.prepare('SELECT 1 FROM documents d JOIN runs r ON r.id = d.run_id WHERE r.playbook_id = @playbookId AND r.inputs_hash = @inputsHash AND r.profile_id = @profileId AND d.created_at >= @sinceIso LIMIT 1').get(q) !== undefined;
+  }
+
+  /** 그 뒤로 같은 플레이북을 같은 입력으로 처음 돌린 때. */
+  firstStarted(q: { playbookId: string; inputsHash: string; profileId: string; sinceIso: string }): string | null {
+    return this.db.prepare('SELECT MIN(started_at) FROM runs WHERE playbook_id = @playbookId AND inputs_hash = @inputsHash AND profile_id = @profileId AND started_at >= @sinceIso').pluck().get(q) as string | null;
   }
 
   status(id: string): string | null {
@@ -235,9 +244,9 @@ export class Ledger {
       if (prev.some((r) => r.playbookId !== a.playbookId || r.inputsHash !== a.inputsHash)) throw new LedgerError('ledger_intent_mismatch');
       this.checkIssueKey(a);
       this.db
-        .prepare(`INSERT INTO irreversible_log (intent_id, step_id, attempt, run_id, business_key, playbook_id, inputs_hash, package_digest, action_hash, state, armed_at, device_id, cp_biz_no_hmac, recipient_email_hmac, issue_key, baseline_refs)
-          VALUES (@intentId, @stepId, @attempt, @runId, @businessKey, @playbookId, @inputsHash, @packageDigest, @actionHash, 'armed', @armedAt, @deviceId, @cpBizNoHmac, @recipientEmailHmac, @issueKey, @baselineRefs)`)
-        .run({ ...a, issueKey: a.issueKey ?? null, baselineRefs: baselineJson(a), attempt: prev.length + 1, armedAt: now() });
+        .prepare(`INSERT INTO irreversible_log (intent_id, step_id, attempt, run_id, business_key, playbook_id, inputs_hash, package_digest, action_hash, state, armed_at, device_id, cp_biz_no_hmac, recipient_email_hmac, issue_key, baseline_refs, portal_at)
+          VALUES (@intentId, @stepId, @attempt, @runId, @businessKey, @playbookId, @inputsHash, @packageDigest, @actionHash, 'armed', @armedAt, @deviceId, @cpBizNoHmac, @recipientEmailHmac, @issueKey, @baselineRefs, @portalAt)`)
+        .run({ ...a, issueKey: a.issueKey ?? null, baselineRefs: baselineJson(a), portalAt: a.portalAt ?? null, attempt: prev.length + 1, armedAt: now() });
     })();
   }
 
@@ -247,9 +256,9 @@ export class Ledger {
       if (this.blockingAttempt(prev)) return;
       this.checkIssueKey(a);
       this.db
-        .prepare(`INSERT INTO irreversible_log (intent_id, step_id, attempt, run_id, business_key, playbook_id, inputs_hash, package_digest, action_hash, state, armed_at, device_id, cp_biz_no_hmac, recipient_email_hmac, issue_key, baseline_refs)
-          VALUES (@intentId, @stepId, @attempt, @runId, @businessKey, @playbookId, @inputsHash, @packageDigest, @actionHash, 'in_doubt', @armedAt, @deviceId, @cpBizNoHmac, @recipientEmailHmac, @issueKey, @baselineRefs)`)
-        .run({ ...a, issueKey: a.issueKey ?? null, baselineRefs: baselineJson(a), attempt: prev.length + 1, armedAt: now() });
+        .prepare(`INSERT INTO irreversible_log (intent_id, step_id, attempt, run_id, business_key, playbook_id, inputs_hash, package_digest, action_hash, state, armed_at, device_id, cp_biz_no_hmac, recipient_email_hmac, issue_key, baseline_refs, portal_at)
+          VALUES (@intentId, @stepId, @attempt, @runId, @businessKey, @playbookId, @inputsHash, @packageDigest, @actionHash, 'in_doubt', @armedAt, @deviceId, @cpBizNoHmac, @recipientEmailHmac, @issueKey, @baselineRefs, @portalAt)`)
+        .run({ ...a, issueKey: a.issueKey ?? null, baselineRefs: baselineJson(a), portalAt: a.portalAt ?? null, attempt: prev.length + 1, armedAt: now() });
     })();
   }
 
@@ -275,9 +284,9 @@ export class Ledger {
       this.checkIssueKey(a);
       if (!prev) {
         this.db
-          .prepare(`INSERT INTO irreversible_log (intent_id, step_id, attempt, run_id, business_key, playbook_id, inputs_hash, package_digest, action_hash, state, armed_at, device_id, cp_biz_no_hmac, recipient_email_hmac, issue_key, baseline_refs)
-            VALUES (@intentId, @stepId, 1, @runId, @businessKey, @playbookId, @inputsHash, @packageDigest, @actionHash, 'observed_manual', @armedAt, @deviceId, @cpBizNoHmac, @recipientEmailHmac, @issueKey, @baselineRefs)`)
-          .run({ ...a, issueKey: a.issueKey ?? null, baselineRefs: baselineJson(a), armedAt: now() });
+          .prepare(`INSERT INTO irreversible_log (intent_id, step_id, attempt, run_id, business_key, playbook_id, inputs_hash, package_digest, action_hash, state, armed_at, device_id, cp_biz_no_hmac, recipient_email_hmac, issue_key, baseline_refs, portal_at)
+            VALUES (@intentId, @stepId, 1, @runId, @businessKey, @playbookId, @inputsHash, @packageDigest, @actionHash, 'observed_manual', @armedAt, @deviceId, @cpBizNoHmac, @recipientEmailHmac, @issueKey, @baselineRefs, @portalAt)`)
+          .run({ ...a, issueKey: a.issueKey ?? null, baselineRefs: baselineJson(a), portalAt: a.portalAt ?? null, armedAt: now() });
         return;
       }
       if (prev.state === 'committed' || prev.state === 'not_committed') throw new LedgerError(`ledger_${prev.state}`);

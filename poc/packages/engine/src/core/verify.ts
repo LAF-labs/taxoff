@@ -106,6 +106,8 @@ export interface VerifyDeps {
   scope: RunScope;
   policy: () => Policy['verify'];
   intervals?: { firstMs: number; capMs: number };
+  /** 지금의 포털 시각(epoch ms), 모르면 null. */
+  portalNow?: () => number | null;
 }
 
 /** 지금 보이고 문구 패턴(^…$)에 맞는 실패 신호 요소의 키(css + 정규화 문구). 문구 없는 항목은 V-03j″가 막는다. */
@@ -257,8 +259,8 @@ export interface PriorRow {
   row: LookupRow;
 }
 
-/** more: 한 화면을 넘어 마지막 행보다 앞선 신청은 읽지 않았다. */
-export type PriorRead = { ok: true; rows: PriorRow[]; more: boolean } | { ok: false; code: string };
+/** more: 한 화면을 넘어 마지막 행보다 앞선 신청은 읽지 않았다. portalAt: 읽은 때의 포털 시각(epoch ms), 모르면 null. */
+export type PriorRead = { ok: true; rows: PriorRow[]; more: boolean; portalAt: number | null } | { ok: false; code: string };
 
 /** prior 스텝의 읽기: verify `of`의 조회로 목록을 읽어 모든 신청을 상태와 함께 준다. 읽은 목록은 다음 기준선이 쓴다. */
 export async function readPrior(d: VerifyDeps, ir: PlaybookIR, s: StepOf<'prior'>, signal?: AbortSignal): Promise<PriorRead> {
@@ -276,7 +278,7 @@ export async function readPrior(d: VerifyDeps, ir: PlaybookIR, s: StepOf<'prior'
     seen.add(ref);
     return [{ ref, named: r.rows.has(ref), receivedAt: normalizeName(row[rule.receivedAt] ?? ''), state: rowStateOf(d.strings, rule, row), row }];
   });
-  return { ok: true, more: r.more, rows };
+  return { ok: true, more: r.more, portalAt: d.portalNow?.() ?? null, rows };
 }
 
 /** prior가 고른 신청을 verify가 묶는 이름으로 $vars에 적는다. */

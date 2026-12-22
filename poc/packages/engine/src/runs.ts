@@ -24,7 +24,7 @@ import { waitForLookupPopupCleanup } from './driver/lookup.ts';
 import { primaryCommitSteps } from './core/cfg.ts';
 import type { RunPermit } from './core/permit.ts';
 import type { PriorOptions } from './core/verify.ts';
-import { certStanding, LOST_LOOKUPS } from './run/cert-standing.ts';
+import { certStanding, LOST_LOOKUPS, SAME_DAY_GRACE_MS } from './run/cert-standing.ts';
 import { packageParts } from './core/package-parts.ts';
 import type { PackageFiles, Policy } from './core/types.ts';
 import { parseIssueKey, type IssueKey } from './issue/types.ts';
@@ -1118,15 +1118,19 @@ export class RunService extends EventEmitter {
     const cpBizNoHmac = this.hmac('cert', profile.bizNo!.replace(/\D/g, ''));
     let reads = 0;
     return (r) => {
-      const { now } = this.rate.clock();
-      const own = this.ledger.sentSince(a.playbookId, new Date(now - CERT_LIST_MS).toISOString())
+      const pc = this.rate.clock().now;
+      const now = r.portalAt ?? pc;
+      const ahead = now - pc;
+      const today = Math.min(Date.parse(`${kstDay(now)}T00:00:00+09:00`), now - SAME_DAY_GRACE_MS);
+      const asked = this.runs.firstStarted({ playbookId: a.playbookId, inputsHash: a.inputsHash, profileId: profile.id, sinceIso: new Date(today - ahead).toISOString() });
+      const own = this.ledger.sentSince(a.playbookId, new Date(pc - CERT_LIST_MS).toISOString())
         .filter((x) => x.cpBizNoHmac === cpBizNoHmac && a.commitSteps.includes(x.stepId))
         .map((x) => {
           const armed = Date.parse(x.armedAt);
           const same = [armed, armed - 24 * 3_600_000].some((t) => certBusinessKey({ playbookId: a.playbookId, bizNo: profile.bizNo!, day: kstDay(t), inputs: cert.inputs }) === x.businessKey);
-          return { ref: x.verifyRef, armedAt: x.armedAt, baselineRefs: x.baselineRefs, same, row: x };
+          return { ref: x.verifyRef, sentAt: x.portalAt ? Date.parse(x.portalAt) : armed + ahead, timed: !!x.portalAt || r.portalAt !== null, baselineRefs: x.baselineRefs, same, row: x };
         });
-      const st = certStanding({ rows: r.rows, more: r.more, own, now, onlyCheck: cert.checkOnly });
+      const st = certStanding({ rows: r.rows, more: r.more, own, now, askedAt: asked ? Date.parse(asked) + ahead : now, onlyCheck: cert.checkOnly });
       for (const x of st.tied) this.settle(x.own.row, { state: 'committed', reason: 'reverify', ref: x.ref });
       if (st.t === 'found') return st.row;
       if (st.t === 'unseen') return { code: 'cert.earlier_unconfirmed' };
