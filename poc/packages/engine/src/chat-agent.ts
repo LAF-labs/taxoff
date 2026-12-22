@@ -404,10 +404,11 @@ const ROUTE_PREV_TURNS = 2;
 const REACTED_PREFIX = '(반응 ';
 const ASK_LABEL: Record<AgentAsk, string> = { counterparty: '거래처', amount: '금액', item: '품목', vat: '부가세', which_card: '고칠 카드', date: '작성일' };
 
-/** 대화록 한 턴. agent.text는 채우기 전(토큰·슬롯 그대로) 문장이다. 채운 문장은 이 타입에 들어오지 않는다. agent null은 답 없이 끝난 턴. */
+/** 대화록 한 턴. agent.text는 채우기 전(토큰·슬롯 그대로) 문장이다. 채운 문장은 이 타입에 들어오지 않는다. agent null은 답 없이 끝난 턴. invoiceCard는 그 턴에 세금계산서 카드를 보였거나 고쳤는지다. */
 export interface AgentTurnRecord {
   user: RedactedText;
   agent: { text: string; show: string[] } | null;
+  invoiceCard: boolean;
 }
 
 export interface ChatAgentModel {
@@ -490,6 +491,7 @@ const validFrame: ValidateFunction = ajv.compile({
   },
 });
 
+const invoiceCarded = (turn: Turn): boolean => [...turn.cardResults.values()].some((c) => !c.cert);
 const REF_KIND: Record<ChatAgentToolName, 'r' | 'd'> = { sales_summary: 'r', purchase_summary: 'r', invoice_history: 'r', receivables: 'r', payables: 'r', cash_flow: 'r', vat_summary: 'r', invoice_draft: 'd', invoice_again: 'd', draft_edit: 'd', draft_discard: 'd', invoice_amend: 'd', open_screen: 'r', open_site: 'r', bank_fetch: 'r', cert_draft: 'd', official_contact: 'r', counterparty_info: 'r', counterparty_remark_set: 'r', deadlines: 'r', documents: 'r', setting_set: 'r', expected_date_set: 'r', memory_write: 'r', memory_forget: 'r', task_stop: 'r', task_retry: 'd', report_sync: 'r', lock_now: 'r', card: 'r', reply: 'r' };
 const engineAnswer = (status: ToolStatus): ToolOutput => ({ ref: null, status, fields: null, needs: null });
 const repeatedOf = (o: ToolOutput): ToolOutput => ({ ref: o.ref, status: 'repeated', fields: o.fields, needs: null });
@@ -655,7 +657,7 @@ export class ChatAgent {
     const act = pick('act')?.value;
     s.ledgerAsked = !act || act === 'unknown' || (act === 'lookup' && pick('domain')?.value === 'records');
     if (ack.mode === 'reaction_only') {
-      this.record(s, { user, agent: { text: `${REACTED_PREFIX}${REACTIONS[ack.reaction!]})`, show: [] } });
+      this.record(s, { user, agent: { text: `${REACTED_PREFIX}${REACTIONS[ack.reaction!]})`, show: [] }, invoiceCard: false });
       s.asked = null;
     }
     return { kind: 'route', mode: ack.mode, reaction: ack.reaction, capped: ack.capped, act: pick('act')?.value ?? null, domain: pick('domain')?.value ?? null, band: bandOf(mode?.confidence ?? 0), unsure: conf < REACTION_GTE, failed: false };
@@ -824,7 +826,7 @@ export class ChatAgent {
       return await f();
     } catch (e) {
       const code = e instanceof ChatError ? e.code : 'chat.unavailable';
-      if (s.turn && !UNRECORDED_CODES.includes(code)) this.record(s, { user: s.turn.user, agent: null });
+      if (s.turn && !UNRECORDED_CODES.includes(code)) this.record(s, { user: s.turn.user, agent: null, invoiceCard: invoiceCarded(s.turn) });
       s.turn = null;
       throw e instanceof ChatError ? e : new ChatError('chat.unavailable');
     }
@@ -1038,9 +1040,8 @@ export class ChatAgent {
     const a = c.arguments as Record<string, unknown>;
     const recs = ledgerRecords(this.db);
     const several = new Set<unknown>();
-    const ownerWords = () => [...s.transcript.map((t) => t.user), turn.user].join('\n');
     const cp = (v: unknown): string | null => {
-      const p = pickCounterparty(s.red, { user: turn.user, message: turn.message, said: ownerWords() }, v, recs);
+      const p = pickCounterparty(s.red, { user: turn.user, message: turn.message, said: [...s.transcript.map((t) => t.user), turn.user].join('\n') }, v, recs);
       if (p && 'choices' in p) {
         turn.choices ??= p;
         several.add(v);
@@ -1157,7 +1158,7 @@ export class ChatAgent {
         if (id && badItem(a.item)) return itemAsk(null);
         if (!id) return unknown(a.counterparty);
         const money = amount(a.amount);
-        const typed = [a.amount, a.unit_price].some((v) => typeof v === 'string' && /^\[AMT_\d+\]$/.test(v.trim()) && ownerWords().includes(v.trim()));
+        const typed = [a.amount, a.unit_price].some((v) => typeof v === 'string' && this.amountSaidFor(s, turn, v.trim(), id, recs));
         return { tool: 'invoice_draft', counterpartyId: id, amount: money, vat: vat(a.vat), item: item(a.item), sameMonthOk: typed || saidAgain(turn.user), ...extra() };
       },
       invoice_again: () => {
@@ -1355,7 +1356,7 @@ export class ChatAgent {
     const choices = r.ask === 'counterparty' ? s.turn!.choices?.choices : undefined;
     const book = new CounterpartyRepo(this.db);
     const note = choices ? choicesNote(s.red, choices.flatMap((id) => book.get(id) ?? [])) : '';
-    this.record(s, { user: s.turn!.user, agent: { text: r.text + note, show: r.show } });
+    this.record(s, { user: s.turn!.user, agent: { text: r.text + note, show: r.show }, invoiceCard: invoiceCarded(s.turn!) });
     s.asked = r.ask ?? null;
     s.askedFree = r.kind === 'ask' && r.ask === null;
     s.turn = null;
@@ -1371,6 +1372,20 @@ export class ChatAgent {
       out[tok] = name ?? s.red.map.valueOf(tok)!;
     }
     return out;
+  }
+
+  private amountSaidFor(s: Session, turn: Turn, tok: string, cpId: string, recs: ReturnType<typeof ledgerRecords>): boolean {
+    if (!/^\[AMT_\d+\]$/.test(tok)) return false;
+    const named = (u: string) => [...u.matchAll(/\[(?:NAME|BIZNO)_\d+\]/g)].flatMap(([t]) => {
+      const rec = s.red.map.recordOf(t!);
+      return rec?.startsWith('cp:') ? [rec] : t!.startsWith('[NAME_') ? counterpartiesNamed(s.red.map.valueOf(t!) ?? '', recs) : [];
+    });
+    const since = [...s.transcript.slice(s.transcript.findLastIndex((t) => t.invoiceCard) + 1).map((t) => t.user), turn.user];
+    return since.some((u) => {
+      if (!u.includes(tok)) return false;
+      const ids = named(u);
+      return !ids.length || ids.includes(`cp:${cpId}`);
+    });
   }
 
   private record(s: Session, r: AgentTurnRecord): void {

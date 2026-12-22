@@ -633,7 +633,7 @@ describe('chat.step 턴 상한·세션 폐기', () => {
     assert.match(r4.text, /세금계산서 3장 차례로 준비할게요\./);
   });
 
-  it('이번 달에 이미 발급한 곳(같은 계산서 두 번 발급 막기): 엔진은 사장님이 이 대화에서 금액을 말했거나 이번 말에 "또", "한 장 더"라고 했는지(sameMonthOk)를 넘기고, 막힌 차례는 앱 문장으로 금액을 묻고 닫는다', async () => {
+  it('이번 달에 이미 발급한 곳(같은 계산서 두 번 발급 막기): 엔진은 사장님이 마지막 세금계산서 카드 뒤에 그 거래처로 금액을 말했거나 이번 말에 "또", "한 장 더"라고 했는지(sameMonthOk)를 넘기고, 막힌 차례는 앱 문장으로 금액을 묻고 닫는다', async () => {
     const egress = new Egress({ env: {}, testOrigins: { gateway: mock.origin }, gateway: { auth: { headers: async () => ({ authorization: 'DPoP device-token', dpop: 'proof' }) }, bundles: catalog.allowEntries() } });
     const a = new ChatAgent(db, { model: gatewayChatAgentModel(egress), now: () => clock, closeOnCards: true });
     const drafts: Array<Extract<DomainCall, { tool: 'invoice_draft' }>> = [];
@@ -668,9 +668,28 @@ describe('chat.step 턴 상한·세션 폐기', () => {
     await run('A상사 지난번이랑 같은 금액으로 한 장 더 끊어줘');
     script((b) => fc('invoice_draft', { counterparty: cpA(b), amount: toks(nowLine(b), 'AMT')[0], vat: null, item: null }));
     await run('A상사 33만원 끊어줘');
-    script((b) => fc('invoice_draft', { counterparty: toks(userText(b), 'NAME')[0], amount: toks(userText(b), 'AMT')[0], vat: 'separate', item: null }));
-    await run('부가세 별도로');
-    assert.deepEqual(drafts.map((c) => [c.counterpartyId, c.amount, c.sameMonthOk]), [[cpId['A상사'], { slot: '{r701.first.supply}' }, true], [cpId['A상사'], { value: 330_000 }, true], [cpId['A상사'], { value: 330_000 }, true]]);
+    const lastAmt = (b: Item) => toks(userText(b), 'AMT').at(-1);
+    script((b) => fc('invoice_draft', { counterparty: toks(userText(b), 'NAME')[0], amount: lastAmt(b), vat: 'separate', item: null }));
+    assert.deepEqual(closed(await run('부가세 별도로')), ['ask', 'amount', CHAT_AGENT_THIS_MONTH_TEXT, 'closed']);
+    script((b) => fc('invoice_draft', { counterparty: cpA(b), amount: lastAmt(b), vat: null, item: null }));
+    await run('A상사 아까처럼 하나 끊어줘');
+    script((b) => fc('invoice_draft', { counterparty: toks(userText(b), 'NAME').at(-1), amount: toks(nowLine(b), 'AMT')[0], vat: null, item: null }));
+    await run('33만원이요');
+    assert.deepEqual(drafts.map((c) => [c.counterpartyId, c.amount, c.sameMonthOk]), [[cpId['A상사'], { slot: '{r701.first.supply}' }, true], [cpId['A상사'], { value: 330_000 }, true], [cpId['A상사'], { value: 330_000 }, false], [cpId['A상사'], { value: 330_000 }, false], [cpId['A상사'], { value: 330_000 }, true]]);
+
+    drafts.length = 0;
+    const saidWith = (b: Item, tok: string | undefined) => userText(b).split('\n').find((l) => l.startsWith('사용자: ') && tok && l.includes(tok))!;
+    script((b) => fc('invoice_draft', { counterparty: cpA(b), amount: toks(nowLine(b), 'AMT')[0], vat: null, item: null }));
+    await run('B상사 50만원 끊어줘');
+    script((b) => fc('invoice_draft', { counterparty: cpA(b), amount: lastAmt(b), vat: null, item: null }));
+    await run('A상사도 저번달처럼 끊어줘');
+    script(() => reply({ kind: 'ask', text: '품목을 알려 주세요.', ask: 'item' }));
+    await run('B상사 70만원 끊어줘');
+    script((b) => fc('invoice_draft', { counterparty: cpA(b), amount: lastAmt(b), vat: null, item: null }));
+    await run('A상사도 같은 금액으로');
+    script((b) => fc('invoice_draft', { counterparty: toks(saidWith(b, lastAmt(b)), 'NAME')[0], amount: lastAmt(b), vat: null, item: '컨설팅' }));
+    await run('컨설팅');
+    assert.deepEqual(drafts.map((c) => [c.counterpartyId, c.amount, c.sameMonthOk]), [[cpId['B상사'], { value: 500_000 }, true], [cpId['A상사'], { value: 500_000 }, false], [cpId['A상사'], { value: 700_000 }, false], [cpId['B상사'], { value: 700_000 }, true]]);
   });
 
   it('작성일자·수량×단가(ADR-049): 달·날과 수량·단가를 그대로 main에 넘기고, 닫는 문장에 작성일과 단가×수량을 쓴다', async () => {
@@ -1373,17 +1392,17 @@ describe('PR #296 r2 판정 반영', () => {
     });
   }
 
-  it('지나친 가림을 줄인다: "이만 끝낼게", "천만에요", "할 일만", "그 일만", "이 일만"은 그대로 나가고 "이만 원", "천만에 끊어줘", "일만 원", "일만이요", "금액은 일만"은 가린다. 답 숫자 검사도 같다', async () => {
+  it('지나친 가림을 줄인다: "이만 끝낼게", "천만에요", "할 일만", "그 일만", "이 일만"은 그대로 나가고 "이만 원", "천만에 끊어줘", "일만 원", "일만이요", "금액은 일만", "그 일만 원짜리"는 가린다. 답 숫자 검사도 같다', async () => {
     const a = agent();
     const pc = new FakePc();
-    for (const t of ['이만 끝낼게', '천만에요', '할 일만 적어 둬', '그 일만 해 줘', '이 일만 해 줘', 'A상사에 이만 원', 'A상사에 천만에 끊어줘', 'A상사에 일만 원', '일만이요', '금액은 일만']) {
+    for (const t of ['이만 끝낼게', '천만에요', '할 일만 적어 둬', '그 일만 해 줘', '이 일만 해 줘', 'A상사에 이만 원', 'A상사에 천만에 끊어줘', 'A상사에 일만 원', '일만이요', '금액은 일만', '그 일만 원짜리로 해 줘', '요 일만 원', '이 일만 원이요']) {
       script(() => reply({ text: '알겠어요.' }));
       await say(a, pc, t);
     }
     const lines = responds().map((b) => nowLine(b.body!));
     assert.deepEqual(lines.slice(0, 5), ['사용자: 이만 끝낼게', '사용자: 천만에요', '사용자: 할 일만 적어 둬', '사용자: 그 일만 해 줘', '사용자: 이 일만 해 줘']);
     assert.ok(!lines[5]!.includes('이만') && !lines[6]!.includes('천만') && lines.slice(7).every((l) => !l.includes('일만')), lines.join(' / '));
-    assert.deepEqual(['할 일만 담아 둘 수 있어요.', '오늘은 이만 할게요.', '한 장 더 끊으려면 금액을 말씀해 주세요.', '일만 원이에요.', '모두 두 장이에요.', '일만이요.', '금액은 일만이에요.'].map((t) => ledgerFigures(t).length > 0), [false, false, false, true, true, true, true]);
+    assert.deepEqual(['할 일만 담아 둘 수 있어요.', '오늘은 이만 할게요.', '한 장 더 끊으려면 금액을 말씀해 주세요.', '일만 원이에요.', '모두 두 장이에요.', '일만이요.', '금액은 일만이에요.', '그 일만 원짜리로 할게요.'].map((t) => ledgerFigures(t).length > 0), [false, false, false, true, true, true, true, true]);
   });
 
   it('답 숫자 규칙: 한 글자 수 + 단위(만 원·천 원·십 원), 띄어 쓴 수(백 만 원·오 십 만), 달 이름(구월·팔월·일월·삼월·오월·십이월)', () => {
