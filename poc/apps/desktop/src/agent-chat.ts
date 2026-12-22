@@ -699,7 +699,7 @@ export class AgentChat {
         const cp = cpOf(call.counterpartyId);
         if (!cp) return out('unknown_counterparty');
         if (this.ports.drafts.setupMissing()) return out('setup_missing');
-        if (call.mayCancel && (await this.askOld(s, cp, call.amount, call.mayCancel.sameOnly))) return out('cancel_or_new');
+        if (call.mayCancel && (await this.askOld(s, cp, call.amount, call.mayCancel))) return out('cancel_or_new');
         if (call.mayCancel?.refuse) return out(call.mayCancel.refuse);
         const issued = call.sameMonthOk ? await this.issuedMark(cp.id) : null;
         const allowed = issued !== null && (!call.restored || s.issuedAt.get(cp.id) === issued);
@@ -726,7 +726,7 @@ export class AgentChat {
         if (!cp) return out('unknown_counterparty');
         if (!this.ports.again) return out('not_set_up');
         if (this.ports.drafts.setupMissing()) return out('setup_missing');
-        if (call.mayCancel && (await this.askOld(s, cp, null, call.mayCancel.sameOnly))) return out('cancel_or_new');
+        if (call.mayCancel && (await this.askOld(s, cp, null, call.mayCancel))) return out('cancel_or_new');
         if (call.mayCancel?.refuse) return out(call.mayCancel.refuse);
         const open = this.ports.drafts.list().find((d) => d.counterpartyId === cp.id && OPEN_CARD.has(d.status));
         if (open) return out('card_open', this.cardRef(s, open.runId));
@@ -981,11 +981,12 @@ export class AgentChat {
   }
 
   /** 이 거래처에 살아 있는 계산서가 있으면 그것을 취소할지 새로 끊을지 물을 말을 정한다. 한 말에 물음은 하나다 */
-  private async askOld(s: Session, cp: AgentCounterparty, said: Extract<DomainCall, { tool: 'invoice_draft' }>['amount'], sameOnly: boolean): Promise<boolean> {
+  private async askOld(s: Session, cp: AgentCounterparty, said: Extract<DomainCall, { tool: 'invoice_draft' }>['amount'], { sameOnly, said: spoken }: { sameOnly: boolean; said: number[] }): Promise<boolean> {
     if (s.old) return s.old.counterpartyId === cp.id;
     if (!this.ports.drafts.amend || this.ports.drafts.amendReady?.() === false) return false;
+    const given = this.amount(s, said)?.value;
     const history = await this.ports.issued(cp.id);
-    const ask = cancelAsk(this.sourcesOf(history.filter((x) => x.counterpartyId === cp.id || (x.counterpartyId === null && x.counterparty === cp.name)), history), this.amount(s, said)?.value ?? null, sameOnly, this.ports.today());
+    const ask = cancelAsk(this.sourcesOf(history.filter((x) => x.counterpartyId === cp.id || (x.counterpartyId === null && x.counterparty === cp.name)), history), [...(given === undefined ? [] : [given]), ...spoken], sameOnly, this.ports.today());
     if (ask) s.old = { ...ask, counterpartyId: cp.id };
     return ask !== null;
   }

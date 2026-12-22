@@ -397,8 +397,8 @@ describe('취소할지 새로 발급할지 물은 데 답한 말', () => {
     for (const text of ['취소하기', '응', '네', '맞아요', '취소해줘', '네 취소요', '응 취소해 주세요']) assert.equal(cancelAnswer(text, one), 'A', text);
     for (const text of ['새로 발급하기', '아니요', '새로 끊어줘', '네 새로 끊어주세요', '응 새로', '취소 안 해', '취소하지마', '취소 말고 새로']) assert.equal(cancelAnswer(text, one), null, text);
     for (const text of ['B상사 계산서 끊어줘', '고마워', '통장 보여줘', '하지마', '됐어', '응 근데 B상사 거야', '어 그거 아니야', '취소하기 전에 확인할게', '취소할까?', '네 B상사도 끊어줘', '300만원']) assert.equal(cancelAnswer(text, one), undefined, text);
-    assert.deepEqual(['1월 3일 77만원', '1월 3일 거', '2월5일', '2월 5일 거 취소해줘'].map((x) => cancelAnswer(x, two)), ['J', 'J', 'F', 'F']);
-    for (const text of ['11월 3일 거', '12월 5일', '3일 거', '응', '취소해줘', '1월 3일에 B상사 거 끊어줘']) assert.equal(cancelAnswer(text, two), undefined, text);
+    assert.deepEqual(['1월 3일 77만원', '1월 3일 거', '2월5일', '2월 5일 거 취소해줘', '88만원짜리', '77만원 거 취소해줘'].map((x) => cancelAnswer(x, two)), ['J', 'J', 'F', 'F', 'F', 'J']);
+    for (const text of ['11월 3일 거', '12월 5일', '3일 거', '30만원짜리', '188만원짜리', '응', '취소해줘', '1월 3일에 B상사 거 끊어줘']) assert.equal(cancelAnswer(text, two), undefined, text);
   });
 });
 

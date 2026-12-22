@@ -48,7 +48,7 @@ export interface OwnerTalk {
   asked: boolean;
   /** 취소할지 새로 끊을지 물어 답을 들은 자리(없으면 -1). 그 앞의 말로는 다시 묻지 않는다 */
   settledAt: number;
-  /** 그 답이 취소하기였는가. 뒤이은 "응"이 새 카드가 되지 않게 그 자리를 취소할 말로 읽는다 */
+  /** 그 답이 취소하기였는가. 뒤이은 "응"이 새 카드가 되지 않게 그 자리를 취소할 말로 읽는다. 뒤에 금액을 말했으면 새 일이다 */
   cancelled: boolean;
 }
 
@@ -67,7 +67,7 @@ function ownPart(line: string, who: string | null): string {
  * 카드로 답한 일은 끝난 일이라, 그 뒤에 새 일감이나 다른 금액을 말했으면 넘어가지 않는다. who는 모델이 넘긴 거래처 토큰이다.
  */
 function behind({ lines: heard, cardAt, asked, settledAt, cancelled }: OwnerTalk, who: string | null): string[] {
-  const lines = cancelled ? heard.map((line, i) => (i === settledAt && i < heard.length - 1 ? '마이너스 계산서' : line)) : heard;
+  const lines = cancelled && !heard.slice(settledAt + 1).some((line) => amountsIn(line).length) ? heard.map((line, i) => (i === settledAt && i < heard.length - 1 ? '마이너스 계산서' : line)) : heard;
   const said = lines.map(aboutBills);
   const now = said.at(-1)!;
   if (NEW_ONE.test(now) && !UNDONE.test(now)) return [];
@@ -99,7 +99,7 @@ const FIX = '(?:수정|정정|고[쳐치]|바[꿔꾸]|틀[렸려린]|잘못|(?<!
 const FIXES = new RegExp(FIX, 'u');
 const FIXES_BILL = new RegExp(
   [
-    `(?:계산서|금액|공급가액?|부가세|작성일|날짜|품목|상호|사업자 ?번호|거래처)(?:를|을|가|이|는|은|도|로)? ?.{0,8}${FIX}`,
+    `(?:계산서|금액|공급가액?|단가|수량|가격|부가세|작성일|날짜|품목|상호|사업자 ?번호|거래처)(?:를|을|가|이|는|은|도|로)? ?.{0,8}${FIX}`,
     `(?:수정|정정|고쳐|바꿔|취소)(?:해)?서? ?(?:${AMT} ?)?(?:다시 ?)?(?:끊|발급|발행)`,
     '(?:잘못|다시) ?(?:끊|발급|발행|나갔|나간|보냈|보낸)',
     '(?:잘못된|틀린|고칠|바꿀) ?(?:세금 ?)?계산서',

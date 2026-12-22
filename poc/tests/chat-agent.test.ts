@@ -834,6 +834,8 @@ describe('chat.step 턴 상한·세션 폐기', () => {
     await say(a3, pc3, '취소하기', profileId, { approvalNo: '20261103-41000000-00000001' });
     script(draft);
     assert.deepEqual((await say(a3, pc3, '응')).calls.map((c) => c.tool), ['invoice_amend'], '취소하기로 한 금액으로 새 카드를 만들지 않는다');
+    script(draft);
+    assert.deepEqual((await say(a3, pc3, '자문료 50만원 해줘')).calls.map((c) => c.tool), ['invoice_draft'], '다른 금액은 새 일이다');
     const two = new FakePc();
     two.oldInvoice = true;
     const a4 = agent();

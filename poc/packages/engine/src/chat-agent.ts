@@ -395,9 +395,9 @@ export interface DraftExtra {
   unitPrice?: DraftAmount;
 }
 
-/** 전에 끊은 계산서를 취소할 말일 수도 있다. 그 거래처에 살아 있는 계산서(sameOnly면 말한 금액과 같은 것)가 있으면 main이 카드 대신 물음을 돌려준다. 없으면 refuse(낼 수 없는 사업자)거나 새 카드다 */
+/** 전에 끊은 계산서를 취소할 말일 수도 있다. 그 거래처에 살아 있는 계산서(sameOnly면 said의 금액과 같은 것)가 있으면 main이 카드 대신 물음을 돌려준다. 없으면 refuse(낼 수 없는 사업자)거나 새 카드다 */
 interface MayCancel {
-  mayCancel?: { refuse: ToolStatus | null; sameOnly: boolean };
+  mayCancel?: { refuse: ToolStatus | null; sameOnly: boolean; said: number[] };
 }
 
 type DocCardKind = Extract<CardKind, 'document' | 'document_delete' | 'report_pdf'>;
@@ -1742,7 +1742,7 @@ export class ChatAgent {
       const who = String(a.counterparty ?? '').trim();
       const cancels = minusAmount((c.arguments as Record<string, unknown>).amount) || cancelsIssued(talk, who);
       const to = cancels || (open === null && (amends || (barred && corrects))) ? 'amend' : newInvoiceFor(role, open !== null || (!role.diff && turn.frameRefs.size > 0) || fillingOrder(spoken, s.asked));
-      if (to === 'draft' && open === null && unsure) p.mayCancel = { refuse: barred, sameOnly: unsure === 'same' };
+      if (to === 'draft' && open === null && unsure) p.mayCancel = { refuse: barred, sameOnly: unsure === 'same', said: (turn.user.match(/\[AMT_\d+\]/g) ?? []).flatMap((t) => parseKrw(s.red.map.valueOf(t) ?? '') ?? []) };
       else if (barred && to !== 'amend') return engineAnswer(barred);
       if (to === 'ask' || (to === 'draft' && open !== null && !asksNew(turn.user) && ((said && !isDraftAmount(spoken, said, s.asked === 'amount', cardAmount(open))) || (unit && saysChange(spoken, unit)) || strayGoods || leftOut))) return amountAsk(open);
       if (p.tool === 'invoice_draft' && open !== null && !asksNew(turn.user)) p.item = ownItem(a.item);

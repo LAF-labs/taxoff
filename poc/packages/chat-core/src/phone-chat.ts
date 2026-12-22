@@ -281,7 +281,7 @@ type DraftAmount = { value: number } | { slot: string } | null;
 type DomainCall =
   | { tool: 'sales_summary'; monthOffset: number }
   | { tool: 'invoice_history' | 'receivables'; counterpartyId: string | null }
-  | { tool: 'invoice_draft'; counterpartyId: string; amount: DraftAmount; vat: Vat | null; item: string | null; mayCancel?: { token: string | null; sameOnly: boolean } }
+  | { tool: 'invoice_draft'; counterpartyId: string; amount: DraftAmount; vat: Vat | null; item: string | null; mayCancel?: { token: string | null; sameOnly: boolean; said: number[] } }
   | { tool: 'draft_edit'; draft: string; amount: DraftAmount; vat: Vat | null; item: string | null }
   | { tool: 'draft_discard'; draft: string }
   | { tool: 'open_screen'; screen: PhoneScreen }
@@ -992,7 +992,7 @@ export class PhoneChat {
     const cancels = minusAmount(c.arguments.amount) || cancelsIssued(turn.talk, who);
     const to = cancels || (open === null && answersChange(turn.said)) ? 'amend' : newInvoiceFor(role, open !== null || (!role.diff && st.drafts.some((d) => d.state === 'open')) || fillingOrder(turn.said, s.asked));
     const unsure = mayCancel(turn.talk, who);
-    if (to === 'draft' && open === null && unsure) p.mayCancel = { token: said, sameOnly: unsure === 'same' };
+    if (to === 'draft' && open === null && unsure) p.mayCancel = { token: said, sameOnly: unsure === 'same', said: (turn.user.match(/\[AMT_\d+\]/g) ?? []).flatMap((t) => parseKrw(s.red.map.valueOf(t) ?? '') ?? []) };
     if (to === 'draft') return open !== null && !asksNew(turn.user) && ((said && !isDraftAmount(turn.said, said, s.asked === 'amount', cardAmount(open))) || leftOut) ? out('needs_input', open, ['amount']) : open !== null && !asksNew(turn.user) ? { ...p, item: ownItem(a.item) } : p;
     if (to === 'ask') return out('needs_input', open, ['amount']);
     const token = role.token ?? said ?? turn.user.match(/\[AMT_\d+\]/)?.[0] ?? null;
@@ -1205,7 +1205,7 @@ export class PhoneChat {
   }
 
   /** 이 거래처에 살아 있는 계산서가 있으면 그것을 취소할지 새로 끊을지 묻는다 */
-  private askOld(copy: PhoneCopy | null, now: number, turn: Turn, call: NewCall, { token, sameOnly }: NonNullable<NewCall['mayCancel']>): boolean {
+  private askOld(copy: PhoneCopy | null, now: number, turn: Turn, call: NewCall, { token, sameOnly, said }: NonNullable<NewCall['mayCancel']>): boolean {
     if (turn.old) {
       if (turn.old.calls[0]!.counterpartyId !== call.counterpartyId) return false;
       if (!saysDoubled(turn.talk)) turn.old.calls.push(call);
@@ -1214,7 +1214,8 @@ export class PhoneChat {
     const cp = copy?.counterparties.find((c) => c.id === call.counterpartyId);
     if (!cp || !copy?.issued) return false;
     const rows = copy.issued.filter((x) => x.counterpartyId === cp.id || (x.counterpartyId === null && x.counterparty === cp.name));
-    const ask = cancelAsk(amendSourcesOf(copy, rows), this.amount(call.amount)?.value ?? null, sameOnly, kstDate(now));
+    const given = this.amount(call.amount)?.value;
+    const ask = cancelAsk(amendSourcesOf(copy, rows), [...(given === undefined ? [] : [given]), ...said], sameOnly, kstDate(now));
     if (ask) turn.old = { ask, calls: [call], said: turn.said, token };
     return ask !== null;
   }
