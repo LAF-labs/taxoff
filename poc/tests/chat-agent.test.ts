@@ -1994,6 +1994,27 @@ describe('PR #296 r3 판정 반영', () => {
     assert.equal((await say(closing(), none, 'A상사 290만원으로 바꿔 줘')).reply.ask, 'which_card');
   });
 
+  it('"금액 고쳐줘" 다음에 말한 금액은 모델이 열린 카드가 없다고 해도 부른 거래처의 계산서를 고칠 카드로 간다', async () => {
+    const chain = async (lines: string[], last: (b: Item) => Item[]) => {
+      const a = closing();
+      const pc = new FakePc();
+      for (const line of lines.slice(0, -1)) {
+        script(() => reply({ kind: 'ask', text: '얼마로 고칠까요?', ask: 'amount' }));
+        await say(a, pc, line);
+      }
+      script(last, () => reply({ kind: 'answer', text: '열린 카드가 없어요.' }));
+      const { calls } = await say(a, pc, lines.at(-1)!);
+      return calls.map((c) => (c.tool === 'invoice_amend' ? [c.counterpartyId, c.amount && 'value' in c.amount ? c.amount.value : null, c.heard.means] : [c.tool]));
+    };
+    const none = () => reply({ kind: 'answer', text: '열린 카드가 없어요.' });
+    const edit = (b: Item) => fc('draft_edit', { draft: 'd1', amount: toks(nowLine(b), 'AMT')[0], vat: null, item: null });
+    for (const last of [none, edit]) {
+      assert.deepEqual(await chain(['A상사 금액 고쳐줘', '290만원으로 해줘'], last), [[cpId['A상사'], 2_900_000, 'new']]);
+      assert.deepEqual(await chain(['A상사 금액 고쳐줘', '10만원 줄여줘'], last), [[cpId['A상사'], 100_000, 'less']]);
+    }
+    for (const lines of [['A상사 고마워', '290만원이 들어왔어'], ['A상사 금액 고쳐줘', 'B상사 290만원 끊어줘'], ['금액 고쳐줘', '290만원으로 해줘']]) assert.deepEqual(await chain(lines, none), [], lines.join(' / '));
+  });
+
   it('같은 계산서를 고칠 카드에 금액을 더 말하면 카드를 띄웠다고만 한다. 금액을 채웠는지는 고른 계산서에 달렸다', async () => {
     const a = closing();
     const pc = new FakePc();
