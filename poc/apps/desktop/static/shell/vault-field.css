@@ -8,6 +8,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: transparent;
 .vf-dots i { width: 14px; height: 14px; border-radius: 50%; background: var(--line-strong); }
 .vf-dots i.is-on { background: var(--ink); }
 .vf.is-pad[aria-invalid='true'] .vf-dots i { background: var(--attention); }
+.vf-dots.is-shown { gap: 10px; }
+.vf-dots.is-shown i { box-sizing: border-box; width: 26px; height: 34px; border-radius: 0; background: none; border-bottom: 2px solid var(--line-strong); color: var(--ink); font-size: 22px; line-height: 30px; font-style: normal; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; }
+.vf-dots.is-shown i.is-on { border-color: var(--ink); }
 .vf-keys { display: grid; grid-template-columns: repeat(3, 72px); gap: 8px 16px; outline: none; }
 .vf-keys button { height: 48px; border: 0; border-radius: 12px; background: transparent; color: var(--ink); font: inherit; font-size: 22px; font-weight: 500; cursor: pointer; }
 .vf-keys button:hover { background: var(--surface-tint); }

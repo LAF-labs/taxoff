@@ -39,6 +39,7 @@
 8. **사용자 동작 명령은 main이 본 실제 입력에 묶는다(N-27, D-21).**
    - main이 메인 창 `webContents`의 `before-mouse-event`(mouseUp)·`before-input-event`(비수식 Enter/Space)로 본 마지막 입력 시각을 기준으로 한다.
    - `run.prepare`는 2초, `docs.import{pick}`·`vault.importPdf`(pickId 없음)·`ocr.bizcert`·`docs.open`은 3초 안에만 받는다(없으면 `gesture_required`).
+   - `secret.answer`의 취소는 예외다(2026-12-22, ADR-095 결정 5): 비밀을 넘기지 않고 물음만 끝내므로 최근 누름 없이 받는다.
    - `run.prepare`는 분당 상한(지금 6회)만 둔다. ~~게이트 없이 끝난 실행이 연속 3회면 `main.prepare_throttled`다.~~ (2026-11-26 철회: 홈택스에 닿지도 않은 실패(엔진 busy)까지 세어 사람이 누른 [다시 준비]를 1분 막았다. 홈택스 쪽 보호는 엔진의 분당 이동·하루 실행 상한과 ADR-025 모르는 화면 누적이 맡는다.) `docs.open`은 분당 5회다. 대화상자는 메인 창을 부모로 띄운다.
    - `subject_mismatch` 해제는 빈 patch가 아니라 `patch.subjectConfirmed: true`(체크 "내 사업장 서류가 맞아요")로만 받고 `document.confirmed{by:'user', fields}`를 남긴다.
    - 사업자등록증명·기타 서류의 `expiresOn` 상한은 발급일 + 2년이다.
