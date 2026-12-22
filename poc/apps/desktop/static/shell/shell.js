@@ -921,10 +921,7 @@ function renderOnboarding() {
   if (!onbActive()) {
     old?.remove();
     shade();
-    if (chat.input) {
-      chat.input.disabled = false;
-      chat.input.placeholder = '세금계산서 발급이나 지난 발급, 매출을 말해 주세요';
-    }
+    if (chat.input) chat.input.disabled = false;
     return;
   }
   const at = old?.contains(document.activeElement) ? document.activeElement : null;
