@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { dirGuard, preparePrivateDir, type AppPaths, type DirGuard, type EventLog } from '@sax/platform';
+import { dirGuard, FileEventLog, preparePrivateDir, type AppPaths, type DirGuard, type EventLog } from '@sax/platform';
 import { downloadPreferences, EXTENSION_ALLOWLIST, LOOPBACK_ORIGINS, LOOPBACK_PERMISSION_NAMES, SECRET_ORIGINS, SECRET_TTL_MS, TYPIST_INPUT_MODE, TYPIST_KEY_DELAY_MS, VAULT_SELF_SCAN } from './constants.ts';
 import { CHROME_NOT_INSTALLED, findInstalledChrome } from './chrome/find.ts';
 import { PortConnection, type CdpConnection } from './cdp/connection.ts';
@@ -98,7 +98,7 @@ export function parseSecretInputBind(b: unknown): SecretInputBind | null {
   }
   if (x.mode !== undefined && x.mode !== 'oneshot') return null;
   if (typeof x.runId !== 'string' || !RUN_ID_RE.test(x.runId)) return null;
-  if (!(isTypistKind(x.kind) || x.kind === 'cert_password') || !Object.hasOwn(SECRET_ORIGINS, x.kind) || !isSlotScope(x.kind, x.scope)) return null;
+  if (!(isTypistKind(x.kind) || isBankKind(x.kind) || x.kind === 'cert_password') || !Object.hasOwn(SECRET_ORIGINS, x.kind) || !isSlotScope(x.kind, x.scope)) return null;
   return { runId: x.runId, kind: x.kind as SecretKind, scope: x.scope };
 }
 
@@ -213,11 +213,14 @@ export class Vault {
     });
   }
 
-  /** 은행이 비밀번호를 받아들였다. 1회용 창으로 받아 들고 있던 값이면 기억한다. */
+  /** 은행이 비밀번호를 받아들였다. 1회용 창으로 받아 들고 있던 값이면 기억하고, 기억값을 보낸 것이면 보내기 전에 단 의심 표시를 푼다. */
   private async bankAuthOk(runId: string, kind: BankKind, scope: SlotScope): Promise<boolean> {
     const k = bankPendingKey(runId, kind, scope);
     const held = this.pendingBank.get(k);
-    if (!held) return false;
+    if (!held) {
+      await this.human.markSuspect(kind, scope, false);
+      return false;
+    }
     this.pendingBank.delete(k);
     const saved = await this.human
       .store(held.kind, held.scope, [{ field: 'pw', bytes: held.bytes }], { version: BANK_MEMORY_NOTICE })
@@ -227,7 +230,7 @@ export class Vault {
     return saved;
   }
 
-  /** 은행이 비밀번호가 틀렸다고(잠겼다고) 했다. 같은 값을 다시 넣지 않게 바로 지운다. */
+  /** 은행이 비밀번호가 틀렸다고(잠겼다고) 했거나, 보낸 뒤 받아들였는지 모른다. 같은 값을 다시 넣지 않게 바로 지운다. */
   private async bankAuthFailed(kind: BankKind, scope: SlotScope): Promise<void> {
     this.dropPendingBank((v) => v.kind === kind && v.scope === scope);
     const had = await this.human.forget(kind, scope, 'replace');
@@ -505,6 +508,7 @@ export class Vault {
         this.relay?.commitGuard?.clearRun(runId);
         for (const k of [...this.usedSlots]) if (k.startsWith(runId + '|')) this.usedSlots.delete(k);
         if (this.relay && !this.relay.hasOpenWindow()) this.relay.clearKnownSecrets();
+        await this.bankQuick?.runEnded(runId);
         this.human.lock.runEnded(runId);
         void this.bulk?.endRun(runId);
         return {};
@@ -568,6 +572,8 @@ export class Vault {
         if (!(STORABLE_KINDS as readonly string[]).includes(kind) || !isSlotScope(kind, p.scope)) throw new Error('bad_params');
         return method === 'secret.has' ? this.human.has(kind as StorableKind, p.scope) : this.human.forget(kind as StorableKind, p.scope);
       }
+      case 'secret.appCancel':
+        return this.requireOps().appCancelled({ runId: String(p.runId), kind: String(p.kind), scope: String(p.scope) });
       case 'secretWindow.userDone':
         await this.requireOps().userDone(String(p.targetId));
         return {};
@@ -912,7 +918,7 @@ export class Vault {
       emit,
       usedSlots: this.usedSlots,
       stored: (kind, scope) => this.readStored(kind, scope),
-      storedWhileLocked: (scope) => this.human.readWhileLocked('bank_account_password', scope),
+      storedWhileLocked: (kind, scope) => this.human.readWhileLocked(kind, scope),
       askApp: () => this.opts.certFromApp !== false,
       readKeypadImage: (png) => this.readKeypadImage(png),
       certMemory: {
@@ -962,8 +968,11 @@ export class Vault {
       exposed: (id) => relay.exposedTarget(id),
       scrub,
       secret: (req) => this.ops?.bankSecret(req) ?? Promise.resolve({ ok: false, reason: 'not_found' }),
-      authOk: async (runId, scope) => void (await this.bankAuthOk(runId, 'bank_account_password', scope)),
-      authFailed: (scope) => this.bankAuthFailed('bank_account_password', scope),
+      birth: (req) => this.ops?.bankBirth(req) ?? Promise.resolve({ ok: false, reason: 'not_found' }),
+      authOk: async (runId, kind, scope) => void (await this.bankAuthOk(runId, kind, scope)),
+      authFailed: (kind, scope) => this.bankAuthFailed(kind, scope),
+      sending: async (kind, scope, on) => void (await this.human.markSuspect(kind, scope, on)),
+      alertText: (at, texts) => new FileEventLog(this.opts.paths.logs, 'bank-alert').diag('vault.bank_alert_text', { at }, texts),
       ...this.opts.bankQuick,
     });
     this.bankRegistrar = new BankRegistrar({
@@ -975,6 +984,7 @@ export class Vault {
       secret: (req) => this.ops?.bankSecret(req) ?? Promise.resolve({ ok: false, reason: 'not_found' }),
       authOk: async (runId, scope) => void (await this.bankAuthOk(runId, 'bank_account_password', scope)),
       authFailed: (scope) => this.bankAuthFailed('bank_account_password', scope),
+      sending: async (scope, on) => void (await this.human.markSuspect('bank_account_password', scope, on)),
       dropLoginPassword: (runId) => void this.dropPendingBank((v) => v.runId === runId && v.kind === 'bank_login_password'),
       ...this.opts.bankRegister,
     });

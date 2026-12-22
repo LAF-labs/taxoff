@@ -36,7 +36,7 @@ export const RPC_BY_PORT: Record<PortKind, readonly string[]> = {
     'session.event', 'session.idle',
     'lock.state', 'lock.identity', 'lock.now', 'lock.idleSet',
     'lock.pinArm', 'lock.passShare', 'lock.passCommit', 'lock.passBegin', 'lock.passOpen',
-    'secret.list', 'secret.has', 'secret.forget',
+    'secret.list', 'secret.has', 'secret.forget', 'secret.appCancel',
     'keypad.words',
     'npki.list',
     'account.refresh.read', 'account.refresh.write', 'account.refresh.forget',
@@ -50,16 +50,17 @@ export const RPC_BY_PORT: Record<PortKind, readonly string[]> = {
  * 비밀 종류(ADR-026 결정 6 `secretKind`). 보안카드는 지원하지 않는다(대표 결정 2026-11-19).
  * 옛 판이 금고에 남긴 보안카드 값은 기동 때 한 번 지운다(keychain/human.ts purgeRetiredCard).
  */
-export const SECRET_KINDS = ['cert_password', 'portal_password', 'bank_account_password', 'bank_login_password'] as const;
+export const SECRET_KINDS = ['cert_password', 'portal_password', 'bank_account_password', 'bank_login_password', 'bank_owner_birth'] as const;
 export type SecretKind = (typeof SECRET_KINDS)[number];
 
-export const STORABLE_KINDS = ['portal_password', 'cert_password', 'bank_account_password', 'bank_login_password'] as const satisfies readonly SecretKind[];
+export const STORABLE_KINDS = ['portal_password', 'cert_password', 'bank_account_password', 'bank_login_password', 'bank_owner_birth'] as const satisfies readonly SecretKind[];
 
 /**
  * 은행 누리집 비밀번호(ADR-095 결정 5). 계좌 비밀번호는 계좌마다, 인터넷뱅킹 비밀번호는 은행마다 하나다.
  * 처음엔 1회용 입력 창으로 받고, 은행이 받아들이면(typist.authOk) 기억한다. 틀리면(typist.authFailed) 지운다: 은행은 몇 번 틀리면 잠근다.
+ * bank_owner_birth는 개인사업자 대표 생년월일 6자리다(은행마다 하나). 빠른조회가 개인사업자에게 사업자등록번호 대신 묻는다. 타이피스트 종류가 아니고 BankQuickReader만 넣는다.
  */
-export const BANK_KINDS = ['bank_account_password', 'bank_login_password'] as const satisfies readonly SecretKind[];
+export const BANK_KINDS = ['bank_account_password', 'bank_login_password', 'bank_owner_birth'] as const satisfies readonly SecretKind[];
 export type BankKind = (typeof BANK_KINDS)[number];
 export const isBankKind = (k: unknown): k is BankKind => typeof k === 'string' && (BANK_KINDS as readonly string[]).includes(k);
 
@@ -90,6 +91,7 @@ export const isProfileScope = (s: unknown): s is ProfileScope => typeof s === 's
 export type SlotScope = ProfileScope | `${ProfileScope}-b${string}`;
 const BANK_SCOPE_RE: Record<BankKind, RegExp> = {
   bank_login_password: /^(?:business|personal)-b[0-9]{4}$/,
+  bank_owner_birth: /^(?:business|personal)-b[0-9]{4}$/,
   bank_account_password: /^(?:business|personal)-b[0-9]{4}-[0-9a-f]{16}$/,
 };
 export const isSlotScope = (kind: unknown, s: unknown): s is SlotScope => (isBankKind(kind) ? typeof s === 'string' && BANK_SCOPE_RE[kind].test(s) : isProfileScope(s));
@@ -109,7 +111,7 @@ export const PORTAL_LOGIN_ID_MAX = 64;
  * 1회용 비밀 입력 결속(I-1, N-44). main이 secretInput 포트를 넘길 때 함께 준다.
  * 금고는 이 포트에서 이 값으로 secret.provide를 한 번만 받는다. 결속이 없거나 틀리면 포트를 붙이지 않는다.
  * `mode`가 없으면 oneshot이다(PoC 호환).
- * - kind는 TYPIST_KINDS와, 금고가 부른 cert_password(앱 입력 창).
+ * - kind는 TYPIST_KINDS와 은행 종류(BANK_KINDS), 금고가 부른 cert_password(앱 입력 창).
  * - 금고가 먼저 보낸 `secret.needed{runId, kind, scope}`와 같은 결속만 붙인다(비밀 창은 금고가 부른다, ADR-025 결정 10).
  *   요청은 SECRET_TTL_MS 동안 살아 있고, 값을 받거나 run.end면 지운다. 요청 없는 결속은 `vault.secret_input_unrequested`.
  */
