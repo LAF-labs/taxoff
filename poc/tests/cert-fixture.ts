@@ -155,7 +155,7 @@ function lookupPage(records: readonly CertRecord[], spaced: boolean, move: boole
         const cell = (tag, k, v) => { const e = document.createElement(tag); e.id = id(k); e.textContent = v; card.append(e); return e; };
         cell('span', 'spa_rowNum', String(i + 1));
         cell('strong', 'tbx_cvaKndNm', r.n);
-        cell('a', 'tbx_rcatNo', r.no);
+        Object.assign(cell('a', 'tbx_rcatNo', r.no), { href: 'javascript:', title: '새창열림' });
         cell('span', 'btn_cvaTrtStatCdNm', r.refused ? '처리불가' : '처리완료');
         const m = document.createElement('span'); m.textContent = '접수방법 :'; card.append(m);
         cell('span', 'tbx_rcatMthd', '인터넷');

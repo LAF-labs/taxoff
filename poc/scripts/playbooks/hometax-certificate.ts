@@ -237,6 +237,7 @@ const REFUSED = 'cert.result.refused';
 /** 발급 확인이 신청 행의 접수번호와 행 단추 글(출력·처리(발급)불가)을 묶는다. */
 export const VERIFY_BIND = { approvalNo: 'issueNo', action: 'issueAction' } as const;
 const RESULT_SCREEN = 'hometax.cert.result.screen';
+const RESULT_FIRST_ROW = 'hometax.cert.result.firstRow';
 const SCREEN_RESULT = 'cert.result.screen';
 const SCREEN_ANY = 'cert.result.anyScreen';
 /** 가져오기 구간의 첫 스텝. 접수번호(issueNo)를 받은 실행은 신청하지 않고 여기서 처리결과 조회의 그 행을 받는다. */
@@ -274,11 +275,11 @@ const WARN_YES = 'hometax.cert.result.warn.yes';
  * 「발급 목록조회」(전자세금계산서)를 눌렀다). 그때 30초 동안 목록을 기다리지 않고 cert.result_page_moved로 바로 끝낸다.
  */
 function resultList(id: string): Step[] {
-  const landed = { any: [{ exists: RESULT_ROWS }, { all: [{ textMatches: { target: RESULT_SCREEN, patternRef: SCREEN_ANY } }, { not: { textMatches: { target: RESULT_SCREEN, patternRef: SCREEN_RESULT } } }] }] };
+  const landed = { any: [{ exists: RESULT_FIRST_ROW }, { all: [{ textMatches: { target: RESULT_SCREEN, patternRef: SCREEN_ANY } }, { not: { textMatches: { target: RESULT_SCREEN, patternRef: SCREEN_RESULT } } }] }] };
   return [
     { id, type: 'goto', url: RESULT_URL },
     { id: `${id}a`, type: 'wait', for: 'cond', until: landed, timeoutMs: 30000, onFail: { retry: 0, then: 'abort' } },
-    { id: `${id}m`, type: 'assert', cond: { exists: RESULT_ROWS }, code: 'cert.result_page_moved', onFail: { retry: 0, then: 'abort' } },
+    { id: `${id}m`, type: 'assert', cond: { exists: RESULT_FIRST_ROW }, code: 'cert.result_page_moved', onFail: { retry: 0, then: 'abort' } },
   ] as Step[];
 }
 
@@ -319,6 +320,10 @@ export function resultEntries(): Record<string, TplEntry> {
         rows: { item: '#mf_txppWframe_gen_cvaInf > li', name: '[id$="_tbx_rcatNo"]', button: 'input[id$="_btn_cvaDcumGranMthdNm"]' }, reviewNote: PRINT_REVIEW,
       },
       capture: '민원신청 처리결과 조회 결과 목록(li 행, 접수번호 tbx_rcatNo, 행 단추 btn_cvaDcumGranMthdNm 「출력」). 최근 신청이 맨 위(실화면 2026-11-24)',
+    },
+    [RESULT_FIRST_ROW]: {
+      entry: { candidates: [{ kind: 'css', value: '#mf_txppWframe_gen_cvaInf_0_tbx_rcatNo' }], role: 'link', namePattern: '^[0-9][0-9-]*$', landmark: 'hometax.page.root', commits: false },
+      capture: '결과 목록 첫 행의 접수번호 링크 a#…_gen_cvaInf_0_tbx_rcatNo(href javascript:, title 「새창열림」, 글은 접수번호, 실화면 2026-12-22 녹화). 빈 목록 상자(ul)는 화면이 열리자마자 있으므로, 처리결과 조회에 왔다는 표시는 이 행이다',
     },
     [RESULT_SCREEN]: {
       entry: { candidates: [{ kind: 'css', value: '#mf_wfHeader_spn_third' }], role: 'strong', namePattern: '^$', landmark: 'hometax.page.root', commits: false, inputType: 'text' },

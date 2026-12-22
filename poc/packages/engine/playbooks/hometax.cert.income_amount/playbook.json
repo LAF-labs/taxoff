@@ -677,7 +677,7 @@
    "until": {
     "any": [
      {
-      "exists": "hometax.cert.result.rows"
+      "exists": "hometax.cert.result.firstRow"
      },
      {
       "all": [
@@ -709,7 +709,7 @@
    "id": "s31m",
    "type": "assert",
    "cond": {
-    "exists": "hometax.cert.result.rows"
+    "exists": "hometax.cert.result.firstRow"
    },
    "code": "cert.result_page_moved",
    "onFail": {
@@ -775,7 +775,7 @@
    "until": {
     "any": [
      {
-      "exists": "hometax.cert.result.rows"
+      "exists": "hometax.cert.result.firstRow"
      },
      {
       "all": [
@@ -807,7 +807,7 @@
    "id": "s40m",
    "type": "assert",
    "cond": {
-    "exists": "hometax.cert.result.rows"
+    "exists": "hometax.cert.result.firstRow"
    },
    "code": "cert.result_page_moved",
    "onFail": {

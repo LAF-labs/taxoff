@@ -598,6 +598,20 @@
    "frame": "main",
    "lastVerified": "2026-11-10"
   },
+  "hometax.cert.result.firstRow": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "#mf_txppWframe_gen_cvaInf_0_tbx_rcatNo"
+    }
+   ],
+   "role": "link",
+   "namePattern": "^[0-9][0-9-]*$",
+   "landmark": "hometax.page.root",
+   "commits": false,
+   "frame": "main",
+   "lastVerified": "2026-11-10"
+  },
   "hometax.cert.result.screen": {
    "candidates": [
     {
