@@ -263,7 +263,7 @@ async function flow(): Promise<void> {
   );
   await userClick('[data-setup-needed] [data-act=setup-chrome]');
   const guide = () => js<string>(`document.querySelector('[data-chrome-guide]')?.innerText ?? ''`);
-  check('(U6) [Chrome 설치하기] → 설치 안내(주소는 글자로만, 외부 링크 없음)', (await until('guide', async () => (await guide()).includes('google.com/chrome'), 3000)) && !(await js<boolean>(`!!document.querySelector('[data-chrome-guide] a')`)), await guide());
+  check('(U6) [Chrome 설치하기] → 설치 안내와 [Chrome 설치]', (await until('guide', async () => (await guide()).includes('Chrome이 있어야 발급할 수 있어요.'), 3000)) && (await js<boolean>(`!!document.querySelector('[data-chrome-guide] [data-act=chrome-install]')`)), await guide());
   await shot('00a-chrome-guide');
   await js(`window.dispatchEvent(new Event('focus'))`);
   await sleep(400);

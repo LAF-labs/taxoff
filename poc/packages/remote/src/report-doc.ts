@@ -120,7 +120,7 @@ export function bigWon(n: number): string {
   return `${n < 0 && abs ? '−' : ''}${parts.join(' ')}원`;
 }
 const won = (n: DocAmount) => (n === null ? '확인 못 함' : bigWon(n));
-const pct = (s: number) => `${Math.round(s * 100)}%`;
+const pct = (s: number) => (s > 0 && s < 0.01 ? '1% 미만' : `${s < 1 ? Math.min(Math.round(s * 100), 99) : Math.round(s * 100)}%`);
 /** 화면과 같은 짧은 금액(887억원, 1.2조원, 4,031만원). 1만원 아래는 그대로(−3,000원) */
 export function shortWon(v: number): string {
   if (!Number.isFinite(v)) return '';
@@ -183,7 +183,7 @@ dt.t,dd.t{color:${C.ink};font-weight:700}
 .legend span{display:flex;align-items:center;gap:6px}
 .mix{display:grid;grid-template-columns:96px 1fr;gap:16px;align-items:center}
 .ranks{display:flex;flex-direction:column;gap:8px}
-.rank{display:grid;grid-template-columns:minmax(0,1fr) auto 34px;column-gap:8px;row-gap:4px;align-items:center}
+.rank{display:grid;grid-template-columns:minmax(0,1fr) auto 42px;column-gap:8px;row-gap:4px;align-items:center}
 .e{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rank .n{display:flex;gap:4px;min-width:0}
 .rank .v{font-weight:600;white-space:nowrap}
@@ -369,7 +369,7 @@ export function reportDocHtml(d: ReportDoc, opts: { fonts?: ReportDocFonts } = {
   const faces = opts.fonts
     ? `@font-face{font-family:"SAX Report";font-weight:400;src:url(data:font/woff2;base64,${opts.fonts.regular}) format("woff2")}@font-face{font-family:"SAX Report";font-weight:700;src:url(data:font/woff2;base64,${opts.fonts.bold}) format("woff2")}`
     : '';
-  const meta = [d.bizNo ? `사업자등록번호 ${d.bizNo}` : null, `${d.made} 만듦`, !d.sources && d.bankTo ? `계좌 ${d.bankTo}` : null, !d.sources && d.hometaxTo ? `홈택스 자료 ${d.hometaxTo}` : null].filter((x): x is string => !!x);
+  const meta = [d.bizNo ? `사업자등록번호 ${d.bizNo.replace(/^(\d{3})(\d{2})(\d{5})$/, '$1-$2-$3')}` : null, `${d.made} 만듦`, !d.sources && d.bankTo ? `계좌 ${d.bankTo}` : null, !d.sources && d.hometaxTo ? `홈택스 자료 ${d.hometaxTo}` : null].filter((x): x is string => !!x);
   const third = d.vat
     ? vatCard(d.vat)
     : d.bankKnown === false || d.bankLinked === false

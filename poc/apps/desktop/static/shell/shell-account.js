@@ -4,9 +4,9 @@ import { passArt, pinCells } from './shell-lock.js';
 
 const ERR = {
   'account.pass_failed': '본인 확인을 마치지 못했어요. 다시 해 주세요',
-  'account.device_limit': '이 계정에는 PC가 3대 연결돼 있어요. 쓰던 PC의 설정 > 기기에서 하나를 끊은 뒤 다시 로그인해 주세요',
+  'account.device_limit': 'PC는 3대까지 쓸 수 있어요. 쓰던 PC의 설정 > 기기에서 하나를 끊어 주세요.',
   'account.device_churn_limit': '최근에 PC를 여러 번 바꿨어요. 며칠 뒤에 다시 해 주세요',
-  'account.keys_unavailable': '금고가 열려 있지 않아요. 앱을 다시 켠 뒤 해 주세요',
+  'account.keys_unavailable': '앱을 껐다 켠 뒤 다시 해 주세요.',
   'policy.rate_limited': '요청이 많아요. 잠시 뒤에 다시 해 주세요',
   gesture_required: GESTURE_TEXT,
   pair_unavailable: '이 빌드에서는 아직 폰을 연결할 수 없어요',
@@ -25,11 +25,11 @@ const errNote = (code) => (code ? h('p', { class: 'acct-err sx-body-sm', role: '
 
 const workingArt = () =>
   art(
-    '로그인 확인, 이 PC 등록, 안전한 열쇠 만들기',
+    '로그인 확인, 이 PC 등록',
     mcard(
       'is-roomy acct-prog-card',
       h('div', { class: 'sx-card-hd' }, ic('pc'), h('span', { class: 'sx-card-title' }, '이 PC')),
-      h('div', { class: 'acct-prog k-seq' }, h('div', null, ic('doneCircle'), '로그인 확인'), h('div', null, ic('doneCircle'), '이 PC 등록'), h('div', { class: 'is-now' }, spinner(), '열쇠 만들기')),
+      h('div', { class: 'acct-prog k-seq' }, h('div', null, ic('doneCircle'), '로그인 확인'), h('div', { class: 'is-now' }, spinner(), '이 PC 등록')),
     ),
   );
 
@@ -108,11 +108,11 @@ export function wipeScreen(at, act) {
           mcard('is-roomy wipe-list', h('div', { class: 'sx-card-hd' }, ic('pc'), h('span', { class: 'sx-card-title' }, '이 PC')), ...WIPE_GONE.map(([n, l]) => row(n, l, '지워져요', 'is-gone')), h('i', { class: 'wipe-sep' }), row('shield', '공동인증서', '남아요', 'is-keep')),
         )
       : art(
-          '로그인 확인, 이전 기록 지우기, 이 PC 등록, 열쇠 만들기',
+          '로그인 확인, 이전 기록 지우기, 이 PC 등록',
           mcard(
             'is-roomy acct-prog-card',
             h('div', { class: 'sx-card-hd' }, ic('pc'), h('span', { class: 'sx-card-title' }, '이 PC')),
-            h('div', { class: 'acct-prog k-seq' }, h('div', null, ic('doneCircle'), '로그인 확인'), h('div', null, ic('doneCircle'), '이전 기록 지우기'), h('div', { class: 'is-now' }, spinner(), '이 PC 등록'), h('div', { class: 'is-later' }, ic('circle'), '열쇠 만들기')),
+            h('div', { class: 'acct-prog k-seq' }, h('div', null, ic('doneCircle'), '로그인 확인'), h('div', null, ic('doneCircle'), '이전 기록 지우기'), h('div', { class: 'is-now' }, spinner(), '이 PC 등록')),
           ),
         );
   return h(

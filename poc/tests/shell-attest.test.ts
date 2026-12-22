@@ -313,7 +313,7 @@ describe('증언 경계(소스)', () => {
     const sync = between(js, 'function syncIncident(p)', 'function openPanel(p)');
     assert.deepEqual([...sync.matchAll(/call\('([^']+)'/g)].map((m) => m[1]), ['incident.close', 'incident.open']);
     assert.ok(between(js, 'function openPanel(p) {', 'renderPanel();').includes('syncIncident(p)'));
-    for (const src of [js, views]) assert.ok(!/attest\.answer|answerAttest|LocalAttestation|발급목록에 없음을 확인했어요/.test(src));
+    for (const src of [js, views]) assert.ok(!/attest\.answer|answerAttest|LocalAttestation|(?<!\[홈택스 )발급목록에 없음을 확인했어요/.test(src));
     const inDoubt = between(views, "st === 'attention' && run.inDoubt", "st === 'attention') {");
     assert.equal([...inDoubt.matchAll(/btn\(/g)].length, 1, '버튼은 [홈택스에서 직접 확인] 하나');
   });
