@@ -147,6 +147,8 @@ export type StoredRead = { ok: true; bytes: Uint8Array } | { ok: false; reason: 
 export const slotKey = (runId: string, kind: string): string => `${runId}|${kind}`;
 
 /** 비밀 창(D05 §3.5)과 타이피스트(D05 §4). 모든 동작은 금고 감시 세션에서 한다. */
+type AskEnd = 'typed' | 'failed' | 'cancelled';
+
 export class SecretOps {
   private readonly relay: Relay;
   private readonly policy: RelayPolicy;
@@ -156,7 +158,7 @@ export class SecretOps {
   readonly secrets: OneShotSecrets;
   readonly runTriggers = new Map<string, RunTrigger>();
   private readonly human = new Map<string, HumanWatch>();
-  private readonly appAsk = new Map<string, { runId: string; kind: SecretKind; scope: string; objectId: string; done?: (ok: boolean) => void }>();
+  private readonly appAsk = new Map<string, { runId: string; kind: SecretKind; scope: string; objectId: string; done?: (r: AskEnd) => void }>();
   private readonly opening = new Set<string>();
   private readonly imageKeypads = new WeakMap<TargetState, { seen: string; keys: KeypadKey[] }>();
   readonly usedSlots: Set<string>;
@@ -337,11 +339,10 @@ export class SecretOps {
   }
 
   /**
-   * 은행 비밀번호 칸(keypadOnly)은 은행 화면 키패드로만 넣는다. 보안 프로그램 없이 은행이 받는 길이 키패드뿐이고, 일반 칸으로 열려 있으면
+   * 은행 비밀번호 칸은 은행 화면 키패드로만 넣는다. 보안 프로그램 없이 은행이 받는 길이 키패드뿐이고, 일반 칸으로 열려 있으면
    * 키 입력 암호화가 글자를 먹어 반쯤 찬 칸이 된다(2026-12-22 앱 안 브라우저: 읽기 전용이 아닌 칸에 넣은 네 글자가 덜 들어갔다).
-   * 키패드가 늦게 붙는 화면을 BANK_KEYPAD_WAIT_MS까지 기다리고, 그래도 일반 칸이면 넣지 않고 까닭을 남긴다.
+   * 키패드가 늦게 붙는 화면을 BANK_KEYPAD_WAIT_MS까지 기다리고, 끝내 일반 칸(읽기 전용이 아님)이면 까닭을 남기고 false를 준다.
    */
-  /** 은행 비밀번호 칸이 화면 키패드 칸(읽기 전용)이 되기를 BANK_KEYPAD_WAIT_MS까지 기다린다. 끝내 일반 칸이면 까닭을 남기고 false */
   private async keypadField(t: TargetState, objectId: string): Promise<boolean> {
     let last: Probe | string;
     for (const end = Date.now() + BANK_KEYPAD_WAIT_MS; ; ) {
@@ -444,6 +445,24 @@ export class SecretOps {
     if (this.policy.keyDelayMs > 0) await sleep(this.policy.keyDelayMs);
   }
 
+  /**
+   * nProtect 키패드(칸에 nppfs-keypad-uuid)의 [확인]은 화면 설정(enter)에 따라 키패드만 닫거나(hide, hideall) 칸의 양식을 바로 보낸다.
+   * 보내는 설정이면 은행이 금고가 [조회]를 누르기 전에 값을 받으므로 누르지 않고 키패드를 열어 둔다. 설정을 못 읽어도 누르지 않는다.
+   * nProtect가 아닌 키패드는 그대로 [확인]으로 닫는다(우리 기업 빠른조회는 hide, 2026-12-22 화면 실행 값에서 읽음).
+   */
+  private async doneOnlyHides(t: TargetState, objectId: string): Promise<boolean> {
+    const u = await this.relay.send<{ result: { value?: unknown } }>('Runtime.callFunctionOn', { objectId, functionDeclaration: 'function(){return this.getAttribute("nppfs-keypad-uuid")}', returnByValue: true }, t.vaultSession);
+    const uuid = u.result.value;
+    if (typeof uuid !== 'string' || !uuid) return true;
+    const r = await this.relay
+      .send<{ result: { value?: unknown } }>('Runtime.evaluate', { expression: `(() => { const l = window.npVCtrl && Array.isArray(npVCtrl.keypadObject) ? npVCtrl.keypadObject : []; const o = l.find((x) => x && x._element && x._element.getAttribute && x._element.getAttribute('nppfs-keypad-uuid') === ${JSON.stringify(uuid)}); return o && o._keypadinfo ? String(o._keypadinfo.enter) : null; })()`, returnByValue: true }, t.vaultSession)
+      .catch(() => null);
+    const enter = r?.result.value;
+    const hides = enter === 'hide' || enter === 'hideall';
+    if (!hides) this.log.event('vault.keypad_done_skipped', { enter: typeof enter === 'string' ? (enter.startsWith('function') ? 'function' : enter.slice(0, 12)) : 'unknown' });
+    return hides;
+  }
+
   private async typeByKeypad(t: TargetState, objectId: string, text: string): Promise<{ ok: boolean }> {
     const failed = (step: string, keys: readonly KeypadKey[] = [], why?: string): { ok: false } => {
       this.log.event('vault.keypad_failed', { step, keys: keys.length, ...(why ? { why } : {}) });
@@ -488,7 +507,7 @@ export class SecretOps {
       }
       const p = await this.probe(t, objectId);
       const close = findClose(await this.keypadKeys(t, objectId));
-      if (close) await this.tap(t, close);
+      if (close && (await this.doneOnlyHides(t, objectId))) await this.tap(t, close);
       return p && p.len === [...text].length ? { ok: true } : failed('length');
     } catch (e) {
       return failed('error', [], String((e as Error)?.message ?? e).split('\n')[0]!.slice(0, 80));
@@ -637,7 +656,7 @@ export class SecretOps {
   private stopHuman(targetId: string): void {
     const ask = this.appAsk.get(targetId);
     this.appAsk.delete(targetId);
-    ask?.done?.(false);
+    ask?.done?.('failed');
     if (ask) this.emit(['control'], 'secret.ask_closed', { runId: ask.runId, kind: ask.kind });
     const w = this.human.get(targetId);
     if (w) clearInterval(w.timer);
@@ -674,12 +693,12 @@ export class SecretOps {
     this.appAsk.delete(targetId);
     const bytes = this.secrets.take(bind.runId, ask.kind, bind.scope);
     const t = this.relay.targets.get(targetId);
-    if (!bytes) return ask.done?.(false);
+    if (!bytes) return ask.done?.('failed');
     const text = new TextDecoder().decode(bytes);
     bytes.fill(0);
     if (!t || t.win?.phase !== 'active') {
       this.log.event('vault.secret_app_late', { kind: ask.kind });
-      return ask.done?.(false);
+      return ask.done?.('failed');
     }
     this.relay.addKnownSecret(t.targetId, knownValuePrefixVariants(text));
     const typed = await this.typeInto(t, ask.objectId, text, isBankKind(ask.kind));
@@ -691,14 +710,27 @@ export class SecretOps {
     this.relay.deactivateWindow(t);
     this.log.event('secret.used', { kind: ask.kind, viaTypist: true, ok: typed.ok, fromApp: true });
     this.selfScan(text);
-    ask.done?.(typed.ok);
+    ask.done?.(typed.ok ? 'typed' : 'failed');
+  }
+
+  /** 사장님이 앱 입력 창을 닫았다(취소, 닫기, Esc, 바깥 누르기). 기다리던 은행 비밀번호 물음을 바로 끝낸다. 인증서 창은 닫힘이 "입력 끝"으로 읽히므로 여기서 닫지 않는다 */
+  appCancelled(bind: { runId: string; kind: string; scope: string }): { ok: boolean } {
+    const entry = [...this.appAsk].find(([, a]) => a.done && a.runId === bind.runId && a.kind === bind.kind && a.scope === bind.scope);
+    if (!entry) return { ok: false };
+    const [targetId, ask] = entry;
+    this.appAsk.delete(targetId);
+    const t = this.relay.targets.get(targetId);
+    if (t) this.relay.deactivateWindow(t);
+    this.log.event('vault.secret_app_cancelled', { kind: ask.kind });
+    ask.done?.('cancelled');
+    return { ok: true };
   }
 
   /**
    * 은행 비밀번호 칸(ADR-095 결정 3·5). 금고 고정 스크립트(BankQuickReader, BankRegistrar)가 부른다. kind를 비우면 계좌 비밀번호다.
    * 기억값이 있으면 넣고, 없으면 사람이 연 실행에서만 앱 입력 창으로 물어 넣는다. 잠금 풀기 실행은 기억값만 쓴다.
    */
-  async bankSecret(req: { runId: string; targetId: string; selector: string; kind?: BankKind; scope: SlotScope; waitMs: number; storedOnly?: boolean }): Promise<{ ok: true; fresh: boolean } | { ok: false; reason: 'needs_user' | 'locked' | 'typing_failed' | 'no_answer' | 'denied' | 'not_found' }> {
+  async bankSecret(req: { runId: string; targetId: string; selector: string; kind?: BankKind; scope: SlotScope; waitMs: number; storedOnly?: boolean }): Promise<{ ok: true; fresh: boolean } | { ok: false; reason: 'needs_user' | 'locked' | 'typing_failed' | 'no_answer' | 'cancelled' | 'denied' | 'not_found' }> {
     const kind: BankKind = req.kind ?? 'bank_account_password';
     const t = this.relay.exposedTarget(req.targetId);
     if (!t || t.win || this.opening.has(t.targetId)) return { ok: false, reason: 'not_found' };
@@ -707,7 +739,7 @@ export class SecretOps {
     const entry = lockedDailyRun ? 'stored_only' : this.certEntry(req.runId);
     const runScope = this.opts.certMemory?.scopeOf(req.runId);
     if (!entry || !isSlotScope(kind, req.scope) || (runScope !== undefined && profileOf(req.scope) !== runScope)) return { ok: false, reason: 'denied' };
-    let asked: Promise<boolean>;
+    let asked: Promise<AskEnd>;
     this.opening.add(t.targetId);
     try {
       const blocker = await this.openBlocker();
@@ -740,7 +772,7 @@ export class SecretOps {
       if (r && !r.ok && r.reason === 'vault_locked') return { ok: false, reason: 'locked' };
       if (entry === 'stored_only' || req.storedOnly || !this.opts.askApp?.()) return { ok: false, reason: 'needs_user' };
       this.relay.openWindow(t, 'human', el.frameId, el.backendNodeId);
-      asked = new Promise<boolean>((resolve) => this.appAsk.set(t.targetId, { runId: req.runId, kind, scope: req.scope, objectId: el.objectId, done: resolve }));
+      asked = new Promise<AskEnd>((resolve) => this.appAsk.set(t.targetId, { runId: req.runId, kind, scope: req.scope, objectId: el.objectId, done: resolve }));
       this.emit(['control'], 'secret.needed', { runId: req.runId, targetId: t.targetId, kind, scope: req.scope });
       this.log.event('vault.secret_asked_app', { kind });
     } finally {
@@ -756,7 +788,7 @@ export class SecretOps {
       if (t.win) this.relay.deactivateWindow(t);
       return { ok: false, reason: 'no_answer' };
     }
-    return got ? { ok: true, fresh: true } : { ok: false, reason: 'typing_failed' };
+    return got === 'typed' ? { ok: true, fresh: true } : { ok: false, reason: got === 'cancelled' ? 'cancelled' : 'typing_failed' };
   }
 
   async userDone(targetId: string): Promise<void> {

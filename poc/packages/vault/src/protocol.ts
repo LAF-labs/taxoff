@@ -36,7 +36,7 @@ export const RPC_BY_PORT: Record<PortKind, readonly string[]> = {
     'session.event', 'session.idle',
     'lock.state', 'lock.identity', 'lock.now', 'lock.idleSet',
     'lock.pinArm', 'lock.passShare', 'lock.passCommit', 'lock.passBegin', 'lock.passOpen',
-    'secret.list', 'secret.has', 'secret.forget',
+    'secret.list', 'secret.has', 'secret.forget', 'secret.appCancel',
     'keypad.words',
     'npki.list',
     'account.refresh.read', 'account.refresh.write', 'account.refresh.forget',

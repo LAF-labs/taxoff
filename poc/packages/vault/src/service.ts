@@ -568,6 +568,8 @@ export class Vault {
         if (!(STORABLE_KINDS as readonly string[]).includes(kind) || !isSlotScope(kind, p.scope)) throw new Error('bad_params');
         return method === 'secret.has' ? this.human.has(kind as StorableKind, p.scope) : this.human.forget(kind as StorableKind, p.scope);
       }
+      case 'secret.appCancel':
+        return this.requireOps().appCancelled({ runId: String(p.runId), kind: String(p.kind), scope: String(p.scope) });
       case 'secretWindow.userDone':
         await this.requireOps().userDone(String(p.targetId));
         return {};

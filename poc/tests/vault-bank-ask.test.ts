@@ -6,7 +6,7 @@ import { startHarness, testPolicy, type Harness } from './harness.ts';
 import { RawEngine, sleep } from './raw-engine.ts';
 
 const DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'];
-const page = (keypadAfterMs: number | null) => `document.body.innerHTML = \`<div id=pop><form id=c049624Frm><input id=c049624accNo title=계좌번호>
+const page = (keypadAfterMs: number | null, enter: string | null = 'hide') => `document.body.innerHTML = \`<div id=pop><form id=c049624Frm><input id=c049624accNo title=계좌번호>
 <input type=password name=pwd id=c049624Pwd maxlength=4 class="text nppfs-npv" nppfs-keypad-uuid=nppfs-keypad-pwd>
 <input id=c049624Psnbizpeno7></form>
 <div id=nppfs-keypad-pwd style="display:none"><div class=kpd-wrap>
@@ -16,7 +16,10 @@ const pw = document.getElementById('c049624Pwd'), kp = document.getElementById('
 pw.addEventListener('beforeinput', (e) => { if (e.data && e.data.length === 1 && pw.value.length % 2 === 1) e.preventDefault(); });
 ${keypadAfterMs === null ? '' : `setTimeout(() => pw.setAttribute('readonly', 'readonly'), ${keypadAfterMs});`}
 pw.addEventListener('click', () => { if (pw.readOnly) kp.style.display = 'block'; });
-for (const k of kp.querySelectorAll('img')) k.addEventListener('click', () => { const l = k.getAttribute('aria-label'); if (/^\\d$/.test(l)) pw.value += l; if (l === '확인') kp.style.display = 'none'; });
+window.__submitted = 0;
+document.getElementById('c049624Frm').addEventListener('submit', (e) => { e.preventDefault(); window.__submitted++; });
+window.npVCtrl = { keypadObject: ${enter === null ? '[]' : `[{ _element: pw, _keypadinfo: { keypadUuid: 'x1', enter: ${JSON.stringify(enter)} } }]`} };
+for (const k of kp.querySelectorAll('img')) k.addEventListener('click', () => { const l = k.getAttribute('aria-label'); if (/^\\d$/.test(l)) pw.value += l; if (l === '확인') { if (${JSON.stringify(enter)} === 'hide') kp.style.display = 'none'; else document.getElementById('c049624Frm').requestSubmit(); } });
 'ok'`;
 
 describe('은행 계좌 비밀번호를 앱 입력 창으로 물을 때(우리 기업 빠른조회 칸 모양, 읽기 전용 + 화면 키패드)', () => {
@@ -39,10 +42,21 @@ describe('은행 계좌 비밀번호를 앱 입력 창으로 물을 때(우리 �
   });
   const ops = () => (h.vault as unknown as { ops: { bankSecret: (r: unknown) => Promise<unknown> } }).ops;
   const scope = 'business-b0020-0123456789abcdef';
-  const open = async (runId: string, keypadAfterMs: number | null) => {
+  const open = async (runId: string, keypadAfterMs: number | null, enter: string | null = 'hide') => {
     await h.control.rpc('run.begin', { runId, trigger: 'local' });
     await eng.navigate(sid, `${fx.origin}/session`);
-    assert.equal(await eng.evaluate(sid, page(keypadAfterMs)), 'ok');
+    assert.equal(await eng.evaluate(sid, page(keypadAfterMs, enter)), 'ok');
+  };
+  const typeWith = async (runId: string, enter: string | null) => {
+    await open(runId, 0, enter);
+    const needed = h.control.once('secret.needed', (d) => d.runId === runId);
+    const res = ops().bankSecret({ runId, targetId, selector: '#c049624Pwd', kind: 'bank_account_password', scope, waitMs: 30_000 });
+    await needed;
+    await h.provide({ runId, kind: 'bank_account_password', scope }, '1234');
+    assert.deepEqual(await res, { ok: true, fresh: true });
+    const t = h.vault.relay!.targets.get(targetId)!;
+    const r = await h.vault.relay!.send<{ result: { value?: unknown } }>('Runtime.evaluate', { expression: `JSON.stringify([window.__submitted, getComputedStyle(document.getElementById('nppfs-keypad-pwd')).display])`, returnByValue: true }, t.vaultSession);
+    return JSON.parse(String(r.result.value)) as [number, string];
   };
   const logged = (code: string) =>
     fs
@@ -83,5 +97,40 @@ describe('은행 계좌 비밀번호를 앱 입력 창으로 물을 때(우리 �
       ['not_keypad'],
     );
     assert.equal(await eng.evaluate(sid, `document.getElementById('c049624Pwd').value.length`), 0);
+  });
+
+  it('사장님이 입력 창을 닫으면 기다리지 않고 바로 취소로 끝나고 칸은 비어 있다(2026-12-22 창이 닫힌 뒤에도 5분을 돌았다)', { timeout: 60_000 }, async () => {
+    const runId = 'r-cancel';
+    const bind = { runId, kind: 'bank_account_password', scope };
+    await open(runId, 0);
+    const needed = h.control.once('secret.needed', (d) => d.runId === runId);
+    const res = ops().bankSecret({ ...bind, targetId, selector: '#c049624Pwd', waitMs: 40_000 });
+    await needed;
+    assert.deepEqual(await h.control.rpc('secret.appCancel', { ...bind, runId: 'r-other' }), { ok: false });
+    const at = Date.now();
+    assert.deepEqual(await h.control.rpc('secret.appCancel', bind), { ok: true });
+    assert.deepEqual(await res, { ok: false, reason: 'cancelled' });
+    assert.ok(Date.now() - at < 5_000);
+    assert.deepEqual(await h.control.rpc('secret.appCancel', bind), { ok: false });
+    await assert.rejects(h.client.rpc('secret.appCancel', bind), /denied|not allowed|rpc_denied/i);
+    const t = h.vault.relay!.targets.get(targetId)!;
+    const r = await h.vault.relay!.send<{ result: { value?: unknown } }>('Runtime.evaluate', { expression: `document.getElementById('c049624Pwd').value.length`, returnByValue: true }, t.vaultSession);
+    assert.equal(r.result.value, 0);
+  });
+
+  it('키패드 [확인]이 키패드만 닫는 화면(우리 기업: enter "hide")이면 다 넣은 뒤 [확인]으로 닫는다', { timeout: 60_000 }, async () => {
+    assert.deepEqual(await typeWith('r-enter-hide', 'hide'), [0, 'none']);
+  });
+
+  it('키패드 [확인]이 양식을 보내는 화면이거나 설정을 못 읽으면 [확인]을 누르지 않는다: 은행이 [조회] 전에 값을 받으면 안 된다', { timeout: 60_000 }, async () => {
+    const before = logged('vault.keypad_done_skipped').length;
+    assert.deepEqual(await typeWith('r-enter-submit', ''), [0, 'block']);
+    assert.deepEqual(await typeWith('r-enter-unknown', null), [0, 'block']);
+    assert.deepEqual(
+      logged('vault.keypad_done_skipped')
+        .slice(before)
+        .map((e) => e.enter),
+      ['', 'unknown'],
+    );
   });
 });

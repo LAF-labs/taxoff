@@ -46,7 +46,7 @@ export interface QuickRow {
 
 export type QuickReadResult = { ok: true; rows: QuickRow[]; from: string; to: string } | { ok: false; reason: string; misses?: QuickMiss[] };
 
-export type BankSecretResult = { ok: true; fresh: boolean } | { ok: false; reason: 'needs_user' | 'locked' | 'typing_failed' | 'no_answer' | 'denied' | 'not_found' };
+export type BankSecretResult = { ok: true; fresh: boolean } | { ok: false; reason: 'needs_user' | 'locked' | 'typing_failed' | 'no_answer' | 'cancelled' | 'denied' | 'not_found' };
 
 export interface BankQuickOptions {
   log: EventLog;

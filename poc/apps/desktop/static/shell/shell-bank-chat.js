@@ -12,6 +12,7 @@ const FAIL = {
   pw_locked: (b) => `은행에서 비밀번호를 막았어요.${BANK_PHONE[b] ? ` ${b} ${BANK_PHONE[b]}` : ''}`,
   not_member: (b) => `${b} 인터넷뱅킹에 가입돼 있지 않아요.`,
   site_changed: (b) => `${b} 화면이 바뀌어 지금은 못 가져와요. 고치면 알려 드릴게요.`,
+  cancelled: () => '입력하지 않았어요.',
   bank_busy: () => '다른 일을 하는 중이에요. 끝나면 다시 눌러 주세요.',
   bank_extra_step: (b) => `${b}에서 한 번 더 확인할 게 있어요. ${b} 사이트에서 한 번 로그인해 마치고 다시 해 주세요.`,
   too_soon: (b, at) => `방금 가져왔어요. ${Math.max(1, Math.ceil((Date.parse(at) - Date.now()) / 60_000)) || 5}분 뒤에 다시 할 수 있어요.`,
@@ -167,6 +168,8 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
     f.progress = box;
   }
 
+  const stopSpin = (f) => f.items && progress(f, f.items.map(([t, st]) => [t, st === 'now' ? 'todo' : st]));
+
   async function poll(accountId) {
     for (;;) {
       await new Promise((ok) => setTimeout(ok, 1500));
@@ -208,8 +211,8 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
   function fail(f, code, retry, retryAt) {
     code = code?.replace(/^source\./, '') ?? null;
     const text = (FAIL[code] ?? (() => '지금은 못 가져왔어요. 조금 뒤 다시 해 주세요.'))(f.bank, retryAt);
-    if (f.items) progress(f, f.items.map(([t, st]) => [t, st === 'now' ? 'todo' : st]));
-    const again = !FAIL[code] || code === 'bank_extra_step';
+    stopSpin(f);
+    const again = !FAIL[code] || code === 'bank_extra_step' || code === 'cancelled';
     say(h('div', { class: 'sx-app', 'data-bank-fail': code ?? 'other' }, h('p', {}, text), again ? h('div', { class: 'sx-actions' }, btn('다시 하기', () => retry(), '', { 'data-act': 'bank-retry' })) : null));
     return again;
   }
@@ -223,7 +226,7 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
     if (wantPin?.flow === f) wantPin = null;
     card.busy(false);
     if (sheet?.flow === f) closeSheet(false);
-    if (code === 'cancelled' || code === 'needs_user') return;
+    if (code === 'cancelled' || code === 'needs_user') return void stopSpin(f);
     if (code === 'pw_wrong') {
       f.pwErr = SHEET_FAIL.account_pw_wrong;
       return void connect(f, card);

@@ -908,6 +908,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       syncField();
       const next = secrets.closed();
       log.event('main.secret_ask_cancelled', { kind: ask.bind.kind });
+      void host.control('secret.appCancel', { ...ask.bind }).catch((e: Error) => log.event('main.secret_cancel_failed', { error: e.message.slice(0, 40) }));
       if (next) openSecret(next);
       return { ok: true };
     }
@@ -3566,7 +3567,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       return storeCertField();
     },
     'secret.answer': (p) => {
-      needGesture(3_000);
+      if (p.cancel !== true) needGesture(3_000);
       return answerSecret(p);
     },
     'security.check': async () => {
