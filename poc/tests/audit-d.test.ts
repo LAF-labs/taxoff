@@ -20,7 +20,7 @@ import {
 } from '../apps/desktop/src/approval-gate.ts';
 import { childEnv } from '../apps/desktop/src/child-env.ts';
 import { GestureClock, isGestureKey, isTypingKey, RateWindow, WakePress } from '../apps/desktop/src/gesture.ts';
-import { WAKE_PRESS_REFUSED } from '../apps/desktop/src/ipc.ts';
+import { refusedOnWakePress } from '../apps/desktop/src/ipc.ts';
 import { today as fixtureToday } from '../apps/desktop/src/h01-fixture.ts';
 import { DEBUG_SWITCHES, findDebugSwitch } from '../apps/desktop/src/harden.ts';
 import { MAX_TRIES, PICK_TTL_MS, PickStore } from '../apps/desktop/src/pick-store.ts';
@@ -173,8 +173,11 @@ describe('audit-d: D4 사용자 동작 결속(N-27)', () => {
     w.press(3100);
     w.key();
     assert.equal(w.on, false);
-    for (const m of ['run.prepare', 'bulk.issue', 'billing.subscribe', 'secret.answer', 'docs.delete', 'counterparty.delete', 'account.delete']) assert.ok(WAKE_PRESS_REFUSED.has(m), m);
-    for (const m of ['shell.surface', 'counterparties.list', 'request.send', 'bank.overview', 'run.redraft']) assert.ok(!WAKE_PRESS_REFUSED.has(m), m);
+    for (const m of ['run.prepare', 'bulk.issue', 'billing.subscribe', 'secret.answer', 'docs.delete', 'counterparty.delete', 'account.delete']) assert.ok(refusedOnWakePress(m, {}), m);
+    for (const m of ['shell.surface', 'counterparties.list', 'request.send', 'bank.overview', 'run.redraft']) assert.ok(!refusedOnWakePress(m, {}), m);
+    assert.ok(!refusedOnWakePress('secret.answer', { reqId: 'r1', cancel: true }), '비밀번호 요청 [취소]');
+    assert.ok(!refusedOnWakePress('account.wipe', { confirm: false }), '지우기 [그만두기]');
+    assert.ok(refusedOnWakePress('account.wipe', { confirm: true }), '지우고 로그인');
   });
 
   it('RateWindow allows 3 per 60s and refuses the 4th', () => {

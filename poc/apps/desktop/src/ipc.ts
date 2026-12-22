@@ -234,6 +234,13 @@ export const WAKE_PRESS_REFUSED: ReadonlySet<string> = new Set<ShellMethod>([
   'certMemory.forget', 'certName.clear', 'devices.unlink', 'devices.leave', 'account.wipe', 'account.delete',
 ]);
 
+/** 그만두는 답([취소], [그만두기])은 보내거나 지우는 것이 없어 첫 클릭으로도 받는다 */
+export function refusedOnWakePress(method: string, params: unknown): boolean {
+  if (!WAKE_PRESS_REFUSED.has(method)) return false;
+  const p = isPlain(params) ? params : {};
+  return !((method === 'secret.answer' && p.cancel === true) || (method === 'account.wipe' && p.confirm === false));
+}
+
 const isPlain = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
 
 function checkField(f: FieldSpec, v: unknown): boolean {
