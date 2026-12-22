@@ -184,6 +184,7 @@ export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
     const settledStates = new Set(['issued', 'held', 'stopped', 'exhausted']);
     const ended = () => (ladder ? (settledStates.has(ladder.state(issueKey)?.s ?? '') ? true : undefined) : events.find((e) => e.type === 'end'));
     let amendDay: string | undefined;
+    fx.knobs.today ??= kstToday();
     if (sc.amend && original) {
       sc.amend.prior?.(db, cp);
       const num = (x: string) => Number(x.replace(/[^0-9-]/g, ''));

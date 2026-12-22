@@ -58,6 +58,90 @@ export function saidNoSuchDate(text: string, today: string): boolean {
   return false;
 }
 
+const AFTER_DAY = '(?=자|로|으로|에|날|이|은|는|까지|부터|분|거|꺼|[),~]| |\\[|$)';
+const MONTH_DAY = new RegExp(`(?<![\\d./,-])(?:(\\d{4}|\\d{2}) ?[-./년] ?)?(1[0-2]|0?[1-9])(?: ?월 ?(3[01]|[12]\\d|0?[1-9]) ?일| ?[-./] ?(3[01]|[12]\\d|0?[1-9])(?! ?[만억원%개])${AFTER_DAY})`, 'gu');
+const DAY_DIGITS = /(?<!\d)((?:20)?2\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?!\d| ?[원만억])/gu;
+const AS_DATE = '(?=자|로|으로|에|날| ?(?:거|꺼|날짜|계산서|세금)| ?(?:\\[AMT_|\\d)|$)';
+const DAY_ONLY = new RegExp(`(?<![\\d./,-]|월 ?|\\d )(3[01]|[12]\\d|0?[1-9]) ?일${AS_DATE}`, 'gu');
+const MONTH_ONLY = /(?<!\d)(1[0-2]|0?[1-9])월(?=자|로| ?날짜)/gu;
+const DAY_WORDS = new RegExp(`(?:어제|그제|그저께|내일|모레|말일|(?:지난|저번|다음) ?달 ?(?:말|초|로|날짜))${AS_DATE}|(?:지난|저번|다음) ?달(?=로| ?날짜)|(?:십[일이]?|[일이삼사오육칠팔구]|시|유)월 ?[일이삼사오육칠팔구십]+일`, 'u');
+/** 거래처나 금액 바로 옆의 "1205". 날짜로 정하지는 않고 작성일을 알릴 까닭으로만 본다. "볼펜 1205"는 품목이다 */
+const FOUR_DIGITS = /(?:^|\[(?:NAME|AMT)_\d+\](?:에게?|한테|께|[은는이가을를])? ?)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?:일?자로?|에|으?로)?(?= ?\[(?:NAME|AMT)_|$)/gu;
+const TODAY_WORD = /오늘 ?(?:날짜|일자|자|로)/u;
+
+interface SaidDay {
+  y: number | null;
+  m: number | null;
+  d: number | null;
+  start: number;
+  end: number;
+}
+
+function saidDays(text: string): SaidDay[] {
+  const num = (v: string | undefined) => (v === undefined ? null : Number(v));
+  const at = (m: RegExpMatchArray) => ({ start: m.index!, end: m.index! + m[0].length });
+  const year = (v: string | undefined) => (v === undefined ? null : 2000 + (Number(v) % 100));
+  return [
+    ...[...text.matchAll(MONTH_DAY)].map((m) => ({ y: year(m[1]), m: num(m[2]), d: num(m[3] ?? m[4]), ...at(m) })),
+    ...[...text.matchAll(DAY_DIGITS)].map((m) => ({ y: year(m[1]), m: num(m[2]), d: num(m[3]), ...at(m) })),
+    ...[...text.matchAll(DAY_ONLY)].map((m) => ({ y: null, m: null, d: num(m[1]), ...at(m) })),
+    ...[...text.matchAll(MONTH_ONLY)].map((m) => ({ y: null, m: num(m[1]), d: null, ...at(m) })),
+  ];
+}
+
+/**
+ * 사장님 말에 카드의 작성일(date)이 아닌 날짜가 있는가("12/5", "12월 5일", "251205", "5일자", "어제 날짜"). 말한 날짜 가운데 하나라도 카드와 맞으면 아니다.
+ * "어제"처럼 날을 세지 않는 말은 카드가 오늘일 때만 다르다고 본다.
+ */
+export function saidOtherDay(text: string, date: string, today: string = date): boolean {
+  if (date === today && TODAY_WORD.test(text)) return false;
+  const [y, m, d] = date.split('-').map(Number);
+  const days = saidDays(text);
+  if (!days.length) return date === today && (DAY_WORDS.test(text) || [...text.matchAll(FOUR_DIGITS)].some((x) => Number(x[1]) !== m || Number(x[2]) !== d));
+  return !days.some((x) => (x.y === null || x.y === y) && (x.m === null || x.m === m) && (x.d === null || x.d === d));
+}
+
+/**
+ * 모델이 준 작성일이 "볼펜 1205"의 1205 같은 맨숫자에서 나왔는가. 다른 날짜를 말하지 않았고, 날짜로 붙여 쓴 말("1205로", "1205자")도 아닐 때다.
+ * 맨숫자는 날짜로 정하지 않으므로 그 날짜는 쓰지 않고 카드의 작성일을 답에 덧붙인다.
+ */
+export function dayFromNumber(text: string, date: string): boolean {
+  const [m, d] = [Number(date.slice(5, 7)), Number(date.slice(8, 10))];
+  const forms = [`${pad(m)}${pad(d)}`, `${m}${pad(d)}`, `${m}${d}`].filter((x) => x.length > 2);
+  const bare = [...text.matchAll(/(?<![\d./,-])\d{3,4}(?![\d./,-]| ?(?:일|자|로|으로|에|날))/gu)];
+  return !saidDays(text).length && !DAY_WORDS.test(text) && bare.some(([x]) => forms.includes(x));
+}
+
+/** 이 말이 있으면 말한 날짜는 돈이 오가거나 물건이 간 날, 다른 계산서의 날일 수 있다 */
+const OTHER_DAY = /입금|취소|납품|배송|받[았은을]|보냈|들어[왔온오]|줬|결제|계약|견적|주문|명세|처럼|같은|똑같/u;
+const ORDER = '(?:(?:전자 ?)?(?:세금 ?)?계산서(?:를|로|도)? ?)?(?:(?:끊어|발급해|발행해|작성해|만들어) ?(?:줘요?|주세요|주십시오)|발급|발행)?[.!~ ]*$';
+/** 날짜가 발급하라는 말에 바로 붙었다("12/5로 끊어줘", "12월 5일자로 300만원 끊어줘") */
+const ORDERS_ON_DAY = /^(?:일?자로|으?로| ?날짜로) ?(?:\[AMT_\d+\](?:으?로|원)? ?)?(?:(?:전자 ?)?(?:세금 ?)?계산서(?:를)? ?)?(?:끊어|발급해|발행해|작성해|만들어) ?(?:줘|주)/u;
+const DAY_SLOT = '\uE000';
+/** 말 전체가 거래처, 금액, 날짜, 작성일이라는 말, 발급하라는 말뿐이다 */
+const ONLY_ORDER = new RegExp(`^(?:\\[(?:NAME|AMT)_\\d+\\](?:에게?|한테|께|으?로|[은는이가을를])? ?|작성일(?:자)?[은는을를]? ?:? ?|날짜[은는을를]? ?:? ?|\\(?${DAY_SLOT}\\)?(?:일?자로?|에|으?로| ?날짜로?)? ?)+${ORDER}`, 'u');
+/** "7.5", "10-12"처럼 규격일 수도 있는 글 */
+const MAYBE_SIZE = /^\d{1,2} ?[-.] ?\d{1,2}$/;
+
+/**
+ * 사장님 말(가린 글)에서 앱이 확실히 읽은 작성일. 거래처와 날짜를 하나씩만 말했고, 말 전체가 발급하라는 말뿐이거나 날짜가 발급하라는 말에 바로 붙었고, 지금 발급할 수 있는 날일 때만 낸다.
+ * 연도가 없으면 오늘이나 지난 날 가운데 가장 가까운 날이다. 조금이라도 다르게 읽히면 null이다.
+ */
+export function saidWriteDate(masked: string, today: string): string | null {
+  const days = saidDays(masked);
+  const [day] = days;
+  if (days.length !== 1 || !day || day.m === null || day.d === null || DAY_WORDS.test(masked) || TODAY_WORD.test(masked)) return null;
+  if (new Set(masked.match(/\[NAME_\d+\]/g) ?? []).size > 1) return null;
+  const before = masked.slice(0, day.start);
+  const after = masked.slice(day.end);
+  if (OTHER_DAY.test(masked) || MAYBE_SIZE.test(masked.slice(day.start, day.end))) return null;
+  if (!ORDERS_ON_DAY.test(after) && !ONLY_ORDER.test(`${before}${DAY_SLOT}${after}`)) return null;
+  const ty = Number(today.slice(0, 4));
+  const inYear = (y: number) => `${y}-${pad(day.m!)}-${pad(day.d!)}`;
+  const date = inYear(day.y ?? (inYear(ty) > today ? ty - 1 : ty));
+  return isIsoDay(date) && ['ok', 'late'].includes(issueDateRule(date, today)) ? date : null;
+}
+
 /**
  * 작성일자 규칙(ADR-049 결정 2). ok: 받는다. late: 받되 기한 경과 한 줄(국세청 안내 기준, 막지 않음, 2026-11-17 결정).
  * future: 받지 않는다. past_period: 그 날이 든 과세기간의 확정신고기한(1기 7월 25일, 2기 다음 해 1월 25일)이 지났다. 실화면 확인 전까지 받지 않는다.

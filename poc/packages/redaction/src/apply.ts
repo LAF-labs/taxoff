@@ -194,6 +194,7 @@ export class Redactor {
     for (const m of t.matchAll(EMAIL_RE)) add(m.index!, m.index! + m[0].length, 'EMAIL');
     for (const m of t.matchAll(PASSPORT_RE)) add(m.index!, m.index! + m[0].length, 'PASSPORT');
     for (const m of t.matchAll(ADDRESS_RE)) add(m.index!, m.index! + m[0].replace(/\s+$/, '').length, 'ADDR');
+    const listed = new Set(out.filter((s) => s.kind === 'NAME').map((s) => s.start));
     for (const r of [NAME_LABEL_RE, NAME_AFTER_RE]) {
       for (const m of t.matchAll(r)) {
         const name = m[1]!;
@@ -203,8 +204,12 @@ export class Redactor {
       }
     }
     if (!opts.needsAmounts) for (const m of t.matchAll(AMOUNT_RE)) add(m.index!, m.index! + m[0].length, 'AMT');
-    for (const f of this.finders) for (const s of f(t)) if (!(s.kind === 'AMT' && opts.needsAmounts)) add(s.start, s.end, s.kind);
-    return wholeAmounts(t, out).sort((a, b) => a.start - b.start);
+    for (const f of this.finders) for (const s of f(t)) {
+      if (s.kind === 'NAME') listed.add(s.start);
+      if (!(s.kind === 'AMT' && opts.needsAmounts)) add(s.start, s.end, s.kind);
+    }
+    const isListed = (start: number, tok?: string) => (tok === undefined ? listed.has(start) : this.names.has(this.map.valueOf(tok) ?? ''));
+    return wholeAmounts(t, out, isListed).sort((a, b) => a.start - b.start);
   }
 
   private replace(t: string, spans: Span[], byKind: RedactionStats['byKind']): { text: string; replaced: number } {

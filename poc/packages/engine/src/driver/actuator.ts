@@ -8,7 +8,8 @@ const OK: ActResult = { ok: true };
 export const SELECT_ONLY = '*only';
 /** 키 입력 간격(ms). 고정값: 사람 흉내(무작위 지연)가 아니라 포털 이벤트 처리 여유다(탐지 회피 아님). */
 export const KEY_INTERVAL_MS = 15;
-
+/** 누르기·넣기 하나를 기다리는 시간(ms). 두 실행기가 같이 쓴다. */
+export const ACTION_TIMEOUT_MS = 10_000;
 
 export interface PlaywrightActuatorInput {
   page: Page;
@@ -39,7 +40,7 @@ export class PlaywrightActuator implements Actuator {
 
   constructor(i: PlaywrightActuatorInput) {
     this.i = i;
-    this.timeoutMs = i.timeoutMs ?? 10_000;
+    this.timeoutMs = i.timeoutMs ?? ACTION_TIMEOUT_MS;
     this.fresh = i.freshUrl ?? null;
   }
 

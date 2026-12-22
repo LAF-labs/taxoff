@@ -14,9 +14,9 @@ function bizNo(head9: string): string {
   return head9 + String((10 - (sum % 10)) % 10);
 }
 
-const rows = (n: number): BulkStartRow[] => Array.from({ length: n }, (_, i) => ({
+const rows = (n: number, writeDate = kstToday()): BulkStartRow[] => Array.from({ length: n }, (_, i) => ({
   buyer: { bizNo: bizNo(`2148651${String(10 + i).padStart(2, '0')}`), name: `거래처${i + 1}`, repName: `대표${i + 1}`, email: `tax${i + 1}@buyer.example` },
-  writeDate: kstToday(), item: '유지보수', supply: 100_000 + i * 1_000, tax: 10_000 + i * 100,
+  writeDate, item: '유지보수', supply: 100_000 + i * 1_000, tax: 10_000 + i * 100,
 }));
 
 const show = (o: Outcome) => `end=${JSON.stringify(o.end)} steps=${o.steps.join(' ')} journal=${o.journal.join(',')}`;
@@ -34,6 +34,15 @@ describe('대량 발급 패키지: 가짜 홈택스 일괄발급 건조 실행(A
     const nos = (o.end as { approvalNos?: string[] }).approvalNos ?? [];
     assert.deepEqual(nos, o.fx.state.invoices.map((i) => i.etan));
     assert.deepEqual(repo.map((r) => [r.state, r.approvalNo]), nos.map((n) => ['committed', n]));
+  });
+
+  it('작성일이 어제인 묶음도 발급한 날로 찾아 발급을 확인한다', async () => {
+    const yesterday = new Date(Date.parse(`${kstToday()}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+    const o = await realDryRun({ loggedIn: true, bulk: { rows: rows(2, yesterday) }, maxMs: 120_000 });
+    assert.equal(o.end?.status, 'success', show(o));
+    assert.deepEqual(commits(o), ['ATEETBAA004C15', 'ATEETBAA004C16', 'ATEETBAA004C13']);
+    assert.deepEqual(o.fx.state.invoices.map((i) => i.wrtDt), [yesterday, yesterday]);
+    assert.deepEqual((o.end as { approvalNos?: string[] }).approvalNos, o.fx.state.invoices.map((i) => i.etan));
   });
 
   it('줄 확인창(폐업)을 취소하면 그 줄이 빠져 본 확인창의 건수가 달라지고, 본 확인창도 취소해 아무것도 발급하지 않는다', async () => {

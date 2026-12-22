@@ -61,6 +61,8 @@ export interface FakeKnobs extends FakeReportKnobs {
   bulkClosedRow: number;
   /** 일괄발급: 변환할 때 이 줄(1부터)의 공급가액을 1원 바꾼다(변환 목록 대조가 잡아야 한다). */
   bulkTamperRow: number;
+  /** 화면과 목록이 쓰는 오늘(KST). null이면 요청이 온 날 */
+  today: string | null;
 }
 
 export interface HometaxFake {
@@ -876,7 +878,7 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
   const knobs: FakeKnobs = {
     renderDelayMs: 1500, xhrDelayMs: 120, registry: { '2148651233': '정상적인 사업자번호입니다.' }, lookup: { '2148651233': { repName: '이대표', address: '부산광역시 가짜구 1' } }, tamperPreview: false, hangC05: false, listLagMs: 0, listDown: false, mail: 'done', fieldLabels: false, syncConfirmAlert: false,
     certPassword: 'fake-cert-pw-0000', certs: [{ cn: '가나다컴퍼니()0001234567891', policy: '사업자범용' }], certNoticePopup: true, mainNotice: false, realLoginNav: false, drives: ['HardDisk', 'Macintosh HD (0)'], maintenance: false, certPwType: 'password', bulkClosedRow: 0, bulkTamperRow: 0,
-    reportEmptyAlert: false, reportAlert: null, reportPagerStuck: false, reportLateInit: false, reportSumOff: 0,
+    today: null, reportEmptyAlert: false, reportAlert: null, reportPagerStuck: false, reportLateInit: false, reportSumOff: 0,
     ...o,
   };
   const supplier = { ...SUPPLIER, ...o.supplier };
@@ -926,7 +928,7 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
       const screen = screenOf(u.searchParams, state.loggedIn, knobs.realLoginNav);
       state.ssoPending = false;
       state.lastScreen = { screen, at: Date.now() };
-      const today = kstToday();
+      const today = knobs.today ?? kstToday();
       if (screen === 'issue') state.issueDay = today;
       return send(res, 200, 'text/html; charset=utf-8', page({ screen, teet: teetOrigin, uuid: 100 + Math.floor(Math.random() * 900), notice: knobs.certNoticePopup, mainNotice: knobs.mainNotice, renderDelayMs: knobs.renderDelayMs, formInitMs: Math.min(800, knobs.renderDelayMs), today, loggedIn: state.loggedIn, tamperPreview: knobs.tamperPreview, fieldLabels: knobs.fieldLabels, syncConfirmAlert: knobs.syncConfirmAlert, bulkClosedRow: knobs.bulkClosedRow, reportEmptyAlert: knobs.reportEmptyAlert, reportAlert: knobs.reportAlert, reportPagerStuck: knobs.reportPagerStuck, reportLateInit: knobs.reportLateInit, reportSumOff: knobs.reportSumOff }));
     }
@@ -989,7 +991,7 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
   });
 
   const act = async (actionId: string, body: Record<string, unknown>): Promise<unknown> => {
-    const today = kstToday();
+    const today = knobs.today ?? kstToday();
     switch (actionId) {
       case 'ATEETBAA002R03':
         return { supplier };

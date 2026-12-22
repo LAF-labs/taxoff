@@ -35,7 +35,7 @@ describe('H-01 요청률 정책(가짜 페이지, 금고 중계 위 Playwright)'
       const tick = () => {
         const v = pred();
         if (v !== undefined) return resolve(v);
-        if (Date.now() > until) return reject(new Error('timeout'));
+        if (Date.now() > until) return reject(new Error(`timeout ${JSON.stringify(events.slice(-6))}`));
         setTimeout(tick, 50);
       };
       tick();
