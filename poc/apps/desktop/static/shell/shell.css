@@ -1662,12 +1662,16 @@ section[data-view="report"] .rs-col { max-width: 960px; gap: 16px; justify-self:
 .rp-rank > .v { font-variant-numeric: tabular-nums; }
 .rp-rank > .p { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .rp-rank > .rp-meter { grid-column: 1 / -1; }
-.rp-stack { display: flex; gap: 3px; height: 12px; border-radius: 6px; overflow: hidden; }
+.rp-stack { display: flex; gap: 3px; height: 12px; }
 .rp-stack > * { display: block; height: 100%; min-width: 0; padding: 0; border: 0; }
+.rp-stack > :first-child { border-start-start-radius: 6px; border-end-start-radius: 6px; }
+.rp-stack > :last-child { border-start-end-radius: 6px; border-end-end-radius: 6px; }
 .rp-stack > button { cursor: pointer; }
 .rp-bank { display: flex; flex-direction: column; gap: 10px; }
 .rp-bank-row { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; gap: 12px; align-items: center; }
 .rp-bank-row > .v { font-variant-numeric: tabular-nums; }
+.rp-bank-bar { position: relative; }
+.rp-bank-bar .sx-tip.is-below { right: auto; left: 0; }
 .rp-sources { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 24px; }
 .rp-sources > span { display: flex; gap: 8px; align-items: center; }
 .rp-sources svg { width: 18px; height: 18px; flex: none; }
