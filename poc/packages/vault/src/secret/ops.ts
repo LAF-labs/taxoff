@@ -104,6 +104,8 @@ const FIELD_CENTER_FN = `function () {
 const KEYPAD_WAIT_TRIES = 20;
 const KEYPAD_WAIT_MS = 150;
 const KEYPAD_SETTLE_MS = 80;
+/** 은행 화면 키패드가 칸에 붙기(칸이 읽기 전용이 되기)를 기다리는 상한 */
+const BANK_KEYPAD_WAIT_MS = 10_000;
 /** 그림 키패드를 찍는 배율. 작은 숫자도 글자 읽기가 알아보게 키운다 */
 const KEYPAD_SHOT_SCALE = 3;
 const placeSig = (keys: readonly KeypadKey[]): string => keys.map((k) => `${k.label}@${Math.round(k.x)},${Math.round(k.y)}`).join('\u0001');
@@ -334,7 +336,25 @@ export class SecretOps {
     }
   }
 
-  private async typeInto(t: TargetState, objectId: string, text: string): Promise<{ ok: boolean }> {
+  /**
+   * 은행 비밀번호 칸(keypadOnly)은 은행 화면 키패드로만 넣는다. 보안 프로그램 없이 은행이 받는 길이 키패드뿐이고, 일반 칸으로 열려 있으면
+   * 키 입력 암호화가 글자를 먹어 반쯤 찬 칸이 된다(2026-12-22 앱 안 브라우저: 읽기 전용이 아닌 칸에 넣은 네 글자가 덜 들어갔다).
+   * 키패드가 늦게 붙는 화면을 BANK_KEYPAD_WAIT_MS까지 기다리고, 그래도 일반 칸이면 넣지 않고 까닭을 남긴다.
+   */
+  /** 은행 비밀번호 칸이 화면 키패드 칸(읽기 전용)이 되기를 BANK_KEYPAD_WAIT_MS까지 기다린다. 끝내 일반 칸이면 까닭을 남기고 false */
+  private async keypadField(t: TargetState, objectId: string): Promise<boolean> {
+    let last: Probe | string;
+    for (const end = Date.now() + BANK_KEYPAD_WAIT_MS; ; ) {
+      last = await this.probeOrWhy(t, objectId);
+      if (typeof last !== 'string' && last.readOnly) return true;
+      if (typeof last === 'string' || Date.now() >= end) break;
+      await sleep(KEYPAD_WAIT_MS);
+    }
+    this.log.event('vault.type_failed', typeof last === 'string' ? { step: 'field_lost', why: last } : { step: 'not_keypad', type: last.type.slice(0, 20), connected: last.connected });
+    return false;
+  }
+
+  private async typeInto(t: TargetState, objectId: string, text: string, keypadOnly = false): Promise<{ ok: boolean }> {
     const failed = (step: string, extra: Record<string, unknown> = {}): { ok: false } => {
       this.log.event('vault.type_failed', { step, ...extra });
       return { ok: false };
@@ -342,6 +362,7 @@ export class SecretOps {
     const p0 = await this.probeOrWhy(t, objectId);
     if (typeof p0 === 'string') return failed('no_field', { why: p0 });
     if (p0.readOnly) return this.typeByKeypad(t, objectId, text);
+    if (keypadOnly) return (await this.keypadField(t, objectId)) ? this.typeByKeypad(t, objectId, text) : { ok: false };
     if (p0.type !== 'password' || !p0.connected) return failed('not_password', { type: p0.type.slice(0, 20), connected: p0.connected });
     const keyEvents = this.policy.typistInput === 'keyEvents';
     try {
@@ -538,11 +559,11 @@ export class SecretOps {
           r.bytes.fill(0);
           this.relay.openWindow(t, 'typist', el.frameId, el.backendNodeId);
           this.relay.addKnownSecret(t.targetId, knownValuePrefixVariants(text));
-          let typed = await this.typeInto(t, el.objectId, text);
+          let typed = await this.typeInto(t, el.objectId, text, !!bank);
           // 인증서 창이 막 뜬 직후에는 칸이 다시 그려지며 글자가 빠질 수 있다(실화면 2026-11-24). 잠깐 뒤 한 번 더 넣는다.
           if (!typed.ok) {
             await sleep(RETYPE_AFTER_MS);
-            typed = await this.typeInto(t, el.objectId, text);
+            typed = await this.typeInto(t, el.objectId, text, !!bank);
           }
           this.relay.addKnownSecret(t.targetId, knownValueVariants(text));
           this.log.event('secret.used', { kind, viaTypist: true, ok: typed.ok, remembered: true });
@@ -661,7 +682,7 @@ export class SecretOps {
       return ask.done?.(false);
     }
     this.relay.addKnownSecret(t.targetId, knownValuePrefixVariants(text));
-    const typed = await this.typeInto(t, ask.objectId, text);
+    const typed = await this.typeInto(t, ask.objectId, text, isBankKind(ask.kind));
     this.relay.addKnownSecret(t.targetId, knownValueVariants(text));
     if (typed.ok) {
       if (isBankKind(ask.kind) && isSlotScope(ask.kind, ask.scope)) this.opts.bankHeld?.(bind.runId, ask.kind, ask.scope, new TextEncoder().encode(text));
@@ -697,6 +718,7 @@ export class SecretOps {
       const el = await this.resolve(t, 'main', req.selector).catch(() => null);
       if (!el) return { ok: false, reason: 'not_found' };
       if (!hostAllowed(hostOf(el.frameUrl), this.policy.secretHosts[kind] ?? [])) return { ok: false, reason: 'denied' };
+      if (!(await this.keypadField(t, el.objectId))) return { ok: false, reason: 'typing_failed' };
       let r = this.opts.stored ? await this.opts.stored(kind, req.scope).catch(() => null) : null;
       if (lockedDailyRun && r && !r.ok && r.reason === 'vault_locked') r = (await this.opts.storedWhileLocked?.(req.scope).catch(() => null)) ?? null;
       if (r?.ok) {
@@ -706,7 +728,7 @@ export class SecretOps {
         this.relay.addKnownSecret(t.targetId, knownValuePrefixVariants(text));
         let typed = { ok: false };
         try {
-          typed = await this.typeInto(t, el.objectId, text);
+          typed = await this.typeInto(t, el.objectId, text, true);
         } finally {
           this.relay.addKnownSecret(t.targetId, knownValueVariants(text));
           this.relay.deactivateWindow(t);
