@@ -1,4 +1,4 @@
-import type { OnBeforeSendHeadersListenerDetails, Session } from 'electron';
+import type { App, OnBeforeSendHeadersListenerDetails, Session } from 'electron';
 
 const SETTLE_MS = 2_000;
 const HOLD_MS = 5_000;
@@ -12,6 +12,11 @@ interface Open {
   end(): void;
 }
 
+/** 새 연결에서도 답 없는 요청을 스스로 다시 보내는 HTTP/2와 QUIC을 끈다(ADR-106). 앱이 준비되기 전에 부른다 */
+export function onlyHttp1(a: App): void {
+  for (const s of ['disable-http2', 'disable-quic']) a.commandLine.appendSwitch(s);
+}
+
 /**
  * 켜 둔 동안 POST처럼 무엇을 바꾸는 요청은 하나씩, 언제나 새 연결로 내보낸다(ADR-106).
  * 홈택스 화면이 이 PC의 인증서 프로그램과 주고받는 요청은 손대지 않는다.
@@ -20,6 +25,7 @@ interface Open {
 export class SendOnce {
   private readonly ses: Gated;
   private readonly open = new Map<number, Open>();
+  private readonly waiting = new Set<number>();
   private alone: Promise<void> | null = null;
   private on = false;
 
@@ -34,14 +40,16 @@ export class SendOnce {
     const w = this.ses.webRequest;
     const answered = on ? (d: { id: number }) => this.open.get(d.id)?.end() : null;
     w.onResponseStarted(answered);
-    w.onErrorOccurred(answered);
+    w.onErrorOccurred(on ? (d) => void (this.waiting.delete(d.id) || this.open.get(d.id)?.end()) : null);
     w.onBeforeRedirect(answered);
     w.onBeforeSendHeaders(on ? (d, cb) => (toHelper(d) ? cb({}) : void this.turn(d.id, d.method).then((ok) => cb({ cancel: !ok }))) : null);
   }
 
   private async turn(id: number, method: string): Promise<boolean> {
+    this.waiting.add(id);
     while (this.alone) await this.alone;
     if (READS.has(method.toUpperCase())) {
+      if (!this.waiting.delete(id)) return false;
       this.sent(id);
       return true;
     }
@@ -55,6 +63,11 @@ export class SendOnce {
       await within(SETTLE_MS, Promise.all([...this.open.values()].map((o) => o.ended)));
       await this.ses.closeAllConnections();
     } catch {
+      this.waiting.delete(id);
+      done();
+      return false;
+    }
+    if (!this.waiting.delete(id)) {
       done();
       return false;
     }

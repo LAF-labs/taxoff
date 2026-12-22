@@ -670,6 +670,7 @@ export class IrRun {
     };
     const lock = kind === 'invoice' ? i.issueLock : undefined;
     const phaseOf: Readonly<Record<string, string>> = kind === 'cert' ? certPhases(ir) : PHASE_OF;
+    const loginSteps = new Set(ir.steps.slice(0, Math.max(0, ir.steps.findIndex((s) => s.id === 's10'))).map((s) => s.id));
     const commitSteps = primaryCommitSteps(ir.steps);
     const ledgerStates = (): LedgerState[] => commitSteps.flatMap((x) => {
       const r = i.ledger.get(i.intentId, x);
@@ -928,11 +929,12 @@ export class IrRun {
             }
           }
         }
-        const guarded = kind === 'cert' && !!soleVerify && !!soleGate && !approved && (phase !== 'login' || !!book.firstListed(soleVerify.id));
+        const atLogin = loginSteps.has(out.at ?? '');
+        const guarded = kind === 'cert' && !!soleVerify && !!soleGate && !approved && (!atLogin || !!book.firstListed(soleVerify.id));
         if (guarded && !book.firstListed(soleVerify.id)) await readList(this.stopAbort.signal);
         const first = guarded ? book.firstListed(soleVerify.id) : undefined;
         if (first) book.setBaseline(soleVerify!.id, first);
-        if (kind !== 'report' && phase !== 'login') await sendOnce(true);
+        if (kind !== 'report' && !atLogin) await sendOnce(true);
         i.handoff?.({ phase, ...(out.code ? { code: out.code } : {}), stepId: out.at });
         enforcer.pauseClock();
         const cmd = left > 0 ? await this.waitCommand(left) : 'cap';
