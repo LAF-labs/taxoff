@@ -1675,7 +1675,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       const now = r.steps.findLastIndex((s) => s.state === 'now');
       if (now >= 0) r.steps[now] = { ...r.steps[now]!, state: 'attention', note: undefined };
     }
-    r.steps = r.steps.map((s) => (s.state === 'now' ? { ...s, state: 'todo', note: undefined } : s));
+    r.steps = r.steps.map((s) => (s.state === 'now' || (s.state === 'attention' && r.status === 'stopped') ? { ...s, state: 'todo', note: undefined } : s));
     r.endedAt = this.clock();
     if (!r.result && !r.inDoubt && !past && (r.browserClosed || this.clock() - this.goneAt < 10_000)) this.markClosed(r);
     this.batchAfter(r, code);
