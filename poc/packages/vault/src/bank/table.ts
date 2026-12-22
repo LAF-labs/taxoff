@@ -3,7 +3,8 @@ import type { QuickHint, QuickMiss, QuickRow } from './quick.ts';
 /**
  * 은행마다 다른 거래내역 표 읽기(ADR-095 결정 12). 열은 머리글 이름으로 찾고, 못 찾거나 겹치면 엔진의 위치 찾기 모델(jev → deepseek)이
  * 가린 열 목록(머리글과 칸 모양만, 값 없음)에서 고른다. 값은 금고가 PC 안에서 읽는다.
- * 어느 쪽으로 찾았든 줄마다 "앞 줄 잔액 + 입금 - 출금 = 이 줄 잔액"이 맞아야 받는다. 열을 잘못 고르면 이 셈이 맞지 않는다.
+ * 어느 쪽으로 찾았든 거래 시각으로 정한 순서에서 줄마다 "앞 줄 잔액 + 입금 - 출금 = 이 줄 잔액"이 맞아야 받는다.
+ * 모델이 고른 열은 시각으로 순서를 정할 수 없으면(줄 하나, 모든 줄이 같은 시각) 받지 않는다.
  */
 export const TABLE_SLOTS = {
   date: { role: 'column', describe: '거래내역 표에서 거래한 날짜(또는 날짜와 시각)가 든 열', namePattern: '일시|일자|날짜|거래일' },
@@ -97,11 +98,24 @@ const money = (s: string, signed: boolean): number | null => {
 const DATE = /^(\d{4})[.\-/]?(\d{2})[.\-/]?(\d{2})(?:\s*\(?\s*(\d{2})[.:](\d{2})(?:[.:](\d{2}))?\s*\)?)?$/;
 const TIME = /^(\d{2})[.:](\d{2})(?:[.:](\d{2}))?$/;
 
-/** 앞 줄 잔액 + 입금 - 출금 = 이 줄 잔액. 은행은 최신순이나 과거순으로 준다. 한 줄뿐이면 확인할 셈이 없다 */
-export function balanceChainHolds(rows: readonly QuickRow[]): boolean {
-  if (rows.length < 2) return false;
-  const pairs = (list: readonly QuickRow[]) => list.slice(1).every((r, i) => list[i]!.balance + r.in - r.out === r.balance);
-  return pairs(rows) || pairs([...rows].reverse());
+/** 은행이 "조회된 내역이 없습니다" 한 줄만 주는 표. 칸이 머리글보다 적은 한 줄이다 */
+export const NO_DATA = /조회(된|하신|할)?\s*(거래)?\s*(내역|자료)이?\s*없/;
+
+/** 줄 순서는 거래 시각으로 정한다. 시각이 앞뒤로 섞이면 표를 믿지 않고, 모든 줄의 시각이 같으면 순서를 모른다 */
+export function rowOrder(rows: readonly QuickRow[]): 'oldest_first' | 'newest_first' | 'unknown' | 'mixed' {
+  const up = rows.slice(1).every((r, i) => rows[i]!.at <= r.at);
+  const down = rows.slice(1).every((r, i) => rows[i]!.at >= r.at);
+  if (up && down) return 'unknown';
+  return up ? 'oldest_first' : down ? 'newest_first' : 'mixed';
+}
+
+/**
+ * 과거에서 최신으로 이웃 두 줄마다 "앞 줄 잔액 + 입금 - 출금 = 이 줄 잔액". 방향은 시각으로 정한 하나만 본다:
+ * 최신순 표를 과거순으로 읽으면서 입금·출금을 바꿔 고른 열도 같은 금액이 되풀이되면 셈이 맞기 때문이다.
+ */
+export function balanceChainHolds(rows: readonly QuickRow[], order: 'oldest_first' | 'newest_first'): boolean {
+  const list = order === 'oldest_first' ? rows : [...rows].reverse();
+  return list.length >= 2 && list.slice(1).every((r, i) => list[i]!.balance + r.in - r.out === r.balance);
 }
 
 export type TableRead = { ok: true; rows: QuickRow[] } | { ok: false; reason: string; misses?: QuickMiss[] };
@@ -111,6 +125,7 @@ export type TableRead = { ok: true; rows: QuickRow[] } | { ok: false; reason: st
  * 줄 하나라도 읽지 못하면 표 전체를 실패로 본다(줄을 조용히 빼지 않는다).
  */
 export function readBankTable(head: string[], rows: string[][], hints: Partial<Record<TableSlot, QuickHint>>, from: string, to: string): TableRead {
+  if (rows.length === 1 && rows[0]!.length < head.length && NO_DATA.test(rows[0]!.join(' '))) return { ok: true, rows: [] };
   const { cols, missing, byHint } = tableColumns(head, hints);
   const misses = (slots: readonly TableSlot[]): TableRead => {
     const listing = tableListing(head, rows);
@@ -132,7 +147,12 @@ export function readBankTable(head: string[], rows: string[][], hints: Partial<R
     const hh = t ? [t[1], t[2], t[3] ?? '00'] : [d[4] ?? '00', d[5] ?? '00', d[6] ?? '00'];
     out.push({ at: `${day} ${hh[0]}:${hh[1]}:${hh[2]}`, memo: cols.memo !== undefined ? r[cols.memo]! : '', note: cols.note !== undefined ? r[cols.note]! : '', out: o, in: i, balance: bal });
   }
-  const verified = out.length < 2 ? !byHint : balanceChainHolds(out);
-  if (!verified) return byHint || out.length >= 2 ? misses(['out', 'in', 'balance']) : { ok: false, reason: 'site_changed' };
-  return { ok: true, rows: out };
+  const order = rowOrder(out);
+  if (order === 'mixed') return { ok: false, reason: 'site_changed' };
+  if (order === 'unknown') {
+    if (byHint) return { ok: false, reason: 'site_changed' };
+    const either = out.length < 2 || balanceChainHolds(out, 'oldest_first') || balanceChainHolds(out, 'newest_first');
+    return either ? { ok: true, rows: out } : { ok: false, reason: 'site_changed' };
+  }
+  return balanceChainHolds(out, order) ? { ok: true, rows: out } : misses(['out', 'in', 'balance']);
 }

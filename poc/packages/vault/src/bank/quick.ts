@@ -1,7 +1,7 @@
 import type { EventLog } from '@sax/platform';
 import { isSlotScope, profileOf, type SlotScope } from '../protocol.ts';
 import type { TargetState } from '../relay/relay.ts';
-import { readBankTable, TABLE_SLOTS } from './table.ts';
+import { NO_DATA, readBankTable, TABLE_SLOTS } from './table.ts';
 
 type Json = Record<string, unknown>;
 
@@ -25,7 +25,6 @@ export const QUICK_ASK_WAIT_MS = 5 * 60_000;
 const POLL_MS = 200;
 
 /** 은행 안내 문구 갈래. 틀린 비밀번호와 잠김은 금고가 기억값을 지운다(은행은 몇 번 틀리면 계좌를 잠근다). */
-const NO_DATA = /조회(된|하신|할)?\s*(거래)?\s*(내역|자료)이?\s*없/;
 export function alertKind(text: string): 'pw_wrong' | 'pw_locked' | 'needs_register' | 'no_data' | 'other' {
   const s = text.replace(/\s+/g, ' ');
   if (/(스피드계좌|빠른조회)/.test(s) && /(등록되지|미등록|등록 후|등록하|등록해)/.test(s)) return 'needs_register';
