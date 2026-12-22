@@ -286,6 +286,36 @@ describe('H-01 게시 도구: 로컬 레지스트리(가짜 S3)로 끝까지', (
     fs.appendFileSync(path.join(changed, 'playbook.json'), '\n');
     await assert.rejects(publish(['prepare', '--registry', prod.origin, '--trust', TRUST_PATH, '--work', path.join(dir, 'changed'), SOURCES[0]!, SOURCES[1]!, changed], cliDeps([])), /publish\.version_exists/);
   });
+
+  it('조회 패키지만 새 판으로 게시해도, 이어 둔 발급 패키지가 쓰는 앞 판이 인덱스에 남아 새로 깐 앱이 발급 패키지를 받는다', async () => {
+    const next = path.join(dir, 'lookup-next');
+    const version = '99.0.0';
+    fs.cpSync(SOURCES[0]!, next, { recursive: true });
+    for (const f of ['manifest.json', 'playbook.json']) fs.writeFileSync(path.join(next, f), read(path.join(next, f)).replace(`"version": "${V.lookup}"`, `"version": "${version}"`));
+    const work = path.join(dir, 'lookup-only');
+    const p: string[] = [];
+    assert.equal(await publish(['prepare', '--registry', prod.origin, '--trust', TRUST_PATH, '--work', work, next], cliDeps(p)), 0);
+    await runPrinted(p);
+    const a: string[] = [];
+    assert.equal(await publish(['assemble', '--trust', TRUST_PATH, '--work', work], cliDeps(a)), 0);
+    await runPrinted(a);
+    assert.equal(await publish(['push', '--trust', TRUST_PATH, '--work', work], cliDeps([])), 0);
+    const index = JSON.parse(prod.s3.objects.get('registry/stable/index.json')!.body.toString()) as { entries: Array<{ id: string; version: string }> };
+    assert.deepEqual(index.entries.filter((e) => e.id === 'hometax.invoice.lookup').map((e) => e.version).sort(), [V.lookup, version].sort());
+
+    const id = 'hometax.invoice.issue';
+    const sync = new RegistrySync({
+      trust: TRUST as unknown as TrustPin, store: memoryRegistryStore(), sinks: [], packages: { ids: [id] }, now: () => Date.now() + 30 * 3_600_000,
+      fetch: async (q) => {
+        const r = await fetch(prod.origin + q);
+        return { status: r.status === 400 ? 404 : r.status, body: new Uint8Array(await r.arrayBuffer()) };
+      },
+    });
+    const r = await sync.sync();
+    const got = sync.loadInstalled(id);
+    assert.ok(got.ok, JSON.stringify([got, r]));
+    assert.deepEqual([got.pkg.files.manifest.version, got.lookups.get('hometax.invoice.lookup')?.files.manifest.version], [V.issue, V.lookup]);
+  });
 });
 
 describe('H-01 게시 도구: 거부(서명 전·서명 뒤·게시 직전)', () => {
