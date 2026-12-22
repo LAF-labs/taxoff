@@ -514,6 +514,27 @@ export function pricedGoods(line: string, token: string): PricedGoods | null {
   return { ...told, count: count === 1 ? null : count, unclear: count === null };
 }
 
+const UNIT_PRICE = /당 ?(?=\[AMT_)|\[AMT_\d+\] ?씩|각각? ?(?=\[AMT_)|단가|시급|일당|일급|하루|(?<![\d가-힣])(?:매? ?[월주달]|한 ?(?:개|시간|명|장|달|주|박스)에?|1 ?(?:개|시간|명|장|박스)에?) ?(?=\[AMT_)/u;
+const MEASURE = 'kg|g|t|m|㎡|L|ml|EA|킬로|키로|그램|톤|미터|평|리터|시간|명|인분|회|매|장|건|번|식|판|묶음|포대|일(?!자|로|에)';
+const PLAIN_COUNTER = COUNTER.replace(/\|장\|건\|번$/u, '');
+
+/**
+ * 모델이 준 수량이 사장님이 그 수로 센 말("1205개", "네 자루", "수량 10")에서 나왔는가. "볼펜 1205 300만원"의 1205처럼 세는 말이 없는 수는 아니다.
+ * 하나의 값을 말했으면("kg당 12,000원") 무게나 시간처럼 재는 말도 받는다. lines는 오래된 것부터이고, 지금 한 말에 그 수가 있으면 지금 말로만 본다.
+ */
+export function saidQuantity(lines: readonly string[], quantity: number): boolean {
+  const number = `(?<![\\d.,])(?:${quantity}|${quantity.toLocaleString('en-US')})`;
+  const now = lines.at(-1) ?? '';
+  const from = new RegExp(`${number}(?![\\d.,]*\\d)`, 'u').test(now) ? [now] : lines;
+  const counted = new RegExp(`${number} ?(?:${PLAIN_COUNTER})(?!씩|월|째|호|입|들이|당)|수량[은을이]? ?${number}(?![\\d.,]*\\d)`, 'iu');
+  const measured = new RegExp(`${number} ?(?:${MEASURE})(?![A-Za-z])`, 'iu');
+  const priced = lines.some((line) => UNIT_PRICE.test(line));
+  return from.some((line) => counted.test(line) || (priced && measured.test(line)) || [...line.matchAll(ANY_COUNT)].some((m) => countOf(m[1]!) === quantity && (priced || !/^[장건번]$/u.test(m[2]!))));
+}
+
+/** 이 말이 하나의 값을 말했는가("kg당 5만원", "5만원씩") */
+export const saysUnitPrice = (line: string): boolean => UNIT_PRICE.test(line);
+
 const ITEM_COUNT_END = new RegExp(`(?:^|[ ,]+|(?=[(]))[(]?${COUNTED}[)]?$`, 'iu');
 const ITEM_COUNT_START = new RegExp(`^${COUNTED}[ ,]+(?!들이|묶음|세트|짜리)`, 'iu');
 /** 품목에서 수량 칸에 따로 넣은 수를 뺀다("볼펜 10자루", 10 → "볼펜"). 다른 수("생수 2L")는 그대로 둔다 */
