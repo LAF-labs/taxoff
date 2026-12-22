@@ -103,7 +103,7 @@ describe('서류 알림', () => {
 
 describe('알림함 시각과 지우기', () => {
   const inv = (detail = 'A상사에 지난달처럼 110만원 발급할까요?'): BoardItem => ({ id: 'cp:2026-11:A상사', kind: 'invoice', label: '세금계산서', detail, tone: null, target: { to: 'again', counterpartyId: 'a', draft: { amount: 1_100_000, vat: 'included', item: null } } });
-  const dep = (n: number): BoardItem => ({ id: 'bank-review', kind: 'deposit', label: '입금 확인', detail: `누가 보냈는지 모르는 입금이 ${n}건 있어요.`, tone: null, target: { to: 'view', view: 'bank', filter: 'review' } });
+  const dep = (n: number, about = Array.from({ length: n }, (_, i) => `t${i}`)): BoardItem => ({ id: 'bank-review', kind: 'deposit', label: '입금 확인', detail: `누가 보냈는지 모르는 입금이 ${n}건 있어요.`, tone: null, target: { to: 'view', view: 'bank', filter: 'review' }, about });
   const board = (...items: BoardItem[]): Board => ({ month: '2026-11', items, setup: [] });
   const T1 = '2026-11-05T01:00:00.000Z';
   const T2 = '2026-11-05T03:00:00.000Z';
@@ -124,6 +124,16 @@ describe('알림함 시각과 지우기', () => {
     assert.deepEqual(stampSeen(board(inv(), dep(3)), gone, 'business', T2).board.items.map((i) => [i.id, i.at]), [['cp:2026-11:A상사', T1], ['bank-review', T2]]);
     const away = stampSeen(board(inv()), gone, 'business', T2);
     assert.deepEqual(stampSeen(board(inv(), dep(1)), away.seen, 'business', T3).board.items.map((i) => [i.id, i.at]), [['cp:2026-11:A상사', T1], ['bank-review', T3]]);
+  });
+
+  it('지운 입금 알림은 건수가 줄면 그대로 안 보이고, 건수가 같아도 새 입금이 끼면 다시 보인다', () => {
+    const one = stampSeen(board(dep(2, ['a', 'b'])), {}, 'business', T1);
+    assert.ok(!('about' in one.board.items[0]!), '화면에는 어느 입금인지 보내지 않는다');
+    const gone = dismissSeen(one.seen, 'business', one.board.items, ['bank-review']);
+    const fewer = stampSeen(board(dep(1, ['b'])), gone, 'business', T2);
+    assert.deepEqual(fewer.board.items, []);
+    assert.deepEqual(stampSeen(board(dep(2, ['b', 'c'])), fewer.seen, 'business', T3).board.items.map((i) => i.at), [T3]);
+    assert.deepEqual(stampSeen(board(dep(2, ['b', 'c'])), gone, 'business', T3).board.items.map((i) => i.at), [T3]);
   });
 
   it('모두 지우기는 보인 것만 지우고, 그 뒤에 생긴 알림은 보인다. 개인·사업자 기록은 섞이지 않는다', () => {

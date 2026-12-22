@@ -6,7 +6,7 @@ import {
   type Alloc, type AllocMethod, type BankTxn, type ColumnCipher, type Db, type FileCipher, type PayTerms, type Profile, type Receivable, type ReceivableEvent, type TxnInput, type SaleAdjust,
 } from '@sax/db';
 import { SOURCE_NEEDS_USER, SourceError, type SourceProgress, type SourceRow, type TxnSource } from './source.ts';
-import { analyzeCashFlow, cashFlowMonths, classifyTxns, coveredThrough, HUMAN_CATEGORIES, isOwnerAccount, lastDay, onInvoices, paidPairs, rangesCover, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfCardTxn, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
+import { analyzeCashFlow, cashFlowMonths, classifyTxns, coveredThrough, HUMAN_CATEGORIES, isOwnerAccount, isPayout, lastDay, onInvoices, paidPairs, rangesCover, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfCardTxn, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
 import { coveredTo, partnerStep, syncPlan, syncDue, SYNC_KINDS, type SyncRecord } from './hometax-sync.ts';
 import { analyzeReport, periodEnd, REPORT_WINDOWS, reportLines, reportMonthOk, vatDue, type Line, type ReportLineRow, type ReportInput, type ReportPurchase, type VatRegime, type ReportResult, type ReportSales, type ReportWindow, type VatDue } from './report.ts';
 import { addDays, FEE_TOLERANCE, runMatch, type Arrival, type Candidate, type SplitSuggestion, type MatchCounterparty, type MatchReceivable, type MatchTxn, type Side } from './match.ts';
@@ -181,7 +181,7 @@ export interface TxnView {
   memo: string | null;
   ignoredReason: string | null;
   assignedCounterpartyId: string | null;
-  candidates: Array<{ receivableIds: string[]; cpName: string | null; fit: Candidate['fit']; amounts: number[]; feeGap: number; reason: string; writtenOn: string; total: number }>;
+  candidates: Array<{ receivableIds: string[]; cpName: string | null; fit: Candidate['fit']; named: boolean; amounts: number[]; feeGap: number; reason: string; writtenOn: string; total: number }>;
 }
 
 export interface BankSummary {
@@ -200,8 +200,10 @@ export interface BankSummary {
   unconfirmedTotal: number;
   overdueCount: number;
   overdueTotal: number;
+  overdueIds: string[];
   oldestOverdue: { cpName: string | null; writtenOn: string; daysOver: number } | null;
   reviewCount: number;
+  reviewIds: string[];
   autoCount: number;
   payable: PayableSummary;
 }
@@ -1077,8 +1079,9 @@ export class BankService {
     for (const { alloc: a, replacedBy } of stranded) {
       const marked = !a.txnId && a.method !== 'fee';
       const to = replacedBy ? this.repo.receivable(replacedBy) : null;
-      if (marked && !to) continue;
-      const amount = !to ? 0 : marked ? a.amount : Math.min(a.amount, Math.max(0, this.recvFree(pid, to) - (cut.get(to.id) ?? 0)));
+      const room = to ? Math.max(0, this.recvFree(pid, to) - (cut.get(to.id) ?? 0)) : 0;
+      if (marked && !room) continue;
+      const amount = marked ? a.amount : Math.min(a.amount, room);
       this.repo.removeAlloc(a.id, null, at);
       this.repo.addEvent(pid, { receivableId: a.receivableId, txnId: a.txnId, allocId: a.id, actor: 'auto', action: 'detach', reason: 'amended', undoOf: null }, at);
       n++;
@@ -1299,9 +1302,28 @@ export class BankService {
       .filter((r) => !r.excludedAt && r.total > 0 && r.receipt !== '영수')
       .map((r) => ({ id: r.id, cpKey: this.cpKeyOf(r), writtenOn: r.writtenOn, dueOn: r.promisedOn ?? this.dueOf(r, terms, def), remaining: r.total - (paid.get(r.id) ?? 0) - (credit.get(r.id) ?? 0), paidThrough: paidThrough.get(r.id) ?? null }));
     const released = this.repo.releasedTxns(pid);
+    const listed = new Map<string, Set<string>>();
+    const knows = (name: string | null, id: string) => {
+      const n = normalizePayerName(name);
+      if (n.length >= 2) listed.set(n, (listed.get(n) ?? new Set()).add(id));
+    };
+    const others = cpRepo.list().filter((c) => !cpMap.has(c.id));
+    for (const c of others) for (const n of [c.name, c.repName]) knows(n, c.id);
+    for (const a of this.repo.aliases()) knows(a.nameNorm, a.counterpartyId);
+    const rest = others.map((c) => ({ id: c.id, n: normalizePayerName(c.name) })).filter((c) => c.n.length >= 3);
+    const leansTo = new Map<string, Set<string>>();
+    const lean = (n: string, k: string) => leansTo.set(n, (leansTo.get(n) ?? new Set()).add(k));
+    const cpKeyOf = new Map(recvs.map((r) => [r.id, this.cpKeyOf(r)]));
+    const payerOf = new Map(rows.map((t) => [t.id, normalizePayerName(t.payer)]));
+    for (const a of this.repo.liveAllocs(pid)) {
+      const n = a.txnId ? payerOf.get(a.txnId) : null;
+      const k = cpKeyOf.get(a.receivableId);
+      if (n && k) lean(n, k);
+    }
+    if (rest.length) for (const n of new Set(payerOf.values())) if (n.length >= 3) for (const c of rest) if (c.n.startsWith(n) || n.startsWith(c.n)) lean(n, c.id);
     const txns: MatchTxn[] = rows
       .filter((t) => !t.ignoredAt && cls.counted.has(t.id))
-      .map((t) => ({ id: t.id, day: t.day, amount: t.amount, unallocated: t.amount - (used.get(t.id) ?? 0), payer: t.payer, counterAccountHmac: t.counterAccountHmac, assignedCpKey: t.assignedCounterpartyId, unclassified: cls.unclassified.has(t.id), released: released.has(t.id) }));
+      .map((t) => ({ id: t.id, day: t.day, amount: t.amount, unallocated: t.amount - (used.get(t.id) ?? 0), payer: t.payer, counterAccountHmac: t.counterAccountHmac, assignedCpKey: t.assignedCounterpartyId, unclassified: cls.unclassified.has(t.id), released: released.has(t.id), listedAs: [...(listed.get(payerOf.get(t.id)!) ?? [])], leansTo: [...(leansTo.get(payerOf.get(t.id)!) ?? [])] }));
     return { recvs, receivables, txns, cps: [...cpMap.values()], rejects: this.repo.rejects(pid) };
   }
 
@@ -1329,7 +1351,7 @@ export class BankService {
   private rematchRun(pid: string): MatchRun & { out: MatchRun } {
     this.syncLedger(pid);
     const classes = classifyTxns(this.cashTxns(pid), '0000-01-01', '9999-12-31');
-    const cls: TxnClasses = { counted: new Set(classes.map((x) => x.txn.id)), unclassified: new Set(classes.filter((x) => x.category === 'other').map((x) => x.txn.id)) };
+    const cls: TxnClasses = { counted: new Set(classes.map((x) => x.txn.id)), unclassified: new Set(classes.filter((x) => x.category === 'other' && !isPayout(x.txn)).map((x) => x.txn.id)) };
     const sale = this.rematchKind(pid, 'sale', cls);
     const out = this.repo.receivables(pid, 'purchase').length ? this.rematchKind(pid, 'purchase', cls) : { autoTxnIds: [], review: [], unknown: [], candidates: new Map<string, Candidate[]>(), arrived: new Map<string, Arrival>(), splits: [] };
     return { ...sale, candidates: new Map([...sale.candidates, ...out.candidates]), out };
@@ -1428,7 +1450,7 @@ export class BankService {
       payer: t.payer, memo: t.memo, ignoredReason: t.ignoredReason, assignedCounterpartyId: t.assignedCounterpartyId,
       candidates: cands.map((c) => {
         const v = views.get(c.receivableIds[0]!);
-        return { receivableIds: c.receivableIds, cpName: v?.cpName ?? null, fit: c.fit, amounts: c.amounts, feeGap: c.feeGap, reason: c.reason, writtenOn: v?.writtenOn ?? '', total: c.receivableIds.reduce((s, id) => s + (views.get(id)?.total ?? 0), 0) };
+        return { receivableIds: c.receivableIds, cpName: v?.cpName ?? null, fit: c.fit, named: !!c.signal && c.signal !== 'longer', amounts: c.amounts, feeGap: c.feeGap, reason: c.reason, writtenOn: v?.writtenOn ?? '', total: c.receivableIds.reduce((s, id) => s + (views.get(id)?.total ?? 0), 0) };
       }),
     };
   }
@@ -1496,14 +1518,17 @@ export class BankService {
     const open = list.filter((v) => OWED.has(v.status));
     const unsure = list.filter((v) => v.status === 'unknown');
     const over = open.filter((v) => v.overdue).sort((a, b) => (a.dueIn ?? 0) - (b.dueIn ?? 0));
+    const arrivedIds = [...new Set(list.flatMap((v) => (v.status === 'arrived' && v.arrival ? [v.arrival.txnId] : [])))];
+    const waitingIds = review.filter((t) => !t.ignoredReason).map((t) => t.id);
     const autoCount = this.db.prepare(`SELECT count(*) FROM receivable_allocs a JOIN receivables r ON r.id = a.receivable_id WHERE a.profile_id = ? AND r.kind = 'sale' AND a.removed_at IS NULL AND a.decided_by = 'auto'`).pluck().get(pid) as number;
     return {
       today, latestDay, stale, hasAccounts: accounts.length > 0, linkBlocked: accounts.find((a) => a.linkState === 'auto_error' && a.linkError !== null && SOURCE_NEEDS_USER.has(a.linkError))?.linkError ?? null, hometaxAt: this.hometaxLastAt(pid),
       unpaidCount: open.length, unpaidTotal: open.reduce((s, v) => s + v.remaining, 0),
       unconfirmedCount: unsure.length, unconfirmedTotal: unsure.reduce((s, v) => s + v.remaining, 0),
-      overdueCount: over.length, overdueTotal: over.reduce((s, v) => s + v.remaining, 0),
+      overdueCount: over.length, overdueTotal: over.reduce((s, v) => s + v.remaining, 0), overdueIds: over.map((v) => v.id),
       oldestOverdue: over[0] ? { cpName: over[0].cpName, writtenOn: over[0].writtenOn, daysOver: -(over[0].dueIn ?? 0) } : null,
-      reviewCount: new Set(list.flatMap((v) => (v.status === 'arrived' && v.arrival ? [v.arrival.txnId] : []))).size + review.filter((t) => !t.ignoredReason).length - splits.reduce((n, x) => n + x.txnIds.length - 1, 0),
+      reviewCount: arrivedIds.length + waitingIds.length - splits.reduce((n, x) => n + x.txnIds.length - 1, 0),
+      reviewIds: [...arrivedIds, ...waitingIds],
       autoCount,
       payable: this.payableOf(payList, payReview),
     };

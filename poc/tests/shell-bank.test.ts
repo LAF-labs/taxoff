@@ -4,7 +4,7 @@ import { bankBoardItems } from '../apps/desktop/src/bank-host.ts';
 import { SHELL_METHODS, USER_ACTION_METHODS } from '../apps/desktop/src/ipc.ts';
 
 describe('알림함 받을 돈·입금 확인', () => {
-  const base = { latestDay: '2026-11-11', stale: false, linkBlocked: null, unconfirmedCount: 0, overdueCount: 2, overdueTotal: 4_400_000, reviewCount: 1 };
+  const base = { latestDay: '2026-11-11', stale: false, linkBlocked: null, unconfirmedCount: 0, overdueCount: 2, overdueTotal: 4_400_000, overdueIds: ['r1', 'r2'], reviewCount: 1, reviewIds: ['t1'] };
   it('기한 지난 돈은 받을 돈(빨강), 못 맞춘 입금은 입금 확인, 누르면 받을 돈 화면의 그 거르기', () => {
     const items = bankBoardItems(base);
     assert.deepEqual(items.map((x) => [x.kind, x.label, x.detail, x.tone]), [
