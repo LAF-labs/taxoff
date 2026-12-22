@@ -810,7 +810,7 @@ export class ChatAgent {
       const pick = s.asked === 'counterparty' ? choiceSaid(said, s.choices.flatMap((id) => book.get(id) ?? [])) : null;
       user = s.red.apply(pick ? `${said} ${PICKED}${choiceLabel(pick)})` : said, { frame: 'none' }).redacted;
       const named = new Set(this.saidCounterparties(s, user, ledgerRecords(this.db), true).flat());
-      if (s.asked === 'counterparty' && s.choices.length === 1 && refused(said) && !named.has(s.choices[0]!)) s.denied.add(s.choices[0]!);
+      if (s.asked === 'counterparty' && s.choices.length === 1 && refused(said) && !named.has(s.choices[0]!)) s.denied.add(s.choices.pop()!);
       for (const id of named) s.denied.delete(id);
       frameLine = `${this.frameLine(s, cards)}${this.vatLine(s, user)}`;
       if (s.ackReply) frameLine = `${frameLine}\n${ACK_REPLY_HINT}`;

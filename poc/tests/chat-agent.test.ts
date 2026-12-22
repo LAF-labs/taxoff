@@ -1569,6 +1569,11 @@ describe('PR #296 r3 판정 반영', () => {
       return out;
     };
     for (const no of ['아뇨', '아닙니다', '아니요', '아닌데요', 'B상사 아닌데요', 'B상사 말고']) assert.deepEqual(await after(no, '30만원'), ['물음', '안 만듦', '안 만듦'], no);
+    const a = agent();
+    script(draft);
+    await say(a, new FakePc(), 'B상사인쇄에 22만원 계산서');
+    script(() => reply({ kind: 'ask', text: '어느 거래처로 끊을까요?', ask: 'counterparty' }));
+    assert.equal((await say(a, new FakePc(), 'B상사 아닌데요')).reply.choices, undefined);
     assert.deepEqual(await after('네?'), ['물음', '물음']);
     assert.deepEqual(await after('아뇨', 'B상사인쇄라고'), ['물음', '안 만듦', '안 만듦']);
     assert.deepEqual(await after('아뇨', '그냥 B상사로 해줘'), ['물음', '안 만듦', '만듦']);
