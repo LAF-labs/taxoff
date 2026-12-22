@@ -63,7 +63,7 @@ export interface FakeKnobs extends FakeReportKnobs {
   bulkClosedRow: number;
   /** 일괄발급: 변환할 때 이 줄(1부터)의 공급가액을 1원 바꾼다(변환 목록 대조가 잡아야 한다). */
   bulkTamperRow: number;
-  /** 화면과 목록이 쓰는 오늘(KST). null이면 요청이 온 날 */
+  /** 화면과 목록과 답의 시각이 쓰는 오늘(KST). null이면 요청이 온 날 */
   today: string | null;
 }
 
@@ -90,6 +90,8 @@ export interface HometaxFake {
     /** 월 리포트 조회 화면 자료(hometax-fake-report.ts) */
     report: FakeReportData;
   };
+  /** 지금 로그인된 사업자. */
+  supplier: typeof SUPPLIER;
   login(): void;
   cert(action: 'confirm' | 'cancel'): void;
   requests(): FakeRequest[];
@@ -900,7 +902,8 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
     return `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
   };
   const send = (res: http.ServerResponse, code: number, type: string, body: string, extra: Record<string, string> = {}) => {
-    res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store', ...extra });
+    const days = knobs.today ? Date.parse(knobs.today) - Date.parse(kstToday()) : 0;
+    res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store', date: new Date(Date.now() + days).toUTCString(), ...extra });
     res.end(body);
   };
   const json = (res: http.ServerResponse, v: unknown) => send(res, 200, 'application/json; charset=utf-8', JSON.stringify(v), { 'access-control-allow-origin': '*' });
@@ -1121,7 +1124,7 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
   });
 
   return {
-    origin, teetOrigin, knobs, state,
+    origin, teetOrigin, knobs, state, supplier,
     login: () => void (state.loggedIn = true),
     cert: (a) => {
       if (state.stage === 'cert') certAction = a;

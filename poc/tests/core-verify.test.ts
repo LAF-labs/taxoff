@@ -142,6 +142,17 @@ describe('verify 판정(D02 §4.4, D03 §5.6)', () => {
     assert.ok(h.lookup.reqs.filter((r) => r.purpose === 'verify').length >= 2);
   });
 
+  it('읽은 목록이 누른 때를 보여 주지 않으면(covers) 실패 신호가 있고 0건이 이어져도 not_committed가 아니다. 늦게 보인 새 건은 committed다', async () => {
+    for (const [late, result] of [[rows(), { result: 'unknown' }], [rows(row('NEW')), { result: 'committed', ref: 'NEW' }]] as const) {
+      const box = ERR_BOX({ appearAt: Number.MAX_SAFE_INTEGER });
+      const h = mk([rows(), rows(), rows(), rows(), rows(), late], { els: [box] });
+      await takeBaseline(h.d, IR, S20);
+      await h.dispatched();
+      box.appearAt = 0;
+      assert.deepEqual(await judgeVerify(h.d, S30, { covers: () => false }), result);
+    }
+  });
+
   it('실패 신호가 없으면 0건이 이어져도 not_committed가 아니다: maxMs까지 지수 간격(10·20·40·40…초)으로 조회하고 unknown', async () => {
     const h = mk([rows()]);
     await takeBaseline(h.d, IR, S20);
@@ -483,15 +494,15 @@ describe('신청 전 목록 확인(prior)과 신청 행 상태(rowState, ADR-104
   });
 });
 
-describe('한 곳까지만 다른 건(nearIds)과 끝난 뒤 다시 읽기(judgeReverify)', () => {
+describe('고쳐서 발급했을 수 있는 건(nearIds)과 끝난 뒤 다시 읽기(judgeReverify)', () => {
   const ONE = [row('buyer', { counterpartBizNo: '123-45-67891' }), row('day', { issueDate: '2026.11.05' }), row('amount', { supplyAmount: '1,500,000', taxAmount: '150,000' })];
   const read = (script: LookupResult[], exclude: string[] = [], deadline = Infinity) => {
     const h = mk(script);
     return judgeReverify({ lookup: h.lookup, clock: h.clock, dict: DICT, strings: GOLDEN.strings, lookups: 2, intervalMs: 10, deadline }, S30, RB, new Set(exclude));
   };
 
-  it('거래처, 작성일자, 금액 가운데 하나까지만 다르면 가까운 건이다', () => {
-    assert.deepEqual([...nearIds(DICT, [row('same'), ...ONE, row('two', { counterpartBizNo: '123-45-67891', supplyAmount: '7' })], RB)].sort(), ['amount', 'buyer', 'day', 'same']);
+  it('거래처가 같으면 날짜와 금액이 모두 달라도, 거래처만 다르면 날짜와 금액이 같을 때만 가까운 건이다', () => {
+    assert.deepEqual([...nearIds(DICT, [row('same'), ...ONE, row('both', { issueDate: '2026.11.05', supplyAmount: '7' }), row('other', { counterpartBizNo: '123-45-67891', supplyAmount: '7' })], RB)].sort(), ['amount', 'both', 'buyer', 'day', 'same']);
   });
 
   it('정한 횟수를 모두 읽고 가까운 새 건도 없으면 absent, 있거나 다 읽지 못하면 unknown, 조회가 실패하면 failed', async () => {

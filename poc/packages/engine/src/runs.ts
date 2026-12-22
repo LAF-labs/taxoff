@@ -1593,7 +1593,7 @@ export class RunService extends EventEmitter {
       }
       return await reverifyInDoubt({
         page, irs: amend ? [ir, amend] : [ir], portal: runPortalConfig(this.d.portal, startPolicy), ledger: this.ledger, settle: (row, s) => this.settle(row, s), rate: this.rate,
-        signals: this.runSignals(this.d.portal.kind, () => false, startPolicy), profileId: profile.id, log: this.d.log, now: this.rate.clock().now, again,
+        signals: this.runSignals(this.d.portal.kind, () => false, startPolicy), profileId: profile.id, bizNo: profile.bizNo ?? '', log: this.d.log, now: this.rate.clock().now, again,
         endedAt: (runId) => this.runs.finishedAt(runId),
         inputsOf: (runId) => this.d.runInputs?.(runId) ?? null,
         bizNoOf: (runId, inp) => this.bizNoOf(runId, inp),
@@ -1636,6 +1636,8 @@ export class RunService extends EventEmitter {
   }
 
   private settleFromSaleList(from: string, to: string, rows: ReadonlyArray<Record<string, unknown>>): void {
+    const me = this.d.data.profiles.byKind('business')?.bizNo;
+    if (rows.some((r) => typeof r.supplierBizNo === 'string' && r.supplierBizNo && r.supplierBizNo !== me)) return;
     const list = rows.flatMap((r): SaleListRow[] =>
       typeof r.approvalNo === 'string' && typeof r.writtenOn === 'string' && typeof r.buyerBizNo === 'string' && Number.isSafeInteger(r.supply) && Number.isSafeInteger(r.tax)
         ? [{ approvalNo: r.approvalNo, writtenOn: r.writtenOn, buyerBizNo: r.buyerBizNo, supply: r.supply as number, tax: r.tax as number }]
