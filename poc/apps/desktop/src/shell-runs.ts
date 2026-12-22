@@ -387,6 +387,7 @@ const CERT_FETCH_NO = /^(cert\.not_applied|browser\.closed|portal\.(blocked|main
 const CERT_FETCH_LATER_MS = 10 * 60_000;
 const CERT_FETCH_RESTART_MS = 5_000;
 const CERT_FETCH_BUSY_MS = 60_000;
+const CERT_FETCH_MAX_MS = 12 * 3_600_000;
 const KST_MS = 9 * 3_600_000;
 
 export function invoiceDraftError(r: RunView, today = dayOffset(0)): string | null {
@@ -1274,11 +1275,11 @@ export class ShellRuns extends EventEmitter implements Drafts {
     setImmediate(() => this.fetchCert(r, 'session'));
   }
 
-  private fetchLater(id: string, ms: number, how: NonNullable<RunView['checkOnly']>): void {
-    const again = () => this.fetchLater(id, CERT_FETCH_BUSY_MS, how);
+  private fetchLater(id: string, ms: number, how: NonNullable<RunView['checkOnly']>, until = this.clock() + CERT_FETCH_MAX_MS): void {
+    const again = () => this.fetchLater(id, CERT_FETCH_BUSY_MS, how, until);
     const t = setTimeout(() => {
       const r = this.runs.get(id);
-      if (!r || r.discarded || this.nextOf.has(id) || !this.certOffered(r.cert!.code)) return;
+      if (!r || r.discarded || this.nextOf.has(id) || this.clock() > until || !this.certOffered(r.cert!.code)) return;
       if (this.busy()) return again();
       void Promise.resolve(this.src.certAlone?.() ?? 'ready').then(
         (s) => (s === 'wait' || this.busy() ? again() : s === 'ready' && !this.nextOf.has(id) ? this.fetchCert(r, how) : undefined),

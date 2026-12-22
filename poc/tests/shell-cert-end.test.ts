@@ -177,6 +177,28 @@ describe('증명서 실행의 끝(ADR-104)', () => {
     assert.equal(t.host.starts.length, 2);
   });
 
+  it('잠겨 있거나 다른 일을 하는 채로 12시간이 지나면 더 찾지 않는다', async (c) => {
+    c.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+    let asked = 0;
+    let alone: 'ready' | 'wait' = 'wait';
+    const t = await started('H-09', { certAlone: async () => (asked++, alone) });
+    t.issuing();
+    t.end({ status: 'completed_with_issues', code: 'cert.not_ready', approvalNo: '1' });
+    for (let i = 0; i < 12 * 60; i++) {
+      c.mock.timers.tick(60_000);
+      await tick();
+    }
+    const last = asked;
+    assert.ok(last > 600, String(last));
+    alone = 'ready';
+    for (let i = 0; i < 30; i++) {
+      c.mock.timers.tick(60_000);
+      await tick();
+    }
+    assert.ok(asked <= last + 1, String(asked));
+    assert.deepEqual([t.host.starts.length, t.run().certEnd], [1, { kind: 'missing', again: true }]);
+  });
+
   it('앱을 다시 켜면 받지 못한 증명서의 카드를 이름과 함께 놓고, 새로 신청하지 않고 한 번만 찾아 받는다', async (c) => {
     c.mock.timers.enable({ apis: ['setTimeout'] });
     const t = await started('H-09', { certAlone: async () => 'ready' });
