@@ -508,6 +508,54 @@ describe('폰 대화: 도구와 카드', () => {
     assert.deepEqual(reply(await t.chat.send('한빛전자')).show.map((x) => x.type), ['amend']);
   });
 
+  it('끊은 계산서를 취소할 말이면 모델이 새로 쓰는 화면만 되풀이해 부르거나 금액에 빼기를 붙여도 새 계산서 쪽으로 답하지 않는다', async () => {
+    const row = (n: number) => ({ counterpartyId: 'c1', counterparty: '한빛전자', date: '2026-11-03', supply: 3000000, tax: 300000, total: 3300000, approvalNo: `20261103-41000000-0000000${n}` });
+    const copy = { ...COPY, issued: [row(1), row(2)] };
+    const got = (r: ReturnType<typeof reply>) => [r.text, r.ask?.kind ?? null, r.show.map((x) => x.type).join()];
+    const named = (r: PhoneRespondRequest) => /\[NAME_\d+\]/.exec(r.text.split('사용자: ').at(-1)!)?.[0] ?? '마이너스';
+    const loop: Script = (_r, n) => call(n, 'open_screen', { screen: 'issue' });
+    const list: Script = (r, n) => (r.replay.length ? loop(r, n) : call(n, 'invoice_history', { counterparty: null }));
+    const minus: Script = (r, n) => call(n, 'invoice_amend', { invoice: null, amount: '-[AMT_1]', vat: null, item: null, date_month_offset: null, date_day: null, counterparty: named(r) });
+    const amount: Script = (_r, n) => say(n, 'ask', '얼마로 할까요?', [], 'amount');
+    const ask = '어느 거래처로 할까요? 아래에서 골라 주셔도 돼요.';
+    const first = '11월 3일 300만원 마이너스로 끊어줘';
+    for (const [script, shown] of [[loop, ''], [list, 'table'], [amount, '']] as const) {
+      assert.deepEqual(got(reply(await rig({ copy, script }).chat.send(first))), [ask, 'counterparty', shown]);
+      assert.deepEqual(got(reply(await rig({ copy, script }).chat.send('한빛전자 두 번 끊었어'))), ['고칠 계산서를 띄워 뒀어요.', null, shown ? 'table,amend' : 'amend']);
+    }
+    for (const second of [loop, minus, amount]) {
+      let script = loop;
+      const t = rig({ copy, script: (r, n) => script(r, n) });
+      await t.chat.send(first);
+      script = second;
+      assert.deepEqual(got(reply(await t.chat.send('한빛전자'))), ['고칠 계산서를 띄워 뒀어요.', null, 'amend']);
+      assert.doesNotMatch(t.reqs.map((r) => r.text).join('\n'), /앱 판단: 세금계산서 발급 요청/);
+    }
+  });
+
+  it('폰은 말하지 않은 금액으로 카드를 만들지 않고 묻는다: 모델이 지난 금액이나 없는 토큰을 넣거나, 새로 쓰는 화면만 붙이거나, 표만 보여도 같다', async () => {
+    const draft = (amount: string): Script => (r, n) => (r.replay.length ? say(n, 'did', '만들었어요.') : call(n, 'invoice_draft', { counterparty: '[NAME_1]', amount, vat: null, item: '자문' }));
+    const screen: Script = (_r, n) => call(n, 'open_screen', { screen: 'issue' });
+    const list: Script = (_r, n) => say(n, 'answer', '찾았어요.', ['r1']);
+    const looked: Script = (r, n) => (r.replay.length ? list(r, n) : call(n, 'invoice_history', { counterparty: '[NAME_1]' }));
+    for (const text of ['한빛전자 두 번 끊어줘', '한빛전자 계산서 끊어줘']) {
+      for (const script of [draft('{r1.first.supply}'), draft('[AMT_1]'), draft('3000000'), screen, looked]) {
+        const r = reply(await rig({ script }).chat.send(text));
+        assert.deepEqual([r.ask?.kind, r.show.filter((x) => x.type !== 'table')], ['amount', []], text);
+      }
+    }
+    assert.deepEqual(reply(await rig({ script: draft('{r1.first.supply}') }).chat.send('한빛전자 지난번처럼 끊어줘')).show.map((x) => x.type), ['card']);
+    const open = reply(await rig({ script: (r, n) => (r.replay.length ? say(n, 'did', '아래 단추로 바로 열 수 있어요.') : screen(r, n)) }).chat.send('계산서 발급 화면 열어줘'));
+    assert.deepEqual(open.show, [{ type: 'screen', screen: 'issue' }]);
+  });
+
+  it('취소했는지 묻는 말에는 고치는 카드 대신 발급 기록으로 답하고, 거래처를 말한 취소할 말에 모델이 거래처를 또 물으면 그 계산서를 띄운다', async () => {
+    const amend: Script = (r, n) => (r.replay.length ? say(n, 'answer', '찾았어요.', ['r1']) : call(n, 'invoice_amend', { invoice: null, amount: null, vat: null, item: null, date_month_offset: null, date_day: null, counterparty: '[NAME_1]' }));
+    assert.deepEqual(reply(await rig({ script: amend }).chat.send('한빛전자 계산서 취소했어?')).show.map((x) => x.type), ['table']);
+    const copy = { ...COPY, issued: [{ counterpartyId: 'c1', counterparty: '한빛전자', date: '2026-11-03', supply: 3000000, tax: 300000, total: 3300000, approvalNo: '20261103-41000000-00000001' }] };
+    assert.deepEqual(reply(await rig({ copy, script: (_r, n) => say(n, 'ask', '어느 거래처로 할까요?', [], 'counterparty') }).chat.send('한빛전자 두 번 끊었어')).show.map((x) => x.type), ['amend']);
+  });
+
   it('카드에 못 쓰는 날짜를 말하면 모델에 앱이 정한 대로 알린다. 날짜가 없거나 이미 발급한 것을 날짜로 고른 말에는 알리지 않는다', async () => {
     const told = async (text: string) => {
       const t = rig({ script: (_r, n) => say(n, 'answer', '네.') });
