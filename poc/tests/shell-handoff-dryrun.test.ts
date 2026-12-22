@@ -271,6 +271,28 @@ describe('사람 차례 → 셸 카드(게시본 건조 실행, 실제 엔진)',
     }
   });
 
+  it('승인 카드가 떠 있는 동안 같은 건을 직접 발급하고 승인: 발급하지 않고 "이미 발급됨"으로 다시 묻는다', { timeout: 120_000 }, async () => {
+    const x = await rig({ loggedIn: true, deps: { issuedFreshMs: 0 } });
+    try {
+      const d = x.shell.createDraft(x.cp, 100_000, null);
+      await x.shell.prepare(d.id);
+      const r = () => x.shell.get(d.id)!;
+      assert.ok(await until(() => r().status === 'waiting', 40_000), `승인 대기가 오지 않음: ${r().status}`);
+      await sleep(3_000);
+      assert.deepEqual([r().status, dupOf(x)], ['waiting', ['']]);
+      elsewhere(x, r());
+      approve(x, d.id);
+      assert.ok(await until(() => dupOf(x).at(-1) === 'committed' && r().status === 'waiting', 40_000), `다시 묻지 않음: ${r().status} ${JSON.stringify(dupOf(x))}`);
+      await sleep(3_000);
+      assert.deepEqual([r().status, r().approvedPending ?? false, x.fx.inner.posts(), dupOf(x)], ['waiting', false, 0, ['', 'committed']]);
+      approve(x, d.id);
+      assert.ok(await until(() => r().status === 'done' && !r().settling, 60_000), `발급 완료가 오지 않음: ${r().status} ${r().stoppedNote ?? ''}`);
+      assert.equal(x.fx.inner.posts(), 1);
+    } finally {
+      await x.close();
+    }
+  });
+
   it('사람 차례 상한(run.handoff_timeout): 끝 문구 + "아무것도 발급하지 않았어요" + [다시 준비]', { timeout: 120_000 }, async () => {
     const x = await rig({ loggedIn: false, deps: { handoffCapMs: 2000 } });
     try {

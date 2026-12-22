@@ -56,6 +56,7 @@ function certView(r: RunView): QaCert {
     note: r.stoppedNote,
     endCode: r.endCode,
     certEnd: r.certEnd?.kind,
+    checkOnly: r.checkOnly && true,
     pdf: r.status === 'done' ? true : undefined,
     inDoubt: r.inDoubt,
   };
@@ -154,7 +155,7 @@ export async function openQaDoor(shell: Shell, o: { socket: string; log: EventLo
     }
   };
 
-  const issue = async (target: string, dryRun: boolean, emit: (e: QaEvent) => void): Promise<unknown> => {
+  const issue = async (target: string, { dryRun, checkOnly }: { dryRun: boolean; checkOnly: boolean }, emit: (e: QaEvent) => void): Promise<unknown> => {
     await needOpen();
     const card = runs.get(target);
     const def = card ? (card.cert && certDocByCode(card.cert.code)) : (certDocByCode(target) ?? certDocOf(target));
@@ -162,8 +163,9 @@ export async function openQaDoor(shell: Shell, o: { socket: string; log: EventLo
     if (!runs.certOffered(def.code)) throw new Error('cert.not_offered');
     if (runs.anyActive()) throw new Error('busy');
     const inputs = card?.cert?.inputs ?? certInputsFor(def, '', kstDate(Date.now()), target);
+    if (checkOnly && def.portal !== 'hometax') throw new Error('check_only_hometax');
     if (dryRun) return { dryRun: true, code: def.code, name: def.name, portal: def.portal, inputs };
-    const run = card ?? runs.createCertDraft(def.code, inputs);
+    const run = (!checkOnly && card) || runs.createCertDraft(def.code, inputs, checkOnly ? { checkOnly: 'session' } : {});
     emit({ event: 'run', cert: certView(run) });
     for (;;) {
       o.log.event('qa.cert_start', { runId: run.id, cert: def.code });
@@ -175,7 +177,7 @@ export async function openQaDoor(shell: Shell, o: { socket: string; log: EventLo
         o.log.event('qa.cert_start_failed', { runId: run.id, why: code });
         const wait = /^throttled\.rate:(\d+)$/.exec(code);
         if (!wait) {
-          if (!card && runs.get(run.id)?.status === 'draft') await runs.stop(run.id);
+          if (run !== card && runs.get(run.id)?.status === 'draft') await runs.stop(run.id);
           throw e;
         }
         await sleep(Number(wait[1]) * 1000);
@@ -215,7 +217,7 @@ export async function openQaDoor(shell: Shell, o: { socket: string; log: EventLo
       if (s.locked) return s;
       return { ...s, busy: runs.anyActive(), certs: runs.list().filter((r) => r.cert).map(certView), offered: CERT_DOCS.filter((d) => runs.certOffered(d.code)).map((d) => ({ code: d.code, name: d.name, portal: d.portal })) };
     }
-    if (req.cmd === 'issue') return issue(String(req.target), req.dryRun === true, emit);
+    if (req.cmd === 'issue') return issue(String(req.target), { dryRun: req.dryRun === true, checkOnly: req.checkOnly === true }, emit);
     if (req.cmd === 'chat') return chat(String(req.text));
     if (req.cmd === 'stop') {
       const r = runs.get(String(req.run));

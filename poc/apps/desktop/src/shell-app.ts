@@ -43,7 +43,7 @@ import { startDaemonHost, type DaemonHost, type ShowNotification } from './daemo
 import { loadTheme, saveTheme, type Theme } from './theme-pref.ts';
 import { startUpdateHost, updatePolicy, type UpdateHost } from './update-host.ts';
 import type { AppUpdaterLike, ProviderBase } from './update-electron.ts';
-import { certInfoInSandbox, DocparseError, DOCPARSE_SCHEME, ocrImageInSandbox, paperRasterInSandbox, printPagesInSandbox, paperWordsInSandbox, parsePdfInSandbox, readSheetInSandbox } from './docparse.ts';
+import { certInfoInSandbox, DocparseError, DOCPARSE_SCHEME, ocrImageInSandbox, paperRasterInSandbox, previewPagesInSandbox, printPagesInSandbox, paperWordsInSandbox, parsePdfInSandbox, readSheetInSandbox } from './docparse.ts';
 import { EngineHost } from './engine-host.ts';
 import type { FixtureMode } from './fixture-mode.ts';
 import { GestureClock, isGestureKey, isTypingKey, RateWindow, WakePress } from './gesture.ts';
@@ -130,6 +130,8 @@ const DOC_CODES = new Set([
   'worker_failed', 'parse_failed', 'render_failed', 'too_many_pages', 'print_blocked', 'ocr_failed', 'bad_extract',
   'gesture_required', 'throttled', 'pick_password_tries',
 ]);
+
+const NO_PREVIEW = new Set(['password_required', 'invalid_pdf', 'input_size']);
 
 function docsError(e: unknown): Error {
   const code = (e as { code?: unknown }).code ?? (e as Error).message;
@@ -406,7 +408,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const securityMissing = () => profile === 'business' && profiles().business.auth === SIGN_LABEL.cert && securityBlocks(securityNow());
   const setupNeeds = (): SetupItem[] => [...setupMissing(profiles().business), ...(chromeReady() ? [] : (['chrome'] as const)), ...(securityMissing() ? (['security'] as const) : [])];
   const setupBlocked = () => setupNeeds().length > 0;
-  const runs = new ShellRuns(host, { counterparties: () => cps, auth: () => profiles().business.auth, chromeReady, log: (n, d) => log.event(n, d), crash: opts.crash, prepare: (id: string): Promise<unknown> => prepareNow(id), saleScale: () => saleScale, vatDefault: () => vatDefault, soleProprietor: () => businessSole, playbookReady: (id: string) => localPlaybooks || installedPkgs === null || installedPkgs.has(id), simpleIdentity: async () => (await host.rpc('simpleAuth.load', {})) as SimpleIdentity | null, rememberIdentity: (value) => host.rpc('simpleAuth.save', { value }) });
+  const runs = new ShellRuns(host, { counterparties: () => cps, auth: () => profiles().business.auth, chromeReady, certAlone: () => certAlone(), log: (n, d) => log.event(n, d), crash: opts.crash, prepare: (id: string): Promise<unknown> => prepareNow(id), saleScale: () => saleScale, vatDefault: () => vatDefault, soleProprietor: () => businessSole, playbookReady: (id: string) => localPlaybooks || installedPkgs === null || installedPkgs.has(id), simpleIdentity: async () => (await host.rpc('simpleAuth.load', {})) as SimpleIdentity | null, rememberIdentity: (value) => host.rpc('simpleAuth.save', { value }) });
   let profile: Profile['kind'] = 'business';
   const osText = (b: Uint8Array, kind: 'image' | 'pdf') => osOcrText(b, kind, { sandbox: { raster: paperRasterInSandbox }, dir: openDir, log: (n, d) => log.event(n, d) });
   const pdfOcr = async (b: Uint8Array, o: { password?: string }) => {
@@ -1400,16 +1402,19 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     }
   };
   const resumeStore = new RunResumeStore({ save: (value) => host.rpc('resume.save', { value }), take: () => host.rpc('resume.take', {}) });
-  const resumeWork = () =>
-    pendingWork(
+  let restored = false;
+  const saveResume = async (): Promise<void> => {
+    if (!restored) return;
+    const work = pendingWork(
       runs.list(),
       (r) => runs.batchWaiting(r),
       (id) => cps.find((c) => c.id === id),
+      (r) => runs.followed(r.id),
     );
-  const saveResume = () => resumeStore.save(resumeWork(), Date.now());
+    await resumeStore.save({ ...work, phone: phoneIssue?.saved() ?? [] }, Date.now());
+  };
   runs.on('update', () => void saveResume());
   runs.on('created', () => queueMicrotask(() => void saveResume()));
-  let restored = false;
   const restoreRuns = async () => {
     if (restored) return;
     restored = true;
@@ -1417,10 +1422,13 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const gone = { items: work.items.filter((it) => !runs.get(it.from)), approved: work.approved.filter((a) => !runs.get(a.from)) };
     void saveResume();
     const { items, unsure } = resumePlan(gone, gone.items.length || gone.approved.length ? await pastNow() : []);
+    if (work.phone) phoneIssueOf().restore(work.phone);
+    runs.restoreCerts(work.certs.filter((c) => !runs.get(c.from)));
     runs.restoreUnsure(unsure);
     issueCheck?.back();
+    const first = items.length ? runs.restore(items) : null;
+    phoneIssue?.dropGone();
     if (!items.length) return;
-    const first = runs.restore(items);
     pushBoard();
     if (!first || (onb && !onb.done)) return;
     try {
@@ -2223,6 +2231,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       prepare: (id) => prepareNow(id),
       anyActive: () => runs.anyActive(),
       retryCert: (id) => runs.retryCert(id),
+      checkIssue: (id) => void issueCheck?.again(id, false).catch(() => {}),
+      changed: () => void saveResume(),
       simpleAuth: (id, op, d) => runs.simpleAuth(id, op, d),
       get: (id) => runs.get(id),
       onDraft: () => pushBoard(),
@@ -2795,6 +2805,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     return (await certMemory.has()) ? 'ready' : 'no_password';
   };
   const certLoginReady = async () => (await certLogin()) === 'ready';
+  const certAlone = async (): Promise<'ready' | 'wait' | 'person'> => (screenLocked || warm || reverifying || reportSync?.running ? 'wait' : (await certLoginReady()) ? 'ready' : 'person');
   // 미리 로그인과 같은 조건: 공동인증서 비밀번호를 기억하고 있고 홈택스에 들어갈 준비가 됐을 때만(간편인증은 폰 승인이 있어야 한다)
   const reportLogin = async (): Promise<'ready' | 'simple_auth' | 'not_ready' | 'setup' | 'no_password' | 'cert_expired'> => {
     if (profiles().business.auth !== SIGN_LABEL.simple_auth) return certLogin();
@@ -2889,7 +2900,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     void saveRefresh(settleRefresh(refreshList, code, end, kstToday(Date.now()))).catch((e: Error) => log.event('main.doc_refresh_save_failed', { error: e.message.slice(0, 80) }));
   };
   runs.on('update', (r: RunView) => {
-    if (r.certRetryOf && refreshRuns.has(r.certRetryOf)) refreshRuns.add(r.id);
+    const from = r.certRetryOf ?? (r.checkOnly ? r.resumedFrom : undefined);
+    if (from && refreshRuns.has(from)) refreshRuns.add(r.id);
     const end = r.cert && refreshRuns.has(r.id) ? refreshEndOf(r) : null;
     if (!end || refreshEnded.get(r.id) === refreshEndKey(r)) return;
     refreshEnded.set(r.id, refreshEndKey(r));
@@ -3329,6 +3341,18 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       await openFile(await cardFile({ doc: p.id }));
       return {};
     }),
+    'docs.preview': async (p) => {
+      try {
+        const d = await docBytes(String(p.id));
+        const ext = path.extname(d.name).slice(1).toLowerCase();
+        if (!PRINTABLE.has(ext)) return { pages: [], total: 0 };
+        const { pngs, totalPages } = await previewPagesInSandbox(d.bytes, ext === 'pdf' ? 'pdf' : 'image');
+        return { pages: pngs.map((b) => `data:image/png;base64,${Buffer.from(b).toString('base64')}`), total: totalPages };
+      } catch (e) {
+        if (e instanceof DocparseError && NO_PREVIEW.has(e.code)) return { pages: [], total: 0 };
+        throw docsError(e);
+      }
+    },
     'chat.file': docsCall(async (p) => {
       needGesture(3_000);
       if (!openRate.take(performance.now())) throw new Error('throttled');

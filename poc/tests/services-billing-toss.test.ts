@@ -197,6 +197,21 @@ describe('카드 정기결제(빌링키 PG)', () => {
     assert.deepEqual((await e.db.all<{ status: string }>('SELECT status FROM payments ORDER BY status')).map((p) => p.status), ['failed', 'paid']);
   });
 
+  it('시험 키 때 답을 못 받은 청구는 실결제로 바꾼 뒤의 구독과 프로모션을 막지 않는다', async () => {
+    const s = await login(e, 'mode@example.com');
+    const { accountId } = await e.svc.session(`Bearer ${s}`);
+    e.pg.next.push({ ok: false, uncertain: true, code: 'network' });
+    await subscribe(e, s);
+    await e.svc.cancelSubscription({ accountId });
+    Object.assign(e.pg.billing, { mode: 'live' });
+    assert.equal(await e.db.tx((q) => e.svc.setPromo(q, accountId, e.clock.now() + 1)), true);
+    e.clock.advance(60_000);
+    const { ref, done } = await subscribe(e, s);
+    assert.ok(done.text.includes('구독을 시작했어요'), done.text);
+    assert.equal((await st(e, ref)).status, 'active');
+    assert.deepEqual((await e.db.all<{ mode: string; status: string }>('SELECT mode, status FROM payments ORDER BY mode')).map((p) => [p.mode, p.status]), [['live', 'paid'], ['test', 'charging']]);
+  });
+
   it('해지하고 다시 구독하면 이미 낸 기간이 끝난 뒤에 청구한다. 답을 못 받은 갱신 결제도 같다', async () => {
     const s = await login(e, 'back@example.com');
     const { accountId } = await e.svc.session(`Bearer ${s}`);
