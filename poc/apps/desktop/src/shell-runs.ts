@@ -1697,7 +1697,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     this.autoRetryAfter(r, code);
   }
 
-  /** 증명서는 PDF를 받아야 발급이다(ADR-103). 신청이 나가기 전에 멈춘 실행이면 undefined이고 여느 실행처럼 끝난다. */
+  /** 증명서는 PDF를 받아야 발급이다(ADR-104). 신청이 나가기 전에 멈춘 실행이면 undefined이고 여느 실행처럼 끝난다. */
   private certEndOf(portal: CertPortal, status: string, code: string | undefined, looked: boolean): RunView['certEnd'] {
     const reason = CERT_REFUSED[code ?? ''];
     if (reason) return { kind: 'refused', reason };

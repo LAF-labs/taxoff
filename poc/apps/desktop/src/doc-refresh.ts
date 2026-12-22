@@ -62,7 +62,7 @@ export function nextToRun(rows: readonly CertRow[]): CertRow | null {
 
 export type RefreshEnd = { ok: true } | { ok: false; failure: string; wait: boolean };
 
-/** wait: 신청이 나갔는데 PDF를 못 받았다(ADR-062, ADR-103). 다음 날 또 신청하지 않고 석 달 뒤로 미룬다. */
+/** wait: 신청이 나갔는데 PDF를 못 받았다(ADR-062, ADR-104). 다음 날 또 신청하지 않고 석 달 뒤로 미룬다. */
 export function refreshEndOf(r: Pick<RunView, 'status' | 'stoppedNote' | 'replaced' | 'inDoubt' | 'certEnd'>): RefreshEnd | null {
   if (r.replaced) return null;
   if (r.status === 'done') return { ok: true };

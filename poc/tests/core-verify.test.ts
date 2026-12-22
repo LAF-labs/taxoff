@@ -368,7 +368,7 @@ describe('verify 핸들러(실행 조율기 밖)', () => {
   });
 });
 
-describe('신청 전 목록 확인(prior)과 신청 행 상태(rowState, ADR-103)', () => {
+describe('신청 전 목록 확인(prior)과 신청 행 상태(rowState, ADR-104)', () => {
   const CERT = loadPkg('hometax.cert.financial_statements');
   const at = <T extends StepOf<'prior'> | StepOf<'verify'> | StepOf<'gate'>>(id: string) => CERT.playbook.steps.find((s) => s.id === id) as T;
   const PRIOR = at<StepOf<'prior'>>('s10');

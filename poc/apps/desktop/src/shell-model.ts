@@ -395,7 +395,7 @@ export interface RunViewBase {
   confirmed: boolean;
   result: { approvalNo: string; mailTo: string; docId: string; doneAt: string; mailConfirmed: boolean; noFile?: boolean } | null;
   stoppedNote?: string;
-  /** PDF 없이 끝난 증명서(ADR-103). refused: 홈택스가 발급하지 않았다. reason은 카드에만 쓴다. missing: 받지 못했다. again이면 다시 해도 두 번 신청하지 않는다. */
+  /** PDF 없이 끝난 증명서(ADR-104). refused: 홈택스가 발급하지 않았다. reason은 카드에만 쓴다. missing: 받지 못했다. again이면 다시 해도 두 번 신청하지 않는다. */
   certEnd?: { kind: 'refused'; reason: string } | { kind: 'missing'; again: boolean };
   warnings: string[];
   action?: string;

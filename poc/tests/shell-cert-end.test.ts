@@ -53,7 +53,7 @@ async function started(code: CertCode = 'H-09') {
   return { host, runs, id, docs, phase, end, signing, issuing, run: () => runs.get(id)! };
 }
 
-describe('증명서 실행의 끝(ADR-103)', () => {
+describe('증명서 실행의 끝(ADR-104)', () => {
   it('확인 중과 받는 중 카드에 [중지]가 있고, 누르면 바로 멈춘다', async () => {
     const t = await started();
     t.signing();

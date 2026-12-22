@@ -19,7 +19,8 @@ import {
   type SummaryLine,
 } from '../apps/desktop/src/approval-gate.ts';
 import { childEnv } from '../apps/desktop/src/child-env.ts';
-import { GestureClock, isGestureKey, isTypingKey, RateWindow } from '../apps/desktop/src/gesture.ts';
+import { GestureClock, isGestureKey, isTypingKey, RateWindow, WakePress } from '../apps/desktop/src/gesture.ts';
+import { WAKE_PRESS_REFUSED } from '../apps/desktop/src/ipc.ts';
 import { today as fixtureToday } from '../apps/desktop/src/h01-fixture.ts';
 import { DEBUG_SWITCHES, findDebugSwitch } from '../apps/desktop/src/harden.ts';
 import { MAX_TRIES, PICK_TTL_MS, PickStore } from '../apps/desktop/src/pick-store.ts';
@@ -154,6 +155,26 @@ describe('audit-d: D4 사용자 동작 결속(N-27)', () => {
     assert.equal(isTypingKey({ type: 'keyDown' }), true);
     assert.equal(isTypingKey({ type: 'keyUp' }), false);
     assert.equal(isTypingKey({ type: 'char' }), false);
+  });
+
+  it('다른 앱에서 돌아온 첫 누름만 표시하고, 다시 누르거나 글쇠를 치면 푼다(ADR-094)', () => {
+    const w = new WakePress();
+    w.press(100);
+    assert.equal(w.on, false);
+    w.woke(1000);
+    w.press(1450);
+    assert.equal(w.on, true);
+    w.press(1480);
+    assert.equal(w.on, false, '두 번째 누름은 막지 않는다');
+    w.woke(2000);
+    w.press(2600);
+    assert.equal(w.on, false, '0.5초가 지났다');
+    w.woke(3000);
+    w.press(3100);
+    w.key();
+    assert.equal(w.on, false);
+    for (const m of ['run.prepare', 'bulk.issue', 'billing.subscribe', 'secret.answer', 'docs.delete', 'counterparty.delete', 'account.delete']) assert.ok(WAKE_PRESS_REFUSED.has(m), m);
+    for (const m of ['shell.surface', 'counterparties.list', 'request.send', 'bank.overview', 'run.redraft']) assert.ok(!WAKE_PRESS_REFUSED.has(m), m);
   });
 
   it('RateWindow allows 3 per 60s and refuses the 4th', () => {
