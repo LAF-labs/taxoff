@@ -580,6 +580,15 @@ export class IrRun {
         runToken, bundle: bundleInfoFrom(BundleCatalog.load()), journal: i.journal,
       })
       : null;
+    const sv = i.ir.secret;
+    let once = false;
+    const sendOnce = async (on: boolean): Promise<boolean> => {
+      if (!sv || (!on && !once)) return true;
+      const r = await sv.vault.rpc<{ ok?: unknown; guarded?: unknown }>('browser.sendOnce', { on }).catch(() => null);
+      i.journal('send_once.set', { on, ok: r?.ok === true, guarded: r?.guarded === true });
+      once = on && r?.ok === true;
+      return r?.ok === true;
+    };
     const commit = new LedgerCommitPort({
       db: i.db, ledger: i.ledger, intentId: i.intentId, ir, dict,
       row: (x) => this.history?.row(x) ?? null,
@@ -588,9 +597,12 @@ export class IrRun {
       pageUrl: () => page.url(),
       verifyRef: (v) => book.ref(v) ?? null,
       baseline: (v) => book.baseline(v),
+      guard: {
+        arm: async () => ((await sendOnce(true)) ? { ok: true } : { ok: false, code: 'commit_guard.arm_refused' }),
+        disarm: async () => void (await sendOnce(false)),
+      },
       journal: i.journal,
     });
-    const sv = i.ir.secret;
     const ps = files.strings;
     if (sv && (ps['popup.hide'] || ps['popup.window.close'])) {
       void sv.vault
@@ -828,6 +840,7 @@ export class IrRun {
             }
           }
         }
+        if (kind !== 'report' && phase !== 'login') await sendOnce(true);
         i.handoff?.({ phase, ...(out.code ? { code: out.code } : {}), stepId: out.at });
         enforcer.pauseClock();
         const cmd = left > 0 ? await this.waitCommand(left) : 'cap';
@@ -855,6 +868,7 @@ export class IrRun {
         if (r === 'committed') out = { state: 'CompletedWithIssues', at: null, code: 'save_pdf.failed' };
       }
     } finally {
+      await sendOnce(false);
       page.off('close', this.pageGone);
       c.dispose();
       this.dropIssueLock();
