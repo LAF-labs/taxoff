@@ -111,6 +111,8 @@ const TOTAL_BEFORE = new RegExp(
   String.raw`(?:^|(?<!(?:할인|추가|더한|깎은|뺀|차액) ?)${TOTAL} ?|^(?:(?:\[NAME_\d+\](?:은|는|거|건)?|아니야?|아뇨|아|음|그냥|근데|그럼|그러면|네|응|이거|그거|얘는?|원래|다시|이번엔?|전부|다 ?해서|(?:세금)?계산서(?:는|를)?|\[AMT_\d+\]원?(?:이|은|는)? ?(?:말고|아니고|아니라)|(?:\[AMT_\d+\]원?(?:만|을)? ?)?(?:더 ?)?(?:깎아|빼|더해|할인해|추가해|줄여|올려|내려) ?(?:줘)?서) )+)$`,
   'u',
 );
+/** "배송비 10만원 더해서 310만원으로"의 앞부분. 더하거나 뺄 것을 부른 말 하나까지만 받고, "개당", "단가"처럼 한 개 값을 부르거나 "볼펜은"처럼 다른 것과 가르는 말은 받지 않는다. */
+const SUM_BEFORE = /^(?:\[NAME_\d+\](?:은|는|거|건)? )?(?!단가)(?:([가-힣]{1,10})(?<![은는이가도당씩]) )?\[AMT_\d+\]원?(?:만|을)? ?(?:더 ?)?(?:더해|추가해|포함해|합쳐|얹어|보태|붙여|넣어|빼|깎아|할인해|줄여) ?(?:줘)?서 $/u;
 /** 금액 앞의 이 말은 그 금액이 줄이거나 늘릴 만큼이라는 뜻이다("추가로 10만원", "빼줘 10만원"). */
 const PART_BEFORE = /(?:^| )(?:추가로?|더|덜|거기다가?|거기에|거기서|(?:깎아|빼|올려|내려|줄여|늘려) ?줘) $/u;
 const TOTAL_AFTER = new RegExp(
@@ -179,7 +181,20 @@ export function isDraftAmount(lines: readonly string[], token: string, asked: bo
   const [before, after] = [line.slice(0, at), line.slice(at + token.length)];
   if (asked) return !PART_BEFORE.test(before);
   const field = /,? ?(?:품목|비고|메일|이메일|날짜|작성일|수량)/u.exec(after);
-  return before.length <= LINE_MAX && after.length <= LINE_MAX && (TOTAL_BEFORE.test(before) || (/^\[AMT_\d+\]원?에서 $/u.test(before) && TO.test(after))) && TOTAL_AFTER.test((field ? after.slice(0, field.index) : after).trimEnd());
+  return before.length <= LINE_MAX && after.length <= LINE_MAX && (TOTAL_BEFORE.test(before) || (SUM_BEFORE.test(before) && TO.test(after)) || (/^\[AMT_\d+\]원?에서 $/u.test(before) && TO.test(after))) && TOTAL_AFTER.test((field ? after.slice(0, field.index) : after).trimEnd());
+}
+
+/** "배송비 10만원 더해서 310만원으로"에서 더하거나 뺀 것의 이름. 카드의 품목이 아니다. */
+export function summedItem(line: string): string | null {
+  const said = spokenLine(line.split(PICKED)[0]!);
+  return SUM_BEFORE.exec(said.slice(0, said.lastIndexOf('[AMT_')))?.[1] ?? null;
+}
+
+/** 열린 카드 하나를 두고 새 금액이 아닌 금액을 말했는가("배송비 10만원 넣어줘"). 모델이 금액을 빼고 품목만 넘겨도 카드를 고치지 않고 얼마인지 묻는다. */
+export function leavesOutAmount(lines: readonly string[], asked: boolean): boolean {
+  const line = (lines.at(-1) ?? '').split(PICKED)[0]!;
+  const token = line.match(/\[AMT_\d+\]/g)?.at(-1);
+  return token !== undefined && !OTHER_FIELD.test(line) && !asksNew(line) && !isDraftAmount(lines, token, asked);
 }
 
 const spokenLine = (line: string): string => plain(line).replace(/(?:부가세|세금|vat)[는를은]? ?(?:포함|별도|빼고)(?:해서|한|된)?(?=(?:으로|로)?(?: |$))/giu, ' ').replace(/ +/g, ' ').trim();
@@ -228,6 +243,9 @@ export const saidNew = (line: string): boolean => /새로|(?:^| )또 |(?:하나|
 const DONE = /고마|감사|됐어|됐습|수고|완료/u;
 export const asksNew = (line: string): boolean => asksOrder(line) || saidNew(line);
 const changes = (line: string): boolean => (HAS_AMOUNT.test(line) ? amountRole([line], []).diff : !OTHER_FIELD.test(line) && FIX_PLAIN.test(line)) && !asksNew(line);
+
+/** 열린 카드가 없을 때 이미 끊은 계산서를 고쳐 달라는 말인가("A상사 290만원으로 바꿔 줘"). 더하라는 말인지 새로 끊으라는 말인지 모르면 아니다. */
+export const fixesIssued = (line: string): boolean => !asksNew(line) && !OTHER_FIELD.test(line) && (HAS_AMOUNT.test(line) ? amountRole([line], []).role === 'change' : FIX_PLAIN.test(line));
 
 /**
  * 지금 한 말이 있는 계산서를 바꾸라는 말("10만원 더", "계산서 고쳐 줘")에 이어진 말인가. 다른 거래처를 부르면 끝나고,
