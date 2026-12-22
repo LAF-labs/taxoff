@@ -58,13 +58,19 @@ export interface KeypadKey {
   y: number;
 }
 
-/** 칸 객체(this)에서 키패드 단추 목록을 읽는다. 좌표는 최상위 창 기준 CSS 픽셀. 키패드가 안 보이면 []. */
+/**
+ * 칸 객체(this)에서 키패드 단추 목록을 읽는다. 좌표는 최상위 창 기준 CSS 픽셀. 키패드가 안 보이면 [].
+ * 칸에 딸린 키패드(id_layout, nppfs-keypad-id|name)가 있으면 그것만 본다: 닫혀 있으면 []이고 부르는 쪽이 칸을 눌러 연다.
+ * 그런 키패드가 없을 때만 보이는 단추가 10개 넘는 가장 작은 div를 찾는다(우리 기업 12-22: 닫힌 키패드 대신 팝업 전체를 집어 숫자 단추를 못 찾았다).
+ */
 export const KEYPAD_KEYS_FN = `function () {
   const visible = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
   const doc = this.ownerDocument;
   const own = (this.id && (doc.getElementById(this.id + '_layout') || doc.getElementById('nppfs-keypad-' + this.id))) || (this.name && doc.getElementById('nppfs-keypad-' + this.name)) || null;
-  const roots = own && visible(own) ? [own] : [...doc.querySelectorAll('div')].filter((d) => visible(d) && d.querySelectorAll('[aria-label]').length >= 10 && d.querySelectorAll('div').length < 400);
-  const root = roots.sort((a, b) => a.querySelectorAll('[aria-label]').length - b.querySelectorAll('[aria-label]').length)[0];
+  if (own && !visible(own)) return [];
+  const shown = (d) => [...d.querySelectorAll('[aria-label]')].filter(visible).length;
+  const roots = own ? [own] : [...doc.querySelectorAll('div')].filter((d) => visible(d) && d.querySelectorAll('div').length < 400 && shown(d) >= 10);
+  const root = roots.sort((a, b) => shown(a) - shown(b))[0];
   if (!root) return [];
   root.scrollIntoView({ block: 'nearest' });
   let dx = 0, dy = 0, w = doc.defaultView;

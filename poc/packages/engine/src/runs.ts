@@ -386,9 +386,13 @@ export class RunService extends EventEmitter {
     const intentId = ulid();
     const inputsHash = sha256hex(jcs({ playbookId: p.playbookId, inputs }));
     const businessKey = certBusinessKey({ playbookId: p.playbookId, bizNo: profile.bizNo, day: kstDay(this.rate.clock().now), inputs });
-    if (site.portal.kind === 'gov24' && this.ledger.history({ cpBizNoHmac: this.hmac('cert', profile.bizNo.replace(/\D/g, '')), recipientEmailHmac: null, businessKey }).businessKeyStates.includes('committed')) {
-      this.d.log.event('run.cert_already_issued_today', { playbook: p.playbookId });
-      throw new RunEnd('failed', 'cert.already_issued_today');
+    if (site.portal.kind === 'gov24') {
+      const states = this.ledger.history({ cpBizNoHmac: this.hmac('cert', profile.bizNo.replace(/\D/g, '')), recipientEmailHmac: null, businessKey }).businessKeyStates;
+      const code = states.includes('committed') ? 'cert.already_issued_today' : states.some((x) => x !== 'not_committed') ? 'cert.earlier_unconfirmed' : null;
+      if (code) {
+        this.d.log.event('run.cert_not_repeated', { playbook: p.playbookId, code });
+        throw new RunEnd('failed', code);
+      }
     }
     const a = this.launch({
       runId: p.runId, intentId, inputsHash, irPkg, playbookId: files.manifest.id, playbookVersion: files.manifest.version, digest: irPkg.pkg.manifestDigest, profile,
@@ -901,7 +905,7 @@ export class RunService extends EventEmitter {
     const ir = a.pkg!;
     const playbookId = ir.pkg.files.manifest.id;
     const runInputs = inputs ? { ...irInputs(inputs), ...(a.amend?.extra ?? {}) } : a.bulk ? a.bulk.inputs : a.report ? a.report.inputs : { ...a.cert?.inputs };
-    if (this.d.record && !a.warm) {
+    if (this.d.record && !a.warm && a.portal.kind !== 'gov24') {
       a.rec = new RunRecorder({
         dir: this.d.record.dir, runId: a.runId, flow: playbookId, version: ir.pkg.files.manifest.version, parts: packageParts(ir.pkg.files), app: this.d.record.app, inputs: runInputs,
         profile: { bizNo: profile.bizNo, corpNo: profile.corpNo, displayName: profile.displayName, repName: profile.repName, address: profile.address, email: profile.email, certName: profile.certName },

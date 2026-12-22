@@ -52,7 +52,7 @@ import { CARD_COMMANDS, CARD_READ_QUERIES } from './protocol.ts';
 import { PAYROLL_EMPLOYEE_COMMANDS, PAYROLL_EMPLOYEE_READ_QUERIES } from './protocol.ts';
 import { BUNDLE_PC_COMMANDS, BUNDLE_PC_READ_QUERIES } from './protocol.ts';
 import { retireCodef } from './codef-retire.ts';
-import { BANK_WEB_COMMANDS, bankWebConnect, bankWebMethods, bankWebRegister, bankWebSource, type BankWebRegisterPorts } from './bank/web.ts';
+import { BANK_WEB_COMMANDS, BANK_WEB_HUMAN_TURN_MS, bankWebConnect, bankWebMethods, bankWebRegister, bankWebSource, type BankWebRegisterPorts } from './bank/web.ts';
 import { kstDay } from './policy.ts';
 import { RunService, type AmendStartParams, type StartParams } from './runs.ts';
 import type { CertStartParams } from './cert.ts';
@@ -132,7 +132,7 @@ const BANK_WEB = new Set<string>(BANK_WEB_COMMANDS);
 /** 은행 누리집 받기가 실행 탭을 쓰는 중이다. 그동안 홈택스 실행과 탭 열기는 busy다 */
 let bankReading = 0;
 const RUN_STARTS = new Set(['run.start', 'run.startCert', 'run.startAmend', 'run.startReport', 'run.startFind', 'run.prewarm', 'run.warm', 'run.reverify', 'browser.open']);
-/** 금고 실행은 main만 연다(control 포트). 은행 누리집 받기는 main에 실행을 청하고 이만큼 기다린다 */
+/** 금고 실행은 main만 연다(control 포트). 은행 누리집 받기는 main에 실행을 청하고 이만큼 기다린다. 사람이 누른 받기는 main이 차례를 기다리는 시간만큼 더 기다린다 */
 const BANK_RUN_WAIT_MS = 60_000;
 const bankRunWaits = new Map<string, (runId: string | null) => void>();
 function leaseBankRun(o: { unattended: boolean }): Promise<{ runId: string; release(): void } | null> {
@@ -140,7 +140,7 @@ function leaseBankRun(o: { unattended: boolean }): Promise<{ runId: string; rele
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
       if (bankRunWaits.delete(reqId)) resolve(null);
-    }, BANK_RUN_WAIT_MS);
+    }, BANK_RUN_WAIT_MS + (o.unattended ? 0 : BANK_WEB_HUMAN_TURN_MS));
     timer.unref();
     bankRunWaits.set(reqId, (runId) => {
       clearTimeout(timer);

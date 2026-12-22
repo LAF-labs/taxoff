@@ -37,7 +37,7 @@ const draw = (box, ...parts) => {
   }
   return s;
 };
-const mark = () => draw(24, ['rect', { class: 'onb-mark-bg', width: 24, height: 24, rx: 6.5 }], ['path', { class: 'onb-mark-doc', d: 'M8.6 5.8h4.6l2.6 2.6v8.8a1 1 0 0 1-1 1H8.6a1 1 0 0 1-1-1V6.8a1 1 0 0 1 1-1z' }], ['path', { class: 'onb-mark-tick', d: 'M9.8 12.9l1.6 1.6 2.9-3' }]);
+const mark = () => h('img', { src: 'mark.svg', alt: '' });
 const pointer = () => {
   const s = draw(24, ['path', { d: 'M5 3l14 8-6 1.6L10 19z' }]);
   s.classList.add('onb-cursor');
@@ -333,7 +333,7 @@ const SCREEN = {
           if (noCert) noCert.hidden = true;
           sec.append(
             securityBox(st, act.security, () => {
-              act.toast('보안 프로그램이 준비됐어요');
+              act.toast('보안 프로그램이 준비됐어요', 'done');
               if (noCert) noCert.hidden = false;
             }),
           );

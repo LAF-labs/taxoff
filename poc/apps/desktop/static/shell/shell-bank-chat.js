@@ -3,7 +3,6 @@ import { pickModal, sheetHead } from './shell-ui.js';
 import { atText, btn, h, icon, josa } from './shell-views.js';
 
 const BANK_PHONE = { 우리은행: '1588-5000' };
-const RETRY_MS = 10 * 60 * 1000;
 
 
 const shape = (bank, d) => (bank === '우리은행' && d.length === 13 ? `${d.slice(0, 4)}-${d.slice(4, 7)}-${d.slice(7)}` : d);
@@ -13,7 +12,7 @@ const FAIL = {
   pw_locked: (b) => `은행에서 비밀번호를 막았어요.${BANK_PHONE[b] ? ` ${b} ${BANK_PHONE[b]}` : ''}`,
   not_member: (b) => `${b} 인터넷뱅킹에 가입돼 있지 않아요.`,
   site_changed: (b) => `${b} 화면이 바뀌어 지금은 못 가져와요. 고치면 알려 드릴게요.`,
-  bank_busy: (b) => `${josa(b, '이')} 대답하지 않아요. 10분 뒤 다시 할게요.`,
+  bank_busy: () => '다른 일을 하는 중이에요. 끝나면 다시 눌러 주세요.',
   bank_extra_step: (b) => `${b}에서 한 번 더 확인할 게 있어요. ${b} 사이트에서 한 번 로그인해 마치고 다시 해 주세요.`,
   too_soon: (b, at) => `방금 가져왔어요. ${Math.max(1, Math.ceil((Date.parse(at) - Date.now()) / 60_000)) || 5}분 뒤에 다시 할 수 있어요.`,
 };
@@ -192,7 +191,7 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
       if (r) return fail(f, r, again);
     }
     const j = await poll(accountId);
-    if (j?.state !== 'done') return fail(f, j?.code ?? null, again, j?.retryAt, () => fetchAll(f, accountId, true));
+    if (j?.state !== 'done') return fail(f, j?.code ?? null, again, j?.retryAt);
     finish(f, j);
   }
 
@@ -206,14 +205,12 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
     );
   }
 
-  function fail(f, code, retry, retryAt, later = null) {
+  function fail(f, code, retry, retryAt) {
     code = code?.replace(/^source\./, '') ?? null;
-    if (code === 'bank_busy' && !later) code = null;
     const text = (FAIL[code] ?? (() => '지금은 못 가져왔어요. 조금 뒤 다시 해 주세요.'))(f.bank, retryAt);
     if (f.items) progress(f, f.items.map(([t, st]) => [t, st === 'now' ? 'todo' : st]));
     const again = !FAIL[code] || code === 'bank_extra_step';
     say(h('div', { class: 'sx-app', 'data-bank-fail': code ?? 'other' }, h('p', {}, text), again ? h('div', { class: 'sx-actions' }, btn('다시 하기', () => retry(), '', { 'data-act': 'bank-retry' })) : null));
-    if (code === 'bank_busy') setTimeout(() => void later(), RETRY_MS);
     return again;
   }
 
@@ -243,7 +240,7 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
       return register(f);
     }
     if (code === 'not_this_bank') return askNumber(f, FAIL.not_this_bank(f.bank));
-    if (fail(f, code, () => connect(f, card), j?.retryAt, r?.ok ? () => fetchAll(f, r.accountId, true) : null)) card.spent();
+    if (fail(f, code, () => connect(f, card), j?.retryAt)) card.spent();
   }
 
   function register(f) {
