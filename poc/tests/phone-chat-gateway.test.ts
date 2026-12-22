@@ -103,7 +103,7 @@ describe('폰 대화 끝에서 끝: 폰 코어 → 게이트웨이(chat 범위) 
     assert.equal(r.text, '한빛전자 카드를 만들었어요. 맡기면 PC를 켰을 때 시작해요.');
     const card = r.show.find((x) => x.type === 'card');
     assert.ok(card && card.type === 'card');
-    assert.deepEqual([card.draft.amount, card.draft.vat, card.draft.item], [550000, 'separate', '컨설팅']);
+    assert.deepEqual([card.draft.amount, card.draft.vat, card.draft.item], [550000, null, '컨설팅']);
     assert.equal(e.provider.specs.length, 2);
     const [first, second] = e.provider.specs as [RespondSpec, RespondSpec];
     assert.equal(first.prefix, toolsetPrefix(CHAT_PHONE));

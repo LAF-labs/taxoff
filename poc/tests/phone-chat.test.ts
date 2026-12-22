@@ -249,6 +249,23 @@ describe('폰 대화: 수정세금계산서 카드는 같은 계산서에 하나
     assert.deepEqual([fix!.card.said.supply, (await which.chat.drafts()).length], [290000, 0]);
     assert.equal(reply(await which.chat.send('한빛전자 지워줘')).ask?.kind, 'which_card');
   });
+
+  it('열린 카드의 부가세는 사장님이 부가세를 말했을 때만 바꾸고, 모델이 길이 상한에 닿으면 얼마인지 묻는다', async () => {
+    const t = rig({ copy: { ...COPY, issued }, script: (r, n) => (r.replay.length ? say(n, 'did', '네.') : call(n, 'invoice_draft', { counterparty: '[NAME_1]', amount: r.text.match(/\[AMT_\d+\]/g)!.at(-1), vat: 'separate', item: '부품' })) });
+    const cards = async () => (await t.chat.drafts()).map((d) => [d.amount, d.vat]);
+    await t.chat.send('한빛전자 300만원 끊어줘');
+    t.setScript((r, n) => (r.replay.length ? say(n, 'did', '바꿨어요.') : call(n, 'draft_edit', { draft: r.text.match(/카드 (d\d+)/)![1], amount: null, vat: 'included', item: null })));
+    await t.chat.send('그냥 290만원');
+    assert.deepEqual(await cards(), [[2900000, null]]);
+    await t.chat.send('부가세 포함으로 바꿔줘');
+    assert.deepEqual(await cards(), [[2900000, 'included']]);
+    assert.equal(reply(await t.chat.send('배송비 포함이야')).ask?.kind, 'amount');
+    assert.deepEqual(await cards(), [[2900000, 'included']]);
+    t.setScript(() => ({ status: 'error', code: 'chat.unavailable', cutOff: true }));
+    assert.equal(reply(await t.chat.send('배송비 10만원 넣어줘')).ask?.kind, 'amount');
+    t.setScript(() => ({ status: 'error', code: 'chat.unavailable' }));
+    assert.equal((await t.chat.send('배송비 10만원 넣어줘')).kind, 'unavailable');
+  });
 });
 
 describe('폰 대화: 컨텍스트와 가림', () => {
