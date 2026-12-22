@@ -111,6 +111,23 @@ function assertNoRaw(reqs: readonly PhoneRespondRequest[], extra: readonly strin
   }
 }
 
+describe('폰 대화: 못 읽는 금액과 긴 상호', () => {
+  it('금액을 못 읽는 말("육십")이면 앞에 나온 금액으로 카드를 만들지 않고, 띄어 쓴 "한빛전자 인쇄에"는 그 거래처인지 묻는다', async () => {
+    const drafted = async (...texts: string[]) => {
+      const t = rig({ script: (r, n) => (r.replay.length ? say(n, 'ask', '얼마로 할까요?', [], 'amount') : call(n, 'invoice_draft', { counterparty: '[NAME_1]', amount: '[AMT_1]', vat: null, item: '인쇄' })) });
+      let last = { text: '', cards: 0 };
+      for (const text of texts) {
+        const r = reply(await t.chat.send(text));
+        last = { text: r.text, cards: r.show.length };
+      }
+      return last;
+    };
+    assert.equal((await drafted('한빛전자에 55만원 인쇄비 끊어줘')).cards, 1);
+    assert.deepEqual(await drafted('한빛전자에 55만원 인쇄비 끊어줘', '한빛전자 육십으로 하나 끊어줘'), { text: '얼마로 할까요?', cards: 0 });
+    assert.deepEqual(await drafted('한빛전자 인쇄에 55만원 끊어줘'), { text: '혹시 이 거래처인가요?', cards: 0 });
+  });
+});
+
 describe('폰 대화: 컨텍스트와 가림', () => {
   it('한 번 부를 때 [사실] → [지금] 순서로 싣고, 이름·금액·사업자번호는 토큰으로만 나간다', async () => {
     const t = rig();
