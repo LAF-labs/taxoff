@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { bizNoKind } from '@sax/db';
 import type { LocateCandidate, LocateModel } from '../core/locate.ts';
 import { SourceError, type SourceFetchResult, type SourceRow, type TxnSource } from './source.ts';
 
@@ -27,7 +28,8 @@ export function bankAccountScope(code: string, number: string): string {
   return `business-b${code}-${createHash('sha256').update(`${code}|${number}`).digest('hex').slice(0, 16)}`;
 }
 
-/** 금고가 거절한 까닭 → 원천 코드. 사람 손이 필요한 것(source.pw_*, needs_register, needs_user)은 연결을 오류로 바꾼다. */
+/** 금고가 거절한 까닭 → 원천 코드. 사람 손이 필요한 것(source.pw_*, needs_register, needs_user)은 연결을 오류로 바꾼다.
+ * 비밀번호를 보냈는데 은행이 받았는지 모르면(unconfirmed) source.login_unclear다: 틀린 비밀번호일 수 있어 다음 날 스스로 다시 넣지 않는다. */
 const VAULT_CODES: Readonly<Record<string, string>> = {
   pw_wrong: 'source.pw_wrong',
   pw_locked: 'source.pw_locked',
@@ -42,6 +44,11 @@ const VAULT_CODES: Readonly<Record<string, string>> = {
   tab_lost: 'source.unavailable',
   typing_failed: 'source.typing_failed',
   cancelled: 'source.cancelled',
+  site_timeout: 'source.failed',
+  site_alert: 'source.failed',
+  period_not_set: 'source.failed',
+  timeout: 'source.failed',
+  vault_error: 'source.failed',
 };
 
 type QuickHint = { id: string } | { name: string };
@@ -52,7 +59,7 @@ interface QuickMiss {
   namePattern: string;
   listing: Array<{ n: number; name: string; id: string | null }>;
 }
-type Read = { ok?: boolean; reason?: string; rows?: QuickRow[]; misses?: QuickMiss[] };
+type Read = { ok?: boolean; reason?: string; rows?: QuickRow[]; misses?: QuickMiss[]; unconfirmed?: boolean };
 
 /** 화면이 바뀌어 고정 선택자로 못 찾을 때 위치 찾기 모델을 부르는 횟수: 칸·단추마다, 그리고 한 번 받기 전체 */
 export const BANK_WEB_LOCATE_PER_SLOT = 2;
@@ -86,6 +93,7 @@ export interface BankWebPorts {
   open(): Promise<{ targetId: string }>;
   vault: { rpc<T>(method: string, params: Record<string, unknown>): Promise<T> };
   /** 빠른조회 본인 확인 칸에 넣는 사업자등록번호 */
+  /** 빠른조회 1단계 본인 확인 칸: 법인은 사업자등록번호 10자리, 개인사업자는 'birth'(대표 생년월일, 금고가 묻는다). 모르면 null */
   ownerNo(profileId: string): string | null;
   busy(): boolean;
   /** 받는 동안 실행 탭을 잡아 둔다. 그동안 홈택스 실행은 시작하지 않는다. 돌려준 함수로 놓는다 */
@@ -93,6 +101,14 @@ export interface BankWebPorts {
   /** 이 실행의 위치 찾기 모델(결정 모델 먼저, 그다음 생성 모델). 없으면 화면이 바뀐 것으로 끝낸다 */
   locate?(runId: string): LocateModel | null;
   now?(): number;
+}
+
+/** 은행 안내 "개인사업자 생년월일 6자리 입력"(우리 빠른조회 실화면 2026-12-22) */
+export function bankOwner(p: { bizNo: string | null; corpNo: string | null }): string | null {
+  const no = p.bizNo?.replace(/\D/g, '') ?? '';
+  if (!no) return null;
+  const kind = bizNoKind(no);
+  return !p.corpNo && (kind === 'individual' || kind === 'exempt') ? 'birth' : no;
 }
 
 function sameTimeAmountBalanceKey(r: QuickRow): string {
@@ -197,7 +213,7 @@ export function bankWebSource(i: BankWebPorts): TxnSource {
         release();
       }
       if (!res.ok || !Array.isArray(res.rows)) {
-        const c = VAULT_CODES[String(res.reason)] ?? 'source.site_changed';
+        const c = res.unconfirmed ? 'source.login_unclear' : (VAULT_CODES[String(res.reason)] ?? 'source.site_changed');
         const canRetryRightAfterFix = c !== 'source.site_changed' && c !== 'source.too_many_rows';
         if (canRetryRightAfterFix) last.delete(account.id);
         opts.onProgress?.({ state: 'failed', code: c });
@@ -225,21 +241,30 @@ interface BankHandle {
 
 /**
  * 계좌를 은행 누리집 받기로 잇고 첫 받기를 시작한다(사람이 시작한 받기라 처음 한 번 계좌 비밀번호를 앱 입력 창으로 묻는다).
- * 같은 번호 계좌가 있으면 그것을 잇는다(파일로 먼저 넣은 계좌).
+ * 같은 번호 계좌가 있으면 그것을 잇는다(파일로 먼저 넣은 계좌). accountId를 주면 그 계좌를 번호를 다시 묻지 않고 잇는다([다시 연결]).
+ * 은행이 계좌 비밀번호를 받아 첫 받기가 끝나기 전에는 연결이 덜 끝난 것이다: 이미 이 원천으로 받고 있던 계좌가 아니면 자동 오류(source.needs_user)로 두고,
+ * 첫 받기가 성공하면 BankService가 자동 연결로 바꾼다. 그 전에는 하루 한 번 받기가 은행에 가지 않는다(2026-12-22: 비밀번호를 못 넣은 계좌가 "자동으로 가져와요"로 보였다).
  */
-export async function bankWebConnect(bank: BankHandle, profileId: string, p: { bank?: unknown; account?: unknown }): Promise<{ ok: true; accountId: string } | { ok: false; code: string }> {
+export async function bankWebConnect(bank: BankHandle, profileId: string, p: { bank?: unknown; account?: unknown; accountId?: unknown }): Promise<{ ok: true; accountId: string } | { ok: false; code: string }> {
   const code = typeof p.bank === 'string' ? bankWebCode(p.bank) : null;
-  const number = typeof p.account === 'string' ? p.account.replace(/[\s-]/g, '') : '';
   if (!code || !BANK_WEB_BANKS[code]?.quick) return { ok: false, code: 'source.unsupported_bank' };
-  if (!/^\d{10,14}$/.test(number)) return { ok: false, code: 'bad_account' };
-  const accounts = (await bank.handle('db.query.bank.accounts', { profileId })) as Array<{ id: string }>;
+  const accounts = (await bank.handle('db.query.bank.accounts', { profileId })) as Array<{ id: string; linkState?: string; linkProvider?: string | null }>;
+  let number = typeof p.account === 'string' ? p.account.replace(/[\s-]/g, '') : '';
   let accountId: string | null = null;
-  for (const a of accounts) {
+  if (typeof p.accountId === 'string') {
+    if (!accounts.some((a) => a.id === p.accountId)) return { ok: false, code: 'bad_account' };
+    accountId = p.accountId;
+    const r = (await bank.handle('bank.revealAccount', { profileId, accountId })) as { number?: unknown };
+    number = typeof r.number === 'string' ? r.number.replace(/\D/g, '') : '';
+  }
+  if (!/^\d{10,14}$/.test(number)) return { ok: false, code: 'bad_account' };
+  for (const a of accountId ? [] : accounts) {
     const r = (await bank.handle('bank.revealAccount', { profileId, accountId: a.id })) as { number?: unknown };
     if (typeof r.number === 'string' && r.number.replace(/\D/g, '') === number) accountId = a.id;
   }
+  const had = accounts.find((a) => a.id === accountId);
   accountId ??= ((await bank.handle('bank.addAccount', { profileId, bank: BANK_WEB_BANKS[code]!.name, number })) as { id: string }).id;
-  await bank.handle('bank.setLink', { profileId, accountId, state: 'auto_connected', provider: BANK_WEB_PROVIDER });
+  if (!(had?.linkState === 'auto_connected' && had.linkProvider === BANK_WEB_PROVIDER)) await bank.handle('bank.setLink', { profileId, accountId, state: 'auto_error', provider: BANK_WEB_PROVIDER, error: 'source.needs_user' });
   await bank.handle('bank.refresh', { profileId, accountId });
   return { ok: true, accountId };
 }

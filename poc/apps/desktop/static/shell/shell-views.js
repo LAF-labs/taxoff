@@ -404,9 +404,9 @@ const line = (text, muted) => h('p', { class: `sx-body-sm${muted ? ' is-muted' :
 
 export const GESTURE_TEXT = '안전을 위해 직접 누른 것만 받아요. 한 번 더 눌러 주세요.';
 export const NO_CHROME_TEXT = 'Chrome이 설치돼 있어야 발급할 수 있어요. 아직 아무것도 보내지 않았어요.';
-export const CHROME_GUIDE_TEXT = '홈택스 작업은 이 PC의 Chrome 창에서 해요. 다른 브라우저에서 google.com/chrome 을 열어 Chrome을 설치해 주세요.';
-export const ISSUE_DATE_LATE_TEXT = '국세청 안내 발급기한(공급한 달 다음 달 10일)이 지났어요. 가산세가 붙는지는 세무사에게 확인해 보세요.';
-export const ISSUE_DATE_HELD_TEXT = '작성일을 오늘이 아닌 날로 정한 카드는 곧 발급할 수 있어요. 지금 발급하려면 작성일을 오늘로 바꿔 주세요.';
+export const CHROME_GUIDE_TEXT = 'Chrome이 있어야 발급할 수 있어요.';
+export const ISSUE_DATE_LATE_TEXT = '발급 기한(다음 달 10일)이 지났어요. 가산세는 세무사에게 물어보세요.';
+export const ISSUE_DATE_HELD_TEXT = '작성일이 오늘이어야 발급할 수 있어요. 오늘로 바꿔 주세요.';
 export const kstDay = (ms) => new Date(ms + 9 * 3_600_000).toISOString().slice(0, 10);
 export const kstToday = () => kstDay(Date.now());
 export const seenAgo = (iso, now = Date.now()) => {
@@ -1219,7 +1219,7 @@ export function browserPane(run, url, b, act) {
       { class: 'bp-bar' },
       browserTabs(b, act),
       h('i', { class: 'bp-gap' }),
-      h('span', { class: 'bp-state', 'data-bp-state': 'loading', title: '이 화면을 직접 눌러 조작할 수 있어요. 인증서 비밀번호는 앱의 비밀번호 창에서 받아요.' }, '여는 중'),
+      h('span', { class: 'bp-state', 'data-bp-state': 'loading', title: '이 화면은 직접 눌러도 돼요. 인증서 비밀번호는 앱 창에 넣어 주세요.' }, '여는 중'),
       sizeIcon(b.big, act),
     ),
     h('div', { class: 'bp-nav' }, navIcon('arrowLeft', '뒤로'), navIcon('arrowRight', '앞으로'), navIcon('refresh', '새로고침'), h('div', { class: 'bp-addr', id: 'browser-addr', role: 'status', 'aria-label': '지금 열린 주소', title: url || null }, ...browserUrlParts(url))),
@@ -1253,7 +1253,7 @@ function checkListGuide(run, act) {
     'div',
     { class: 'sx-check', 'data-check-list': run.id },
     h('div', { class: 'sx-panel-sec' }, '홈택스에서 직접 확인'),
-    note('홈택스 발급목록에서 아래 건을 찾아 주세요. 목록에 있으면 발급된 것이니 다시 발급하지 마세요.', !(run.attest?.note && run.attest.state !== 'sent')),
+    note('홈택스 발급목록에 이 건이 있으면 이미 발급된 거예요. 다시 발급하지 마세요.', !(run.attest?.note && run.attest.state !== 'sent')),
     kv(
       run.cert
         ? [
@@ -1268,7 +1268,7 @@ function checkListGuide(run, act) {
             ['합계', won(run.total), { copy: c(String(run.total)) }],
           ],
     ),
-    h('div', { class: 'sx-meta' }, '목록에 없다는 확인은 대화 아래에 뜨는 황토색 확인 카드로만 받아요. 확인한 뒤 다시 발급하려면 새로 승인해야 해요.'),
+    h('div', { class: 'sx-meta' }, '목록에 없으면 대화 아래 카드에서 [홈택스 발급목록에 없음을 확인했어요]를 눌러 주세요.'),
     run.attest?.note ? note(run.attest.note, run.attest.state !== 'sent') : null,
   );
 }

@@ -103,7 +103,7 @@ describe('agentPorts', () => {
     assert.deepEqual(await ports.issued(), []);
     assert.deepEqual(calls.at(-1), ['rpc', 'db.query.runs.issued', {}]);
     assert.equal(ports.today(), '2026-11-12');
-    assert.deepEqual(ports.counterparties(), [{ id: 'cpA', name: 'A상사', item: '컨설팅', bizNo: '1234567890', remark: null, email: 'a@x.kr', state: 'active', checkedOn: '2026-11-01' }]);
+    assert.deepEqual(ports.counterparties(), [{ id: 'cpA', name: 'A상사', item: '컨설팅', bizNo: '1234567890', remark: null, email: 'a@x.kr', phone: null, state: 'active', checkedOn: '2026-11-01' }]);
   });
 
   it('발급 기록에는 홈택스에서 직접 낸 장부 줄도 앱 밖 표시를 달고 들어가고, 장부 줄을 덜었으면 다 읽지 못했다고 알린다', async () => {
@@ -238,5 +238,22 @@ describe('agentPorts redraft(준비 중 카드 고치기)', () => {
     assert.deepEqual(created.map((x) => x.id), [r.runId]);
     runs.get(old.id)!.approvedPending = true;
     assert.throws(() => ports.drafts.redraft(old.id, { vat: 'separate' }), /not_draft/);
+  });
+
+  it('같은 계산서를 고치자는 말이 이어지면 열린 수정 카드 하나에 새로 말한 값만 더한다. 고른 사유와 카드에서 고친 날은 그대로고, 다른 계산서나 이미 시작한 카드에는 새 카드를 만든다', () => {
+    const runs = new ShellRuns(new FakeHost() as never, { counterparties: () => [CP], auth: () => '' });
+    const ports = agentPorts({ rpc: async () => ({}), profileId: () => 'pf-1', runs, setupMissing: () => false, onCreated: () => {}, onProgress: () => {} });
+    const source = (n: number) => ({ approvalNo: `20261105-41000012-0000000${n}`, issueDate: '2026-11-05', issuedOn: '2026-11-05', counterpartyId: 'cpA', counterpartName: 'A상사', counterpartBizNo: CP.bizNo, item: '컨설팅', supply: 1_000_000, tax: 100_000, adjusted: null, cancelled: false, replaced: false });
+    const amend = (n: number, said: object) => ports.drafts.amend!([source(n)], said) as { runId: string; open?: true };
+    const first = amend(1, { supply: 100_000, tax: 10_000, delta: true });
+    runs.updateAmend(first.runId, { what: 'amount_changed' });
+    runs.updateAmend(first.runId, { field: 'issueDate', value: '2026-11-10' });
+    assert.equal(runs.get(first.runId)!.amend!.values!.supply, 900_000);
+    assert.deepEqual(amend(1, { supply: 800_000, tax: 80_000 }), { runId: first.runId, open: true });
+    const card = runs.get(first.runId)!.amend!;
+    assert.deepEqual([card.what, card.values!.supply, card.values!.tax, card.values!.issueDate, card.said], ['amount_changed', 800_000, 80_000, '2026-11-10', { supply: 800_000, tax: 80_000 }]);
+    assert.notEqual(amend(2, {}).runId, first.runId);
+    runs.get(first.runId)!.status = 'preparing';
+    assert.equal(amend(1, {}).open, undefined);
   });
 });

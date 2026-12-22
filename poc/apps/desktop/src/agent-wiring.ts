@@ -38,6 +38,7 @@ export interface AgentRuns {
   /** 카드의 [중지]와 같다. 승인 전이면 홈택스에 아무것도 내지 않고 멈춘다. */
   stop?(id: string): Promise<RunView>;
   createAmend?(originals: readonly AmendSource[], said: AmendSaid): RunView;
+  sayAmend?(originals: readonly AmendSource[], said: AmendSaid): RunView | null;
   createCertDraft?(code: CertCode, inputs: Record<string, string>): RunView;
   certOffered?(code: CertCode): boolean;
   /** 카드의 [다시 준비]. 다시 할 수 없으면 not_redoable·no_counterparty를 던진다 */
@@ -64,6 +65,7 @@ interface AgentWiring {
   setRemarks?: (ids: string[], remark: string | null) => Promise<void>;
   checkBiz?: (ids: string[]) => Promise<void>;
   documents?: AgentChatPorts['documents'];
+  report?: AgentChatPorts['report'];
   reportPdf?: AgentChatPorts['reportPdf'];
   bizStatus?: AgentChatPorts['bizStatus'];
   myBusiness?: AgentChatPorts['myBusiness'];
@@ -291,7 +293,8 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
       ...(w.runs.createAmend ? {
         amend: (originals, said) => {
           if (w.setupMissing()) return { setup: true as const };
-          return { runId: w.runs.createAmend!(originals, said).id };
+          const open = w.runs.sayAmend?.(originals, said);
+          return open ? { runId: open.id, open: true as const } : { runId: w.runs.createAmend!(originals, said).id };
         },
         ...(w.amendReady ? { amendReady: w.amendReady } : {}),
       } : {}),
@@ -322,10 +325,11 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
     invoices: w.invoices,
     cashFlow: w.cashFlow,
     vat: w.vat,
-    counterparties: () => w.runs.counterparties.map((c) => ({ id: c.id, name: c.name, item: c.item.trim() ? c.item : null, bizNo: c.bizNo, remark: c.remark || null, email: c.email || null, state: bizState(c.status), checkedOn: c.checkedOn || null })),
+    counterparties: () => w.runs.counterparties.map((c) => ({ id: c.id, name: c.name, item: c.item.trim() ? c.item : null, bizNo: c.bizNo, remark: c.remark || null, email: c.email || null, phone: c.phone || null, state: bizState(c.status), checkedOn: c.checkedOn || null })),
     ...(w.setRemarks ? { setRemarks: w.setRemarks } : {}),
     ...(w.checkBiz ? { checkBiz: w.checkBiz } : {}),
     ...(w.documents ? { documents: w.documents } : {}),
+    ...(w.report ? { report: w.report } : {}),
     ...(w.reportPdf ? { reportPdf: w.reportPdf } : {}),
     ...(w.bizStatus ? { bizStatus: w.bizStatus } : {}),
     ...(w.myBusiness ? { myBusiness: w.myBusiness } : {}),

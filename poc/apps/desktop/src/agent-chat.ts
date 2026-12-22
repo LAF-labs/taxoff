@@ -1,11 +1,12 @@
-import { AMOUNT_MAX, choiceLabel, OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, splitVat, finalOf, fixJosa, koDate, monthOf, newestFirst, periodLabel, periodMonths, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOfRow, tally, VAT_DATE_FIELDS, won, type CashField, type InfoField, type VatField } from '@sax/chat-core';
+import { AMOUNT_MAX, choiceLabel, OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, splitVat, finalOf, fixJosa, koDate, monthOf, newestFirst, periodLabel, periodMonths, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOfRow, tally, VAT_DATE_FIELDS, won, type CashField, type InfoField, type SummaryPeriod, type VatField } from '@sax/chat-core';
 import { calcAnywhere, calcParts, certDocOf, type CpInfoAbout, draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, TurnRecorder, INBOX_KINDS, type BackgroundJob, type BoardDone, type BoardLinks, type BoardRedo, type BoardRun, type BoardTabs, type CertCode, type ChatBoard, type InboxKind, type OpenSite, type SettingKey, type SettingValue } from '@sax/chat-core';
 import { vatNet } from '@sax/engine/report';
-import type { AgentReply, DomainCall, DraftExtra, DraftResultCard, FrameCardState, ReactionId, RouteStep, ScreenFrame, ShownReply, ChatStartParams, StepParams, StepResult, ToolOutput, TurnEvent, Vat, VatDue } from '@sax/engine';
+import type { AgentReply, DomainCall, DraftExtra, DraftResultCard, FrameCardState, ReactionId, ReportResult, ReportWindow, RouteStep, ScreenFrame, ShownReply, ChatStartParams, StepParams, StepResult, ToolOutput, TurnEvent, Vat, VatDue } from '@sax/engine';
 import { chatDayOf } from '@sax/redaction';
 import { CHAT_ERROR_TEXT } from './chat-reply.ts';
 import { g24DocOf, type BizState, type G24Doc } from './shell-model.ts';
 import type { AgainDraft } from './board.ts';
+import { dayRange } from './report-pdf.ts';
 import { amendSaidDelta, amendStateText, type AmendSaid, type AmendSource, type WebBank } from '@sax/chat-core';
 export type { AmendSaid } from '@sax/chat-core';
 
@@ -91,8 +92,8 @@ export interface AgentDrafts {
   redraft(runId: string, patch: DraftPatch): { runId: string; card?: DraftResultCard };
   /** 발급 전 카드를 취소한다. 승인 카드가 떠 있어도 승인 전이면 멈춘다. */
   discard(runId: string): void | Promise<void>;
-  /** 수정세금계산서 카드(ADR-058). 사유 없이 당초분 후보와 말에서 읽은 값만 넘긴다. */
-  amend?(originals: AmendSource[], said: AmendSaid): { runId: string } | { setup: true };
+  /** 수정세금계산서 카드(ADR-058). 사유 없이 당초분 후보와 말에서 읽은 값만 넘긴다. open이면 새 카드가 아니라 이미 열린 같은 계산서 카드에 더했다. */
+  amend?(originals: AmendSource[], said: AmendSaid): { runId: string; open?: true } | { setup: true };
   /** 수정 발급 패키지(hometax.invoice.amend)를 이 PC가 받아 두었는지. 없으면 카드를 띄우지 않는다(발급하기에서야 실패하지 않게). */
   amendReady?(): boolean;
   cert?(doc: string, purpose: string | null, said: string): { runId: string } | { setup: true } | { none: true } | { personalLogin: true } | { busy: 'running' | 'unsure' };
@@ -163,6 +164,7 @@ export interface AgentCounterparty {
   bizNo?: string;
   remark?: string | null;
   email?: string | null;
+  phone?: string | null;
   state?: BizState | null;
   checkedOn?: string | null;
 }
@@ -184,6 +186,8 @@ export interface AgentChatPorts {
   checkBiz?(ids: string[]): Promise<void>;
   /** 문서함 서류(세금계산서 빼고)의 ID, 이름, 발급일과 앱이 인쇄할 수 있는 파일인지 */
   documents?(): Promise<Array<{ id: string; name: string; code: CertCode | null; issuedOn: string | null; printable: boolean }>>;
+  /** 그 기간(끝 달 YYYY-MM, 달 수) 리포트의 앞 기간 비교(리포트 화면과 같은 장부) */
+  report?(month: string, months: ReportWindow): Promise<Pick<ReportResult, 'change' | 'prev'>>;
   /** 그달(YYYY-MM) 리포트 PDF를 만들어 다운로드에 두고 그 파일 이름과 쪽수를 준다. 못 만들면 null */
   reportPdf?(month: string): Promise<{ name: string; pages: number | null } | null>;
   /** 장부에 없는 사업자번호의 국세청 상태와 폐업일(YYYY-MM-DD). 조회하지 못했으면 null */
@@ -286,6 +290,7 @@ interface Result {
   sources?: { list: TableSource[]; month: string; asOf: string | null };
   rowsUnknown?: true;
   compareTo?: number | null;
+  trend?: string | null;
   contact?: Record<ContactField, string>;
   info?: Partial<Record<InfoField, string>>;
   inbox?: Record<InboxKind, number>;
@@ -321,6 +326,7 @@ interface Session {
   screens: ScreenGo[];
   chatCards: ChatCardShow[];
   banks: Array<Exclude<BankStart, { state: 'unsupported' }>>;
+  issuedAt: Map<string, string>;
 }
 
 const docNamed = (doc: string | null) => {
@@ -372,6 +378,19 @@ const compareText = (total: number | null, said: number | null): string | null =
   if (total === null || said === null) return null;
   if (total === said) return '말씀하신 금액과 같아요';
   return `말씀하신 ${won(said)}보다 ${won(Math.abs(total - said))} ${total > said ? '많아요' : '적어요'}`;
+};
+
+const PERIOD_WINDOW: Record<SummaryPeriod, ReportWindow> = { month: 1, quarter: 3, year: 12 };
+
+const trendText = (today: string, call: { monthOffset: number; period: SummaryPeriod }, sale: boolean, r: Pick<ReportResult, 'change' | 'prev'>): string => {
+  const n = PERIOD_WINDOW[call.period];
+  const label = periodLabel(periodMonths(today, call.monthOffset - n, call.period), call.period);
+  const same = r.prev.sameDays;
+  const than = !same ? label : n === 1 ? `${label} ${dayRange(same)}` : `${label} 같은 날`;
+  const change = sale ? r.change.sales : r.change.purchase;
+  if (!change) return `비교할 ${label} 자료가 없어요`;
+  if (!change.diff) return `${than}${fixJosa(than, '과')} 같아요`;
+  return `${than}보다 ${won(Math.abs(change.diff))} ${change.diff > 0 ? '많아요' : '적어요'}`;
 };
 
 export const tableRow = (x: IssuedRow): TableRow => {
@@ -494,7 +513,7 @@ export class AgentChat {
     const t = this.now();
     const s = this.session;
     if (s && s.profileId === profileId && chatDayOf(s.lastAt) === chatDayOf(t)) return s;
-    this.session = { profileId, lastAt: t, results: new Map(), refOfRun: new Map(), runOfRef: new Map(), g24: [], screens: [], chatCards: [], banks: [] };
+    this.session = { profileId, lastAt: t, results: new Map(), refOfRun: new Map(), runOfRef: new Map(), g24: [], screens: [], chatCards: [], banks: [], issuedAt: new Map() };
     return this.session;
   }
 
@@ -537,6 +556,7 @@ export class AgentChat {
     const rows = [c];
     if (about === 'email') return c.email ? { status: 'email_shown', rows, info: { email: c.email } } : { status: 'email_none', rows };
     if (about === 'remark') return c.remark ? { status: 'remark_shown', rows, info: { text: `"${c.remark}"` } } : { status: 'remark_none', rows };
+    if (about === 'phone') return c.phone ? { status: 'phone_shown', rows, info: { phone: c.phone } } : { status: 'phone_none', rows };
     return c.state && c.checkedOn ? { status: STATE_STATUS[c.state], rows, info: { checked: koDate(c.checkedOn, this.ports.today()) } } : { status: 'cp_unchecked', rows };
   }
 
@@ -544,6 +564,7 @@ export class AgentChat {
     const listed = (status: ToolOutput['status'], cps: AgentCounterparty[], none: ToolOutput['status']): CpInfo => (cps.length ? { status, rows: cps, info: { names: namesOf(cps) } } : { status: none, rows: null });
     if (about === 'remark') return listed('remarks_listed', book.filter((c) => c.remark), 'remark_none');
     if (about === 'email') return listed('emails_missing_listed', book.filter((c) => !c.email), 'emails_all_set');
+    if (about === 'phone') return listed('phones_missing_listed', book.filter((c) => !c.phone), 'phones_all_set');
     const unknown = book.filter((c) => !c.state || c.state === 'mismatch').length;
     if (unknown === book.length) return { status: 'cps_unchecked', rows: null };
     const stopped = book.filter((c) => c.state && STOPPED.has(c.state));
@@ -590,8 +611,9 @@ export class AgentChat {
         // 0인 갈래는 빼고, 아직 못 받은 갈래는 "확인 못 함" 줄로 남긴다(사장님이 넣는 현금 매출, 급여는 비면 뺀다)
         const list = book.parts.flatMap(({ name, line, optional }) =>
           line.amount === 0 || (line.amount === null && optional) ? [] : [{ name: name === '세금계산서' && line.amount !== null ? `세금계산서 ${rows.length}건` : name, amount: line.amount }]);
+        const trend = call.compareTo === null && this.ports.report ? trendText(this.ports.today(), call, sale, await this.ports.report(month, PERIOD_WINDOW[call.period])) : null;
         const ref = this.ref('r');
-        s.results.set(ref, { kind: sale ? 'sales' : 'purchases', title: `${label} ${won(total)}${book.total.partial ? '(확인된 것만)' : ''}`, rows, book, sources: { list, month, asOf: got.asOf ?? null }, ...(got.line.amount === null ? { rowsUnknown: true as const } : {}), compareTo: call.compareTo });
+        s.results.set(ref, { kind: sale ? 'sales' : 'purchases', title: `${label} ${won(total)}${book.total.partial ? '(확인된 것만)' : ''}`, rows, book, sources: { list, month, asOf: got.asOf ?? null }, ...(got.line.amount === null ? { rowsUnknown: true as const } : {}), compareTo: call.compareTo, trend });
         return { ref, status: book.total.partial || got.line.partial ? 'partial' : 'ok', fields: [...SLOT_FIELDS], needs: null };
       }
       case 'official_contact': {
@@ -669,7 +691,9 @@ export class AgentChat {
         const cp = cpOf(call.counterpartyId);
         if (!cp) return out('unknown_counterparty');
         if (this.ports.drafts.setupMissing()) return out('setup_missing');
-        if (!call.sameMonthOk && this.ports.again && (await this.ports.again(cp.id)) === 'this_month') return out('issued_this_month');
+        const issued = call.sameMonthOk ? await this.issuedMark(cp.id) : null;
+        const allowed = issued !== null && (!call.restored || s.issuedAt.get(cp.id) === issued);
+        if (!allowed && this.ports.again && (await this.ports.again(cp.id)) === 'this_month') return out('issued_this_month');
         const ex = this.extra(s, call);
         if (ex.date === 'none' || ex.date === 'future' || ex.date === 'closed') return out(ex.date === 'none' ? 'date_invalid' : ex.date === 'future' ? 'date_future' : 'date_closed');
         const amount = ex.line ? (ex.line === 'bad' ? null : { value: ex.line.supply, vat: ex.line.vat }) : this.amount(s, call.amount);
@@ -684,6 +708,7 @@ export class AgentChat {
         if ('setup' in r) return out('setup_missing');
         if ('busy' in r) return out(r.busy === 'running' ? 'already_running' : 'already_unsure');
         created.push(r.runId);
+        if (issued !== null) s.issuedAt.set(cp.id, issued);
         return { ...out('card_shown', this.cardRef(s, r.runId)), card: r.card };
       }
       case 'invoice_again': {
@@ -725,15 +750,16 @@ export class AgentChat {
         const targets = call.scope === 'all' && call.remark ? book : call.scope === 'listed' ? call.counterpartyIds.map((id) => cpOf(id)) : book.filter((c) => c.remark);
         if (targets.some((c) => !c)) return out('unknown_counterparty');
         if (!targets.length) return out(call.remark ? 'empty' : 'remark_none');
+        const same = targets.every((c) => (c!.remark ?? null) === call.remark);
         try {
-          await this.ports.setRemarks(targets.map((c) => c!.id), call.remark);
+          if (!same) await this.ports.setRemarks(targets.map((c) => c!.id), call.remark);
         } catch (e) {
           if ((e as Error).message === 'remark_too_long') return out('remark_too_long');
           throw e;
         }
         const ref = this.ref('r');
         s.results.set(ref, { kind: 'info', title: '', rows: targets.map((c) => ({ counterpartyId: c!.id, counterparty: c!.name, date: '', total: null })) });
-        return { ref, status: call.remark ? 'remark_set' : 'remark_cleared', fields: null, needs: null };
+        return { ref, status: same ? 'remark_same' : call.remark ? 'remark_set' : 'remark_cleared', fields: null, needs: null };
       }
       case 'open_screen':
         this.go(s, { screen: call.screen });
@@ -973,8 +999,14 @@ export class AgentChat {
     if (open.length === 1 && amendCurrent(open[0]!).total <= 0) return out('nothing_left');
     const r = this.ports.drafts.amend(open, this.amendSaid(s, call));
     if ('setup' in r) return out('setup_missing');
-    created.push(r.runId);
+    if (!r.open) created.push(r.runId);
     return out('amend_card_shown', this.cardRef(s, r.runId));
+  }
+
+  /** 이번 달 그 거래처로 발급한 계산서들. 되돌린 카드가 처음 뜬 뒤 하나라도 더 발급됐는지 견준다. */
+  private async issuedMark(cpId: string): Promise<string> {
+    const month = this.ports.today().slice(0, 7);
+    return (await this.ports.issued(cpId)).filter((x) => x.date.startsWith(month)).map((x) => `${x.approvalNo ?? ''} ${x.date} ${x.total}`).sort().join();
   }
 
   private amendSaid(s: Session, call: Extract<DomainCall, { tool: 'invoice_amend' }>): AmendSaid {
@@ -1028,7 +1060,7 @@ export class AgentChat {
     if (path.startsWith('cash.')) return res?.cash ? res.cash[CASH_KEY[path.slice(5) as CashField]] : null;
     if (path.startsWith('vat.')) return res?.vat?.[path.slice(4) as VatField] ?? null;
     if (path === 'book.total') return res?.book?.total.amount ?? null;
-    if (path === 'book.compare') return res?.book ? compareText(res.book.total.amount, res.compareTo ?? null) : null;
+    if (path === 'book.compare') return res?.book ? (compareText(res.book.total.amount, res.compareTo ?? null) ?? res.trend ?? null) : null;
     if (path.startsWith('contact.')) return res?.contact?.[path.slice(8) as ContactField] ?? null;
     if (path.startsWith('info.')) return res?.info?.[path.slice(5) as InfoField] ?? null;
     if (path.startsWith('inbox.')) return res?.inbox?.[path.slice(6) as InboxKind] ?? null;

@@ -184,7 +184,7 @@ export function createDevices(ctx) {
       'article',
       { class: 'sx-card dev-group', 'data-device-gone': '' },
       h('div', { class: 'sx-card-hd' }, h('h2', { class: 'sx-card-title' }, '이 PC는 연결이 끊겼어요')),
-      h('p', { class: 'sx-body-sm' }, '다른 기기에서 이 PC를 끊었거나 정지했어요. 정지라면 쓰던 다른 PC의 설정 > 기기에서 풀 수 있어요.'),
+      h('p', { class: 'sx-body-sm' }, '다른 기기에서 이 PC를 끊었어요. 다시 로그인해 주세요.'),
       h('div', { class: 'sx-actions' }, btn('다시 로그인', ctx.relogin, 'sx-btn-primary', { 'data-act': 'device-relogin' })),
     );
   }

@@ -27,10 +27,10 @@ import { ACTION_TEXT, actionText, issueLocalApproval, kstToday, verifyLocalAppro
 import { CERT_DOCS_SHOWN, CHAT_TEXT_MAX, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, type CertCode, type CertDocDef, type CertPickKey } from '@sax/chat-core';
 import { normalizeForRedaction, numericSpans } from '@sax/redaction';
 import { certRows, keepIssuedOn, nextToRun, refreshEndKey, refreshEndOf, settleRefresh, type DocRefresh, type RefreshEnd } from './doc-refresh.ts';
-import { ACTIVE_RUN, againDraft, againFor, buildBoard, dismissSeen, issuedFromSales, lastMonthIssued, stampSeen, type Board, type BoardItem, type BoardKind, type BoardSeen, type PartnerSale } from './board.ts';
+import { ACTIVE_RUN, againCps, againDraft, againFor, boardIds, buildBoard, dismissSeen, groupAgain, issuedFromSales, lastMonthIssued, stampSeen, type Board, type BoardItem, type BoardKind, type BoardSeen, type PartnerSale } from './board.ts';
 import { BankHost, bankShellHandlers, type PickKind } from './bank-host.ts';
 import { bulkTemplate, TEMPLATE_NAME } from './bulk-template.ts';
-import { bulkRoute, EACH_MAX, issueRowsFrom, mappingFrom, readBulkFile, readBulkText, statusMap, statusTargets, type BizStatusCode, type BulkRead, type IssueRow } from './bulk-issue.ts';
+import { againRows, bulkRoute, EACH_MAX, issueRowsFrom, mappingFrom, readBulkFile, readBulkText, statusMap, statusTargets, type BizStatusCode, type BulkRead, type IssueRow } from './bulk-issue.ts';
 import { CONSENT_CONFIG, OnboardingFlow, onboardingTodos, type BizFields, type RedoItem } from './onboarding.ts';
 import { EngineOnboardingStore, engineBizCheck, onboardingPorts, type OnboardingExternal } from './onboarding-store.ts';
 import { listNpkiCerts } from './npki-certs.ts';
@@ -631,6 +631,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const pid = await businessProfileId();
     return pid ? issuedFromSales((await host.rpc('db.query.bank.partnerSales', { profileId: pid })) as PartnerSale[], cps) : [];
   };
+  const againDue = (issued: Awaited<ReturnType<typeof issuedInvoices>>) => {
+    const shown = new Set(againCps(boardShown));
+    const open = new Set(runs.list().flatMap((r) => (!r.cert && ACTIVE_RUN.has(r.status) ? [r.counterparty.id] : [])));
+    return lastMonthIssued(issued, kstToday(Date.now()).slice(0, 7)).filter((x) => shown.has(x.cpId) && !open.has(x.cpId));
+  };
   let boardDay = '';
   let phoneSess: PhoneSessionHook | null = null;
   let boardShown: BoardItem[] = [];
@@ -703,7 +708,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const was = boardAll;
     boardAll = stamped.items;
     if (JSON.stringify(was.map((x) => [x.id, x.detail])) !== JSON.stringify(boardAll.map((x) => [x.id, x.detail]))) void phoneSess?.refreshCopy?.();
-    return { ...stamped, items };
+    return { ...stamped, items: groupAgain(items) };
   };
   let boardQueued = false;
   let boardGen = 0;
@@ -915,6 +920,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       syncField();
       const next = secrets.closed();
       log.event('main.secret_ask_cancelled', { kind: ask.bind.kind });
+      void host.control('secret.appCancel', { ...ask.bind }).catch((e: Error) => log.event('main.secret_cancel_failed', { error: e.message.slice(0, 40) }));
       if (next) openSecret(next);
       return { ok: true };
     }
@@ -1001,11 +1007,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   type VaultField = { win: BrowserWindow; key: string; ready: boolean; used: boolean; waiting: ((r: { ok: boolean; error: string }) => void) | null };
   let field: VaultField | null = null;
   const STORE_FIELD = { mode: 'store', kind: 'cert_password', scope: 'business', notice: { version: 'cert-settings-2026-11-14' } } as const;
-  const fieldWant = (): { key: string; bind: Parameters<typeof host.secretInputPort>[0]; label: string; pad: number } | null => {
+  const fieldWant = (): { key: string; bind: Parameters<typeof host.secretInputPort>[0]; label: string; pad: number; show?: boolean } | null => {
     const s = fieldSlot;
     if (!s) return null;
     if (!s.ask) return { key: 'store', bind: STORE_FIELD, label: SECRET_LABELS.cert_password, pad: 0 };
-    return secretAsk && secretAsk.reqId === s.ask ? { key: `ask:${s.ask}`, bind: secretAsk.bind, label: SECRET_LABELS[secretAsk.bind.kind], pad: s.pad } : null;
+    return secretAsk && secretAsk.reqId === s.ask ? { key: `ask:${s.ask}`, bind: secretAsk.bind, label: SECRET_LABELS[secretAsk.bind.kind], pad: s.pad, show: secretAsk.bind.kind === 'bank_owner_birth' } : null;
   };
   const placeField = () => {
     if (!field || field.win.isDestroyed()) return;
@@ -1090,7 +1096,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     let port: ReturnType<typeof host.secretInputPort> | null = null;
     try {
       port = host.secretInputPort(want.bind);
-      const q = new URLSearchParams({ mode: want.key === 'store' ? 'store' : 'provide', label: want.label, ...(want.pad ? { pad: String(want.pad) } : {}) });
+      const q = new URLSearchParams({ mode: want.key === 'store' ? 'store' : 'provide', label: want.label, ...(want.pad ? { pad: String(want.pad) } : {}), ...(want.show ? { show: '1' } : {}) });
       const fw = openVaultFieldWindow(win, port, `${SHELL_SCHEME}://shell/vault-field.html?${q}`, at, (n, d) => log.event(n, d));
       const f: VaultField = { win: fw, key: want.key, ready: false, used: false, waiting: null };
       field = f;
@@ -1706,7 +1712,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     log.event('main.agent_phone_approve', { on, phones: pairs.length });
     return undefined;
   };
-  const bankWebConnect = async (p: Record<string, unknown>) => (await bank.call('bank.consent', { version: BANK_CONSENT_VERSION }), host.rpc('bankWeb.connect', { bank: p.bank, account: p.account }));
+  const bankWebConnect = async (p: Record<string, unknown>) => (await bank.call('bank.consent', { version: BANK_CONSENT_VERSION }), host.rpc('bankWeb.connect', { bank: p.bank, account: p.account, accountId: p.accountId }));
   const bankWebRegister = (p: Record<string, unknown>) => host.rpc('bankWeb.register', { bank: p.bank, account: p.account, method: p.method, loginId: p.loginId });
   const bankChatDeps = (withTabs: boolean): BankChatDeps => ({
     tabs: () => {
@@ -1731,6 +1737,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     invoices: (kind, month) => bank.invoices(kind, month),
     cashFlow: (month) => bank.cashFlowValues(month),
     vat: () => bank.vat(),
+    report: (month, months) => bank.report(month, months),
     outsideSales: (counterpartyId) => bank.outsideSales(counterpartyId),
     onProgress: (phase: AgentPhase) => send({ type: 'chat-progress', phase }),
     amendReady,
@@ -1822,7 +1829,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         inbox: boardKnown
           ? {
               count: { invoice: count('invoice'), doc: count('doc'), recv: count('recv'), deposit: count('deposit'), bank: count('bank') },
-              again: boardShown.flatMap(({ target: t }) => (t.to === 'again' ? [t.counterpartyId] : [])),
+              again: againCps(boardShown),
               docs: boardShown.flatMap(({ target: t }) => {
                 const code = t.to === 'doc' ? boardDocs.find((d) => d.id === t.id)?.code : undefined;
                 return code ? [code] : [];
@@ -3017,8 +3024,13 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       const { amount, vat, item } = againDraft(last);
       return setupGate({ intent: 'invoice', counterparties: [cp.name], amount, vat, item }) ?? finishReply({ kind: 'draft', run: runs.createDraft(cp, amount, vat, item) }, 'offline', null, [], false);
     },
+    'board.againAll': async () => {
+      const today = kstToday(Date.now());
+      const rows = againRows(againDue(await issuedInvoices()).slice(0, EACH_MAX), cps, today);
+      return { kind: 'rows', source: 'again', rows, assumed: null, status: await bizStatus(statusTargets(rows, cps)) };
+    },
     'board.dismiss': async (p) => {
-      await withSeen((s) => ({ seen: dismissSeen(s, profile, boardShown, [String(p.id)]), out: null }));
+      await withSeen((s) => ({ seen: dismissSeen(s, profile, boardShown, boardIds(boardShown, String(p.id))), out: null }));
       return bootBoard();
     },
     'board.clear': async () => {
@@ -3177,11 +3189,17 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       }
       const route = bulkRoute(rows, today);
       log.event('bulk.issue', { route, rows: rows.length });
+      const parties: Counterparty[] = [];
+      if (route !== 'sheet') for (const row of rows) parties.push(await bulkCounterparty(row));
+      if (p.again === true) {
+        const issued = await issuedInvoices();
+        const due = new Set(againDue(issued).map((x) => x.cpId));
+        if (parties.length !== rows.length || parties.some((c) => !due.has(c.id))) throw new Error('bulk.again_changed');
+      }
       if (route === 'sheet') return startBulkSheet(rows);
       const made: Array<{ key: string; runId: string }> = [];
-      for (const row of rows) {
-        const cp = await bulkCounterparty(row);
-        const d = runs.createDraft(cp, row.supply, 'separate', row.item, { writeDate: row.date });
+      for (const [i, row] of rows.entries()) {
+        const d = runs.createDraft(parties[i]!, row.supply, 'separate', row.item, { writeDate: row.date });
         made.push({ key: row.key, runId: d.id });
       }
       pushBoard();
@@ -3573,7 +3591,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       return storeCertField();
     },
     'secret.answer': (p) => {
-      needGesture(3_000);
+      if (p.cancel !== true) needGesture(3_000);
       return answerSecret(p);
     },
     'security.check': async () => {
@@ -3618,6 +3636,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       const st = securityNow();
       pushBoard();
       return st;
+    },
+    'chrome.install': async () => {
+      needGesture(3_000);
+      await openExternalKey('chrome');
+      return { opened: true };
     },
     'chrome.check': async () => {
       const ready = chromeReady();

@@ -539,7 +539,7 @@ async function flow(): Promise<void> {
   }
   const c2err = a2 ? await cardOf(a2.reqId) : null;
   const v2 = await fieldValue();
-  check('금고가 받지 않으면 카드가 남고 "다시 넣어 주세요", 새 금고 칸은 비어 있다', !!c2err && c2err.text.includes('금고가 받지 않았어요') && c2err.type === 'password' && v2 === '' && S.secretAsk()?.reqId === a2?.reqId, { c2err, v2 });
+  check('금고가 받지 않으면 카드가 남고 "다시 넣어 주세요", 새 금고 칸은 비어 있다', !!c2err && c2err.text.includes('비밀번호를 받지 못했어요') && c2err.type === 'password' && v2 === '' && S.secretAsk()?.reqId === a2?.reqId, { c2err, v2 });
   vaultRefuses = false;
   if (a2) await winClick(`[data-secret-ask="${a2.reqId}"] [data-act=secret-cancel]`);
   await until('secret ask cancelled', () => S.secretAsk() === null, 3000).catch(() => {});
@@ -723,7 +723,7 @@ async function flow(): Promise<void> {
   await click(`[data-run="${idDoubt}"] [data-act=check-list]`);
   check(
     '증언 요청이 오면 [홈택스에서 직접 확인] → 패널에 찾을 건(작성일자·공급받는자·사업자번호·합계)과 복사, "없음" 확인은 황토색 확인 카드(main)에서만',
-    await until('check list', () => js<boolean>(`(() => { const p = document.querySelector('[data-check-list="${idDoubt}"]'); return !!p && p.querySelectorAll('.sx-copy').length === 4 && p.textContent.includes('황토색 확인 카드로만'); })()`), 3000),
+    await until('check list', () => js<boolean>(`(() => { const p = document.querySelector('[data-check-list="${idDoubt}"]'); return !!p && p.querySelectorAll('.sx-copy').length === 4 && p.textContent.includes('[홈택스 발급목록에 없음을 확인했어요]'); })()`), 3000),
   );
   await sleep(300);
   check('증언 요청은 무장만 한다: 카드를 실제로 열기 전에는 바가 뜨지 않는다(패널이 열려 있어도 실제 입력 없이 연 것)', !S.bar.snapshot().visible && (await attestNote()) === 'ready');

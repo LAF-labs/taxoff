@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { addMonths, buildBoard, daysBetween, dismissSeen, issuedFromSales, lastMonthIssued, stampSeen, type Board, type BoardInput, type BoardItem, type BoardSeen, type IssuedInvoice } from '../apps/desktop/src/board.ts';
+import { addMonths, againFor, buildBoard, daysBetween, dismissSeen, issuedFromSales, lastMonthIssued, stampSeen, type Board, type BoardInput, type BoardItem, type BoardSeen, type IssuedInvoice } from '../apps/desktop/src/board.ts';
 
 const base = (o: Partial<BoardInput> = {}): BoardInput => ({ today: '2026-11-05', issued: [], runs: [], docs: [], ...o });
 const sold = (who: string, date: string, total: number): IssuedInvoice => ({ cpId: `id-${who}`, who, date, total, supply: null, item: null });
@@ -52,6 +52,16 @@ describe('세금계산서 알림', () => {
     );
     assert.deepEqual(texts(buildBoard(base({ today: '2026-11-28', issued }))), [['세금계산서', 'A상사에 지난달처럼 110만원 발급할까요?']]);
     assert.deepEqual(lastMonthIssued(issued, '2026-11'), [{ cpId: 'cpA', who: 'A상사', date: '2026-10-28', total: 1_100_000, supply: 1_000_000, item: '포장재' }]);
+  });
+
+  it('대화의 "지난번처럼"(againFor)은 달을 묻지 않고 그 거래처의 마지막 발급으로, 이번 달에 이미 발급했으면 this_month, 발급이 없으면 none', () => {
+    const issued: IssuedInvoice[] = [
+      { cpId: 'cpA', who: 'A상사', date: '2026-08-05', total: 550_000, supply: 500_000, item: '포장재' },
+      { cpId: 'cpA', who: 'A상사', date: '2026-09-20', total: 330_000, supply: null, item: '배송비' },
+      { cpId: 'cpB', who: 'B상사', date: '2026-10-02', total: 110_000, supply: 100_000, item: null },
+      { cpId: 'cpB', who: 'B상사', date: '2026-11-03', total: 220_000, supply: 200_000, item: null },
+    ];
+    assert.deepEqual(['cpA', 'cpB', 'cpC'].map((id) => againFor(issued, '2026-11', id)), [{ amount: 330_000, vat: 'included', item: '배송비' }, 'this_month', 'none']);
   });
 
   it('그 거래처 발급이 진행 중이면 묻지 않는다. 끝난 실행은 막지 않는다. 실행 자체는 알림이 아니다(대화에 보임)', () => {

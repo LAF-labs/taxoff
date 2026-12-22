@@ -6,6 +6,7 @@ export type BoardKind = 'invoice' | 'doc' | 'recv' | 'deposit' | 'bank';
 type BoardTarget =
   | { to: 'doc'; id: string }
   | { to: 'again'; counterpartyId: string; draft: AgainDraft }
+  | { to: 'againAll' }
   | { to: 'view'; view: 'bank'; filter?: string; tab?: 'accounts' };
 
 export interface BoardItem {
@@ -63,10 +64,11 @@ export function lastMonthIssued(issued: IssuedInvoice[], month: string): IssuedI
   for (const x of issued) if (monthOf(x.date) === lastMonth && !thisMonth.has(x.cpId) && (!prev.has(x.cpId) || prev.get(x.cpId)!.date < x.date)) prev.set(x.cpId, x);
   return [...prev.values()].sort((a, b) => a.date.localeCompare(b.date) || a.who.localeCompare(b.who));
 }
-/** 대화의 "지난달처럼": 이번 달에 그 거래처로 이미 발급했으면 this_month, 지난달 발급이 없으면 none */
+/** 대화의 "지난달처럼", "지난번처럼": 이번 달에 그 거래처로 이미 발급했으면 this_month, 그 전 발급이 없으면 none, 있으면 그 전 마지막 발급(달은 묻지 않는다) */
 export function againFor(issued: IssuedInvoice[], month: string, cpId: string): AgainDraft | 'none' | 'this_month' {
-  if (issued.some((x) => x.cpId === cpId && monthOf(x.date) === month)) return 'this_month';
-  const last = lastMonthIssued(issued, month).find((x) => x.cpId === cpId);
+  const mine = issued.filter((x) => x.cpId === cpId);
+  if (mine.some((x) => monthOf(x.date) === month)) return 'this_month';
+  const last = mine.filter((x) => monthOf(x.date) < month).reduce<IssuedInvoice | null>((a, x) => (!a || a.date < x.date ? x : a), null);
   return last ? againDraft(last) : 'none';
 }
 export interface BoardRun {
@@ -137,6 +139,20 @@ export function buildBoard(input: BoardInput): Board {
 
   return { month, items: [...items, ...(input.money ?? [])], ...(drafting.length ? { drafting } : {}), setup: (input.setup ?? []).map((x) => ({ ...x })) };
 }
+
+const AGAIN_EACH_MAX = 3;
+const AGAIN_ALL = 'cp:all';
+const isAgain = (x: BoardItem) => x.target.to === 'again';
+
+export function groupAgain(items: readonly BoardItem[]): BoardItem[] {
+  const again = items.filter(isAgain);
+  if (again.length <= AGAIN_EACH_MAX) return [...items];
+  const at = again.map((x) => x.at ?? '').sort().at(-1);
+  const all: BoardItem = { id: AGAIN_ALL, kind: 'invoice', label: '세금계산서', detail: `${again.length}곳에 지난달처럼 발급할까요?`, tone: null, target: { to: 'againAll' }, ...(at ? { at } : {}) };
+  return items.flatMap((x) => (x === again[0] ? [all] : isAgain(x) ? [] : [x]));
+}
+export const againCps = (items: readonly BoardItem[]): string[] => items.flatMap(({ target: t }) => (t.to === 'again' ? [t.counterpartyId] : []));
+export const boardIds = (items: readonly BoardItem[], id: string): string[] => (id === AGAIN_ALL ? items.filter(isAgain).map((x) => x.id) : [id]);
 
 export type BoardSeen = Record<string, { at: string; gone?: true }>;
 const seenKey = (scope: string, it: Pick<BoardItem, 'id' | 'detail'>) => `${scope}:${it.id}|${it.detail}`;
