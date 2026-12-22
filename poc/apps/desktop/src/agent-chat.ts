@@ -628,7 +628,7 @@ export class AgentChat {
         const ref = this.ref('r');
         if (v.regime !== 'general') {
           const title = v.regime === 'exempt' ? '면세사업자는 부가세 신고가 없어요' : v.final ? '간이과세자 부가세 신고' : '간이과세자 상반기분 신고';
-          s.results.set(ref, { kind: 'vat', title, rows: [], vat: { deadline: v.deadline, from: v.from, to: v.through, sale: null, purchase: null, due: null } });
+          s.results.set(ref, { kind: 'vat', title, rows: [], ...(v.regime === 'exempt' ? {} : { vat: { deadline: v.deadline, from: v.from, to: v.through, sale: null, purchase: null, due: null } }) });
           return { ref, status: v.regime === 'exempt' ? 'exempt_business' : 'simple_taxpayer', fields: null, needs: null };
         }
         const due = vatNet(v);
