@@ -1252,13 +1252,18 @@ export class BankService {
     })();
     const arrivedTxns = new Set([...res.arrived.values()].map((a) => a.txnId));
     const inSplit = new Set(res.splits.flatMap((x) => x.txnIds));
-    const assigned = new Set(input.txns.filter((t) => t.assignedCpKey).map((t) => t.id));
+    const alone = new Set<string>();
+    for (const t of input.txns) {
+      if (!t.assignedCpKey || !this.repo.assignedAlone(t.id)) continue;
+      if (res.candidates.get(t.id)?.length) this.repo.addEvent(pid, { receivableId: null, txnId: t.id, allocId: null, actor: 'auto', action: 'assign_fits', reason: null, undoOf: null }, at);
+      else alone.add(t.id);
+    }
     const review: string[] = [];
     const unknown: string[] = [];
     for (const [t, c] of res.candidates) {
       if (arrivedTxns.has(t)) continue;
       if (c.length || inSplit.has(t)) review.push(t);
-      else if (cls.unclassified.has(t) && !assigned.has(t)) unknown.push(t);
+      else if (cls.unclassified.has(t) && !alone.has(t)) unknown.push(t);
     }
     return { autoTxnIds: [...new Set(res.auto.map((a) => a.txnId))], review, unknown, candidates: res.candidates, arrived: res.arrived, splits: res.splits };
   }
@@ -1544,7 +1549,7 @@ export class BankService {
       if (a.txnId) this.repo.addReject(a.receivableId, a.txnId, at);
       return this.event(pid, { receivableId: a.receivableId, txnId: a.txnId, allocId: a.id, action: 'detach', reason: a.decidedBy === 'auto' ? 'auto_wrong' : null, undoOf: null });
     })();
-    return { seq, seqs: [seq, ...(a.txnId ? this.releaseStranded(pid, a.txnId) : [])] };
+    return { seq };
   }
 
   private reject(p: Params) {
@@ -1552,17 +1557,7 @@ export class BankService {
     const txn = this.ownTxn(pid, p.txnId);
     const r = this.ownReceivable(pid, p.receivableId);
     this.repo.addReject(r.id, txn.id, this.at());
-    const seq = this.event(pid, { receivableId: r.id, txnId: txn.id, allocId: null, action: 'reject', reason: null, undoOf: null });
-    return { seq, seqs: [seq, ...this.releaseStranded(pid, txn.id)] };
-  }
-
-  private releaseStranded(pid: string, txnId: string): number[] {
-    const m = this.rematch(pid);
-    const t = this.repo.txn(txnId)!;
-    const side = t.direction === 'out' ? m.out : m;
-    if (!t.assignedCounterpartyId || this.txnFree(pid, t.id) <= 0 || side.review.includes(t.id) || [...side.arrived.values()].some((a) => a.txnId === t.id)) return [];
-    this.repo.assignTxn(t.id, null);
-    return [this.event(pid, { receivableId: null, txnId: t.id, allocId: null, action: 'unassign', reason: t.assignedCounterpartyId, undoOf: null })];
+    return { seq: this.event(pid, { receivableId: r.id, txnId: txn.id, allocId: null, action: 'reject', reason: null, undoOf: null }) };
   }
 
   private markReceived(p: Params) {
@@ -1616,8 +1611,12 @@ export class BankService {
       else if (norm.length >= 2) alias = this.repo.addAlias(cpId, t.payer, 'learned', this.at());
     }
     const seq = this.event(pid, { receivableId: null, txnId: t.id, allocId: alias?.id ?? null, action: alias ? 'alias_learned' : 'assign', reason: cpId, undoOf: null });
-    const m = this.rematch(pid);
     const kind: Kind = t.direction === 'out' ? 'purchase' : 'sale';
+    let m = this.rematch(pid);
+    if (this.txnFree(pid, t.id) > 0 && !m.candidates.get(t.id)?.length) {
+      this.event(pid, { receivableId: null, txnId: t.id, allocId: null, action: 'assign_alone', reason: null, undoOf: null });
+      m = this.rematch(pid);
+    }
     const { byId } = this.views(pid, kind, this.arrivedOf(m, kind));
     const acct = new Map(this.repo.accounts(pid).map((a) => [a.id, { last4: a.last4, bank: a.bank }]));
     const auto = (t.direction === 'out' ? m.out : m).autoTxnIds.includes(t.id);
@@ -1689,9 +1688,6 @@ export class BankService {
           break;
         case 'assign':
           if (e.txnId) this.repo.assignTxn(e.txnId, null);
-          break;
-        case 'unassign':
-          if (e.txnId) this.repo.assignTxn(e.txnId, e.reason);
           break;
         default:
           return fail('cannot_undo');
