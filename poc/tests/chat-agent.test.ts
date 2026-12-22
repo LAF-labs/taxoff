@@ -764,15 +764,17 @@ describe('chat.step 턴 상한·세션 폐기', () => {
     assert.deepEqual(Object.keys(pc.calls.at(-1)!).sort(), ['amount', 'callId', 'counterpartyId', 'item', 'sameMonthOk', 'tool', 'vat']);
   });
 
-  it('중괄호 토큰("{AMT_1}")은 대괄호 토큰으로 받는다(인자·문장)', async () => {
-    const a = agent();
-    const pc = new FakePc();
-    script((b) => fc('invoice_draft', { counterparty: toks(nowLine(b), 'NAME')[0], amount: toks(nowLine(b), 'AMT')[0]!.replace('[', '{').replace(']', '}'), vat: null, item: '원두' }), (b) => reply({ kind: 'did', text: `${toks(nowLine(b), 'NAME')[0]!.replace('[', '{').replace(']', '}')} 카드를 만들었어요.`, show: ['d1'] }));
-    const r = (await say(a, pc, 'A상사 110만원 원두 끊어줘')).reply;
-    assert.equal(pc.calls.length, 1);
-    assert.deepEqual((pc.calls[0] as Extract<DomainCall, { tool: 'invoice_draft' }>).amount, { value: 1_100_000 });
-    assert.equal(r.filtered, null);
-    assert.match(r.text, /^\[NAME_\d+\] 카드를 만들었어요\.$/);
+  it('중괄호 토큰("{AMT_1}")과 괄호 빠진 토큰("AMT_1")은 대괄호 토큰으로 받는다(인자·문장)', async () => {
+    for (const [open, close] of [['{', '}'], ['', '']] as const) {
+      const a = agent();
+      const pc = new FakePc();
+      script((b) => fc('invoice_draft', { counterparty: toks(nowLine(b), 'NAME')[0], amount: toks(nowLine(b), 'AMT')[0]!.replace('[', open).replace(']', close), vat: null, item: '원두' }), (b) => reply({ kind: 'did', text: `${toks(nowLine(b), 'NAME')[0]!.replace('[', open).replace(']', close)} 카드를 만들었어요.`, show: ['d1'] }));
+      const r = (await say(a, pc, 'A상사 110만원 원두 끊어줘')).reply;
+      assert.equal(pc.calls.length, 1);
+      assert.deepEqual((pc.calls[0] as Extract<DomainCall, { tool: 'invoice_draft' }>).amount, { value: 1_100_000 });
+      assert.equal(r.filtered, null);
+      assert.match(r.text, /^\[NAME_\d+\] 카드를 만들었어요\.$/);
+    }
   });
 
   it('카드를 만든 뒤 같은 카드를 또 만들라고 해도 카드는 한 장이다', async () => {
