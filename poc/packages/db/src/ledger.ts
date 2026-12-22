@@ -161,6 +161,8 @@ export class GateRepo {
   }
 }
 
+const baselineJson = (a: ArmRow): string | null => (a.baselineRefs ? JSON.stringify([...a.baselineRefs]) : null);
+
 export class Ledger {
   private readonly db: Db;
   constructor(db: Db) {
@@ -230,7 +232,19 @@ export class Ledger {
       this.db
         .prepare(`INSERT INTO irreversible_log (intent_id, step_id, attempt, run_id, business_key, playbook_id, inputs_hash, package_digest, action_hash, state, armed_at, device_id, cp_biz_no_hmac, recipient_email_hmac, issue_key, baseline_refs)
           VALUES (@intentId, @stepId, @attempt, @runId, @businessKey, @playbookId, @inputsHash, @packageDigest, @actionHash, 'armed', @armedAt, @deviceId, @cpBizNoHmac, @recipientEmailHmac, @issueKey, @baselineRefs)`)
-        .run({ ...a, issueKey: a.issueKey ?? null, baselineRefs: a.baselineRefs ? JSON.stringify([...a.baselineRefs]) : null, attempt: prev.length + 1, armedAt: now() });
+        .run({ ...a, issueKey: a.issueKey ?? null, baselineRefs: baselineJson(a), attempt: prev.length + 1, armedAt: now() });
+    })();
+  }
+
+  handedOver(a: ArmRow): void {
+    this.db.transaction(() => {
+      const prev = this.attempts(a.intentId, a.stepId);
+      if (this.blockingAttempt(prev)) return;
+      this.checkIssueKey(a);
+      this.db
+        .prepare(`INSERT INTO irreversible_log (intent_id, step_id, attempt, run_id, business_key, playbook_id, inputs_hash, package_digest, action_hash, state, armed_at, device_id, cp_biz_no_hmac, recipient_email_hmac, issue_key, baseline_refs)
+          VALUES (@intentId, @stepId, @attempt, @runId, @businessKey, @playbookId, @inputsHash, @packageDigest, @actionHash, 'in_doubt', @armedAt, @deviceId, @cpBizNoHmac, @recipientEmailHmac, @issueKey, @baselineRefs)`)
+        .run({ ...a, issueKey: a.issueKey ?? null, baselineRefs: baselineJson(a), attempt: prev.length + 1, armedAt: now() });
     })();
   }
 
@@ -256,9 +270,9 @@ export class Ledger {
       this.checkIssueKey(a);
       if (!prev) {
         this.db
-          .prepare(`INSERT INTO irreversible_log (intent_id, step_id, attempt, run_id, business_key, playbook_id, inputs_hash, package_digest, action_hash, state, armed_at, device_id, cp_biz_no_hmac, recipient_email_hmac, issue_key)
-            VALUES (@intentId, @stepId, 1, @runId, @businessKey, @playbookId, @inputsHash, @packageDigest, @actionHash, 'observed_manual', @armedAt, @deviceId, @cpBizNoHmac, @recipientEmailHmac, @issueKey)`)
-          .run({ ...a, issueKey: a.issueKey ?? null, armedAt: now() });
+          .prepare(`INSERT INTO irreversible_log (intent_id, step_id, attempt, run_id, business_key, playbook_id, inputs_hash, package_digest, action_hash, state, armed_at, device_id, cp_biz_no_hmac, recipient_email_hmac, issue_key, baseline_refs)
+            VALUES (@intentId, @stepId, 1, @runId, @businessKey, @playbookId, @inputsHash, @packageDigest, @actionHash, 'observed_manual', @armedAt, @deviceId, @cpBizNoHmac, @recipientEmailHmac, @issueKey, @baselineRefs)`)
+          .run({ ...a, issueKey: a.issueKey ?? null, baselineRefs: baselineJson(a), armedAt: now() });
         return;
       }
       if (prev.state === 'committed' || prev.state === 'not_committed') throw new LedgerError(`ledger_${prev.state}`);

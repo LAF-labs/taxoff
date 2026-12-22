@@ -116,7 +116,7 @@ async function rig(o: { loggedIn: boolean; deps?: Record<string, unknown> }): Pr
 }
 
 function approve(x: Rig, runId: string): void {
-  const g = x.gates.find((m) => m.t === 'gate.request' && m.req.runId === runId);
+  const g = x.gates.findLast((m) => m.t === 'gate.request' && m.req.runId === runId);
   assert.ok(g && g.t === 'gate.request');
   x.shell.approved(runId);
   const q = g.req;
@@ -168,6 +168,49 @@ describe('사람 차례 → 셸 카드(게시본 건조 실행, 실제 엔진)',
       assert.ok(await until(() => ['done', 'attention', 'stopped'].includes(r().status), 60_000), `끝나지 않음: ${r().status}`);
       assert.notEqual(r().status, 'done');
       assert.equal(x.fx.state.signs, 0);
+    } finally {
+      await x.close();
+    }
+  });
+
+  it('승인 뒤 발급 잠금을 잃고 [이어서]: 카드가 새 승인을 기다리고, 승인하면 한 번만 발급한다', { timeout: 120_000 }, async () => {
+    let lost = 1;
+    const issueLock = { acquire: async () => ({ ok: true }), renew: async () => (lost-- > 0 ? { ok: false, code: 'issue.lock_lost' } : { ok: true }), release: () => {}, close: () => {} };
+    const x = await rig({ loggedIn: true, deps: { issueLock } });
+    try {
+      const d = x.shell.createDraft(x.cp, 100_000, null);
+      await x.shell.prepare(d.id);
+      const r = () => x.shell.get(d.id)!;
+      assert.ok(await until(() => r().status === 'waiting', 40_000), `승인 대기가 오지 않음: ${r().status}`);
+      approve(x, d.id);
+      assert.ok(await until(() => r().status === 'turn', 40_000), `잠금 차례가 오지 않음: ${r().status}`);
+      await x.shell.resume(d.id);
+      assert.ok(await until(() => r().status === 'waiting', 40_000), `두 번째 승인이 오지 않음: ${r().status}`);
+      assert.equal(x.fx.inner.posts(), 0);
+      approve(x, d.id);
+      assert.ok(await until(() => r().status === 'done' && !r().settling, 60_000), `발급 완료가 오지 않음: ${r().status} ${r().stoppedNote ?? ''}`);
+      assert.equal(x.fx.inner.posts(), 1);
+    } finally {
+      await x.close();
+    }
+  });
+
+  it('승인 뒤 발급 잠금을 잃은 사이 직접 발급하고 [중지]: 확인 중을 거쳐 발급 완료로 끝난다', { timeout: 120_000 }, async () => {
+    const issueLock = { acquire: async () => ({ ok: true }), renew: async () => ({ ok: false, code: 'issue.lock_lost' }), release: () => {}, close: () => {} };
+    const x = await rig({ loggedIn: true, deps: { issueLock } });
+    try {
+      const d = x.shell.createDraft(x.cp, 100_000, null);
+      await x.shell.prepare(d.id);
+      const r = () => x.shell.get(d.id)!;
+      assert.ok(await until(() => r().status === 'waiting', 40_000), `승인 대기가 오지 않음: ${r().status}`);
+      approve(x, d.id);
+      assert.ok(await until(() => r().status === 'turn', 40_000), `잠금 차례가 오지 않음: ${r().status}`);
+      const approvalNo = '20261101-41000012-77000009';
+      x.fx.inner.issued.push({ approvalNo, supplierBizNo: '1234567891', counterpartBizNo: x.cp.bizNo, counterpartName: x.cp.name, counterpartEmail: x.cp.email, itemName: x.cp.item, supplyAmount: String(r().supply), taxAmount: String(r().tax), issueDate: r().writeDate });
+      x.seen.length = 0;
+      await x.shell.stop(d.id);
+      assert.ok(await until(() => r().status === 'done' && !r().settling, 60_000), `발급 완료가 오지 않음: ${r().status} ${r().stoppedNote ?? ''}`);
+      assert.deepEqual([x.seen[0]?.status, r().result?.approvalNo, x.fx.inner.posts()], ['issuing', approvalNo, 0]);
     } finally {
       await x.close();
     }
