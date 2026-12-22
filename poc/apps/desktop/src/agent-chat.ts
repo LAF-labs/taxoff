@@ -204,6 +204,8 @@ export interface AgentChatPorts {
   depositMatch?(counterpartyId: string, name: string): Promise<DepositMatch | DepositPaid | 'none' | null>;
   /** 인증 고르기 카드에 실을 것. 처음 설정을 마치지 않았으면 null */
   authChoices?(): Promise<AuthChoices | null>;
+  /** 이 빌드와 계정에서 폰을 새로 연결할 수 있는지 */
+  canPair?(): boolean;
   /** 이 PC에 PIN이 있어 바꿀 수 있는지 */
   canChangePin?(): boolean;
   bank?(bank: WebBank | null): Promise<BankStart>;
@@ -265,6 +267,7 @@ type ChatCardShow =
   | ({ type: 'deposit'; name: string } & DepositMatch)
   | ({ type: 'auth' } & AuthChoices)
   | ({ type: 'cert_pw' } & Pick<AuthCert, 'owner' | 'kind'>)
+  | { type: 'phone' }
   | { type: 'pin' }
   | { type: 'feedback'; note: string };
 type AgentShow = { type: 'card'; runId: string } | ChatCardShow | { type: 'g24'; doc: G24Doc } | ({ type: 'screen' } & ScreenGo) | ({ type: 'bank' } & Exclude<BankStart, { state: 'unsupported' }>) | { type: 'table'; table: ResultKind; title: string; rows: TableRow[]; sources?: TableSource[]; month?: string; asOf?: string | null };
@@ -809,15 +812,22 @@ export class AgentChat {
         if (call.kind === 'auth' || call.kind === 'cert_password') {
           const a = this.ports.authChoices ? await this.ports.authChoices() : null;
           if (!a) return out('not_set_up');
-          if (call.kind === 'auth') {
-            s.chatCards.push({ type: 'auth', ...a });
-            return out('auth_card');
+          if (call.kind === 'cert_password') {
+            if (a.auth === 'simple') return out('cert_pw_simple');
+            const cert = a.certs.find((c) => c.id === a.pick);
+            if (cert) {
+              s.chatCards.push({ type: 'cert_pw', owner: cert.owner, kind: cert.kind });
+              return out('cert_pw_card');
+            }
+            if (a.certs.length === 0) return out('no_cert');
           }
-          if (a.auth === 'simple') return out('cert_pw_simple');
-          const cert = a.certs.find((c) => c.id === a.pick);
-          if (!cert) return out('no_cert');
-          s.chatCards.push({ type: 'cert_pw', owner: cert.owner, kind: cert.kind });
-          return out('cert_pw_card');
+          s.chatCards.push({ type: 'auth', ...a });
+          return out('auth_card');
+        }
+        if (call.kind === 'phone_pair') {
+          if (!this.ports.canPair?.()) return out('not_set_up');
+          s.chatCards.push({ type: 'phone' });
+          return out('phone_card');
         }
         if (call.kind === 'pin_change') {
           if (!this.ports.canChangePin?.()) return out('not_set_up');

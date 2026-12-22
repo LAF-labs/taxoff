@@ -1,5 +1,5 @@
 import { g24Card, g24Panel } from './shell-g24.js';
-import { authPickCard, certPwCard, cpAddCard, createCertSheet, depositCard, emailCard, feedbackCard, fileCard, pinCard, pinChanged } from './shell-chat-cards.js';
+import { authPickCard, certPwCard, cpAddCard, createCertSheet, depositCard, emailCard, feedbackCard, fileCard, phoneCard, phonePaint, phoneRelease, pinCard, pinChanged } from './shell-chat-cards.js';
 import { introDone, onboardingView, showOnbError } from './shell-onboarding.js';
 import { accountErrText, loginScreen, wipeScreen } from './shell-account.js';
 import { pairButton, pairErrText, pairLeftText, pairModal, pairOpen, pairStage, pairTtlText } from './shell-pair.js';
@@ -1487,11 +1487,12 @@ function startG24(doc, via, sent) {
 }
 
 function renderAgent(r, again) {
-  const chatCards = r.show.filter((x) => x.type === 'doc' || x.type === 'report' || x.type === 'cp_add' || x.type === 'email' || x.type === 'deposit' || x.type === 'pin' || x.type === 'feedback' || x.type === 'auth' || x.type === 'cert_pw');
+  const chatCards = r.show.filter((x) => x.type === 'doc' || x.type === 'report' || x.type === 'cp_add' || x.type === 'email' || x.type === 'deposit' || x.type === 'pin' || x.type === 'feedback' || x.type === 'auth' || x.type === 'cert_pw' || x.type === 'phone');
   const box = h('div', { class: 'sx-app', 'data-agent-reply': r.filtered ?? '' }, chatCards.length && r.filtered === 'closed' ? null : h('p', {}, r.text));
   for (const x of chatCards) {
     if (x.type === 'cp_add') box.append(cpAddCard(x, { call, toast, errOf: (e) => human(e, CP_ERR), onAdded: (res) => void (state.cps = res.counterparties) }));
     else if (x.type === 'deposit') box.append(depositCard(x, { call, toast, errOf: (e) => human(e, BANK_ERR) }));
+    else if (x.type === 'phone') box.append(phoneCard({ act: PAIR_ACT }));
     else if (x.type === 'pin') box.append(pinCard({ startChange: () => lockCall('lock.pinChange') }));
     else if (x.type === 'feedback') box.append(feedbackCard(x, { call, toast, sentText: (r) => FEEDBACK_DONE[r] ?? FEEDBACK_DONE.failed }));
     else if (x.type === 'auth') box.append(authPickCard(x, { call, toast, errOf: (e) => human(e, AUTH_ERR), onPicked: savedProfile }));
@@ -2961,15 +2962,18 @@ function pairRender(prevStep) {
     renderRail();
   }
   if (state.onb?.step === 'phone' && !state.pairShown) return void renderOnboarding();
+  if (!state.pairShown) {
+    const shake = !!state.pairShake;
+    state.pairShake = false;
+    phonePaint({ view: state.pair, busy: state.pairBusy, shake });
+  } else phoneRelease();
   if (state.view === 'settings' && state.setTab === 'devices') render();
   else if (state.pairShown || $('#modal [data-pair-modal]')) renderModal();
   if (prevStep && prevStep !== step && (step === 'idle' || !step)) ($('[data-act=pair-open]') ?? $('#rail [data-act=rail-pair]'))?.focus({ focusVisible: false });
 }
 setInterval(() => {
-  const t = document.querySelector('[data-pair-ttl]');
-  if (t) t.textContent = pairTtlText(Number(t.dataset.pairTtl));
-  const l = document.querySelector('[data-pair-left]');
-  if (l) l.textContent = pairLeftText(Number(l.dataset.pairLeft));
+  for (const t of document.querySelectorAll('[data-pair-ttl]')) t.textContent = pairTtlText(Number(t.dataset.pairTtl));
+  for (const l of document.querySelectorAll('[data-pair-left]')) l.textContent = pairLeftText(Number(l.dataset.pairLeft));
 }, 1000);
 
 function closeLogin() {
