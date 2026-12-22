@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 백오피스 비밀번호를 정하는 1회용 링크(ADR-102). 연결된 맥에서:
-#   bash admin-invite.sh <이름> <배포 명령...>   예: bash admin-invite.sh 대표 vercel deploy --prod
+#   bash admin-invite.sh <이름> <배포 명령...>   예: bash admin-invite.sh "$NAME" vercel deploy --prod
 # 링크는 화면에 찍지 않고 배포가 끝나면 브라우저로 바로 연다. 서버에는 해시만 가고, 하루 뒤나 한 번 쓰면 못 쓴다.
 # 비밀번호를 잊었을 때도 같은 이름으로 다시 돌린다.
 set -euo pipefail
