@@ -1,4 +1,5 @@
 import { AMOUNT_RE, detokenize, normalizeForRedaction, type RedactedText, type Redactor } from '@sax/redaction';
+import { certDocOf } from './cert-docs.ts';
 import { choiceLabel, CP_CHOICES_MAX, counterpartiesLike, counterpartiesNamed, counterpartyChoiceText, nameCore, nameKey, nameWord } from './names.ts';
 
 const KO_NUM: Record<string, string> = { 영: '0', 공: '0', 일: '1', 이: '2', 삼: '3', 사: '4', 오: '5', 육: '6', 륙: '6', 칠: '7', 팔: '8', 구: '9' };
@@ -490,6 +491,8 @@ export function typoAliases(text: string, cps: Array<{ recordId: string; name: s
 }
 
 const ISSUE_VERB_RE = /(?:끊|떼|뗴|발급|발행|세금\s?계산서|세계|계산서|전자\s?세금|세금계산|tax\s?invoice)/iu;
+const INVOICE_WORD_RE = /계산서|세계|전자|tax/iu;
+const CERT_WORD_RE = /증명서|확인서/u;
 const ASK_END_RE = /^\s?(?:줘|주|줄|달|해|하|할|자|게|께|ㄱ|고고|부탁|드|요청|좀|요|\?|$)/u;
 const NOT_ISSUE_RE = /(?:끊은|끊었|뗀|뗐|발급한|발급했|발행한|발행했|발급된|발급 된|기록|내역|목록|보여|알려|얼마|몇\s?건|몇 개|언제|있어\?|있나|했어\?|했나|됐어|됐나|취소|수정|정정|지워|삭제|깎|반품|환불|돌려\s?받|조회|확인|받았|줬|맞아|맞지|지\s?마|말고|말아|안\s?해|받을\s?돈|못\s?받|입금|매출|합계|어떻게|뭐야|무슨|왜)/u;
 const AMOUNT_ASK_RE = /\[AMT_\d+\]\s?(?:짜리|어치|만큼|으로|로)?\s?(?:하나|한 장|한장|한 건|한건)?\s?(?:해|좀|부탁|ㄱㄱ|고고|요청|줘|주세요)/u;
@@ -505,6 +508,7 @@ export interface IssueIntent {
  * - "[AMT_1] 끊어줘", "[NAME_1] [AMT_1] 떼 줘", "[AMT_1] 발급해줘", "계산서 [AMT_1]", "[NAME_1] [AMT_1] 해 줘" → 발급
  * - "지난주 끊은 거 보여 줘", "[NAME_1] 발급한 거 얼마야", "발급 취소해 줘" → 발급 아님(조회·취소)
  * 이름 없이 "[AMT_1]"만 있고 시키는 말도 없으면 발급으로 보지 않는다("[AMT_1] 들어왔어?" 같은 말).
+ * 증명서를 떼 달라는 말("납세증명서 발급해 줘")도 세금계산서 발급이 아니다.
  */
 export function issueIntent(masked: string): IssueIntent {
   const t = masked.replace(/\s+/g, ' ').trim();
@@ -512,10 +516,11 @@ export function issueIntent(masked: string): IssueIntent {
   const counterparty = /\[NAME_\d+\]/u.test(t);
   const base = { amount, counterparty };
   if (!t || NOT_ISSUE_RE.test(t)) return { issue: false, ...base };
+  if (!amount && (certDocOf(t) || CERT_WORD_RE.test(t)) && !INVOICE_WORD_RE.test(t)) return { issue: false, ...base };
   const verb = ISSUE_VERB_RE.exec(t);
   if (verb) {
     const after = t.slice(verb.index + verb[0].length).replace(/^\s?(?:[어아여을를]|어\s?서)?/u, '');
-    const noun = /계산서|세계|전자|tax/iu.test(verb[0]);
+    const noun = INVOICE_WORD_RE.test(verb[0]);
     if (ASK_END_RE.test(after) || (noun && (amount || counterparty))) return { issue: true, ...base };
   }
   if (amount && AMOUNT_ASK_RE.test(t)) return { issue: true, ...base };

@@ -57,6 +57,8 @@ const NAME_MAX = 40;
 
 export const PHONE_FALLBACK_TEXT = '제가 잘 못 알아들었어요. 조금만 다르게 말씀해 주실래요?';
 export const PHONE_NUMBER_TEXT = '찾아서 아래에 정리해 뒀어요.';
+export const PHONE_CARD_TEXT = '카드를 만들었어요. 맞으면 발급하기를 눌러 주세요.';
+export const PHONE_SCREEN_TEXT = '아래 단추로 바로 열 수 있어요.';
 export const PHONE_BLOCKED_TEXT = '그건 제가 정확히 알려 드리기 어려워요.';
 export const PHONE_UNCHECKED_TEXT = '제가 장부에서 확인하지 못했어요.';
 /**
@@ -702,8 +704,8 @@ export class PhoneChat {
       }
       const turns = replayRounds(turn.replay, (x) => ('item' in x ? (x.item.type === 'reasoning' ? 'reasoning' : 'call') : 'output'));
       if (turns >= CHAT_PHONE_MAX_TURNS || turn.replay.length + r.toolCalls.length > REPLAY_MAX) {
-        const show = [...new Set(turn.made)].slice(-AGENT_SHOW_MAX);
-        if (show.length) return { kind: 'did', text: PHONE_NUMBER_TEXT, show, ask: null, filtered: 'number' };
+        const settled = this.settle(turn);
+        if (settled) return settled;
         throw new PhoneChatError('chat.turn_limit');
       }
       for (const c of r.toolCalls) {
@@ -726,6 +728,21 @@ export class PhoneChat {
       }
       if (r.toolCalls.every((c) => turn.done.get(`${c.name}:${JSON.stringify(c.arguments)}`)?.status === 'personal_login')) return { kind: 'did', text: [...new Set(turn.personal)].join(' '), show: [], ask: null, filtered: null };
     }
+  }
+
+  /** 모델이 답 없이 도구만 부르다 상한에 닿은 턴의 답. 이미 만든 카드와 찾은 표를 버리지 않고, 빈 칸이 남았으면 그것을 묻는다 */
+  private settle(turn: Turn): CheckedReply<PhoneReplyKind, AgentAsk> | null {
+    if (turn.choices) return this.askWhich(turn, turn.choices.text);
+    const last = [...turn.done.values()].at(-1);
+    const ask = last?.status === 'unknown_counterparty' ? 'counterparty' : (last?.needs?.[0] ?? null);
+    const show = [...new Set(turn.made)].slice(-AGENT_SHOW_MAX);
+    if (ask) return { kind: 'ask', text: PHONE_ASK_TEXT[ask], show, ask, filtered: null };
+    const text =
+      turn.created.length || turn.certs.length || turn.amends.length ? PHONE_CARD_TEXT
+      : show.length ? PHONE_NUMBER_TEXT
+      : turn.screens.length ? PHONE_SCREEN_TEXT
+      : [...new Set(turn.personal)].join(' ');
+    return text ? { kind: 'did', text, show, ask: null, filtered: 'number' } : null;
   }
 
   private askWhich(turn: Turn, text: string): CheckedReply<PhoneReplyKind, AgentAsk> {
@@ -896,7 +913,8 @@ export class PhoneChat {
           turn.personal.push(personalLoginText(def));
           return out('personal_login');
         }
-        turn.certs.push({ id: this.ports.newId(), code: def.code, inputs: certInputsFor(def, call.purpose ?? '', kstDate(now), `${call.doc} ${turn.text}`) });
+        const inputs = certInputsFor(def, call.purpose ?? '', kstDate(now), `${call.doc} ${turn.text}`);
+        if (!turn.certs.some((c) => c.code === def.code && JSON.stringify(c.inputs) === JSON.stringify(inputs))) turn.certs.push({ id: this.ports.newId(), code: def.code, inputs });
         return out('card_shown');
       }
       case 'draft_edit':

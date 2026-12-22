@@ -362,6 +362,16 @@ describe('폰 대화: 도구와 카드', () => {
     assert.deepEqual([card.draft.amount, card.draft.vat], [1100000, 'included']);
   });
 
+  it('모델이 답 없이 도구만 부르다 상한에 닿아도 만든 카드는 버리지 않고, 빈 칸이 남았으면 그것을 묻는다', async () => {
+    const loop = async (text: string, name: string, args: (n: number) => object) => reply(await rig({ script: (_r, n) => call(n, name, args(n)) }).chat.send(text));
+    const cert = await loop('납세증명서 발급해 줘', 'cert_draft', (n) => ({ doc: '납세증명서', purpose: n % 2 ? null : '은행 제출' }));
+    assert.deepEqual([cert.text, cert.show.map((x) => x.type)], ['카드를 만들었어요. 맞으면 발급하기를 눌러 주세요.', ['cert']]);
+    const asked = await loop('A상사에 끊어줘', 'invoice_draft', () => ({ counterparty: '[NAME_4]', amount: null, vat: null, item: null }));
+    assert.deepEqual([asked.ask?.kind, asked.show], ['amount', []]);
+    const opened = await loop('현금 매출 적을래', 'open_screen', () => ({ screen: 'cash' }));
+    assert.deepEqual([opened.text, opened.show.map((x) => x.type)], ['아래 단추로 바로 열 수 있어요.', ['screen']]);
+  });
+
   it('같은 턴에 같은 도구를 같은 인자로 또 부르면 실행하지 않고 첫 결과로 답한다(카드가 두 장 생기지 않는다)', async () => {
     const args = { counterparty: '[NAME_1]', amount: '[AMT_1]', vat: null, item: null };
     const t = rig({ script: (r, n) => (r.replay.length >= 4 ? say(n, 'did', '카드를 만들었어요.') : call(n, 'invoice_draft', args)) });

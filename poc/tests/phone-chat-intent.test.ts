@@ -16,8 +16,9 @@ describe('issueIntent: 가린 문장에서 발급 의도', () => {
     '[NAME_1] [AMT_1]',
     '[NAME_1] 끊어',
     '[AMT_1] 세금계산서',
+    '[NAME_1] 계산서 끊고 납세증명서도 떼 줘',
   ];
-  const no = ['지난주 끊은 거 보여 줘', '[NAME_1] 발급한 거 얼마야', '발급 취소해 줘', '[AMT_1] 들어왔어?', '받을 돈 알려 줘', '안녕', '이번 달 매출 얼마야', '[NAME_1] 발급 기록'];
+  const no = ['지난주 끊은 거 보여 줘', '[NAME_1] 발급한 거 얼마야', '발급 취소해 줘', '[AMT_1] 들어왔어?', '받을 돈 알려 줘', '안녕', '이번 달 매출 얼마야', '[NAME_1] 발급 기록', '납세증명서 발급해 줘', '[NAME_1]에 낼 사업자등록증명 떼 줘', '주민등록등본 발급해 줘'];
   for (const t of yes) it(`발급: ${t}`, () => assert.equal(issueIntent(t).issue, true));
   for (const t of no) it(`발급 아님: ${t}`, () => assert.equal(issueIntent(t).issue, false));
   it('금액·거래처 칸', () => {
