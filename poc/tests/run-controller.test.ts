@@ -99,6 +99,8 @@ interface Opts {
   preGate?: RunControllerInput['preGate'];
   recover?: RunControllerInput['recover'];
   beforeCommit?: RunControllerInput['beforeCommit'];
+  baseline?: RunControllerInput['baseline'];
+  baselineAfterApproval?: boolean;
   beforeStep?: (s: Step, c: RunController) => void;
   handlers?: Partial<Handlers>;
   pdf?: PdfPort;
@@ -171,6 +173,7 @@ function mk(steps: Step[], o: Opts = {}) {
     pdf: o.pdf,
     preGate: o.preGate,
     ...(o.beforeCommit ? { beforeCommit: o.beforeCommit } : {}),
+    ...(o.baseline ? { baseline: o.baseline, baselineAfterApproval: o.baselineAfterApproval } : {}),
     journal: (t, p) => rec.journal.push([t, p ?? {}]),
     onState: (e) => rec.states.push(e),
     onEffect: (e, at) => (rec.effects.push(e), rec.effectsAt.push([e, at])),
@@ -203,6 +206,26 @@ describe('게이트(D03 §2 WaitingGate, §3 R-G6·R-G8)', () => {
     assert.deepEqual(h.rec.locks, [true, false], '승인 뒤에도 잠금 유지, verify가 커밋 구간을 나갈 때 푼다');
     assert.deepEqual(h.timers.live(), [], '대기 타이머 해제');
     assert.ok(h.rec.journal.some(([t, p]) => t === 'gate.approved' && p.actionHash === h.gate().actionHash));
+  });
+  it('승인 전에 읽기 시작한 발급목록으로는 발급하지 않는다. 승인 뒤에 읽기 시작한 목록이 있어야 넘어간다', async () => {
+    for (const early of [true, false]) {
+      const reads: Array<(r: { ok: true }) => void> = [];
+      const h = mk(GATE_FLOW, { baselineAfterApproval: true, baseline: () => new Promise((resolve) => reads.push(resolve)) });
+      const p = h.c.start();
+      await h.atGate();
+      await until(() => reads.length === 1, '첫 조회');
+      if (early) h.approve();
+      reads[0]!({ ok: true });
+      if (!early) {
+        await new Promise(setImmediate);
+        h.approve();
+      }
+      await until(() => reads.length === 2, '승인 뒤 조회');
+      assert.deepEqual([h.c.state.name, h.rec.commit], ['WaitingGate', []]);
+      reads[1]!({ ok: true });
+      assert.equal((await p).state, 'Completed');
+      assert.equal(reads.length, 2);
+    }
   });
   it('R-G8: 먼저 도착한 결정만 받는다. reqId·actionHash가 다르면 받지 않는다', async () => {
     const h = mk(GATE_FLOW);
