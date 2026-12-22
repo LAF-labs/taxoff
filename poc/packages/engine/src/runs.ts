@@ -99,7 +99,7 @@ export type RunEvent =
   | ({ runId: string; type: 'secret' } & SecretTurnEvent)
   | { runId: string; type: 'notice'; stepId: string; key: string; text: string; ok: boolean }
   | { runId: string; type: 'end'; status: RunStatus; code?: string; approvalNo?: string; approvalNos?: string[]; mailConfirmed?: boolean; portalNotice?: string; stoppedAt?: StoppedAt; maintenanceUntil?: string; documentId?: string }
-  | { runId: string; type: 'handoff'; phase: Phase; code?: string }
+  | { runId: string; type: 'handoff'; phase: Phase; code?: string; formOpen?: boolean }
   /** 발급이 확정됐다(승인번호 있음). PDF 저장·메일 발송 확인은 이어서 하고, 그 결과는 end로 온다. */
   | { runId: string; type: 'issued'; approvalNo: string }
   /** 끝난 실행의 확인 못 한 발급(in_doubt)을 앱이 발급목록이나 매출 목록으로 정리했다. */
@@ -428,10 +428,11 @@ export class RunService extends EventEmitter {
     if (!cp) throw new RunEnd('failed', 'counterparty_missing');
     const repo = new AmendRepo(this.d.db);
     const prior = repo.forOriginal(o.approvalNo);
-    const adj = prior.filter((r) => r.what === 'amount_changed' || r.what === 'returned').reduce((a, r) => ({ supply: a.supply + r.supply, tax: a.tax + r.tax }), { supply: 0, tax: 0 });
+    const issued = prior.filter((r) => r.state === 'committed');
+    const adj = issued.filter((r) => r.what === 'amount_changed' || r.what === 'returned').reduce((a, r) => ({ supply: a.supply + r.supply, tax: a.tax + r.tax }), { supply: 0, tax: 0 });
     const original: AmendOriginal = {
       approvalNo: o.approvalNo, issueDate: o.issueDate, issuedOn: o.issuedOn ?? null, counterpartBizNo: cp.bizNo, counterpartName: cp.name, item: String(o.item ?? ''),
-      supply: o.supply, tax: o.tax, adjusted: adj, cancelled: prior.some((r) => r.blockKey === 'full_cancel'), replaced: prior.some((r) => r.blockKey === 'replace'),
+      supply: o.supply, tax: o.tax, adjusted: adj, cancelled: issued.some((r) => r.blockKey === 'full_cancel'), replaced: issued.some((r) => r.blockKey === 'replace'), unconfirmed: issued.length < prior.length,
     };
     const v = p.values;
     const values: AmendValues = { issueDate: String(v?.issueDate ?? ''), supply: Number(v?.supply), tax: Number(v?.tax), item: String(v?.item ?? '').trim().slice(0, 100), counterpartBizNo: String(v?.counterpartBizNo ?? '').replace(/\D/g, '') };
@@ -961,6 +962,7 @@ export class RunService extends EventEmitter {
       },
       ...(this.d.permit ? { permit: () => this.d.permit!(playbookId) } : {}),
       kind: a.kind,
+      ...(a.rehearsal ? { rehearsal: true } : {}),
       inputs: runInputs,
       ...(cert && !a.rehearsal ? { prior: this.certPrior(a, profile) } : {}),
       ...(cert?.byHandKey && !a.rehearsal ? {
@@ -992,7 +994,7 @@ export class RunService extends EventEmitter {
           recipientEmailHmac: h01.counterpartEmail ? this.hmac('email', canonicalEmail(h01.counterpartEmail)) : null,
           businessKey: businessKey(h01),
         };
-        const h = this.ledger.history(history);
+        const h = this.ledger.history({ ...history, intentId: a.intentId });
         const reserved: GateField[] = [{ fieldKey: '$first.bizNo', value: String(h.firstBizNo) }, { fieldKey: '$first.email', value: String(h.firstEmail) }];
         // 일괄발급 줄(ADR-063)도 같은 사업 키로 본다. 일괄 줄의 running은 결과를 아직 모르는 것이라 in_doubt로 보인다.
         const dupStates = [...h.businessKeyStates, ...new BulkRepo(this.d.db).states(history.businessKey).map((st) => (st === 'running' ? 'in_doubt' : st))];
@@ -1009,7 +1011,12 @@ export class RunService extends EventEmitter {
           }),
         };
       },
-      manualRow: (stepId) => cert ? { ...this.certHistory(a, profile, playbookId).row({ stepId, reqId: '', actionHash: sha256hex(jcs({ playbookId, stepId, inputsHash: a.inputsHash })) }), ...(cert.byHandKey ? { businessKey: cert.byHandKey } : {}) } : !inputs || a.bulk ? null : this.draftRow(profile, inputs, { intentId: a.intentId, runId: a.runId, stepId, playbookId, inputsHash: a.inputsHash, packageDigest: a.packageDigest, issueKey: a.commitSteps.includes(stepId) ? a.issueKey : null }),
+      manualRow: (stepId) => {
+        const x = { stepId, reqId: '', actionHash: sha256hex(jcs({ playbookId, stepId, inputsHash: a.inputsHash })) };
+        if (cert) return { ...this.certHistory(a, profile, playbookId).row(x), ...(cert.byHandKey ? { businessKey: cert.byHandKey } : {}) };
+        if (a.bulk) return this.bulkHistory(a, playbookId).row(x);
+        return inputs ? this.draftRow(profile, inputs, { intentId: a.intentId, runId: a.runId, stepId, playbookId, inputsHash: a.inputsHash, packageDigest: a.packageDigest, issueKey: a.commitSteps.includes(stepId) ? a.issueKey : null }) : null;
+      },
       journal: (type, payload) => {
         this.journal.append(a.runId, type, payload);
         rec?.journal(type);
@@ -1063,7 +1070,7 @@ export class RunService extends EventEmitter {
             },
           }
         : {}),
-      handoff: (h) => this.ev({ runId: a.runId, type: 'handoff', phase: h.phase as Phase, ...(h.code ? { code: h.code } : {}) }),
+      handoff: (h) => this.ev({ runId: a.runId, type: 'handoff', phase: h.phase as Phase, ...(h.code ? { code: h.code } : {}), ...(h.formOpen ? { formOpen: true } : {}) }),
       ...(this.d.human ? { human: this.d.human } : {}),
       ...(this.d.handoffCapMs !== undefined ? { handoffCapMs: this.d.handoffCapMs } : {}),
       ...(this.d.lifetimeMs !== undefined ? { lifetimeMs: this.d.lifetimeMs } : {}),
@@ -1559,11 +1566,11 @@ export class RunService extends EventEmitter {
     const needs = saleListNeeds(ports);
     const older = inDoubtPlan(needs.filter((n) => n.issuedOn < today), today);
     const due = this.ledger.openInDoubt().some((r) => r.armedAt >= since && (again || r.reverifyDay !== today));
-    return { ...(due ? await this.reverifyToday(again) : { ok: true as const, checked: 0, committed: 0, unknown: 0, skipped: 0 }), older, open: inDoubtPlan(needs, today) };
+    return { ...(due ? await this.reverifyToday(again) : { ok: true as const, checked: 0, committed: 0, notCommitted: 0, unknown: 0, skipped: 0 }), older, open: inDoubtPlan(needs, today) };
   }
 
   private async reverifyToday(again: boolean): Promise<ReverifyResult> {
-    const none = { checked: 0, committed: 0, unknown: 0, skipped: 0 };
+    const none = { checked: 0, committed: 0, notCommitted: 0, unknown: 0, skipped: 0 };
     if (this.active || this.reverifying) return { ok: false, code: 'busy', ...none };
     if (this.engine !== 'ir') return { ok: false, code: 'reverify.unsupported', ...none };
     const page = this.d.currentPage?.() ?? null;
@@ -1587,6 +1594,7 @@ export class RunService extends EventEmitter {
       return await reverifyInDoubt({
         page, irs: amend ? [ir, amend] : [ir], portal: runPortalConfig(this.d.portal, startPolicy), ledger: this.ledger, settle: (row, s) => this.settle(row, s), rate: this.rate,
         signals: this.runSignals(this.d.portal.kind, () => false, startPolicy), profileId: profile.id, log: this.d.log, now: this.rate.clock().now, again,
+        endedAt: (runId) => this.runs.finishedAt(runId),
         inputsOf: (runId) => this.d.runInputs?.(runId) ?? null,
         bizNoOf: (runId, inp) => this.bizNoOf(runId, inp),
         bizNoHmac: (bizNo) => this.hmac('bizno', bizNo),

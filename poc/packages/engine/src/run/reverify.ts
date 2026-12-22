@@ -28,12 +28,12 @@ const LOGGED_OUT = 'login.loggedOut';
 const SKIPS = ['package', 'no_baseline', 'sibling', 'inputs', 'later'] as const;
 type Skip = (typeof SKIPS)[number];
 
-/** checked: 이번에 조회한 행, unknown = checked − committed, skipped: 후보였지만 조회하지 않은 행. */
-export type ReverifyCounts = { checked: number; committed: number; unknown: number; skipped: number };
+/** checked: 이번에 조회한 행, unknown = checked − committed − notCommitted, skipped: 후보였지만 조회하지 않은 행. */
+export type ReverifyCounts = { checked: number; committed: number; notCommitted: number; unknown: number; skipped: number };
 export type ReverifyResult = ({ ok: true } & ReverifyCounts) | ({ ok: false; code: string } & ReverifyCounts);
 
 /** 실행이 끝난 뒤 in_doubt 행을 정리한 결과. settle은 원장에 적고 저널·실행 알림까지 남긴 뒤 true, 이미 정리된 행이면 false다. */
-export type Settlement = { state: 'committed'; reason: CommittedReason; ref: string } | { state: 'not_committed'; reason: 'sale_list' | 'verify' };
+export type Settlement = { state: 'committed'; reason: CommittedReason; ref: string } | { state: 'not_committed'; reason: 'sale_list' | 'verify' | 'window' };
 export type Settle = (row: LedgerRow, s: Settlement) => boolean;
 
 interface ReverifyInput {
@@ -48,6 +48,7 @@ interface ReverifyInput {
   log: EventLog;
   now: number;
   again: boolean;
+  endedAt(runId: string): string | null;
   inputsOf(runId: string): (RunInputsSummary & { startedAt: string }) | null;
   bizNoOf(runId: string, inp: RunInputsSummary): string | null;
   bizNoHmac(bizNo: string): string;
@@ -102,30 +103,39 @@ export async function pageLogin(page: Page, dict: SelectorDict, strings: Strings
   }
 }
 
+/** 앱은 누르지 않았고 홈택스 창만 맡긴 줄. 기준선이 없으면 맡기기 전에 목록을 읽지 못한 것이라, 목록에 있는 건이 이 줄의 건인지 알 수 없다. */
+const onlyWindow = (row: LedgerRow): boolean => row.reason === 'window';
+
 function skipOf(i: ReverifyInput, ir: IrPackage, row: LedgerRow, since: string): Skip | null {
   if (row.packageDigest !== ir.pkg.manifestDigest) return 'package';
-  if (!row.baselineRefs) return 'no_baseline';
+  if (!row.baselineRefs && !onlyWindow(row)) return 'no_baseline';
   if (i.ledger.unboundSibling(row, since)) return 'sibling';
   return null;
+}
+
+/** 맡긴 창이 닫힌 지 얼마나 됐나. 실행이 끝난 때를 모르면 아직 열려 있는 것으로 본다. */
+function closedFor(i: ReverifyInput, row: LedgerRow): number {
+  const ended = Date.parse(i.endedAt(row.runId) ?? '');
+  return Number.isFinite(ended) ? i.now - Math.max(ended, Date.parse(row.armedAt)) : -1;
 }
 
 export async function reverifyInDoubt(i: ReverifyInput): Promise<ReverifyResult> {
   const today = kstDay(i.now);
   const since = new Date(Date.parse(`${today}T00:00:00+09:00`)).toISOString();
   const skipped = Object.fromEntries(SKIPS.map((k) => [k, 0])) as Record<Skip, number>;
-  const batch: Array<{ row: LedgerRow; want: Want; b0: ReadonlySet<string>; ir: IrPackage }> = [];
+  const batch: Array<{ row: LedgerRow; want: Want; b0: ReadonlySet<string> | null; ir: IrPackage }> = [];
   for (const ir of i.irs) {
     for (const row of i.ledger.inDoubt(ir.pkg.files.manifest.id, since, today, i.again)) {
       const why = skipOf(i, ir, row, since);
       const want = why ? null : wantOf(i, ir, row);
       if (why || !want) skipped[why ?? 'inputs']++;
       else if (batch.length >= REVERIFY_MAX_ROWS) skipped.later++;
-      else batch.push({ row, want, b0: new Set(row.baselineRefs), ir });
+      else batch.push({ row, want, b0: row.baselineRefs && new Set(row.baselineRefs), ir });
     }
   }
-  const n: ReverifyCounts = { checked: 0, committed: 0, unknown: 0, skipped: Object.values(skipped).reduce((a, b) => a + b, 0) };
+  const n: ReverifyCounts = { checked: 0, committed: 0, notCommitted: 0, unknown: 0, skipped: Object.values(skipped).reduce((a, b) => a + b, 0) };
   const done = (code?: string, extra: Record<string, string> = {}): ReverifyResult => {
-    n.unknown = n.checked - n.committed;
+    n.unknown = n.checked - n.committed - n.notCommitted;
     const why = Object.fromEntries(SKIPS.filter((k) => skipped[k]).map((k) => [`skip_${k}`, skipped[k]]));
     if (n.checked || n.skipped || code) i.log.event('run.reverify', { ...n, ...why, ...(code ? { stop: code } : {}), ...extra });
     return code ? { ok: false, code, ...n } : { ok: true, ...n };
@@ -157,12 +167,15 @@ export async function reverifyInDoubt(i: ReverifyInput): Promise<ReverifyResult>
   for (const { row, want, b0, ir } of batch) {
     if (systemClock.now() >= deadline) return done('reverify.time_cap');
     n.checked++;
-    const j = await judgeReverify(deps.get(ir)!, want.step, want.match, new Set([...b0, ...taken]));
+    const j = await judgeReverify(deps.get(ir)!, want.step, want.match, new Set([...(b0 ?? []), ...taken]));
     if (j.result === 'failed') return done(enforcer.halted ?? 'reverify.lookup_failed', { lookup: j.code });
     i.ledger.markReverified(row, today);
-    if (j.result === 'unknown' || !i.settle(row, { state: 'committed', reason: 'reverify', ref: j.ref })) continue;
-    taken.add(j.ref);
-    n.committed++;
+    if (j.result === 'absent' && onlyWindow(row) && closedFor(i, row) >= want.step.lookup.notCommittedPolicy.minElapsedMs) {
+      if (i.settle(row, { state: 'not_committed', reason: 'window' })) n.notCommitted++;
+    } else if (j.result === 'committed' && b0 && i.settle(row, { state: 'committed', reason: 'reverify', ref: j.ref })) {
+      taken.add(j.ref);
+      n.committed++;
+    }
   }
   return done();
 }
@@ -194,12 +207,16 @@ const refOf = (s: string) => s.replace(/[^0-9A-Za-z]/g, '');
 
 type SaleListVerdict = { state: 'committed'; ref: string } | { state: 'not_committed' } | null;
 
-function saleListVerdict(rows: readonly SaleListRow[], want: { bizNo: string; writtenOn: string; supply: number; tax: number }, b0: ReadonlySet<string>, taken: ReadonlySet<string>, settled: boolean): SaleListVerdict {
-  const sameDay = rows.filter((r) => r.buyerBizNo === want.bizNo && r.writtenOn === want.writtenOn && !b0.has(r.approvalNo));
-  const sameAmount = sameDay.filter((r) => r.supply === want.supply && r.tax === want.tax);
-  const fresh = sameAmount.filter((r) => !taken.has(r.approvalNo));
+function saleListVerdict(rows: readonly SaleListRow[], want: Pick<SaleListCandidate, 'bizNo' | 'writtenOn' | 'supply' | 'tax' | 'b0' | 'onlyWindow'>, taken: ReadonlySet<string>, settled: boolean): SaleListVerdict {
+  const unseen = rows.filter((r) => !want.b0.has(r.approvalNo));
+  const buyer = (r: SaleListRow) => r.buyerBizNo === want.bizNo;
+  const day = (r: SaleListRow) => r.writtenOn === want.writtenOn;
+  const amount = (r: SaleListRow) => r.supply === want.supply && r.tax === want.tax;
+  const same = unseen.filter((r) => buyer(r) && day(r) && amount(r));
+  const fresh = same.filter((r) => !taken.has(r.approvalNo));
   if (fresh.length === 1) return { state: 'committed', ref: fresh[0]!.approvalNo };
-  if (settled && !sameAmount.length && sameDay.every((r) => taken.has(r.approvalNo))) return { state: 'not_committed' };
+  const near = unseen.filter((r) => (want.onlyWindow ? [buyer(r), day(r), amount(r)].filter((x) => !x).length <= 1 : buyer(r) && day(r)));
+  if (settled && !same.length && near.every((r) => taken.has(r.approvalNo))) return { state: 'not_committed' };
   return null;
 }
 
@@ -212,18 +229,22 @@ interface SaleListCandidate {
   supply: number;
   tax: number;
   b0: ReadonlySet<string>;
+  /** 맡기기 전 목록이 없어, 목록에 있는 건을 이 줄의 건으로 적을 수 없다. */
+  blind: boolean;
+  onlyWindow: boolean;
 }
 
 function saleListCandidates(i: SaleListPorts): SaleListCandidate[] {
   return i.ledger.openInDoubt().flatMap((row): SaleListCandidate[] => {
     const inp = i.inputsOf(row.runId);
-    const bizNo = inp && row.baselineRefs ? i.bizNoOf(row.runId, inp) : null;
+    const blind = !row.baselineRefs;
+    const bizNo = inp && (!blind || onlyWindow(row)) ? i.bizNoOf(row.runId, inp) : null;
     const started = inp ? Date.parse(inp.startedAt) : NaN;
-    if (!inp || !row.baselineRefs || !bizNo || i.bizNoHmac(bizNo) !== row.cpBizNoHmac || !Number.isFinite(started)) return [];
+    if (!inp || !bizNo || i.bizNoHmac(bizNo) !== row.cpBizNoHmac || !Number.isFinite(started)) return [];
     const sentAt = Date.parse(row.dispatchedAt ?? row.armedAt);
     return [{
       row, bizNo: digitsOf(bizNo), writtenOn: inp.issueDate ?? kstDay(started), issuedOn: kstDay(sentAt), sentAt, supply: inp.supply, tax: inp.tax,
-      b0: new Set([...row.baselineRefs, ...(inp.amendOf ? [inp.amendOf] : [])].map(refOf)),
+      blind, onlyWindow: onlyWindow(row), b0: new Set([...(row.baselineRefs ?? []), ...(inp.amendOf ? [inp.amendOf] : [])].map(refOf)),
     }];
   });
 }
@@ -239,9 +260,9 @@ export function settleInDoubtFromSaleList(i: SaleListSettleInput): { checked: nu
   const covers = (d: string) => i.list.from <= d && d <= i.list.to;
   for (const c of saleListCandidates(i)) {
     const settled = c.issuedOn < today && i.now - c.sentAt >= UNLISTED_AFTER_MS && covers(c.issuedOn) && covers(c.writtenOn);
-    const v = saleListVerdict(i.list.rows, c, c.b0, taken, settled);
+    const v = saleListVerdict(i.list.rows, c, taken, settled);
     n.checked++;
-    if (!v || !i.settle(c.row, v.state === 'committed' ? { state: 'committed', reason: 'sale_list', ref: v.ref } : { state: 'not_committed', reason: 'sale_list' })) continue;
+    if (!v || (c.blind && v.state === 'committed') || !i.settle(c.row, v.state === 'committed' ? { state: 'committed', reason: 'sale_list', ref: v.ref } : { state: 'not_committed', reason: 'sale_list' })) continue;
     if (v.state === 'committed') {
       taken.add(v.ref);
       n.committed++;

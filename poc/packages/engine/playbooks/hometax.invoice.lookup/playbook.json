@@ -1,7 +1,7 @@
 {
  "ir": 2,
  "id": "hometax.invoice.lookup",
- "version": "1.3.0",
+ "version": "1.4.0",
  "portal": "hometax",
  "profileKinds": [
   "business"
@@ -47,24 +47,36 @@
    "timeoutMs": 30000
   },
   {
-   "id": "s1a",
-   "type": "select",
-   "target": "hometax.lookup.periodKind",
-   "option": "발급일자"
-  },
-  {
    "id": "s2",
-   "type": "click",
-   "target": "hometax.lookup.searchButton"
-  },
-  {
-   "id": "s3",
    "type": "wait",
    "for": "idle",
    "timeoutMs": 30000
   },
   {
+   "id": "s3",
+   "type": "select",
+   "target": "hometax.lookup.periodKind",
+   "option": "발급일자"
+  },
+  {
    "id": "s4",
+   "type": "select",
+   "target": "hometax.lookup.pageSize",
+   "option": "50"
+  },
+  {
+   "id": "s5",
+   "type": "click",
+   "target": "hometax.lookup.searchButton"
+  },
+  {
+   "id": "s6",
+   "type": "wait",
+   "for": "idle",
+   "timeoutMs": 30000
+  },
+  {
+   "id": "s7",
    "type": "extract",
    "name": "rows",
    "from": {
@@ -74,7 +86,18 @@
    }
   },
   {
-   "id": "s5",
+   "id": "s8",
+   "type": "extract",
+   "name": "count",
+   "from": {
+    "regex": {
+     "target": "hometax.lookup.count",
+     "patternRef": "lookup.countPattern"
+    }
+   }
+  },
+  {
+   "id": "s9",
    "type": "end",
    "status": "success"
   }

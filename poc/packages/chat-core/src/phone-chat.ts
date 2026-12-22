@@ -131,7 +131,7 @@ export interface CopyRow {
   issueDate?: string | null;
   /** 수정분이면 당초분 승인번호 */
   amendOf?: string | null;
-  amend?: { cancelled: boolean; replaced: boolean; adjusted: { supply: number; tax: number } } | null;
+  amend?: { cancelled: boolean; replaced: boolean; unconfirmed?: boolean; adjusted: { supply: number; tax: number } } | null;
 }
 
 export interface PhoneCopy {
@@ -160,7 +160,7 @@ export function amendSourcesOf(copy: PhoneCopy, rows: readonly CopyRow[]): Amend
     const a = x.amend ?? null;
     return [{
       approvalNo: x.approvalNo!, issueDate: x.issueDate ?? x.date, issuedOn: x.date, counterpartyId: c.id, counterpartName: c.name, counterpartBizNo: (c.bizNo ?? '').replace(/\D/g, ''),
-      item: x.item ?? c.item ?? '', supply: x.supply, tax: x.tax, adjusted: a?.adjusted ?? null, cancelled: a?.cancelled ?? false, replaced: a?.replaced ?? false,
+      item: x.item ?? c.item ?? '', supply: x.supply, tax: x.tax, adjusted: a?.adjusted ?? null, cancelled: a?.cancelled ?? false, replaced: a?.replaced ?? false, unconfirmed: a?.unconfirmed ?? false,
     }];
   });
 }

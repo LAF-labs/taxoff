@@ -19,6 +19,8 @@ export interface PastRun {
   /** 받는 곳 메일은 홈택스가 보낸다. 앱은 확인하지 않고, 받는 이메일을 넣어 발급한 건은 보냄, 비우고 발급한 건은 보내지 않음으로 둔다. */
   mail: 'sent' | 'none' | null;
   note: string | null;
+  /** 원장이 발급 안 됨으로 닫은 건. 창을 맡겼던 건이라도 더 확인할 것이 없다. */
+  closed?: true;
   /** 이 발급분에 나간 수정세금계산서 상태 한 마디(ADR-058 결정 7): 취소됨, 고침, "550,000원 줄임". 없으면 null. */
   amend?: string | null;
   /** 수정분이면 당초분 승인번호 */
@@ -55,7 +57,7 @@ function beforeArm(row: RunHistoryRow): { kind: PastKind; note: string } {
 const KST_MS = 9 * 3_600_000;
 
 export function pastRun(row: RunHistoryRow): PastRun {
-  const by = row.ledger === null ? null : (BY_LEDGER[row.ledger] ?? BY_LEDGER.in_doubt!);
+  const by = row.ledger === null || row.onlyWindow ? null : (BY_LEDGER[row.ledger] ?? BY_LEDGER.in_doubt!);
   const { kind, note } = by ? { kind: by.kind, note: by.note(row.code) } : beforeArm(row);
   const amend = kind === 'issued' ? amendStateText(row.amend) : null;
   const ms = Date.parse(row.startedAt);
@@ -73,6 +75,7 @@ export function pastRun(row: RunHistoryRow): PastRun {
     documentId: kind === 'issued' ? row.documentId : null,
     mail: kind === 'issued' ? (row.recipientEmail === false ? 'none' : 'sent') : null,
     note,
+    ...(row.ledger === 'not_committed' ? { closed: true as const } : {}),
     ...(amend ? { amend } : {}),
     ...(row.amendOf ? { amendOf: row.amendOf } : {}),
   };

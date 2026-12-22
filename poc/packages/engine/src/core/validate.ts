@@ -919,12 +919,19 @@ function checkLoops(cfg: Cfg, bad: (rule: string, message: string, step?: string
   }
 }
 
+/** strings 키: 쪽 넘김 링크 셀렉터 키의 앞부분. 뒤에 쪽 번호가 붙는다(2부터). 스텝이 가리키지 않고, 총 건수가 한 쪽보다 많을 때 조회 포트가 누른다. */
+export const LOOKUP_PAGE_PREFIX = 'lookup.table.pagePrefix';
+
 /** V-22: 조회 하위 패키지(kind: lookup) 자체의 제한. */
 export function lookupViolations(pkg: PackageFiles, cfg = buildCfg(pkg.playbook)): Violation[] {
   const v: Violation[] = [];
   const { manifest, playbook: ir, selectors: sel } = pkg;
   if (manifest.kind !== 'lookup') v.push({ rule: 'V-22', message: '조회 패키지의 kind가 lookup이 아님' });
   if (manifest.effects.length || ir.effects.length) v.push({ rule: 'V-22', message: '조회 패키지에 effects가 있음' });
+  const pages = pkg.strings[LOOKUP_PAGE_PREFIX];
+  if (pages !== undefined) {
+    for (const [k, e] of Object.entries(sel.entries)) if (k.startsWith(pages) && (e.commits || !e.navigationOnly)) v.push({ rule: 'V-22', target: k, message: '조회 패키지의 쪽 넘김 링크는 commits:false, navigationOnly 항목만' });
+  }
   const allowed = new Set(['goto', 'wait', 'assert', 'extract', 'select', 'fill', 'click', 'end']);
   for (const { step: s } of cfg.info.values()) {
     if (!allowed.has(s.type)) v.push({ rule: 'V-22', step: s.id, message: `조회 패키지에 ${s.type}` });

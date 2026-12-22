@@ -32,7 +32,7 @@ import type { RunStateName, VerifyResult } from '../core/machine.ts';
 import type { PlaybookIR, Step, StepOf } from '../core/types.ts';
 import { semanticViolations } from '../core/validate.ts';
 import { flatten, primaryCommitSteps } from '../core/cfg.ts';
-import { judgeVerify, pause, priorHandler, takeBaseline, VerifyBook, verifyOfIrreversible, type PriorChoice, type PriorOptions, type PriorRow, type VerifyDeps } from '../core/verify.ts';
+import { judgeVerify, matchOnInputs, pause, priorHandler, takeBaseline, VerifyBook, verifyOfIrreversible, type PriorChoice, type PriorOptions, type PriorRow, type VerifyDeps } from '../core/verify.ts';
 import { GuardedActuator } from '../core/actuator.ts';
 import { PlaywrightActuator } from '../driver/actuator.ts';
 import { IrLookupPort } from '../driver/lookup-ir.ts';
@@ -51,7 +51,7 @@ import type { RateGuard } from '../policy.ts';
 import type { LookupDef, PortalConfig } from '../portal.ts';
 import type { RunStatus } from '../run-end.ts';
 import { SIGNAL_DICT, type SignalDict } from '../signals.ts';
-import { ISSUE_LOCK_LOST, ISSUE_LOCK_RETRY_MS, ISSUE_LOCK_WAIT_MS, ISSUE_LOCKED_ELSEWHERE, type IssueLockPort } from '../issue-lock.ts';
+import { ISSUE_LOCK_LOST, ISSUE_LOCK_RETRY_MS, ISSUE_LOCK_UNAVAILABLE, ISSUE_LOCK_WAIT_MS, ISSUE_LOCKED_ELSEWHERE, type IssueLockPort } from '../issue-lock.ts';
 import { readbackCard } from './card.ts';
 import { PORTAL_EXISTING, RunController, type HumanPort, type RunOutcome } from './controller.ts';
 import { bundleInfoFrom, DecideRunner } from './decide.ts';
@@ -107,6 +107,7 @@ export interface IrRunInput {
   profile: { id: string; bizNo: string; signMethod: string | null; certName?: string | null; address?: string | null };
   profileWrite?: (field: 'certName', value: string) => Promise<boolean>;
   kind?: 'invoice' | 'cert' | 'report';
+  rehearsal?: boolean;
   /** 신청 목록에서 앞서 낸 같은 신청을 고른다(prior 스텝). 없으면 늘 새로 신청한다. */
   prior?: (r: Parameters<PriorOptions['choose']>[0]) => Exclude<PriorChoice, PriorRow> | (PriorRow & { filed: FiledBy });
   /** 이 앱이 눌러 냈는지 분명하지 않은 신청의 원본을 읽는다(prior 스텝이 있는 증명서). 부탁한 것과 다르면 keep으로 따로 보관한다. */
@@ -140,7 +141,7 @@ export interface IrRunInput {
   signals?: SignalDict;
   permit?: () => RunPermit;
   trace?: (e: { name: string; stepId: string; type: string; code?: string }) => void;
-  handoff?: (h: { phase: string; code?: string; stepId: string | null }) => void;
+  handoff?: (h: { phase: string; code?: string; stepId: string | null; formOpen?: boolean }) => void;
   human?: HumanPort;
   issueLock?: IssueLockPort;
   issueLockWaitMs?: number;
@@ -406,6 +407,7 @@ export class IrRun {
       };
       this.cmdWake = wake;
       if (this.stopRequested) wake('stop');
+      else if (this.halted || this.i.page.isClosed()) wake('halted');
     });
   }
 
@@ -416,7 +418,7 @@ export class IrRun {
     let waited = false;
     for (;;) {
       this.lockAsked = true;
-      const r = await this.orStop(lock.acquire().catch((): ActResult => ({ ok: false, code: 'issue.lock_unavailable' })), { ok: false, code: 'run.aborted' } as ActResult);
+      const r = await this.orStop(lock.acquire().catch((): ActResult => ({ ok: false, code: ISSUE_LOCK_UNAVAILABLE })), { ok: false, code: 'run.aborted' } as ActResult);
       if (this.stopRequested) {
         this.dropIssueLock();
         return { ok: false, code: 'run.aborted' };
@@ -672,18 +674,22 @@ export class IrRun {
     const phaseOf: Readonly<Record<string, string>> = kind === 'cert' ? certPhases(ir) : PHASE_OF;
     const loginSteps = new Set(ir.steps.slice(0, Math.max(0, ir.steps.findIndex((s) => s.id === 's10'))).map((s) => s.id));
     const commitSteps = primaryCommitSteps(ir.steps);
-    const ledgerStates = (): LedgerState[] => commitSteps.flatMap((x) => {
+    let formRow = false;
+    const ledgerStates = (): LedgerState[] => (formRow ? [] : commitSteps.flatMap((x) => {
       const r = i.ledger.get(i.intentId, x);
       return r ? [r.state] : [];
-    });
-    const sole = kind !== 'report' && !i.ir.bulk && commitSteps.length === 1 ? commitSteps[0]! : null;
+    }));
+    const sole = kind !== 'report' && !i.rehearsal && commitSteps.length === 1 ? commitSteps[0]! : null;
     const soleVerify = sole ? verifyOfIrreversible(ir, sole) : null;
     let approved = false;
     let approvedList: ReadonlySet<string> | undefined;
     let elsewhere = false;
     let handedBackAt: number | null = null;
     let clicked = false;
-    const byInput = () => (kind === 'cert' && !scope.readback.has('certDoc') ? { match: { certDoc: '$inputs.certDoc' } } : {});
+    let formOpened = false;
+    let formTurn = false;
+    let blind = false;
+    const byInput = () => (soleVerify && !(kind === 'cert' ? scope.readback.has('certDoc') : approved) ? { match: matchOnInputs(soleVerify.lookup.match) } : {});
     const soleGate = ir.steps.find((s): s is StepOf<'gate'> => s.type === 'gate' && s.authorizes[0] === sole) ?? null;
     const settleMs = Math.max(soleVerify?.lookup.notCommittedPolicy.minElapsedMs ?? 0, vpol.minElapsedMs);
     let unknownRow = false;
@@ -692,7 +698,15 @@ export class IrRun {
     let seenInList = false;
     const handOver = (): boolean => {
       filed = ledgerStates().some((x) => x !== 'not_committed') ? 'unsure' : 'hand';
-      return commit.handedOver(sole!);
+      formRow = false;
+      return commit.handedOver(sole!, blind);
+    };
+    const nothingByHand = () => {
+      if (formRow) {
+        formRow = false;
+        commit.ledgerEffect('ledger.not_committed{window}', sole);
+      }
+      formOpened = formTurn = false;
     };
     const pdfCheck = async (f: { stepId: string; fileId: string; docType: string }): ReturnType<NonNullable<SavePdfDeps['check']>> => {
       if (filed === 'app') return { ok: true };
@@ -706,28 +720,44 @@ export class IrRun {
       otherPaper = true;
       return { ok: false, code: OTHER_DOCUMENT };
     };
+    const sinceFirst = (): boolean => {
+      const first = book.firstListed(soleVerify!.id);
+      if (!first) return false;
+      book.setBaseline(soleVerify!.id, first);
+      book.setNear(soleVerify!.id, first);
+      return true;
+    };
     const claimListed = (): ActResult => {
       const added = book.listedSince(soleVerify!.id);
       if (!added.length) return { ok: true };
       unknownRow = !added.some((n) => book.baseline(soleVerify!.id)?.has(n));
       seenInList = true;
-      book.setBaseline(soleVerify!.id, book.firstListed(soleVerify!.id)!);
+      sinceFirst();
       return { ok: false, code: handOver() ? LISTED_SINCE : 'verify.baseline_missing' };
     };
-    const readList = async (signal: AbortSignal): Promise<ActResult> => {
+    const readList = async (signal: AbortSignal, claim = true): Promise<ActResult> => {
       const r = await takeBaseline(verifyDeps, ir, soleGate!, signal, byInput().match);
-      return r.ok ? claimListed() : r;
+      return r.ok && claim ? claimListed() : r;
     };
-    const issuedByHand = async (v: StepOf<'verify'>): Promise<VerifyResult> => {
+    const noneListed = () => book.firstListed(soleVerify!.id)?.size === 0 && !book.listedSince(soleVerify!.id).length;
+    const emptyList = async (signal?: AbortSignal): Promise<VerifyResult> => {
+      await pause(clock, Math.max(0, (handedBackAt ?? clock.now()) + settleMs - clock.now()), signal);
+      const r = await takeBaseline(verifyDeps, ir, soleGate!, signal, byInput().match);
+      return r.ok && noneListed() ? 'not_committed' : 'unknown';
+    };
+    const issuedByHand = async (v: StepOf<'verify'>, evenIfStopped = false): Promise<VerifyResult> => {
       i.phase('verify', 'now');
       if (unknownRow) return 'unknown';
       this.checking = true;
-      const { result } = await judgeVerify(verifyDeps, v, {
+      const signal = kind === 'cert' && !evenIfStopped ? this.stopAbort.signal : undefined;
+      const look = blind ? emptyList(signal) : judgeVerify(verifyDeps, v, {
         ...(handedBackAt === null || (kind === 'cert' && clicked) ? {} : { handedBackAt }),
-        ...(kind === 'cert' ? { signal: this.stopAbort.signal, ...byInput() } : {}),
-      }).finally(() => (this.checking = false));
+        ...(signal ? { signal } : {}),
+        ...byInput(),
+      }).then((j) => j.result);
+      const result = await look.finally(() => (this.checking = false));
       if (result === 'not_committed') {
-        approved = false;
+        approved = blind = false;
         i.phase('verify', 'done');
       }
       return result;
@@ -796,22 +826,33 @@ export class IrRun {
         const result = await takeBaseline(verifyDeps, ir, g, signal);
         if (!result.ok) return result;
         i.baselineFinished?.();
-        const listed = soleVerify ? book.baseline(soleVerify.id) : undefined;
-        if (!sole || !soleVerify || !listed) return result;
-        if (kind === 'cert') {
-          const same = claimListed();
+        if (!sole || !soleVerify || !book.baseline(soleVerify.id)) return result;
+        if (kind === 'cert' || formOpened) {
+          const claim = kind === 'cert' || formTurn;
+          const same = claim ? claimListed() : result;
+          if (!same.ok) return same;
           const wait = handedBackAt === null ? 0 : handedBackAt + settleMs - clock.now();
-          if (!same.ok || wait <= 0) return same;
-          await pause(clock, wait, signal);
-          return readList(signal);
+          if (wait > 0) {
+            await pause(clock, wait, signal);
+            const later = await readList(signal, claim);
+            if (!later.ok) return later;
+          }
+          if (kind === 'cert') {
+            nothingByHand();
+            return result;
+          }
         }
+        const listed = book.baseline(soleVerify.id)!;
         if (approvedList && [...listed].some((n) => !approvedList!.has(n))) {
           book.setBaseline(soleVerify.id, approvedList);
-          return { ok: false, code: commit.handedOver(sole) ? LISTED_SINCE : 'verify.baseline_missing' };
+          return { ok: false, code: handOver() ? LISTED_SINCE : 'verify.baseline_missing' };
         }
         const shown = this.history?.reserved.find((f) => f.fieldKey === '$dup.businessKey')?.value.split(',') ?? [];
         const unknown = shown.includes('committed') ? [] : (i.issuedElsewhere?.(listed) ?? []);
-        if (!unknown.length) return result;
+        if (!unknown.length) {
+          nothingByHand();
+          return result;
+        }
         elsewhere = true;
         i.journal(PORTAL_EXISTING, { stepId: g.id, count: String(unknown.length) });
         i.phase('gate', 'now');
@@ -903,6 +944,7 @@ export class IrRun {
         }
         if (sole && soleVerify && approved && out.state === 'HandedOff') {
           if (ledgerStates().length) clicked = true;
+          blind = !book.baseline(soleVerify.id) && !ledgerStates().some((x) => x !== 'not_committed');
           book.forgetDispatch(soleVerify.id);
           handOver();
         }
@@ -930,12 +972,18 @@ export class IrRun {
           }
         }
         const atLogin = loginSteps.has(out.at ?? '');
-        const guarded = kind === 'cert' && !!soleVerify && !!soleGate && !approved && (!atLogin || !!book.firstListed(soleVerify.id));
+        const guarded = !!soleVerify && !!soleGate && !approved && (!atLogin || !!book.firstListed(soleVerify.id));
+        const lockTurn = out.code === ISSUE_LOCKED_ELSEWHERE || out.code === ISSUE_LOCK_UNAVAILABLE;
         if (guarded && !book.firstListed(soleVerify.id)) await readList(this.stopAbort.signal);
-        const first = guarded ? book.firstListed(soleVerify.id) : undefined;
-        if (first) book.setBaseline(soleVerify!.id, first);
+        const first = guarded && sinceFirst();
+        if (guarded && !atLogin) {
+          formOpened = true;
+          formTurn ||= !lockTurn;
+          blind = !first;
+          if (kind !== 'cert' && !formRow && !ledgerStates().some((x) => x !== 'not_committed')) formRow = commit.handedOver(sole!, blind);
+        }
         if (kind !== 'report' && !atLogin) await sendOnce(true);
-        i.handoff?.({ phase, ...(out.code ? { code: out.code } : {}), stepId: out.at });
+        i.handoff?.({ phase, ...(out.code ? { code: out.code } : {}), stepId: out.at, ...(guarded && !atLogin ? { formOpen: true } : {}) });
         enforcer.pauseClock();
         const cmd = left > 0 ? await this.waitCommand(left) : 'cap';
         enforcer.resumeClock();
@@ -954,20 +1002,30 @@ export class IrRun {
           break;
         }
         i.journal('run.resumed', { stepId: out.at ?? '', how: cmd });
-        if (cmd === 'resume' && first) await readList(this.stopAbort.signal);
-        else if (cmd === 'resume' && guarded) {
-          unknownRow = true;
-          handOver();
+        if (cmd === 'resume' && guarded && !lockTurn) {
+          const now = await readList(this.stopAbort.signal);
+          if (blind && !(now.ok && noneListed())) {
+            unknownRow = true;
+            handOver();
+          }
+          blind = false;
         } else if (cmd === 'manual' && sole) {
           seenInList = false;
           filed = ledgerStates().some((x) => x !== 'not_committed') ? 'unsure' : 'hand';
+          formRow = false;
         }
         out = cmd === 'manual' ? await c.attestManualCommit() : await c.resume({ samePackageDigest: true });
       }
       const byHand = !!i.paper && (filed as FiledBy) === 'hand';
-      if (soleVerify && out.state !== 'InDoubt' && ledgerStates().includes('in_doubt') && !this.halted && !page.isClosed()) {
-        const r = await issuedByHand(soleVerify);
-        if (r !== 'unknown') commit.ledgerEffect(`ledger.${r}`, sole);
+      formRow = false;
+      const row = sole && kind !== 'cert' ? i.ledger.get(i.intentId, sole) : null;
+      const onlyWindow = row?.state === 'in_doubt' ? row.reason === 'window' : formOpened && !ledgerStates().some((x) => x !== 'not_committed');
+      const canLook = out.state !== 'InDoubt' && !this.halted && !page.isClosed();
+      if (soleVerify && (onlyWindow || (canLook && ledgerStates().includes('in_doubt')))) {
+        if (onlyWindow && !approved) sinceFirst();
+        const r = canLook ? await issuedByHand(soleVerify, onlyWindow) : 'unknown';
+        if (onlyWindow && r !== 'not_committed') handOver();
+        if (r !== 'unknown' && ledgerStates().includes('in_doubt')) commit.ledgerEffect(r === 'not_committed' && onlyWindow ? 'ledger.not_committed{window}' : `ledger.${r}`, sole);
         if (r === 'committed') out = { state: 'CompletedWithIssues', at: null, code: 'save_pdf.failed' };
         if (r === 'committed' && byHand) again = { ref: null };
       }

@@ -2228,7 +2228,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         const a = row.amend ?? null;
         const src = {
           approvalNo: req.original, issueDate: row.issueDate ?? row.date, issuedOn: row.date, counterpartyId: cp.id, counterpartName: cp.name, counterpartBizNo: cp.bizNo,
-          item: row.item ?? cp.item ?? '', supply: row.supply, tax: row.tax, adjusted: a?.adjusted ?? null, cancelled: a?.cancelled ?? false, replaced: a?.replaced ?? false,
+          item: row.item ?? cp.item ?? '', supply: row.supply, tax: row.tax, adjusted: a?.adjusted ?? null, cancelled: a?.cancelled ?? false, replaced: a?.replaced ?? false, unconfirmed: a?.unconfirmed ?? false,
         };
         return runs.createAmendFrom(src, req.what, req.values);
       },

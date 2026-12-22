@@ -85,7 +85,7 @@ export function handoffTurn(phase: Phase, code: string | undefined, auth?: strin
 type EngineEvent =
   | { runId: string; type: 'phase'; phase: Phase; state: 'now' | 'done' | 'attention'; code?: string; attempt?: number }
   | { runId: string; type: 'regate'; reason: RegateReason }
-  | { runId: string; type: 'handoff'; phase: Phase; code?: string }
+  | { runId: string; type: 'handoff'; phase: Phase; code?: string; formOpen?: boolean }
   | { runId: string; type: 'waiting'; reqId: string }
   | { runId: string; type: 'issued'; approvalNo: string }
   | { runId: string; type: 'settled'; state: 'committed'; approvalNo: string }
@@ -208,6 +208,7 @@ export const NOTE: Record<string, string> = {
   'amend.not_amendable': '이 계산서는 승인번호가 없어 고칠 수 없어요. 아무것도 발급하지 않았어요.',
   'amend.already_cancelled': '이미 취소한 계산서예요. 아무것도 발급하지 않았어요.',
   'amend.already_replaced': '이미 고친 계산서예요. 아무것도 발급하지 않았어요.',
+  'amend.unconfirmed': AMEND_TEXT.unconfirmed!,
   bad_run_id: '이 카드를 시작하지 못했어요. 대화에서 다시 요청해 주세요. 아무것도 발급하지 않았어요.',
   forbidden_channel: '허용되지 않은 경로로 들어온 요청이라 시작하지 않았어요. 아무것도 발급하지 않았어요.',
   'ledger.intent_not_new': '같은 발급 요청을 이미 기록해 다시 시작하지 않았어요. 홈택스 발급목록을 확인해 주세요.',
@@ -1652,7 +1653,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       const t = handoffTurn(e.phase, code, r.auth, STEP_LABELS[r.doc]);
       this.to(r, 'turn');
       if (!afterGate) r.approvedPending = false;
-      else if (!r.cert) r.handUnchecked = true;
+      if ((afterGate || e.formOpen) && !r.cert) r.handUnchecked = true;
       r.handoff = { phase: e.phase, afterGate, kind: t.kind, ...(code ? { code } : {}) };
       r.turn = { text: portalText(r, t.text), note: portalText(r, t.note) };
       if (simpleOnly) {
@@ -1768,6 +1769,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       r.attest = null;
     }
     void this.host.control('run.end', { runId: r.id }).catch(() => {});
+    if (e.status !== 'in_doubt') r.handUnchecked = false;
     const past = maybeIssued(r);
     const looked = r.stopsNow === true;
     r.stopsNow = undefined;

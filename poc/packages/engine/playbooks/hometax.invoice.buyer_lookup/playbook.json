@@ -1,7 +1,7 @@
 {
  "ir": 2,
  "id": "hometax.invoice.buyer_lookup",
- "version": "1.1.0",
+ "version": "1.2.0",
  "portal": "hometax",
  "profileKinds": [
   "business"
@@ -47,29 +47,35 @@
    "timeoutMs": 30000
   },
   {
-   "id": "s1a",
-   "type": "select",
-   "target": "hometax.lookup.periodKind",
-   "option": "발급일자"
-  },
-  {
    "id": "s2",
-   "type": "select",
-   "target": "hometax.lookup.buyerKind",
-   "option": "사업자등록번호"
+   "type": "wait",
+   "for": "idle",
+   "timeoutMs": 30000
   },
   {
    "id": "s3",
-   "type": "fill",
-   "target": "hometax.lookup.buyerNo",
-   "value": "$inputs.counterpartBizNo",
-   "keyEvents": true
+   "type": "select",
+   "target": "hometax.lookup.periodKind",
+   "option": "발급일자"
   },
   {
    "id": "s4",
    "type": "select",
    "target": "hometax.lookup.pageSize",
    "option": "50"
+  },
+  {
+   "id": "s4a",
+   "type": "select",
+   "target": "hometax.lookup.buyerKind",
+   "option": "사업자등록번호"
+  },
+  {
+   "id": "s4b",
+   "type": "fill",
+   "target": "hometax.lookup.buyerNo",
+   "value": "$inputs.counterpartBizNo",
+   "keyEvents": true
   },
   {
    "id": "s5",

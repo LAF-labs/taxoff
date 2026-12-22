@@ -495,7 +495,7 @@ describe('발급 사다리(가짜 홈택스 + 가짜 API)', () => {
     assert.equal(held.state, rows[0]!.state);
     assert.equal(rows[0]!.state, 'in_doubt', '사람이 발급했다고 했고 verify가 결론을 못 냈다(observed_manual → in_doubt)');
     const journal = w.runs.inspect(runId).journal;
-    assert.ok(journal.indexOf('ledger.observed_manual') >= 0 && journal.indexOf('ledger.observed_manual') < journal.indexOf('ledger.in_doubt'), journal.join(','));
+    assert.deepEqual(journal.filter((x) => x === 'ledger.observed_manual' || x === 'ledger.in_doubt'), ['ledger.in_doubt', 'ledger.observed_manual', 'ledger.in_doubt'], '맡기는 순간부터 모름이고, 사람이 발급했다고 한 뒤에도 확인하지 못했다');
     assert.ok(!journal.includes('ledger.write_failed') && !journal.includes('ledger.effect_unbound'), journal.join(','));
     assert.ok(!w.seen(k).includes('human') && !w.seen(k).includes('consent'), '직접 칸·동의 카드로 넘어가지 않는다');
     assert.equal(w.api!.calls, 0);

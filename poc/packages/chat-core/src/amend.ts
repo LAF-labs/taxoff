@@ -97,6 +97,8 @@ export interface AmendOriginal {
   cancelled?: boolean;
   /** 이미 잘못 적음으로 다시 발급됨(새 계산서가 대상이 된다). */
   replaced?: boolean;
+  /** 이 원본을 고치거나 취소한 건이 발급됐는지 아직 모른다. */
+  unconfirmed?: boolean;
 }
 
 /** 카드에서 고친 값. 금액은 "고친 뒤"의 값이다(차액과 부호는 앱이 계산한다, 대표 지시 2026-11-24). */
@@ -123,6 +125,7 @@ export type AmendBlock =
   | 'not_yet'
   | 'already_cancelled'
   | 'already_replaced'
+  | 'unconfirmed'
   | 'no_change'
   | 'nothing_left'
   | 'not_less'
@@ -217,6 +220,7 @@ export function amendPlan(o: AmendOriginal, what: AmendWhat, v: AmendValues, tod
   if (!AMEND_READY[what]) add('not_yet');
   if (o.cancelled) add('already_cancelled');
   if (o.replaced) add('already_replaced');
+  if (o.unconfirmed) add('unconfirmed');
   if (!intOk(v.supply, 0) || !intOk(v.tax, 0)) add('bad_amount');
 
   const date = AMEND_DATE[what] === 'original' ? o.issueDate : v.issueDate;
@@ -273,6 +277,7 @@ export const AMEND_TEXT: Readonly<Record<AmendBlock | AmendNote | 'vat_filed', s
   not_yet: '내국신용장 수정은 아직 못 해요.',
   already_cancelled: '이미 취소한 계산서예요.',
   already_replaced: '이미 고쳐서 다시 발급한 계산서예요.',
+  unconfirmed: '같은 건이 발급됐는지 아직 확인하지 못했어요. 홈택스 발급목록을 먼저 확인해 주세요.',
   no_change: null,
   nothing_left: '남은 금액보다 많아요.',
   not_less: '돌려받은 만큼 금액을 줄여 주세요.',

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  failSignalKeys, judgeVerify, matchingIds, priorHandler, rowVerdictOf, newScope, takeBaseline, verifyHandler, verifyOfIrreversible, VerifyBook, VERIFY_FAILS_IN_A_ROW,
+  failSignalKeys, judgeReverify, judgeVerify, matchingIds, nearIds, priorHandler, rowVerdictOf, newScope, takeBaseline, verifyHandler, verifyOfIrreversible, VerifyBook, VERIFY_FAILS_IN_A_ROW,
   type LookupRequest, type LookupResult, type LookupRow, type PlaybookIR, type Policy, type PriorOptions, type StepOf, type VerifyDeps, type VerifyPass,
 } from '@sax/engine/core';
 import { FakeClock, FakePage, type FEl } from './core-page-fakes.ts';
@@ -480,5 +480,27 @@ describe('신청 전 목록 확인(prior)과 신청 행 상태(rowState, ADR-104
     assert.deepEqual(ids('표준재무제표증명(개인,법인)', NAME), ['1']);
     assert.deepEqual(ids('납세증명서(해외이주용)', '납세증명서(국세완납증명)'), []);
     assert.deepEqual(ids('부가가치세과세표준증명', '부가가치세 과세표준증명'), ['1']);
+  });
+});
+
+describe('한 곳까지만 다른 건(nearIds)과 끝난 뒤 다시 읽기(judgeReverify)', () => {
+  const ONE = [row('buyer', { counterpartBizNo: '123-45-67891' }), row('day', { issueDate: '2026.11.05' }), row('amount', { supplyAmount: '1,500,000', taxAmount: '150,000' })];
+  const read = (script: LookupResult[], exclude: string[] = [], deadline = Infinity) => {
+    const h = mk(script);
+    return judgeReverify({ lookup: h.lookup, clock: h.clock, dict: DICT, strings: GOLDEN.strings, lookups: 2, intervalMs: 10, deadline }, S30, RB, new Set(exclude));
+  };
+
+  it('거래처, 작성일자, 금액 가운데 하나까지만 다르면 가까운 건이다', () => {
+    assert.deepEqual([...nearIds(DICT, [row('same'), ...ONE, row('two', { counterpartBizNo: '123-45-67891', supplyAmount: '7' })], RB)].sort(), ['amount', 'buyer', 'day', 'same']);
+  });
+
+  it('정한 횟수를 모두 읽고 가까운 새 건도 없으면 absent, 있거나 다 읽지 못하면 unknown, 조회가 실패하면 failed', async () => {
+    assert.deepEqual(await read([rows()]), { result: 'absent' });
+    assert.deepEqual(await read([rows(...ONE)], ['buyer', 'day', 'amount']), { result: 'absent' });
+    for (const r of ONE) assert.deepEqual(await read([rows(r)]), { result: 'unknown' }, r.approvalNo);
+    assert.deepEqual(await read([rows(ONE[0]!), rows()]), { result: 'unknown' }, '한 번이라도 보였으면 없다고 하지 않는다');
+    assert.deepEqual(await read([rows()], [], 0), { result: 'unknown' });
+    assert.deepEqual(await read([rows(), failed()]), { result: 'failed', code: 'verify.lookup_failed' });
+    assert.deepEqual(await read([rows(), rows(row('new'))]), { result: 'committed', ref: 'new' });
   });
 });

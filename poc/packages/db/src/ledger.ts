@@ -7,8 +7,9 @@ export type LedgerState = 'armed' | 'dispatched' | 'committed' | 'not_committed'
  * signal: 무장 뒤 클릭 직전에 차단 신호가 걸려 누르지 않았다(D03 §7).
  * attested: 증언 바에서 사람이 "실행되지 않았다"고 증언했다(ADR-021 결정 5, 저널 gate.attested).
  * sale_list: 발급한 다음 날 이후 받은 매출 목록에 그 건이 없었다(ADR-027 결정 4 개정).
+ * window: 앱은 누르지 않았고 홈택스 창만 사람에게 맡겼는데, 발급목록에 새 건이 없었다. in_doubt인 동안에는 창만 맡긴 줄이라는 표시다(ADR-042 결정 8).
  */
-export type NotCommittedReason = 'pre_dispatch_mismatch' | 'identity_mismatch' | 'payload_mismatch' | 'signal' | 'verify' | 'attested' | 'sale_list';
+export type NotCommittedReason = 'pre_dispatch_mismatch' | 'identity_mismatch' | 'payload_mismatch' | 'signal' | 'verify' | 'attested' | 'sale_list' | 'window';
 /** committed의 사유. 실행 중 verify 판정은 사유가 없다(null). reverify: 재시작 뒤 새 프로세스가 발급목록 조회로 in_doubt를 committed로 확정했다(run.reverify). */
 export type CommittedReason = 'reverify' | 'sale_list';
 
@@ -144,6 +145,10 @@ export class RunRepo {
     const r = this.db.prepare('SELECT status FROM runs WHERE id = ?').get(id) as Row | undefined;
     return r ? String(r.status) : null;
   }
+
+  finishedAt(id: string): string | null {
+    return (this.db.prepare('SELECT finished_at FROM runs WHERE id = ?').pluck().get(id) as string | null | undefined) ?? null;
+  }
 }
 
 /** 게이트 요청은 원자적이다(R-G8, B-33). open에서만 결정되고 req_id당 토큰은 최대 1개다. */
@@ -225,12 +230,16 @@ export class Ledger {
     return this.db.prepare('SELECT state FROM irreversible_log WHERE business_key = ? ORDER BY armed_at, rowid').pluck().all(businessKey) as LedgerState[];
   }
 
-  history(q: { cpBizNoHmac: string; recipientEmailHmac: string | null; businessKey: string }): History {
+  /** 이 의도(intentId)가 창만 맡긴 줄과, 창만 맡겼고 발급되지 않은 것으로 끝난 줄은 같은 건의 시도로 치지 않는다. */
+  history(q: { cpBizNoHmac: string; recipientEmailHmac: string | null; businessKey: string; intentId?: string }): History {
     const committedBiz = this.db.prepare(`SELECT 1 FROM irreversible_log WHERE cp_biz_no_hmac = ? AND state = 'committed' LIMIT 1`).get(q.cpBizNoHmac);
     const committedEmail = q.recipientEmailHmac
       ? this.db.prepare(`SELECT 1 FROM irreversible_log WHERE recipient_email_hmac = ? AND state = 'committed' LIMIT 1`).get(q.recipientEmailHmac)
       : 1;
-    const states = (this.db.prepare('SELECT state FROM irreversible_log WHERE business_key = ? ORDER BY armed_at, rowid').all(q.businessKey) as Row[]).map((r) => r.state as LedgerState);
+    const states = this.db
+      .prepare(`SELECT state FROM irreversible_log WHERE business_key = ? AND NOT (reason IS 'window' AND (state = 'not_committed' OR (state = 'in_doubt' AND intent_id IS ?))) ORDER BY armed_at, rowid`)
+      .pluck()
+      .all(q.businessKey, q.intentId ?? null) as LedgerState[];
     return { firstBizNo: !committedBiz, firstEmail: !committedEmail, businessKeyStates: states, priorNotCommitted: states.at(-1) === 'not_committed' };
   }
 
@@ -250,14 +259,15 @@ export class Ledger {
     })();
   }
 
+  /** 앱이 누르지 않은 채 홈택스 창을 사람에게 맡겼다. 이미 열려 있거나 확정된 줄이 있으면 그대로 둔다. */
   handedOver(a: ArmRow): void {
     this.db.transaction(() => {
       const prev = this.attempts(a.intentId, a.stepId);
       if (this.blockingAttempt(prev)) return;
       this.checkIssueKey(a);
       this.db
-        .prepare(`INSERT INTO irreversible_log (intent_id, step_id, attempt, run_id, business_key, playbook_id, inputs_hash, package_digest, action_hash, state, armed_at, device_id, cp_biz_no_hmac, recipient_email_hmac, issue_key, baseline_refs, portal_at)
-          VALUES (@intentId, @stepId, @attempt, @runId, @businessKey, @playbookId, @inputsHash, @packageDigest, @actionHash, 'in_doubt', @armedAt, @deviceId, @cpBizNoHmac, @recipientEmailHmac, @issueKey, @baselineRefs, @portalAt)`)
+        .prepare(`INSERT INTO irreversible_log (intent_id, step_id, attempt, run_id, business_key, playbook_id, inputs_hash, package_digest, action_hash, state, armed_at, device_id, cp_biz_no_hmac, recipient_email_hmac, issue_key, baseline_refs, portal_at, reason)
+          VALUES (@intentId, @stepId, @attempt, @runId, @businessKey, @playbookId, @inputsHash, @packageDigest, @actionHash, 'in_doubt', @armedAt, @deviceId, @cpBizNoHmac, @recipientEmailHmac, @issueKey, @baselineRefs, @portalAt, 'window')`)
         .run({ ...a, issueKey: a.issueKey ?? null, baselineRefs: baselineJson(a), portalAt: a.portalAt ?? null, attempt: prev.length + 1, armedAt: now() });
     })();
   }
@@ -269,7 +279,7 @@ export class Ledger {
 
   resolve(intentId: string, stepId: string, state: 'committed' | 'not_committed' | 'in_doubt', reason: CommittedReason | NotCommittedReason | null = null, verifyRef: string | null = null): void {
     const n = this.db
-      .prepare(`UPDATE irreversible_log SET state = ?, reason = ?, verify_ref = ?, resolved_at = ? WHERE intent_id = ? AND step_id = ? AND state IN ('armed','dispatched','in_doubt','observed_manual')`)
+      .prepare(`UPDATE irreversible_log SET state = ?, reason = ${state === 'in_doubt' ? 'COALESCE(?, reason)' : '?'}, verify_ref = ?, resolved_at = ? WHERE intent_id = ? AND step_id = ? AND state IN ('armed','dispatched','in_doubt','observed_manual')`)
       .run(state, reason, verifyRef, state === 'in_doubt' ? null : now(), intentId, stepId).changes;
     if (n !== 1) throw new LedgerError('ledger_not_open');
   }
@@ -291,7 +301,7 @@ export class Ledger {
       }
       if (prev.state === 'committed' || prev.state === 'not_committed') throw new LedgerError(`ledger_${prev.state}`);
       if (prev.state === 'observed_manual') return;
-      this.db.prepare(`UPDATE irreversible_log SET state = 'observed_manual' WHERE intent_id = ? AND step_id = ? AND attempt = ?`).run(a.intentId, a.stepId, prev.attempt);
+      this.db.prepare(`UPDATE irreversible_log SET state = 'observed_manual', reason = NULL WHERE intent_id = ? AND step_id = ? AND attempt = ?`).run(a.intentId, a.stepId, prev.attempt);
     })();
   }
 

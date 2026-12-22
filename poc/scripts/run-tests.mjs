@@ -47,7 +47,7 @@ const results = runTests({
   cwd: root,
   files: run,
   concurrency: Number(concurrency),
-  timeout: Number(process.env.SAX_TEST_TIMEOUT_MS || 600000),
+  timeout: Number(process.env.SAX_TEST_TIMEOUT_MS || 900000),
   execArgv: ['--conditions=development', '--test-force-exit', '--import=data:text/javascript,process.stdout._handle?.setBlocking?.(true)'],
 });
 results.on('test:summary', (s) => (s.file ? waiting.delete(path.resolve(root, s.file)) : (ok = s.success)));

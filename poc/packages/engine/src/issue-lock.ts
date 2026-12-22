@@ -8,7 +8,7 @@ export const ISSUE_LOCK_WAIT_MS = 600_000;
 
 /** 다른 PC가 발급 중이다(끝나면 이어서 한다). */
 export const ISSUE_LOCKED_ELSEWHERE = 'issue.locked_elsewhere';
-const ISSUE_LOCK_UNAVAILABLE = 'issue.lock_unavailable';
+export const ISSUE_LOCK_UNAVAILABLE = 'issue.lock_unavailable';
 /** 커밋 직전에 잠금이 없다(만료됐거나 다른 PC로 넘어갔다). 누르지 않았다. */
 export const ISSUE_LOCK_LOST = 'issue.lock_lost';
 const CODES: ReadonlySet<string> = new Set([ISSUE_LOCKED_ELSEWHERE, ISSUE_LOCK_UNAVAILABLE, ISSUE_LOCK_LOST]);

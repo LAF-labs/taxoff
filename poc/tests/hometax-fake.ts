@@ -42,6 +42,10 @@ export interface FakeKnobs extends FakeReportKnobs {
   tamperPreview: boolean;
   hangC05: boolean;
   listLagMs: number;
+  /** 발급목록 조회 요청이 실패한다(500). 화면 표는 비어 보인다. */
+  listDown: boolean;
+  /** 발급목록 조회 요청에 답하기 직전마다 부른다. 조회하는 사이 다른 곳에서 발급한 것을 흉내 낸다. */
+  onList: (() => void) | null;
   mail: 'done' | 'sending';
   syncConfirmAlert: boolean;
   fieldLabels: boolean;
@@ -182,9 +186,9 @@ const CLIENT = String.raw`
       '<li id="mf_wfHeader_nonMemUserInfo" style="display:none"><p><span id="mf_wfHeader_nonMemUserTxt"></span><span>:비회원으로 로그인 되었습니다.</span></p></li>' +
       '<li><a id="mf_wfHeader_group1502" href="#"' + (checked ? '' : ' style="display:none"') + '>회원정보조회</a></li> ' +
       '<li><a id="mf_wfHeader_group1503" href="javascript:void(0);" title="' + t + '">' + (checked === null ? '<span class="w2textbox ">로그아웃</span>' : t) + '</a></li></ul>' +
-      ' <nav><a id="menuAtag_4601010100" href="' + menuUrl('&tmIdx=46&tm2lIdx=4601010000&tm3lIdx=4601010100') + '">전자(세금)계산서 건별발급</a>' +
-      ' <a id="menuAtag_4601010400" href="' + menuUrl('&tmIdx=46&tm2lIdx=4601010000&tm3lIdx=4601010400') + '">전자(세금)계산서 수정발급</a>' +
-      ' <a id="menuAtag_4601010500" href="' + menuUrl('&tmIdx=46&tm2lIdx=4601010000&tm3lIdx=4601010500') + '">전자(세금)계산서 일괄발급</a>' +
+      ' <nav style="display:none"><a id="menuAtag_4601010100" href="' + menuUrl('&tmIdx=46&tm2lIdx=4601000000&tm3lIdx=4601010100') + '">전자(세금)계산서 건별발급</a>' +
+      ' <a id="menuAtag_4601010400" href="' + menuUrl('&tmIdx=46&tm2lIdx=4601000000&tm3lIdx=4601010400') + '">전자(세금)계산서 수정발급</a>' +
+      ' <a id="menuAtag_4601010500" href="' + menuUrl('&tmIdx=46&tm2lIdx=4601000000&tm3lIdx=4601010500') + '">전자(세금)계산서 일괄발급</a>' +
       ' <a id="menuAtag_4609050100" href="' + menuUrl('&tmIdx=46&tm2lIdx=4609000000&tm3lIdx=4609050100') + '">발급 목록조회</a>' +
       ' <a id="menuAtag_4606010100" href="' + menuUrl('&tmIdx=46&tm2lIdx=4606000000&tm3lIdx=4606010100') + '">현금영수증 매출내역 조회</a>' +
       ' <a id="menuAtag_4605010100" href="' + menuUrl('&tmIdx=46&tm2lIdx=4605000000&tm3lIdx=4605010100') + '">현금영수증 매입내역(지출증빙) 조회</a>' +
@@ -642,6 +646,7 @@ ${REPORT_CLIENT}
     v('edtDmnrBsnoTop').after(disp);
     v('edtDmnrTnmNmTop').value = orig.tnmNm; v('edtDmnrRprsFnmTop').value = orig.rprsFnm; v('edtDmnrPfbAdrTop').value = '부산광역시 가짜구 1';
     const at = orig.dmnrEmail.lastIndexOf('@');
+    if (what !== 'wrong_entry') for (const id of ['edtDmnrMchrgEmlIdTop', 'edtDmnrMchrgEmlDmanTop']) v(id).readOnly = false;
     if (at > 0) { v('edtDmnrMchrgEmlIdTop').value = orig.dmnrEmail.slice(0, at); v('edtDmnrMchrgEmlDmanTop').value = orig.dmnrEmail.slice(at + 1); }
     v('calWrtDtTop_input').value = sameDate ? orig.wrtDt : C.today;
     if (sameDate) lock('calWrtDtTop_input');
@@ -749,7 +754,7 @@ ${REPORT_CLIENT}
       const links = [];
       for (let i = first; i <= lastLink; i++) links.push('<a href="#" id="' + P + 'pglNavi_page_' + i + '"' + (i === cur ? ' class="active"' : '') + '>' + i + '</a>');
       pg.innerHTML = pages ? '<button type="button" id="' + P + 'pglNavi_prevPage_btn">이전</button> ' + links.join(' ') + ' <button type="button" id="' + P + 'pglNavi_nextPage_btn">다음</button>' : '';
-      const go = (i) => async (e) => { e.preventDefault(); if (i < 1 || i > pages) return; await request(); if (!C.reportPagerStuck) cur = i; show(); };
+      const go = (i) => async (e) => { e.preventDefault(); if (i < 1 || i > pages) return; const r = await request(); if (!C.reportPagerStuck) { all = r.rows || []; cur = i; } show(); };
       for (let i = first; i <= lastLink; i++) $(P + 'pglNavi_page_' + i).onclick = go(i);
       if (pages) { $(P + 'pglNavi_prevPage_btn').onclick = go(first - 10); $(P + 'pglNavi_nextPage_btn').onclick = go(first + 10); }
     };
@@ -874,7 +879,7 @@ const t = setInterval(() => fetch(MAIN + '/_fx/cert').then((r) => r.json()).then
 
 export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: boolean; supplier?: Partial<typeof SUPPLIER>; invoices?: FakeInvoice[]; report?: Partial<FakeReportData> } = {}): Promise<HometaxFake> {
   const knobs: FakeKnobs = {
-    renderDelayMs: 1500, xhrDelayMs: 120, registry: { '2148651233': '정상적인 사업자번호입니다.' }, lookup: { '2148651233': { repName: '이대표', address: '부산광역시 가짜구 1' } }, tamperPreview: false, hangC05: false, listLagMs: 0, mail: 'done', fieldLabels: false, syncConfirmAlert: false,
+    renderDelayMs: 1500, xhrDelayMs: 120, registry: { '2148651233': '정상적인 사업자번호입니다.' }, lookup: { '2148651233': { repName: '이대표', address: '부산광역시 가짜구 1' } }, tamperPreview: false, hangC05: false, listLagMs: 0, listDown: false, onList: null, mail: 'done', fieldLabels: false, syncConfirmAlert: false,
     certPassword: 'fake-cert-pw-0000', certs: [{ cn: '가나다컴퍼니()0001234567891', policy: '사업자범용' }], certNoticePopup: true, mainNotice: false, realLoginNav: false, drives: ['HardDisk', 'Macintosh HD (0)'], maintenance: false, certPwType: 'password', bulkClosedRow: 0, bulkTamperRow: 0,
     today: null, reportEmptyAlert: false, reportAlert: null, reportPagerStuck: false, reportLateInit: false, reportSumOff: 0,
     ...o,
@@ -923,6 +928,7 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
       return send(res, 200, 'text/html; charset=utf-8', '<!doctype html><html lang="ko"><head><meta charset="utf-8"></head><body><div class="info"><h1>홈택스 시스템 점검 안내</h1><p>홈택스 시스템 점검 작업으로 인하여 아래와 같이 서비스가 중지되오니 시스템 이용에 참고하시기 바랍니다.</p><p>중단일시 : 2026.11.14(토) 00:00 ~ 06:00</p><p>이용에 불편을 드려서 죄송합니다.</p></div></body></html>');
     }
     if (u.pathname === W2 && req.method === 'GET') {
+      if (u.searchParams.get('tm2lIdx') === '4601010000') state.loggedIn = false;
       const screen = screenOf(u.searchParams, state.loggedIn, knobs.realLoginNav);
       state.ssoPending = false;
       state.lastScreen = { screen, at: Date.now() };
@@ -1053,6 +1059,8 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
         return { etans };
       }
       case 'ATEETBDA001R01': {
+        if (knobs.listDown) return DOWN;
+        knobs.onList?.();
         const from = String(body.from ?? today);
         const to = String(body.to ?? today);
         const now = Date.now();
@@ -1080,6 +1088,7 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
     }
   };
   const HANG = Symbol('hang');
+  const DOWN = Symbol('down');
 
   teetOrigin = await listen(async (req, res) => {
     const u = new URL(req.url ?? '/', 'http://x');
@@ -1105,6 +1114,7 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
         hung.add(res);
         return;
       }
+      if (out === DOWN) return send(res, 500, 'text/plain', 'error', { 'access-control-allow-origin': '*' });
       return json(res, out);
     }
     send(res, 404, 'text/plain', 'not found', { 'access-control-allow-origin': '*' });

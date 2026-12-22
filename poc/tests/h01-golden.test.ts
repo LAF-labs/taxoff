@@ -400,7 +400,7 @@ describe('골든 대조: H01Runner와 IR 조율기(가짜 H-01 페이지, PR-C)'
     assert.ok(o.journal.includes('issue.lock_wait') && o.journal.includes('issue.lock_wait_done'));
   });
 
-  it('[IR 발급 잠금] 끝까지 못 잡으면(다른 PC 발급 중·확인 못 함) 승인 카드·제출·원장 행 없이 사람 차례로 멈추고 잠금 요청을 거둔다. [이어서]면 다시 잡고 승인을 받는다', async () => {
+  it('[IR 발급 잠금] 끝까지 못 잡으면(다른 PC 발급 중·확인 못 함) 승인 카드·제출 없이 사람 차례로 멈추고 잠금 요청을 거둔다. [이어서]면 다시 잡고 승인을 받는다', async () => {
     const s = sides.ir;
     for (const code of ['issue.locked_elsewhere', 'issue.lock_unavailable'] as const) {
       let free = false;
@@ -416,7 +416,7 @@ describe('골든 대조: H01Runner와 IR 조율기(가짜 H-01 페이지, PR-C)'
         const hd = await handoffOf(s, runId);
         assert.deepEqual([hd.phase, hd.code], ['gate', code]);
         assert.equal(s.gateMsgs.slice(sentGates).filter((m) => m.t === 'gate.request').length, 0, '승인 카드를 띄우지 않았다');
-        assert.equal(runs.inspect(runId).ledger, null);
+        assert.equal(runs.inspect(runId).ledger, 'in_doubt', '사람에게 맡긴 동안은 발급됐는지 모름으로 둔다');
         assert.equal(calls.at(-1), 'release', '기다리는 동안 다른 PC를 막지 않는다');
         if (code === 'issue.lock_unavailable') assert.deepEqual(calls, ['acquire', 'release'], '확인을 못 하면 다시 해 보지 않고 바로 멈춘다');
         else assert.ok(calls.filter((c) => c === 'acquire').length >= 2, '상한까지 다시 잡아 본다');

@@ -1,7 +1,7 @@
 {
  "ir": 2,
  "id": "hometax.invoice.amend",
- "version": "1.1.5",
+ "version": "1.1.8",
  "portal": "hometax",
  "profileKinds": [
   "business"
@@ -73,6 +73,14 @@
   },
   "email": {
    "type": "email",
+   "required": false
+  },
+  "emailLocal": {
+   "type": "string",
+   "required": false
+  },
+  "emailDomain": {
+   "type": "string",
    "required": false
   }
  },
@@ -424,8 +432,8 @@
   },
   {
    "id": "s10",
-   "type": "click",
-   "target": "hometax.menu.amend"
+   "type": "goto",
+   "url": "https://hometax.go.kr/websquare/websquare.html?w2xPath=/ui/pp/index_pp.xml&tmIdx=46&tm2lIdx=4601000000&tm3lIdx=4601010400"
   },
   {
    "id": "s10a",
@@ -441,7 +449,7 @@
    "expect": {
     "exists": "hometax.amend.aprvNo"
    },
-   "url": "https://hometax.go.kr/websquare/websquare.html?w2xPath=/ui/pp/index_pp.xml&tmIdx=46&tm2lIdx=4601010000&tm3lIdx=4601010400",
+   "url": "https://hometax.go.kr/websquare/websquare.html?w2xPath=/ui/pp/index_pp.xml&tmIdx=46&tm2lIdx=4601000000&tm3lIdx=4601010400",
    "sessionRequired": true,
    "reentry": "reload"
   },
@@ -790,7 +798,7 @@
    "cases": {
     "true": "s80"
    },
-   "default": "s18"
+   "default": "s15"
   },
   {
    "id": "s70",
@@ -977,9 +985,9 @@
     "inputPresent": "originalApprovalNo"
    },
    "cases": {
-    "true": "s18"
+    "true": "s15"
    },
-   "default": "s18"
+   "default": "s15"
   },
   {
    "id": "s80",
@@ -994,6 +1002,30 @@
    "target": "hometax.invoice.form.item1.day",
    "value": "$inputs.issueDay",
    "keyEvents": true
+  },
+  {
+   "id": "s15",
+   "type": "fill",
+   "target": "hometax.invoice.form.counterpartEmailId",
+   "value": "$inputs.emailLocal",
+   "keyEvents": true,
+   "ifAbsent": "clear",
+   "onFail": {
+    "retry": 0,
+    "then": "abort"
+   }
+  },
+  {
+   "id": "s15a",
+   "type": "fill",
+   "target": "hometax.invoice.form.counterpartEmailDomain",
+   "value": "$inputs.emailDomain",
+   "keyEvents": true,
+   "ifAbsent": "clear",
+   "onFail": {
+    "retry": 0,
+    "then": "abort"
+   }
   },
   {
    "id": "s18",

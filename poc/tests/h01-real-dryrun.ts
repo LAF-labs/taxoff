@@ -2,13 +2,14 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { apiRung, BizVerifier, VaultBulkPort, VaultReportPort, type ReportSinkItem, type BulkStartRow, connectRunBrowser, DataService, FakeIssueApi, fixturePortal, hometaxAutoRung, hometaxManualRung, IssueLadder, parseIssueKey, RunService, ulid, type GatePortMessage, type IrPackage, type IssueKey, type LadderEvent, type LadderState, type RunEvent } from '@sax/engine';
+import { apiRung, BizVerifier, VaultBulkPort, VaultReportPort, type ReportSinkItem, type BulkStartRow, connectRunBrowser, DataService, FakeIssueApi, fixturePortal, hometaxAutoRung, hometaxManualRung, IssueLadder, parseIssueKey, recordRunInputs, RunService, runInputsOf, ulid, type GatePortMessage, type IrPackage, type IssueKey, type LadderEvent, type LadderState, type RunEvent } from '@sax/engine';
 import { FIXTURE_PORTAL, fixtureOriginGrant, loadPackage, type LoadedPackage, type LoaderContext, type PackageFiles, type PdfPort } from '@sax/engine/core';
 import { BUNDLE_ALLOWLIST } from '@sax/model';
-import { FileCipher, Ledger, openDatabase, type Db as Database, type LedgerRow } from '@sax/db';
+import { ColumnCipher, FileCipher, Ledger, openDatabase, type Db as Database, type LedgerRow } from '@sax/db';
 import { Egress } from '@sax/net';
 import { FileEventLog } from '@sax/platform';
 import { bundleOutcomes, loadPkg, signPackage, testKeys } from './core-fixtures.ts';
+import { clearOfMidnight } from './day-end.ts';
 import { startHarness } from './harness.ts';
 import { kstToday, startHometaxFake, type FakeInvoice, type FakeKnobs, type HometaxFake } from './hometax-fake.ts';
 import type { FakeReportData } from './hometax-fake-report.ts';
@@ -57,6 +58,21 @@ export function loadReal(origin: string, teetHost: string, patchIssue?: (files: 
   return { pkg: r.pkg, lookups };
 }
 
+/** 패키지에서 단추 하나를 못 찾게 해 사람에게 창을 맡기게 한다. 기다리지 않고 바로 못 찾는다. */
+export function dropButton(files: PackageFiles, target: string): void {
+  files.selectors.entries[target]!.candidates = [{ kind: 'css', value: '#dropped' }];
+  for (const s of files.playbook.steps) if (s.type === 'click' && s.target === target) Object.assign(s, { timeoutMs: 500 });
+}
+
+/** 오늘 홈택스에 이미 발급돼 있는 다른 거래처 계산서 n건. */
+export function issuedToday(n: number): FakeInvoice[] {
+  const day = kstToday();
+  return Array.from({ length: n }, (_, k) => ({
+    etan: `${day.replaceAll('-', '')}-10000099-${String(k + 1).padStart(8, '0')}`, wrtDt: day, isnDt: day, dmnrTxprDscmNo: '220-81-39938', tnmNm: '다른상사', rprsFnm: '박대표', lsatNm: '용역',
+    totaAmtStr: '55,000', sumSplCftStr: '50,000', sumTxamtStr: '5,000', dmnrEmail: '', visibleAt: 0,
+  }));
+}
+
 const PDF: PdfPort = {
   print: async () => ({ ok: true, fileId: 'a'.repeat(32) }),
   original: async () => ({ ok: false, reason: 'unused' }),
@@ -74,6 +90,8 @@ export interface Scenario {
   email?: string | null;
   supply?: number;
   human?: (fx: HometaxFake) => void;
+  /** 시작 전부터 홈택스 발급 목록에 있는 계산서. */
+  listed?: FakeInvoice[];
   approve?: boolean;
   maxMs?: number;
   verifyMaxMs?: number;
@@ -82,6 +100,10 @@ export interface Scenario {
   ladder?: LadderScenario;
   page?: (real: () => Promise<import('playwright-core').Page>) => () => Promise<import('playwright-core').Page>;
   handoffCapMs?: number;
+  /** 로그인과 서명이 아닌 사람 차례마다 한 번 부른다. 사장님이 홈택스 창에서 한 일과 앱에서 누른 단추를 흉내 낸다. */
+  onTurn?: (x: { fx: HometaxFake; runs: RunService; n: number; db: Database; restart: () => RunService }) => void | Promise<void>;
+  /** 실행이 끝난 뒤 브라우저를 닫기 전에 부른다. restart는 같은 원장으로 앱을 다시 켠 것이다. */
+  later?: (x: { fx: HometaxFake; db: Database; restart: () => RunService }) => void | Promise<void>;
   locate?: IrPackage['locate'];
   beforeRun?: (db: Database) => void;
   afterRun?: (db: Database) => void;
@@ -131,11 +153,14 @@ export const defaultHuman = (fx: HometaxFake) => {
   if (fx.state.stage === 'cert' && Date.now() - fx.state.certAt > 1500) fx.cert('confirm');
 };
 
+const INPUTS = new ColumnCipher(new Uint8Array(32));
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
+  if (sc.later) await clearOfMidnight(90_000);
   const original = sc.amend ? { ...AMEND_ORIGINAL, ...sc.amend.original } : null;
-  const fx = await startHometaxFake({ renderDelayMs: 600, ...sc.knobs, loggedIn: sc.loggedIn ?? false, ...(original ? { invoices: [original] } : {}), ...(sc.report ? { report: sc.report.data } : {}) });
+  const fx = await startHometaxFake({ renderDelayMs: 600, ...sc.knobs, loggedIn: sc.loggedIn ?? false, invoices: [...(sc.listed ?? []), ...(original ? [original] : [])], ...(sc.report ? { report: sc.report.data } : {}) });
   const teetHost = new URL(fx.teetOrigin).host;
   const h = await startHarness();
   const dir = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'sax-real-'));
@@ -157,13 +182,16 @@ export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
     const rb = await connectRunBrowser(h.client);
     targetId = rb.targetId;
     const realPage = async () => rb.page;
-    const runs = new RunService({
-      db, data, ledgerKey: new Uint8Array(randomBytes(32)), portal, log: new FileEventLog(null, 'engine'), page: sc.page ? sc.page(realPage) : realPage,
+    const ledgerKey = new Uint8Array(randomBytes(32));
+    const restart = () => new RunService({
+      db, data, ledgerKey, portal, log: new FileEventLog(null, 'engine'), page: sc.page ? sc.page(realPage) : realPage,
       postGate: (m: GatePortMessage) => gm.push(m), engine: 'ir', irSource: () => ({ ok: true, ir }), ...(sc.amend ? { amendSource: () => ({ ok: true, ir }) } : {}), ...(sc.bulk ? { bulkSource: () => ({ ok: true, ir }) } : {}), ...(sc.report ? { reportSource: () => ({ ok: true, ir }), reportSink: { put: (_r: string, x: ReportSinkItem) => void (sc.report!.items ??= []).push(x) } } : {}), ...(sc.handoffCapMs !== undefined ? { handoffCapMs: sc.handoffCapMs } : {}),
       trace: (_r: string, t: { name: string; stepId: string; code?: string }) => {
         if (t.name === 'step.finished') steps.push(t.code ? `${t.stepId}!${t.code}` : t.stepId);
       },
+      currentPage: () => rb.page, runInputs: (id: string) => runInputsOf(db, INPUTS, id),
     } as never);
+    const runs = restart();
     runs.on('event', (e: RunEvent) => events.push(e));
     const draft = { counterpartyId: cp, supply: sc.supply ?? 1000, tax: Math.floor((sc.supply ?? 1000) / 10), itemName: '테스트', ...(email === null ? { email: null } : {}) };
     const lc = sc.ladder;
@@ -184,17 +212,22 @@ export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
       amendDay = kstToday();
       const base = amendStart({ ...o, counterpartBizNo: original.dmnrTxprDscmNo.replace(/-/g, ''), counterpartName: original.tnmNm }, what, amendDay);
       runs.startAmend({ runId: 'r1', original: o, what, values: { ...base, ...sc.amend.values } });
+      recordRunInputs(db, INPUTS, 'r1', runs.amendSheetOf('r1')!);
     } else if (sc.bulk) runs.startBulk({ runId: 'r1', rows: sc.bulk.rows });
     else if (sc.find) runs.startFind({ runId: 'r1', certName: sc.find.certName });
     else if (sc.report) runs.startReport({ runId: 'r1', plan: sc.report.plan });
     else if (ladder) ladder.request({ issueKey, runId: 'r1', ...draft });
-    else runs.start({ runId: 'r1', ...draft } as never);
+    else {
+      runs.start({ runId: 'r1', ...draft } as never);
+      recordRunInputs(db, INPUTS, 'r1', { counterpartyId: cp, supply: draft.supply, tax: draft.tax, issueDate: kstToday(), item: draft.itemName });
+    }
     const t0 = Date.now();
     let approved = false;
     const human = sc.human ?? defaultHuman;
     const answersTurns = sc.human === undefined || sc.answerTurns === true;
     let answered = 0;
     let signIdleAt = 0;
+    let formTurns = 0;
     while (!ended() && Date.now() - t0 < (sc.maxMs ?? 90_000)) {
       human(fx);
       const turns = events.filter((e) => e.type === 'handoff');
@@ -214,6 +247,10 @@ export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
           answered = turns.length;
           runs.resume('r1');
         }
+      }
+      if (turn && sc.onTurn && turn.phase !== 'login' && turn.phase !== 'sign') {
+        answered = turns.length;
+        await sc.onTurn({ fx, runs, n: ++formTurns, db, restart });
       }
       const g = gm.find((m) => m.t === 'gate.request');
       if (g && !approved && sc.approve !== false && g.t === 'gate.request') {
@@ -241,6 +278,7 @@ export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
     } catch {
       /* 끝남 */
     }
+    await sc.later?.({ fx, db, restart });
     await rb.browser.close().catch(() => {});
     sc.afterRun?.(db);
     const found = events.find((e) => e.type === 'found');

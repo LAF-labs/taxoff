@@ -130,6 +130,16 @@ describe('금고 report.readScreen: 홈택스 월 리포트 조회 화면 읽기
     assert.deepEqual(r.rows, []);
   });
 
+  it('조회 요청이 실패하면 표가 비어 보여도 0건으로 받지 않고 search_failed로 실패한다', async () => {
+    fx.knobs.listDown = true;
+    try {
+      const r = await read('sale_invoice', `${M}-01`, last(M));
+      assert.deepEqual([r.ok, r.reason], [false, 'search_failed'], JSON.stringify(r));
+    } finally {
+      fx.knobs.listDown = false;
+    }
+  });
+
   it('화면 단위에 안 맞는 기간은 화면에 들어가지 않고 거부한다', async () => {
     const before = fx.requests().length;
     assert.equal((await read('cash_receipt_in', `${PREV}-20`, `${M}-10`)).reason, 'bad_period');
