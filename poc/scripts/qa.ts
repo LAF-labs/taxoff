@@ -13,7 +13,7 @@ const KEY_FILE = path.join(os.homedir(), '.config/tex-secrets/openrouter.env');
 const HELP = `pnpm -s qa <명령>   개발판 앱을 스크립트로 시험한다(ADR-101, macOS·Linux)
 
   start [--no-gateway]            빌드하고 시험용 개발판을 띄운다(앱을 끄거나 이 명령을 멈출 때까지
-                                  돈다). 이미 떠 있는 개발판은 먼저 끈다. 이 저장소의
+                                  돈다). 평소 개발판이 떠 있으면 먼저 꺼 둔다. 이 저장소의
                                   게이트웨이를 이 PC에서 같이 띄워 대화가 이 판과 맞는다. OpenRouter 키는
                                   ${KEY_FILE.replace(os.homedir(), '~')}에서 읽는다.
                                   --no-gateway면 대화 시험은 하지 않는다.

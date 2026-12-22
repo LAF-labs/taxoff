@@ -49,6 +49,7 @@ describe('시험용 문이 받는 것(ADR-101)', { skip: process.platform === 'w
   const prepared: string[] = [];
   const stopped: string[] = [];
   let modelPicks = 'open_screen';
+  let onStep = () => {};
   const list = [
     { id: 'run-inv', status: 'draft', steps: [] },
     { id: 'run-cert', status: 'draft', steps: [], cert: { code: 'H-03', name: '사업자등록증명', inputs: {} } as { code: string; name: string; inputs: object } | undefined },
@@ -72,7 +73,7 @@ describe('시험용 문이 받는 것(ADR-101)', { skip: process.platform === 'w
     if (code.includes('lock.view')) return view.locked;
     if (code.includes('account.view')) return view.signedIn;
     if (code.includes('shell.bootstrap')) return view.onboarded;
-    return host.rpc('chat.step').then(() => ({ text: '답', unavailable: false }), (e: Error) => ({ text: e.message, unavailable: true }));
+    return host.rpc('chat.step').then(() => (onStep(), { text: '답', unavailable: false }), (e: Error) => ({ text: e.message, unavailable: true }));
   };
   const shell = { runs, host, win: { webContents: { on: () => {}, executeJavaScript: page } } };
   const opened = openQaDoor(shell as never, { socket, log, localGateway: true });
@@ -129,8 +130,8 @@ describe('시험용 문이 받는 것(ADR-101)', { skip: process.platform === 'w
     assert.ok(log.lines.some((l) => l.includes('"qa.cert_start"') && l.includes('run-cert')));
   });
 
-  it('스크립트가 보낸 대화에서 은행, 설정, 잠금 도구를 고르면 하지 않고, 사람이 보낸 대화는 그대로 둔다', async () => {
-    for (const tool of ['bank_fetch', 'setting_set', 'counterparty_remark_set', 'expected_date_set', 'report_sync', 'lock_now']) {
+  it('스크립트가 보낸 대화에서 카드 취소, 은행, 설정, 잠금 도구를 고르면 하지 않고, 사람이 보낸 대화는 그대로 둔다', async () => {
+    for (const tool of ['draft_discard', 'bank_fetch', 'setting_set', 'counterparty_remark_set', 'expected_date_set', 'report_sync', 'lock_now']) {
       modelPicks = tool;
       const e = await ask({ cmd: 'chat', text: '해 줘' });
       assert.deepEqual(e.ok && e.result, { text: 'chat.unavailable', unavailable: true, cards: [], refused: [tool] });
@@ -139,6 +140,24 @@ describe('시험용 문이 받는 것(ADR-101)', { skip: process.platform === 'w
     modelPicks = 'cert_draft';
     const e = await ask({ cmd: 'chat', text: '사업자등록증명 떼 줘' });
     assert.deepEqual(e.ok && e.result, { text: '답', unavailable: false, cards: [], refused: [] });
+  });
+
+  it('사람이 만든 세금계산서 초안이 있으면 스크립트 대화는 초안을 고치지 못하고, 스크립트가 만든 초안은 고친다', async () => {
+    modelPicks = 'draft_edit';
+    const edit = async () => {
+      const e = await ask({ cmd: 'chat', text: '50만원으로 고쳐' });
+      return e.ok && (e.result as { refused: string[] }).refused;
+    };
+    assert.deepEqual(await edit(), ['draft_edit']);
+    const owner = list.shift()!;
+    modelPicks = 'invoice_draft';
+    onStep = () => void list.push({ id: 'run-script', status: 'draft', steps: [] });
+    await ask({ cmd: 'chat', text: '세금계산서 끊어 줘' });
+    onStep = () => {};
+    modelPicks = 'draft_edit';
+    assert.deepEqual(await edit(), []);
+    list.pop();
+    list.unshift(owner);
   });
 
   it('다른 일이 도는 동안 스크립트 대화는 멈추기 도구를 쓰지 못한다', async () => {

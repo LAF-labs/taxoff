@@ -20,7 +20,6 @@ const CHAT_TOOLS: Readonly<Record<DomainCall['tool'], boolean>> = {
   invoice_draft: true,
   invoice_again: true,
   draft_edit: true,
-  draft_discard: true,
   open_screen: true,
   open_site: true,
   cert_draft: true,
@@ -30,6 +29,7 @@ const CHAT_TOOLS: Readonly<Record<DomainCall['tool'], boolean>> = {
   task_stop: true,
   task_retry: true,
   card: true,
+  draft_discard: false,
   bank_fetch: false,
   counterparty_remark_set: false,
   setting_set: false,
@@ -105,8 +105,10 @@ export async function openQaDoor(shell: Shell, o: { socket: string; log: EventLo
   wc.on('before-mouse-event', (_e, m) => void (m.type !== 'mouseMove' && touched()));
   wc.on('before-input-event', touched);
 
-  let scripted: { refused: string[] } | null = null;
-  const allowed = (tool: DomainCall['tool']) => CHAT_TOOLS[tool] && !(tool === 'task_stop' && runs.list().some((r) => !r.cert && runs.isActive(r.id)));
+  const scriptedCards = new Set<string>();
+  let scripted: { refused: string[]; ownerDraft: boolean } | null = null;
+  const allowed = (tool: DomainCall['tool']) =>
+    CHAT_TOOLS[tool] && !(tool === 'task_stop' && runs.list().some((r) => !r.cert && runs.isActive(r.id))) && !(tool === 'draft_edit' && scripted?.ownerDraft);
   const rpc = host.rpc.bind(host);
   host.rpc = async (method, params) => {
     const out = await rpc(method, params);
@@ -188,15 +190,18 @@ export async function openQaDoor(shell: Shell, o: { socket: string; log: EventLo
     if (!o.localGateway) throw new Error('no_local_gateway');
     await needOpen();
     if (scripted) throw new Error('chat_busy');
-    const turn = { refused: [] as string[] };
+    const turn = { refused: [] as string[], ownerDraft: true };
     scripted = turn;
     try {
       while (performance.now() - touchedAt < QUIET_MS) await sleep(250);
       const had = new Set(runs.list().map((r) => r.id));
+      turn.ownerDraft = runs.list().some((r) => !r.cert && r.status === 'draft' && !scriptedCards.has(r.id));
       o.log.event('qa.chat', { chars: text.length });
       const r = (await wc.executeJavaScript(sendInPage(text))) as { error?: string };
       if (r.error) throw new Error(r.error);
-      const cards = runs.list().filter((x) => !had.has(x.id)).map((x) => (x.cert ? { kind: 'cert', ...certView(x) } : { kind: 'invoice', run: x.id, status: x.status }));
+      const made = runs.list().filter((x) => !had.has(x.id));
+      for (const x of made) scriptedCards.add(x.id);
+      const cards = made.map((x) => (x.cert ? { kind: 'cert', ...certView(x) } : { kind: 'invoice', run: x.id, status: x.status }));
       return { ...r, cards, refused: turn.refused };
     } finally {
       scripted = null;
