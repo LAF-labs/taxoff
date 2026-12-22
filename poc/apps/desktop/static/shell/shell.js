@@ -28,6 +28,7 @@ const state = {
   browser: { shown: false, available: false, runId: null, embedded: false, width: 0 },
   web: null,
   webOn: false,
+  runTabClosed: null,
   dockOpen: false,
   draftMore: new Set(),
   stepsOpen: new Set(),
@@ -298,7 +299,8 @@ const act = {
   open: (id) => openPanel({ kind: 'run', id }),
   webOpen: () => webCall('web.open', {}, true),
   webSelect: (id) => webCall('web.select', { id }),
-  webClose: (id) => webCall('web.close', { id }),
+  webClose: (id) => call('web.close', { id }).catch((e) => toast(human(e))),
+  runTabClose,
   webGo: (id, input) => webCall('web.go', { id, input }),
   webNav: (id, to) => webCall('web.nav', { id, to }),
   openRunDetail: async (run) => {
@@ -530,8 +532,9 @@ function browserButton() {
 async function toggleBrowserPanel(open) {
   if (open) return openPanel(null);
   if (state.view !== 'chat') await go('chat');
-  if (state.browser.available && state.browser.runId && !state.webOn) return openPanel({ kind: 'run', id: state.browser.runId });
+  if (state.browser.available && state.browser.runId && (!state.webOn || state.runTabClosed === state.browser.runId)) return openPanel({ kind: 'run', id: state.browser.runId });
   state.web ??= await call('web.state');
+  if (!state.web.tabs.length) return webCall('web.open', {});
   openPanel({ kind: 'browser' });
 }
 
@@ -549,11 +552,26 @@ async function webCall(method, params, focusAddr = false) {
 const liveRunTab = () => {
   const id = state.browser.available ? state.browser.runId : null;
   const run = id ? state.runs.get(id) : null;
-  if (!run) return null;
+  if (!run || id === state.runTabClosed) return null;
   const url = state.screen?.runId === id ? (state.screen.url ?? '') : '';
   return { id, url, title: browserTabTitle(url, portalOf(run)) };
 };
 const browserBits = (on) => ({ run: liveRunTab(), web: state.web ?? { tabs: [], active: '' }, on, big: state.browser.shown });
+
+function syncWeb() {
+  if (state.panel?.kind !== 'browser') return void $('#panel .bp-tabs')?.replaceWith(browserTabs(browserBits('run'), act));
+  if (state.web.tabs.length) return paintWeb();
+  state.webOn = false;
+  const run = liveRunTab();
+  openPanel(run ? { kind: 'run', id: run.id } : null);
+}
+
+function runTabClose(id) {
+  state.runTabClosed = id;
+  if (state.panel?.kind === 'browser') return paintWeb();
+  state.webOn = !!state.web?.tabs.length;
+  openPanel(state.webOn ? { kind: 'browser' } : null);
+}
 
 function paintWeb() {
   const pane = $('#panel > .bp[data-pane=web]');
@@ -1781,7 +1799,10 @@ function openPanel(p) {
     return;
   }
   syncIncident(p);
-  if (p?.kind === 'run') state.webOn = false;
+  if (p?.kind === 'run') {
+    state.webOn = false;
+    if (p.id === state.runTabClosed) state.runTabClosed = null;
+  }
   state.panel = p;
   $('#app').classList.toggle('panel-closed', !p);
   $('#app').classList.toggle('panel-inbox', p?.kind === 'board');
@@ -3308,7 +3329,7 @@ async function go(v) {
   if (v === 'docs') void loadDocs();
   if (v === 'chat') {
     const r = [...state.runs.values()].find((x) => ['turn', 'waiting', 'preparing', 'issuing'].includes(x.status));
-    if (r) openPanel({ kind: 'run', id: r.id });
+    if (r && r.id !== state.runTabClosed) openPanel({ kind: 'run', id: r.id });
     else if (state.inboxOpen && !onbActive()) openPanel({ kind: 'board' });
     else if (state.panel && state.panel.kind !== 'run' && state.panel.kind !== 'g24') openPanel(null);
   }
@@ -3815,7 +3836,10 @@ window.sax.onEvent((ev) => {
     if (state.browser.embedded && state.browser.width > 0) document.documentElement.style.setProperty('--l-browser', `${state.browser.width}px`);
     const runShown = state.panel?.kind === 'run' && state.panel.id === state.browser.runId;
     const started = !wasLive && state.browser.available;
-    if (started) state.webOn = false;
+    if (started) {
+      state.webOn = false;
+      state.runTabClosed = null;
+    }
     if (state.browser.available && ((started && state.panel?.kind === 'browser') || (ev.focus && !runShown))) openPanel({ kind: 'run', id: state.browser.runId });
     else if (wasLive !== state.browser.available) renderPanel();
     else syncBrowserLayout();
@@ -3836,9 +3860,7 @@ window.sax.onEvent((ev) => {
   }
   if (ev.type === 'web') {
     state.web = { tabs: ev.tabs, active: ev.active };
-    if (state.panel?.kind === 'browser') paintWeb();
-    else $('#panel .bp-tabs')?.replaceWith(browserTabs(browserBits('run'), act));
-    return;
+    return syncWeb();
   }
   if (ev.type === 'secretAsk') return onSecretAsk(ev);
   if (ev.type === 'secretField') return onSecretField(ev);
