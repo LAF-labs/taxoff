@@ -361,13 +361,13 @@ describe('흔한 낱말 "하나"와 띄어 말한 지점 이름, 앱이 셈하�
       return (await say(agent(), text)).calls.flatMap((c) => (c.tool === 'invoice_draft' && (c.amount || c.unitPrice) ? [[c.amount?.value, c.quantity, c.unitPrice?.value]] : []));
     };
     const filled = (n: string) => [(amount: string) => ({ amount, quantity: n }), (unit: string) => ({ amount: null, unit_price: unit, quantity: n }), (t: string) => ({ amount: t, unit_price: t, quantity: n })];
-    for (const [text, n] of [['볼펜 1205 300만원', '1205'], ['1205 볼펜 300만원', '1205'], ['1205호 청소 300만원', '1205'], ['사무실 10평 300만원', '10'], ['3번 의자 300만원', '3'], ['볼펜 12개들이 300만원', '12']] as const) {
+    for (const [text, n] of [['볼펜 1205 300만원', '1205'], ['1205 볼펜 300만원', '1205'], ['1205호 청소 300만원', '1205'], ['전단지 5장 총 300만원', '5'], ['교육 5시간 다 해서 300만원', '5']] as const) {
       for (const args of filled(n)) assert.deepEqual(await draft(`다온상사 ${text}`, args), [[3_000_000, undefined, undefined]], text);
     }
-    for (const [text, n] of [['볼펜 1205 3만원씩', '1205'], ['볼펜 1205 개당 3만원', '1205'], ['볼펜 1205 3만원짜리', '1205'], ['볼펜 10자루 3만원씩', '1205'], ['시간당 3만원 1205', '1205'], ['월 3만원 3개월', '3']] as const) for (const args of filled(n)) assert.deepEqual(await draft(`다온상사 ${text}`, args), [], text);
+    for (const [text, n] of [['볼펜 1205 3만원씩', '1205'], ['볼펜 1205 개당 3만원', '1205'], ['볼펜 1205 3만원짜리', '1205'], ['볼펜 10자루 3만원씩', '1205'], ['시간당 3만원 1205', '1205'], ['월 3만원', '3']] as const) for (const args of filled(n)) assert.deepEqual(await draft(`다온상사 ${text}`, args), [], text);
     const unit = (n: string) => (t: string) => ({ amount: null, unit_price: t, quantity: n });
-    for (const [text, n] of [['볼펜 1205개 개당 3만원', '1205'], ['볼펜 1,205개 3만원씩', '1205'], ['볼펜 네 자루 3만원씩', '4'], ['볼펜10개 3만원씩', '10'], ['원두 10kg kg당 3만원', '10'], ['교육 10시간 시간당 3만원', '10'], ['명함 100장 장당 3만원', '100'], ['볼펜 수량 10 단가 3만원', '10'], ['시급 3만원 10시간', '10'], ['볼펜 10개 한 개에 3만원', '10']] as const) assert.deepEqual(await draft(`다온상사 ${text}`, unit(n)), [[undefined, n, 30_000]], text);
-    for (const text of ['볼펜 1205개 300만원', '의자 4개 300만원', '총 의자 4개 300만원']) assert.deepEqual(await draft(`다온상사 ${text}`, unit(text.includes('1205') ? '1205' : '4')), [], text);
+    for (const [text, n] of [['볼펜 1205개 개당 3만원', '1205'], ['볼펜 1,205개 3만원씩', '1205'], ['볼펜 네 자루 3만원씩', '4'], ['볼펜10개 3만원씩', '10'], ['원두 10kg kg당 3만원', '10'], ['교육 10시간 시간당 3만원', '10'], ['명함 100장 장당 3만원', '100'], ['볼펜 수량 10 단가 3만원', '10'], ['시급 3만원 10시간', '10'], ['볼펜 10개 한 개에 3만원', '10'], ['볼펜 3만원 x 10', '10'], ['볼펜 3만원 곱하기 10', '10'], ['교육 5시간 한 번에 3만원', '5'], ['식사 5명 한 사람에 3만원', '5'], ['강아지 5마리 마리당 3만원', '5'], ['임대료 두 달치 월 3만원', '2'], ['청소 사흘 일당 3만원', '3']] as const) assert.deepEqual(await draft(`다온상사 ${text}`, unit(n)), [[undefined, n, 30_000]], text);
+    for (const [text, n] of [['볼펜 1205개 300만원', '1205'], ['의자 4개 300만원', '4'], ['총 의자 4개 300만원', '4'], ['사무실 10평 300만원', '10'], ['3번 의자 300만원', '3'], ['4개 식당 300만원', '4'], ['피자 5조각 300만원', '5']] as const) assert.deepEqual(await draft(`다온상사 ${text}`, unit(n)), [], text);
     const a = agent();
     script((b) => fc('invoice_draft', { counterparty: tok(nowLine(b), 'NAME'), amount: null, unit_price: tok(nowLine(b), 'AMT'), quantity: '4' }), () => reply({ kind: 'ask', text: '얼마로 할까요?', ask: 'amount' }));
     assert.equal((await say(a, '다온상사 의자 4개 20만원')).reply.ask, 'amount');

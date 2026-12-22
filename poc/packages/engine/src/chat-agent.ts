@@ -29,7 +29,7 @@ import {
   type ToolCall,
 } from '@sax/model';
 import type { Egress } from '@sax/net';
-import { BACKGROUND_STOP, BACKGROUND_TEXT, BOARD_DEADLINES, TAB_SITE_LABEL, INBOX_LABEL, type InboxKind, RUN_STATE_TEXT, stuck, type StopWay, certDocByCode, TAX_DEADLINE_NAME, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, personalLoginText, counterpartiesNamed, partlyNamed, CP_CHOICES_MAX, counterpartyChoiceText, parseKrw, pickCounterparty, routeAck, saidAgain, saidShowDoc, saidBundle, saidTrend, hearAnswer, saidCounterparties, PICKED, refused, takenAsName, onlySwaps, unreadAmount, ownAmountWord, workedOutAmount, pricedGoods, type PricedGoods, saidTotal, amendAmountSaid, amountRole, amountToken, answersChange, asksOrder, asksNew, fillingOrder, fixesIssued, followsChange, leavesOutAmount, itemWithoutCount, summedItem, isDraftAmount, newInvoiceFor, picksByDate, vatSaid, newCardVatSaid, rememberedVat, asksForAmount, saidInvoiceDay, saidNew, saysChange, type AmendAmountSaid, type CardAmount, type OpenScreen, REMARK_SCOPES, type RemarkScope, CP_INFO_ABOUT, type CpInfoAbout, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, OPEN_SITES, type OpenSite, WEB_BANKS, type WebBank, CARD_KINDS, type CardKind, type CertCode, aheadDate, koDate, dayFromNumber, draftDate, saidOtherDay, saidWriteDate, shortDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed, changeAnswer, saidQuantity, saysUnitPrice, parseQuantity } from '@sax/chat-core';
+import { BACKGROUND_STOP, BACKGROUND_TEXT, BOARD_DEADLINES, TAB_SITE_LABEL, INBOX_LABEL, type InboxKind, RUN_STATE_TEXT, stuck, type StopWay, certDocByCode, TAX_DEADLINE_NAME, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, personalLoginText, counterpartiesNamed, partlyNamed, CP_CHOICES_MAX, counterpartyChoiceText, parseKrw, pickCounterparty, routeAck, saidAgain, saidShowDoc, saidBundle, saidTrend, hearAnswer, saidCounterparties, PICKED, refused, takenAsName, onlySwaps, unreadAmount, ownAmountWord, workedOutAmount, pricedGoods, type PricedGoods, saidTotal, amendAmountSaid, amountRole, amountToken, answersChange, asksOrder, asksNew, fillingOrder, fixesIssued, followsChange, leavesOutAmount, itemWithoutCount, summedItem, isDraftAmount, newInvoiceFor, picksByDate, vatSaid, newCardVatSaid, rememberedVat, asksForAmount, saidInvoiceDay, saidNew, saysChange, type AmendAmountSaid, type CardAmount, type OpenScreen, REMARK_SCOPES, type RemarkScope, CP_INFO_ABOUT, type CpInfoAbout, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, OPEN_SITES, type OpenSite, WEB_BANKS, type WebBank, CARD_KINDS, type CardKind, type CertCode, aheadDate, koDate, dayFromNumber, draftDate, saidOtherDay, saidWriteDate, shortDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed, changeAnswer, quantitySaid, saysTotal, saysUnitPrice, parseQuantity } from '@sax/chat-core';
 import { CHAT_SCOPE_IDLE_MS, ChatTokenMaps, TOKEN_RE, chatDayOf, detokenize, nextChatDayAt, type Redactor } from '@sax/redaction';
 import { ChatError, ChatScope, SCOPE_SPENT, chatSecretShaped, errorOf, thrownErrorOf, type ChatErrorCode } from './chat.ts';
 import { ledgerRecords, registerLedgerRecords } from './ledger-records.ts';
@@ -283,11 +283,11 @@ const totalArgs = (name: string, a: ToolCall['arguments'], user: string): ToolCa
   if (name !== 'invoice_draft' || !total || !saidTotal(user, total) || Number(copies ?? 1) > 1 || ((quantity ?? null) === null && (unitPrice ?? null) === null)) return a;
   return { ...(a as Record<string, unknown>), amount: total, quantity: null, unit_price: null };
 };
-/** 사장님이 세지 않은 수("볼펜 1205 300만원"의 1205)를 모델이 수량으로 주면 곱하지 않고 말한 금액을 합계로 쓴다. 하나의 값을 말했으면 그대로 두고 goodsUnread가 묻는다 */
-const uncountedArgs = (name: string, a: ToolCall['arguments'], uncounted: (v: unknown, price: unknown) => boolean, unitPriced: (v: unknown) => boolean): ToolCall['arguments'] => {
+/** 모델이 준 수량을 어떻게 쓸까. total은 말한 금액이 합계("볼펜 1205 300만원"의 1205), ask는 곱할지 알 수 없음, null이면 모델이 준 대로다 */
+type QuantityUse = (quantity: unknown, price: unknown) => 'total' | 'ask' | null;
+const uncountedArgs = (name: string, a: ToolCall['arguments'], use: QuantityUse): ToolCall['arguments'] => {
   const { amount, quantity, unit_price: unitPrice } = a as Record<string, unknown>;
-  const price = (unitPrice ?? null) === null ? amount : unitPrice;
-  if ((name !== 'invoice_draft' && name !== 'draft_edit') || !uncounted(quantity, price) || unitPriced(price)) return a;
+  if ((name !== 'invoice_draft' && name !== 'draft_edit') || use(quantity, unitPrice ?? amount) !== 'total') return a;
   return { ...(a as Record<string, unknown>), amount: (amount ?? null) === null ? amountToken(unitPrice) : amount, quantity: null, unit_price: null };
 };
 const counts = (goods: PricedGoods | null): boolean => !!goods && (goods.count !== null || goods.unclear);
@@ -306,9 +306,9 @@ const goodsArgs = (name: string, raw: ToolCall['arguments'], goodsOf: (v: unknow
 };
 /** 열린 카드의 금액을 이 물건 값과 수로 바꾸라는 말인가("의자 4개 5만원짜리로 바꿔줘"). "4개 더 넣어줘"처럼 더하거나 빼라는 말이면 아니다 */
 const swapsGoods = (line: string): boolean => !/더|추가|빼|넣|말고|제외/u.test(line) && /로(?:요)?(?: ?(?:바꿔|바꾸|고쳐|변경|수정|해|할)[가-힣 ]*)?[.!~ ]*$/u.test(line);
-const goodsUnread = (a: ToolCall['arguments'], goodsOf: (v: unknown) => PricedGoods | null, uncounted: (v: unknown, price: unknown) => boolean): boolean => {
+const goodsUnread = (a: ToolCall['arguments'], goodsOf: (v: unknown) => PricedGoods | null, use: QuantityUse): boolean => {
   const { copies, amount, quantity, unit_price: unitPrice } = a as Record<string, unknown>;
-  if (uncounted(quantity, unitPrice)) return true;
+  if (use(quantity, unitPrice ?? amount) === 'ask') return true;
   const goods = goodsOf(amount) ?? goodsOf(unitPrice);
   if (!goods) return false;
   const q = (quantity ?? null) === null ? null : String(quantity).replace(/[^\d]/g, '');
@@ -1028,7 +1028,7 @@ export class ChatAgent {
         const checked = this.checkReply(s, turn, r.output);
         return this.byTaxKind(s, turn, checked) ?? this.fixNamed(s, turn, checked, null) ?? this.finish(s, this.settled(s, turn, checked));
       }
-      const tc = r.toolCalls.map((c) => ({ ...c, arguments: goodsArgs(c.name, uncountedArgs(c.name, totalArgs(c.name, braceTokens(c.arguments), turn.user), (q, price) => this.uncounted(s, turn, q) || (s.asked === 'amount' && this.totalLike(s, turn, q, price)), (v) => this.unitPriced(s, turn, v)), (v) => this.goodsOf(s, turn, v)) }));
+      const tc = r.toolCalls.map((c) => ({ ...c, arguments: goodsArgs(c.name, uncountedArgs(c.name, totalArgs(c.name, braceTokens(c.arguments), turn.user), (q, price) => this.quantityUse(s, turn, q, price)), (v) => this.goodsOf(s, turn, v)) }));
       const said = tc.find((c) => c.name === 'reply');
       if (said) {
         const a = said.arguments as Record<string, unknown>;
@@ -1384,7 +1384,7 @@ export class ChatAgent {
     const barred = this.noInvoice();
     const amends = answersChange(spoken);
     const corrects = correctsIssued(turn.user) || (!asksOrder(turn.user) && spoken.slice(-4, -1).some(correctsIssued));
-    const unread = this.unread(s, turn) || [a.amount, a.unit_price].some((v) => ownAmountWord(v, spoken) || workedOutAmount(v, turn.user, turn.message)) || goodsUnread(a, (v) => this.goodsOf(s, turn, v), (q, price) => this.uncounted(s, turn, q) || this.totalLike(s, turn, q, price));
+    const unread = this.unread(s, turn) || [a.amount, a.unit_price].some((v) => ownAmountWord(v, spoken) || workedOutAmount(v, turn.user, turn.message)) || goodsUnread(a, (v) => this.goodsOf(s, turn, v), (q, price) => this.quantityUse(s, turn, q, price));
     const strayGoods = s.asked !== 'amount' && counts(this.goodsOf(s, turn, a.unit_price)) && !swapsGoods(turn.user);
     const cardAmount = (ref: string): CardAmount => ({ now: turn.frameAmounts.get(ref) ?? null, valueOf: (tok) => parseKrw(s.red.map.valueOf(tok) ?? '') });
     const leftOut = [a.amount, a.unit_price].every((v) => (v ?? null) === null) && turn.frameRefs.size === 1 && leavesOutAmount(spoken, s.asked === 'amount', cardAmount([...turn.frameRefs.keys()][0]!));
@@ -1725,28 +1725,22 @@ export class ChatAgent {
     return out;
   }
 
-  /** 모델이 준 수량이 사장님이 센 수가 아닌가. 몇 개냐고 물은 말에 수로만 답했으면 센 것이다 */
-  private uncounted(s: Session, turn: Turn, v: unknown): boolean {
+  private quantityUse(s: Session, turn: Turn, quantity: unknown, price: unknown): ReturnType<QuantityUse> {
     const plain = (line: string) => line.replace(/\[AMT_\d+\]/g, (tok) => (/^[\d,]+$/.test(s.red.map.valueOf(tok) ?? '') ? s.red.map.valueOf(tok)! : tok));
-    const n = parseQuantity(plain(String(v ?? '')));
-    if (n === null || n === 1) return false;
-    const lines = [...s.transcript.map((t) => t.user), turn.user].map(plain);
-    const answer = /몇 ?[가-힣]|개수|수량/u.test(s.transcript.at(-1)?.agent?.text ?? '') && parseQuantity(lines.at(-1)) === n;
-    return !answer && !saidQuantity(lines, n);
-  }
-
-  /** "의자 4개 20만원"처럼 센 수와 금액을 함께 말했지만 그 금액이 하나의 값인지 합계인지 말하지 않았는가 */
-  private totalLike(s: Session, turn: Turn, quantity: unknown, price: unknown): boolean {
-    const n = parseQuantity(quantity);
+    const n = parseQuantity(plain(String(quantity ?? '')));
+    if (n === null || n === 1) return null;
+    const names = turn.user.match(/\[NAME_\d+\]/g) ?? [];
+    const lines = [...s.transcript.map((t) => t.user).filter((l) => !names.length || !l.includes('[NAME_') || names.some((name) => l.includes(name))), turn.user];
+    const said = quantitySaid(lines.map(plain), n);
+    if ((price ?? null) === null) return said === 'counted' ? null : 'total';
     const tok = amountToken(price);
-    const line = tok ? [...s.transcript.map((t) => t.user), turn.user].findLast((l) => l.includes(tok)) : undefined;
-    return n !== null && n > 1 && line !== undefined && !this.unitPriced(s, turn, price) && ((line === turn.user && s.asked === 'amount') || saidQuantity([line], n));
-  }
-
-  private unitPriced(s: Session, turn: Turn, v: unknown): boolean {
-    const tok = amountToken(v);
-    const line = tok ? [...s.transcript.map((t) => t.user), turn.user].findLast((l) => l.includes(tok)) : undefined;
-    return line !== undefined && (saysUnitPrice(line) || !!this.goodsOf(s, turn, v));
+    const at = tok ? lines.findLast((l) => l.includes(tok)) : undefined;
+    const each = at === undefined || saysUnitPrice(at) || !!this.goodsOf(s, turn, price);
+    if (said !== 'counted') return said === 'bare' && !each ? 'total' : 'ask';
+    if (at !== undefined && saysTotal(at, tok!)) return 'total';
+    if (each) return null;
+    if (at === turn.user && s.asked === 'amount') return 'total';
+    return quantitySaid([plain(at!)], n) === 'counted' ? 'ask' : null;
   }
 
   private goodsOf(s: Session, turn: Turn, v: unknown): PricedGoods | null {
