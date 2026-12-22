@@ -79,7 +79,7 @@ export function eventOf(r: RunView, runId: string, cmdId: string, at: number, ap
   if (phase === 'stopped' && r.inDoubt) {
     ev.code = 'in_doubt';
     if (r.check) ev.deadline = r.check.over ? Math.min(r.endedAt ?? at, at) : r.check.until;
-  } else if (phase === 'stopped' && r.certEnd) ev.code = 'not_issued';
+  } else if (phase === 'stopped' && r.certEnd) ev.code = r.certEnd.kind === 'missing' && r.endCode !== 'cert.not_applied' ? 'in_doubt' : 'not_issued';
   else if (phase === 'stopped' && r.endCode === 'package.app_old' && !r.result) ev.code = 'app_old';
   else if (phase === 'stopped' && r.endCode && !r.result) ev.code = r.endCode;
   else if (phase === 'stopped' && (r.redo || r.handoffEnd || r.discarded) && !r.result) ev.code = 'not_issued';
@@ -257,14 +257,17 @@ export class PhoneIssue {
   restore(list: PhoneRun[]): void {
     for (const { id, ...x } of list) {
       if (this.#runs.has(id)) continue;
-      const t: Tracked = { ...x, last: '', rev: Math.floor(this.#now() / 1000), ...(x.end ? { doneTold: true } : {}) };
+      const t: Tracked = { ...x, last: '', rev: Math.floor(this.#now() / 1000), ...(x.end && x.end.code !== 'in_doubt' ? { doneTold: true } : {}) };
       this.#runs.set(id, t);
-      if (t.end) this.#sendEnd(id, t);
     }
   }
 
   dropGone(): void {
-    for (const [id, t] of this.#runs) if (!t.end && !this.#o.get(id)) this.#runs.delete(id);
+    for (const [id, t] of this.#runs) {
+      if (this.#o.get(id)) continue;
+      if (t.end) this.#sendEnd(id, t);
+      else this.#runs.delete(id);
+    }
     this.#o.changed?.();
   }
 
@@ -327,15 +330,16 @@ export class PhoneIssue {
 
   #emit(r: RunView, t: Tracked, force: boolean): void {
     const ev = eventOf(r, t.runId, t.cmdId, this.#now(), this.#o.approveCode?.(r.id));
+    if (r.checkOnly && ev.event !== 'end') return;
     const key = `${ev.event}:${ev.phase}:${ev.attempt ?? ''}:${ev.result ? `r${ev.result.emailSent ?? ''}` : ''}:${ev.phase === 'approve' || ev.event !== 'phase' ? (ev.code ?? '') : ''}:${ev.event === 'end' ? (ev.deadline ?? '') : ''}`;
     const settled = ev.event === 'end' && ev.code !== 'in_doubt';
     if (!force && key === t.last) return;
     t.last = key;
-    t.end = settled ? ev : undefined;
-    if (settled) this.#o.changed?.();
+    t.end = settled || r.certEnd ? ev : undefined;
+    if (t.end) this.#o.changed?.();
     const sink = this.#sinks.get(t.pairId);
     if (!sink) {
-      if (!force && wakeWorthy(ev) && !(t.deniedByPhone && ev.event === 'end') && !t.doneTold) this.#o.wake?.(t.pairId, 'update');
+      if (!force && (wakeWorthy(ev) || r.certEnd) && !(t.deniedByPhone && ev.event === 'end') && !t.doneTold) this.#o.wake?.(t.pairId, 'update');
       if (settled) t.doneTold = true;
       return;
     }

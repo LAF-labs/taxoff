@@ -107,7 +107,7 @@ describe('증명서 실행의 끝(ADR-104)', () => {
       assert.deepEqual([c.text, c.buttons], [['표준재무제표증명', LINE, ...text, ...btns], btns], JSON.stringify(e));
       assert.equal(r.result, null);
       assert.deepEqual(t.docs, [], '문서함에 넣지 않는다');
-      assert.equal(eventOf(r, 'r', 'c', 0).code, 'not_issued');
+      assert.equal(eventOf(r, 'r', 'c', 0).code, btns.length && e.code !== 'cert.not_applied' ? 'in_doubt' : 'not_issued');
       if (btns.length) assert.equal(t.runs.redraft(t.id).cert!.code, 'H-09');
       else assert.throws(() => t.runs.redraft(t.id), /not_redoable/);
     }

@@ -48,7 +48,7 @@ import { EngineHost } from './engine-host.ts';
 import type { FixtureMode } from './fixture-mode.ts';
 import { GestureClock, isGestureKey, isTypingKey, RateWindow, WakePress } from './gesture.ts';
 import { appHeaders, assertNoDebugSwitches, confineNavigation, hardenApp, hardenSession, hardenWindow, NAV_EXEMPT_SESSIONS, SECRET_CSP } from './harden.ts';
-import { dispatchShell, IPC, SHELL_METHODS_WHILE_LOCKED, WAKE_PRESS_REFUSED, type ShellEvent, type ShellHandlers } from './ipc.ts';
+import { dispatchShell, IPC, refusedOnWakePress, SHELL_METHODS_WHILE_LOCKED, type ShellEvent, type ShellHandlers } from './ipc.ts';
 import { SECRET_LABELS, SecretWindowCoordinator, type SecretInputBind as OneShotInputBind } from './secret-labels.ts';
 import { bankStart, type BankChatDeps } from './bank-chat.ts';
 import { BANK_CONSENT_VERSION } from './bank-ipc.ts';
@@ -2349,6 +2349,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
             reportV4: want.reportV4,
             reportV5: want.reportV5,
             reportV6: want.reportV6,
+            reportV7: want.reportV7,
             moneyV2: want.moneyV2,
             biz: () => {
               const b = profiles().business;
@@ -3349,7 +3350,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         const { pngs, totalPages } = await previewPagesInSandbox(d.bytes, ext === 'pdf' ? 'pdf' : 'image');
         return { pages: pngs.map((b) => `data:image/png;base64,${Buffer.from(b).toString('base64')}`), total: totalPages };
       } catch (e) {
-        if (e instanceof DocparseError && NO_PREVIEW.has(e.code)) return { pages: [], total: 0 };
+        if (e instanceof DocparseError && NO_PREVIEW.has(e.code)) return { pages: [], total: 0, password: e.code === 'password_required' };
         throw docsError(e);
       }
     },
@@ -3859,7 +3860,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const heldWhileLocked = new Map<string, Promise<unknown>>();
   ipcMain.handle('sax', async (e, req: { method?: unknown; params?: unknown }) => {
     if (e.sender !== wc || e.senderFrame?.url !== SHELL_URL) throw new Error('forbidden');
-    if (WAKE_PRESS_REFUSED.has(String(req?.method))) refuseWakePress();
+    if (refusedOnWakePress(String(req?.method), req?.params)) refuseWakePress();
     if (!lockHost.locked || SHELL_METHODS_WHILE_LOCKED.has(String(req?.method))) return dispatchShell(e.senderFrame, SHELL_URL, handlers, req);
     const from = { url: e.senderFrame.url, parent: e.senderFrame.parent };
     const key = JSON.stringify([req?.method, req?.params ?? null]);
