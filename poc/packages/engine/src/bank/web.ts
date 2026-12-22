@@ -40,6 +40,7 @@ const VAULT_CODES: Readonly<Record<string, string>> = {
   too_many_rows: 'source.too_many_rows',
   site_unreachable: 'source.unavailable',
   tab_lost: 'source.unavailable',
+  typing_failed: 'source.typing_failed',
   cancelled: 'source.cancelled',
 };
 
