@@ -48,7 +48,7 @@ import { EngineHost } from './engine-host.ts';
 import type { FixtureMode } from './fixture-mode.ts';
 import { GestureClock, isGestureKey, isTypingKey, RateWindow, WakePress } from './gesture.ts';
 import { appHeaders, assertNoDebugSwitches, confineNavigation, hardenApp, hardenSession, hardenWindow, NAV_EXEMPT_SESSIONS, SECRET_CSP } from './harden.ts';
-import { dispatchShell, IPC, SHELL_METHODS_WHILE_LOCKED, WAKE_PRESS_REFUSED, type ShellEvent, type ShellHandlers } from './ipc.ts';
+import { dispatchShell, IPC, refusedOnWakePress, SHELL_METHODS_WHILE_LOCKED, type ShellEvent, type ShellHandlers } from './ipc.ts';
 import { SECRET_LABELS, SecretWindowCoordinator, type SecretInputBind as OneShotInputBind } from './secret-labels.ts';
 import { bankStart, type BankChatDeps } from './bank-chat.ts';
 import { BANK_CONSENT_VERSION } from './bank-ipc.ts';
@@ -3859,7 +3859,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const heldWhileLocked = new Map<string, Promise<unknown>>();
   ipcMain.handle('sax', async (e, req: { method?: unknown; params?: unknown }) => {
     if (e.sender !== wc || e.senderFrame?.url !== SHELL_URL) throw new Error('forbidden');
-    if (WAKE_PRESS_REFUSED.has(String(req?.method))) refuseWakePress();
+    if (refusedOnWakePress(String(req?.method), req?.params)) refuseWakePress();
     if (!lockHost.locked || SHELL_METHODS_WHILE_LOCKED.has(String(req?.method))) return dispatchShell(e.senderFrame, SHELL_URL, handlers, req);
     const from = { url: e.senderFrame.url, parent: e.senderFrame.parent };
     const key = JSON.stringify([req?.method, req?.params ?? null]);
