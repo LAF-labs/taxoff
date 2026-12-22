@@ -58,21 +58,70 @@ export function saidNoSuchDate(text: string, today: string): boolean {
   return false;
 }
 
-const MONTH_DAY = /(?<![\d./,-])(?:(\d{4}|\d{2}) ?[-./년] ?)?(1[0-2]|0?[1-9]) ?(?:월 ?|[-./] ?)(3[01]|[12]\d|0?[1-9])(?![\d./,-]*\d|[십백천만억원%개]| ?[만억원%개])/gu;
+const AFTER_DAY = '(?=자|로|으로|에|날|이|은|는|까지|부터|분|거|꺼|[),~]| |\\[|$)';
+const MONTH_DAY = new RegExp(`(?<![\\d./,-])(?:(\\d{4}|\\d{2}) ?[-./년] ?)?(1[0-2]|0?[1-9])(?: ?월 ?(3[01]|[12]\\d|0?[1-9]) ?일| ?[-./] ?(3[01]|[12]\\d|0?[1-9])(?! ?[만억원%개])${AFTER_DAY})`, 'gu');
 const DAY_DIGITS = /(?<!\d)((?:20)?2\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?!\d| ?[원만억])/gu;
 const AS_DATE = '(?=자|로|으로|에|날| ?(?:거|꺼|날짜|계산서|세금)| ?(?:\\[AMT_|\\d)|$)';
 const DAY_ONLY = new RegExp(`(?<![\\d./,-]|월 ?|\\d )(3[01]|[12]\\d|0?[1-9]) ?일${AS_DATE}`, 'gu');
-const DAY_WORDS = new RegExp(`(?:어제|그제|그저께|내일|모레|말일|(?:지난|저번|다음) ?달 ?(?:말|초))${AS_DATE}|(?:십[일이]?|[일이삼사오육칠팔구]|시|유)월 ?[일이삼사오육칠팔구십]+일`, 'u');
+const MONTH_ONLY = /(?<!\d)(1[0-2]|0?[1-9])월(?=자|로| ?날짜)/gu;
+const DAY_WORDS = new RegExp(`(?:어제|그제|그저께|내일|모레|말일|(?:지난|저번|다음) ?달 ?(?:말|초|로|날짜))${AS_DATE}|(?:지난|저번|다음) ?달(?=로| ?날짜)|(?:십[일이]?|[일이삼사오육칠팔구]|시|유)월 ?[일이삼사오육칠팔구십]+일`, 'u');
+const TODAY_WORD = /오늘 ?(?:날짜|일자|자|로)/u;
 
-/** 사장님 말에 오늘이 아닌 날짜가 있는가("12/5", "12월 5일", "251205", "5일자", "어제 날짜"). 작성일을 못 정하는 폰이 오늘 날짜로 만들었다고 알릴 때 쓴다. */
-export function saidOtherDay(text: string, today: string): boolean {
-  const [ty, tm, td] = today.split('-').map(Number) as [number, number, number];
-  const other = (y: string | undefined, m: number, d: number) => (y !== undefined && Number(y) % 100 !== ty % 100) || m !== tm || d !== td;
-  return (
-    DAY_WORDS.test(text) ||
-    [MONTH_DAY, DAY_DIGITS].some((re) => [...text.matchAll(re)].some((m) => other(m[1], Number(m[2]), Number(m[3])))) ||
-    [...text.matchAll(DAY_ONLY)].some((m) => Number(m[1]) !== td)
-  );
+interface SaidDay {
+  y: number | null;
+  m: number | null;
+  d: number | null;
+  start: number;
+  end: number;
+}
+
+function saidDays(text: string): SaidDay[] {
+  const num = (v: string | undefined) => (v === undefined ? null : Number(v));
+  const at = (m: RegExpMatchArray) => ({ start: m.index!, end: m.index! + m[0].length });
+  const year = (v: string | undefined) => (v === undefined ? null : 2000 + (Number(v) % 100));
+  return [
+    ...[...text.matchAll(MONTH_DAY)].map((m) => ({ y: year(m[1]), m: num(m[2]), d: num(m[3] ?? m[4]), ...at(m) })),
+    ...[...text.matchAll(DAY_DIGITS)].map((m) => ({ y: year(m[1]), m: num(m[2]), d: num(m[3]), ...at(m) })),
+    ...[...text.matchAll(DAY_ONLY)].map((m) => ({ y: null, m: null, d: num(m[1]), ...at(m) })),
+    ...[...text.matchAll(MONTH_ONLY)].map((m) => ({ y: null, m: num(m[1]), d: null, ...at(m) })),
+  ];
+}
+
+/**
+ * 사장님 말에 카드의 작성일(date)이 아닌 날짜가 있는가("12/5", "12월 5일", "251205", "5일자", "어제 날짜"). 말한 날짜 가운데 하나라도 카드와 맞으면 아니다.
+ * "어제"처럼 날을 세지 않는 말은 카드가 오늘일 때만 다르다고 본다.
+ */
+export function saidOtherDay(text: string, date: string, today: string = date): boolean {
+  if (date === today && TODAY_WORD.test(text)) return false;
+  const [y, m, d] = date.split('-').map(Number);
+  const days = saidDays(text);
+  if (!days.length) return date === today && DAY_WORDS.test(text);
+  return !days.some((x) => (x.y === null || x.y === y) && (x.m === null || x.m === m) && (x.d === null || x.d === d));
+}
+
+const DAY_LABEL = '(?<![가-힣])(?:작성일자?|발급일자?|발행일자?|거래일자?|날짜|일자)[은는을를]? ?:? ?';
+const ISSUE_WORD = '(?:전자)?(?:세금|계산서|끊|발급|발행|작성)';
+const LEADS_DAY = new RegExp(`(?:^|\\[(?:NAME|AMT)_\\d+\\](?:에게?|한테|께|으?로|[은는이가을를])?|${DAY_LABEL}) ?\\(?$`, 'u');
+const LABELS_DAY = new RegExp(`${DAY_LABEL}$`, 'u');
+const FOLLOWS_DAY = new RegExp(`^\\)?(?:일?자로?|에|으?로| ?날짜로?)?(?:$| ?\\[(?:NAME|AMT)_| ?${ISSUE_WORD})`, 'u');
+const ENDS_AS_DAY = new RegExp(`^(?:일?자로?(?![가-힣])| ?날짜로|으?로 ?${ISSUE_WORD})`, 'u');
+
+/**
+ * 사장님 말(가린 글)에서 앱이 확실히 읽은 작성일. 거래처와 날짜를 하나씩만 말했고, 그 날짜가 작성일 자리에 있고, 지금 발급할 수 있는 날일 때만 낸다.
+ * 연도가 없으면 오늘이나 지난 날 가운데 가장 가까운 날이다. 조금이라도 다르게 읽히면 null이다.
+ */
+export function saidWriteDate(masked: string, today: string): string | null {
+  const days = saidDays(masked);
+  const [day] = days;
+  if (days.length !== 1 || !day || day.m === null || day.d === null || DAY_WORDS.test(masked) || TODAY_WORD.test(masked)) return null;
+  if (new Set(masked.match(/\[NAME_\d+\]/g) ?? []).size > 1) return null;
+  const before = masked.slice(0, day.start);
+  const after = masked.slice(day.end);
+  if (!(LEADS_DAY.test(before) && FOLLOWS_DAY.test(after)) && !LABELS_DAY.test(before) && !ENDS_AS_DAY.test(after)) return null;
+  const ty = Number(today.slice(0, 4));
+  const inYear = (y: number) => `${y}-${pad(day.m!)}-${pad(day.d!)}`;
+  const date = inYear(day.y ?? (inYear(ty) > today ? ty - 1 : ty));
+  return isIsoDay(date) && ['ok', 'late'].includes(issueDateRule(date, today)) ? date : null;
 }
 
 /**

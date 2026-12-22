@@ -518,6 +518,25 @@ describe('chat.step 턴 상한·세션 폐기', () => {
     assert.deepEqual([t.reply.kind, t.reply.text], ['answer', '{r1.count}건이에요.']);
   });
 
+  it('말한 작성일을 앱이 확실히 읽으면 모델이 준 날짜 대신 카드에 쓰고, 아니면 카드의 작성일을 답에 덧붙인다', async () => {
+    const at = Date.UTC(2026, 11, 22, 3);
+    const run = async (text: string, day: object, said: string) => {
+      clock = at;
+      const a = agent();
+      const pc = new FakePc();
+      script((b) => fc('invoice_draft', { counterparty: toks(nowLine(b), 'NAME')[0], amount: toks(nowLine(b), 'AMT')[0], vat: null, item: '디자인', ...day }), () => reply({ text: said, kind: 'did' }));
+      const { reply: rep } = await say(a, pc, text);
+      const call = pc.calls[0] as Extract<DomainCall, { tool: 'invoice_draft' }>;
+      return [call.date ?? null, rep.text];
+    };
+    const wrongMonth = { date_month_offset: -1, date_day: '5' };
+    for (const text of ['A상사 261205 300만원', 'A상사 12/5 300만원', 'A상사 12월 5일자로 300만원 끊어줘']) for (const day of [{}, wrongMonth]) assert.deepEqual(await run(text, day, '준비했어요.'), [{ monthOffset: 0, day: '5' }, '준비했어요.'], text);
+    for (const text of ['A상사 디자인 261205 300만원', 'A상사 251205 300만원', 'A상사 1/5 300만원']) assert.deepEqual(await run(text, {}, '준비했어요.'), [null, '준비했어요. 작성일은 12월 22일이에요.'], text);
+    assert.deepEqual(await run('A상사 디자인 261205 300만원', {}, '오늘 날짜로 준비했어요.'), [null, '오늘 날짜로 준비했어요.']);
+    assert.deepEqual(await run('A상사 디자인 261205 300만원', wrongMonth, '준비했어요.'), [{ monthOffset: -1, day: '5' }, '준비했어요. 작성일은 11월 5일이에요.']);
+    assert.deepEqual(await run('A상사 디자인 300만원', {}, '준비했어요.'), [null, '준비했어요.']);
+  });
+
   it('같은 턴에 같은 거래처·금액으로 카드를 또 만들면 새 카드 대신 그 카드를 고친다(chat-eval issue-korean-amount)', async () => {
     const a = agent();
     const pc = new FakePc();
