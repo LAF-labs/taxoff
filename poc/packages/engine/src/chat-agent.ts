@@ -29,7 +29,7 @@ import {
   type ToolCall,
 } from '@sax/model';
 import type { Egress } from '@sax/net';
-import { BACKGROUND_STOP, BACKGROUND_TEXT, BOARD_DEADLINES, TAB_SITE_LABEL, INBOX_LABEL, type InboxKind, RUN_STATE_TEXT, stuck, type StopWay, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, personalLoginText, counterpartiesNamed, partlyNamed, CP_CHOICES_MAX, counterpartyChoiceText, parseKrw, pickCounterparty, routeAck, saidAgain, saidShowDoc, saidBundle, saidTrend, choiceSaid, choiceLabel, refused, takenAsName, onlySwaps, plainlyNamed, unreadAmount, amendSaidDelta, type OpenScreen, REMARK_SCOPES, type RemarkScope, CP_INFO_ABOUT, type CpInfoAbout, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, OPEN_SITES, type OpenSite, WEB_BANKS, type WebBank, CARD_KINDS, type CardKind, type CertCode, aheadDate, koDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
+import { BACKGROUND_STOP, BACKGROUND_TEXT, BOARD_DEADLINES, TAB_SITE_LABEL, INBOX_LABEL, type InboxKind, RUN_STATE_TEXT, stuck, type StopWay, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, personalLoginText, counterpartiesNamed, partlyNamed, CP_CHOICES_MAX, counterpartyChoiceText, parseKrw, pickCounterparty, routeAck, saidAgain, saidShowDoc, saidBundle, saidTrend, choiceSaid, choiceLabel, refused, takenAsName, onlySwaps, plainlyNamed, unreadAmount, ownAmountWord, amendSaidDelta, type OpenScreen, REMARK_SCOPES, type RemarkScope, CP_INFO_ABOUT, type CpInfoAbout, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, OPEN_SITES, type OpenSite, WEB_BANKS, type WebBank, CARD_KINDS, type CardKind, type CertCode, aheadDate, koDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed } from '@sax/chat-core';
 import { CHAT_SCOPE_IDLE_MS, ChatTokenMaps, TOKEN_RE, chatDayOf, detokenize, nextChatDayAt, type Redactor } from '@sax/redaction';
 import { ChatError, ChatScope, SCOPE_SPENT, chatSecretShaped, errorOf, thrownErrorOf, type ChatErrorCode } from './chat.ts';
 import { ledgerRecords, registerLedgerRecords } from './ledger-records.ts';
@@ -554,6 +554,7 @@ interface Session {
 
 type InvoiceDraftCall = Extract<DomainCall, { tool: 'invoice_draft' }>;
 type InvoiceAgainCall = Extract<DomainCall, { tool: 'invoice_again' }>;
+const DROP_WORD = /취소|빼|지워|지우|버려|버리|없던|없애|그만|됐|필요\s?없|안\s?(?:해|할)/u;
 const SWAP_WORD = /말고|대신|아니고|아니라/u;
 const RESTORE_WORD = /원래|도로|되돌|다시/u;
 const PICKED = '(고른 거래처: ';
@@ -978,7 +979,7 @@ export class ChatAgent {
     const gone = [...refs].flatMap((ref) => s.drafts.get(ref) ?? []);
     const settled = new Set([...turn.frameRefs.values(), ...[...turn.cards.values()].map((ref) => s.drafts.get(ref)?.counterpartyId)]);
     const wanted = this.saidCounterparties(s, turn.user, ledgerRecords(this.db)).filter((ids) => ids.length && !ids.some((id) => settled.has(id)));
-    if (!wanted.length) return null;
+    if (!wanted.length) return /\[AMT_\d+\]/.test(turn.user) && !DROP_WORD.test(turn.user) ? 'more' : null;
     const ids = new Set(wanted.flat());
     const [id] = ids;
     if (ids.size > 1 || !onlySwaps(turn.user)) return 'more';
@@ -1001,7 +1002,12 @@ export class ChatAgent {
     });
   }
 
+  private unread(s: Session, turn: Turn): boolean {
+    return unreadAmount(s.red, turn.user.split(PICKED)[0]!, s.asked === null || s.asked === 'amount');
+  }
+
   private settled(s: Session, turn: Turn, r: AgentReply): AgentReply {
+    if (r.kind === 'ask' && r.ask === 'amount' && this.unread(s, turn)) return { ...r, text: CHAT_AGENT_ASK_TEXT.amount, filtered: 'closed' };
     if (r.kind !== 'ask' && r.kind !== 'answer') return r;
     return turn.done.size ? this.trend(turn, r) : this.askPartName(s, turn, r);
   }
@@ -1231,7 +1237,8 @@ export class ChatAgent {
       const toks = [...new Set(turn.user.match(/\[AMT_\d+\]/g) ?? [])];
       return toks.length === 1 ? parseKrw(s.red.map.valueOf(toks[0]!) ?? '') : null;
     };
-    const unread = unreadAmount(s.red, turn.user.split(PICKED)[0]!, s.asked === null || s.asked === 'amount');
+    const spoken = [...s.transcript.map((t) => t.user), turn.user];
+    const unread = this.unread(s, turn) || [a.amount, a.unit_price].some((v) => ownAmountWord(v, spoken));
     const amountAsk = (ref: string | null): ToolOutput => ({ ref, status: 'needs_input', fields: null, needs: ['amount'] });
     const vat = (v: unknown): Vat | null => (v === 'separate' || v === 'included' ? v : null);
     const extra = (): DraftExtra => {
@@ -1279,8 +1286,8 @@ export class ChatAgent {
         if (id && badItem(a.item)) return itemAsk(null);
         if (!id) return unknown(a.counterparty);
         const typed = [a.amount, a.unit_price].some((v) => typeof v === 'string' && this.amountSaidFor(s, turn, v.trim(), id, recs));
+        if (unread) return { tool: 'invoice_draft', counterpartyId: id, amount: null, vat: vat(a.vat), item: item(a.item), sameMonthOk: false };
         const asked = { tool: 'invoice_draft' as const, counterpartyId: id, amount: amount(a.amount), vat: vat(a.vat), item: item(a.item), sameMonthOk: typed || saidAgain(turn.user), ...extra() };
-        if (unread) return { ...asked, amount: null, quantity: null, unitPrice: null };
         const was = RESTORE_WORD.test(turn.user) ? s.dropped.get(id) : undefined;
         if (was?.tool !== 'invoice_draft' || !(sameMoney(was, asked) || sameMoney({ amount: null }, asked))) return asked;
         return { ...was, vat: asked.vat ?? was.vat, item: asked.item ?? was.item, ...(asked.date ? { date: asked.date } : {}), ...(asked.sameMonthOk ? { sameMonthOk: true, restored: false } : { restored: true }) };

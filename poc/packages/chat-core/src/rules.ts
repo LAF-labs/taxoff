@@ -392,6 +392,10 @@ export function unreadAmount(red: Redactor, user: string, bare = true): boolean 
   return UNREAD_AMOUNT.test(t) || (bare && BARE_NUMBER.test(t));
 }
 
+/** 모델이 금액 칸에 토큰 대신 사장님 말을 그대로 넣었는가("육십"). 앱이 못 읽은 말이라 오류로 끝내지 않고 얼마인지 묻는다 */
+export const ownAmountWord = (v: unknown, said: readonly string[]): boolean =>
+  typeof v === 'string' && v.trim() !== '' && !/[[\]{}]/.test(v) && said.some((u) => u.includes(v.trim()));
+
 /** 이 말이 장부의 상호를 다른 말 없이 부르고 뒤에서 마다하지도 않는가. "한빛인쇄에", "한빛 인쇄에", "한빛 아닌데요"는 아니다 */
 export function plainlyNamed(user: string, tok: string, spaced: boolean): boolean {
   return !gluedName(user, tok, spaced) && !longerName(user, tok) && !refused(user.slice(user.lastIndexOf(tok) + tok.length));

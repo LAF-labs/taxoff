@@ -5,7 +5,7 @@ import { monthOf, newestFirst, salesOf, sumOf, supplyOfRow, tally } from './ledg
 import { PhoneChatError, type PhoneChatErrorCode, type PhoneModel, type PhoneRespondResult, type PhoneToolCall, type ReplayItem } from './phone-gateway.ts';
 import { ReplyShapeError, braceTokens, chatSecretShaped, checkAgentReply, contactShaped, unsafeText, type CheckedReply, type ReplyFilter } from './reply-check.ts';
 import { choiceLabel, choicesNote } from './names.ts';
-import { chatInput, issueIntent, parseKrw, pickCounterparty, registerChatRecords, unreadAmount, type ChatRecord, type IssueIntent } from './rules.ts';
+import { chatInput, issueIntent, parseKrw, pickCounterparty, registerChatRecords, unreadAmount, ownAmountWord, type ChatRecord, type IssueIntent } from './rules.ts';
 import {
   AGENT_ASKS,
   AGENT_SHOW_MAX,
@@ -751,7 +751,7 @@ export class PhoneChat {
     const itemAsk = (ref: string | null): ToolOutput => out('needs_input', ref, ['item']);
     const badItem = (v: unknown): boolean => v !== null && v !== undefined && contactShaped(item(v) ?? '');
     const vat = (v: unknown): Vat | null => (v === 'separate' || v === 'included' ? v : null);
-    const unread = unreadAmount(s.red, turn.user);
+    const unread = unreadAmount(s.red, turn.user) || ownAmountWord(a.amount, [turn.user]);
     const pcOnly = () => ['date_month_offset', 'date_day', 'quantity', 'unit_price'].some((k) => a[k] !== null && a[k] !== undefined);
     const parse: { [K in ChatPhoneToolName]: () => DomainCall | ToolOutput } = {
       sales_summary: () => ({ tool: 'sales_summary', monthOffset: a.month_offset as number }),

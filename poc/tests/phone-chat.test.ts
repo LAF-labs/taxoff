@@ -124,6 +124,8 @@ describe('폰 대화: 못 읽는 금액과 긴 상호', () => {
     };
     assert.equal((await drafted('한빛전자에 55만원 인쇄비 끊어줘')).cards, 1);
     assert.deepEqual(await drafted('한빛전자에 55만원 인쇄비 끊어줘', '한빛전자 육십으로 하나 끊어줘'), { text: '얼마로 할까요?', cards: 0 });
+    const t = rig({ script: (r, n) => (r.replay.length ? say(n, 'ask', '얼마로 할까요?', [], 'amount') : call(n, 'invoice_draft', { counterparty: '[NAME_1]', amount: '육십', vat: null, item: '인쇄' })) });
+    assert.equal(reply(await t.chat.send('한빛전자 육십으로 하나 끊어줘')).text, '얼마로 할까요?');
     assert.deepEqual(await drafted('한빛전자 인쇄에 55만원 끊어줘'), { text: '혹시 이 거래처인가요?', cards: 0 });
   });
 });
