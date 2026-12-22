@@ -32,7 +32,7 @@ function checklist(items) {
   return h(
     'div',
     { class: 'bk-steps' },
-    ...items.map(([t, st]) => h('div', { class: `bk-step is-${st}`, 'data-bank-step': st }, h('span', { class: 'bk-mark' }, st === 'done' ? icon('check') : st === 'now' ? h('span', { class: 'pair-spin' }) : null), t)),
+    ...items.map(([t, st]) => h('div', { class: `bk-step is-${st}`, 'data-bank-step': st }, h('span', { class: 'bk-mark' }, st === 'done' ? icon('check') : st === 'fail' ? icon('close') : st === 'now' ? h('span', { class: 'pair-spin' }) : null), t)),
   );
 }
 
@@ -179,7 +179,7 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
     f.progress = box;
   }
 
-  const stopSpin = (f) => f.items && progress(f, f.items.map(([t, st]) => [t, st === 'now' ? 'todo' : st]));
+  const stopSpin = (f, to = 'todo') => f.items && progress(f, f.items.map(([t, st]) => [t, st === 'now' ? to : st]));
 
   async function poll(accountId) {
     for (;;) {
@@ -215,7 +215,11 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
     }
     if (code === 'needs_register') {
       stopSpin(f);
-      return askNumber(f, `${f.bank} 계좌번호를 알려 주세요.`);
+      const number = f.reconnect ? await call('bank.revealAccount', { id: accountId }).then((r) => r.number, () => null) : null;
+      if (!number) return askNumber(f, `${f.bank} 계좌번호를 알려 주세요.`);
+      f.account = number.replace(/\D/g, '');
+      f.pwCard = passwordCard(f);
+      return register(f);
     }
     fail(f, code, again, j?.retryAt, false);
   }
@@ -244,7 +248,7 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
   function fail(f, code, retry, retryAt, hasCard = true) {
     code = code?.replace(/^source\./, '') ?? null;
     const text = (FAIL[code] ?? (() => '지금은 못 가져왔어요. 조금 뒤 다시 해 주세요.'))(f.bank, retryAt);
-    stopSpin(f);
+    stopSpin(f, code === 'cancelled' ? 'todo' : 'fail');
     const again = !FAIL[code] || CAN_RETRY.includes(code) || (!hasCard && PRESS_AGAIN.includes(code));
     say(h('div', { class: 'sx-app', 'data-bank-fail': code ?? 'other' }, h('p', {}, text), again ? h('div', { class: 'sx-actions' }, retryBtn(retry)) : null));
   }
@@ -321,6 +325,8 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
     if (loginId) commitId(loginId);
   }
 
+  const passwordCard = (f) => lockCard('계좌 비밀번호', `${f.bank} ${shape(f.bank, f.account)}`, (c) => connect(f, c));
+
   function askNumber(f, line) {
     if (line) say(h('div', { class: 'sx-app' }, h('p', {}, line)));
     const input = accountInput({ 'aria-label': '계좌번호', 'data-bank-account': '' });
@@ -332,7 +338,7 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
       form.replaceWith(h('div', { class: 'sx-me' }, shape(f.bank, d)));
       f.account = d;
       say(h('div', { class: 'sx-app' }, h('p', {}, '계좌 비밀번호 4자리를 넣어 주세요.')));
-      f.pwCard = lockCard('계좌 비밀번호', `${f.bank} ${shape(f.bank, d)}`, (c) => connect(f, c));
+      f.pwCard = passwordCard(f);
       say(f.pwCard);
     };
     form.addEventListener('submit', (e) => (e.preventDefault(), submitNo()));
@@ -364,5 +370,7 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
     void fetchAll(f, show.accountId, true);
   }
 
-  return { start, onSecret, sheet: () => sheetView(), closeSheet: () => closeSheet(true) };
+  const reconnect = (a) => fetchAll({ bank: a.bank, last4: a.last4, reconnect: true }, a.id);
+
+  return { start, reconnect, onSecret, sheet: () => sheetView(), closeSheet: () => closeSheet(true) };
 }
