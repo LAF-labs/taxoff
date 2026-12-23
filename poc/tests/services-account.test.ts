@@ -676,6 +676,10 @@ describe('유료 기능 권리(체험 1달): 체험이 끝나고 구독이 없�
     assert.deepEqual(pt.json.scopes, ['relay', 'push', 'devices', 'share']);
     const pg = await ptok(['chat']);
     assert.deepEqual([pg.status, pg.json.error], [402, 'account.subscription_required']);
+    const byPhone = caller(e, phone);
+    assert.equal(((await byPhone('GET', '/v1/billing/subscription')).json.entitlement as { state: string }).state, 'none');
+    assert.equal((await byPhone('POST', '/v1/billing/checkout')).status, 200);
+    for (const p of ['cancel', 'refund']) assert.equal((await byPhone('POST', `/v1/billing/${p}`)).json.error, 'account.scope_denied', '해지와 환불은 PC에서만');
     const s2 = await login(e, 'gate@example.com');
     await e.req('POST', '/v1/billing/checkout', { headers: bearer(s2) });
     const ref = e.pg.checkouts.at(-1)!.pgCustomerRef;

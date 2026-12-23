@@ -144,6 +144,11 @@ export function accountRouter(o: AccountAppOpts): Router {
     ctx.logAid = idSalt.hash(c.acc);
     return c;
   };
+  /** 구독 보기와 카드 창 열기는 폰도 한다(ADR-109). 해지와 환불은 PC와 웹만 한다(billingAuth). */
+  const billingView = async (ctx: Ctx): Promise<BillingCaller> => {
+    if (String(ctx.headers.authorization ?? '').startsWith('DPoP ')) return { accountId: (await deviceMgmt(ctx)).acc };
+    return session(ctx);
+  };
 
   r.add('POST', '/v1/auth/logout', async (ctx) => {
     await svc.logout(ctx.headers.authorization);
@@ -174,9 +179,9 @@ export function accountRouter(o: AccountAppOpts): Router {
     return json(204, undefined);
   });
 
-  r.add('POST', '/v1/billing/checkout', async (ctx) => json(200, await svc.checkout({ accountId: await sessionOrDevice(ctx) })));
+  r.add('POST', '/v1/billing/checkout', async (ctx) => json(200, await svc.checkout(await billingView(ctx))));
   r.add('GET', '/v1/billing/subscription', async (ctx) => {
-    const who = { accountId: await sessionOrDevice(ctx) };
+    const who = await billingView(ctx);
     return json(200, { subscription: await svc.subscription(who), entitlement: await svc.entitlementOf(who) });
   });
   r.add('GET', '/v1/billing/entitlement', async (ctx) => json(200, await svc.entitlementOf(await billingAuth(ctx))));
