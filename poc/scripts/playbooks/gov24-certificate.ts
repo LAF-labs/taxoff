@@ -4,7 +4,7 @@ import { LOCALTAX_PURPOSE } from '../../packages/chat-core/src/cert-docs.ts';
 import { withPriorCheck } from './hometax-certificate.ts';
 import { ADDRESS_ASK, ADDRESS_ROWS, GOV24_CERTS } from '@sax/engine';
 
-export const GOV24_VERSION = '1.0.1';
+export const GOV24_VERSION = '1.0.2';
 export const GOV24_LOOKUP_ID = 'gov24.apply.history';
 export const GOV24_LOOKUP_VERSION = '1.0.1';
 const VERIFIED = '2026-11-30';
@@ -148,7 +148,7 @@ function formEntries(doc: Gov24Doc): Record<string, Entry> {
 const historyEntries = (): Record<string, Entry> => ({
   [ROWS]: {
     candidates: [role('table', HISTORY_TABLE)], role: 'table', namePattern: lit(HISTORY_TABLE), landmark: ROOT, commits: false,
-    rows: { item: 'tbody > tr', name: 'td:first-child', button: 'button.btn.xsm:not(.secondary)' }, reviewNote: PRINT_REVIEW,
+    rows: { item: 'tbody > tr', name: 'td:first-child', button: 'button[title="새 창 열림"]' }, reviewNote: PRINT_REVIEW,
   },
 });
 
@@ -223,7 +223,7 @@ const REFUSED = 'cert.result.refused';
 const CANCELLED = 'cert.result.cancelled';
 const PRINT = 'cert.result.print';
 const CLOSED = 'cert.result.closed';
-/** 신청내역 한 행의 상태. 처리상태 칸에는 상태와 단추 글이 같이 적힌다(「처리완료 문서출력」). 접수, 처리중, 신청완료, 결제대기, 단추 없는 처리완료([문서생성중], [발급문서 등록중])는 아직 처리 중이다. */
+/** 신청내역 한 행의 상태. 처리상태 칸에는 상태와 단추 글이 같이 적힌다(「처리완료 문서출력」). 남은 출력 횟수가 0이면 같은 일을 하는 단추가 「열람문서」로 바뀐다. 접수, 처리중, 신청완료, 결제대기, 단추 없는 처리완료([문서생성중], [발급문서 등록중])는 아직 처리 중이다. */
 const ROW_STATE = {
   receivedAt: 'approvalNo',
   refused: { column: 'status', patternRef: REFUSED },
@@ -295,8 +295,8 @@ export function gov24Package(doc: Gov24Doc): PackageFiles {
       'login.simpleAuth': '간편인증으로 로그인해 주세요.',
       [REFUSED]: '^처리불가',
       [CANCELLED]: '^취소',
-      [PRINT]: '^처리완료[\\s\\S]*문서출력',
-      [CLOSED]: '^처리완료[\\s\\S]*(출력완료|기간만료|전자문서지갑)',
+      [PRINT]: '^처리완료[\\s\\S]*(문서출력|열람문서)',
+      [CLOSED]: '^처리완료[\\s\\S]*(출력완료|열람완료|기간만료|전자문서지갑)',
       ...(doc.form.kind === 'localtax' ? { 'gov24.address': '주소(영업소)를 넣어 주세요.' } : {}),
     },
   } as unknown as PackageFiles;

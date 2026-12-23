@@ -144,7 +144,7 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
           document.querySelector('#requestBtn').onclick = () => fetch('${commit}?name=' + encodeURIComponent('${name}'), { method: 'POST' });</script>`);
       }
       if (u.pathname.startsWith('/mypage/')) {
-        const rows = (listFails ? [] : listDelay > 0 ? applied.slice(1) : applied).filter((a) => recent(a.no)).map((a) => `<tr><td>${a.no}</td><td>${a.name}</td><td>1</td><td>${a.status ?? `처리완료<br><button class="btn xsm" onclick="window.open('/doc')">문서출력</button>`}</td></tr>`).join('');
+        const rows = (listFails ? [] : listDelay > 0 ? applied.slice(1) : applied).filter((a) => recent(a.no)).map((a) => `<tr><td>${a.no}</td><td>${a.name}</td><td>1</td><td>${a.status ?? `처리완료<br><button type="button" title="새 창 열림" class="btn xsm" onclick="window.open('/doc')">문서출력</button>`}</td></tr>`).join('');
         const list = `<table><caption>${HISTORY}</caption><colgroup><col></colgroup>${rows && `<thead><tr><th>접수번호[신청일시]</th><th>민원 사무명</th><th>부수</th><th>처리상태 <div><button><span>툴팁 열기</span></button></div></th></tr></thead><tbody>${rows}</tbody>`}</table>${rows ? '' : '<div class="no-data">민원신청내역이 없습니다.</div>'}`;
         if (u.pathname === '/mypage/search') {
           listDelay--;
@@ -463,7 +463,7 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
     });
   }
 
-  it('G-03: 신청이 확인된 뒤 서류를 못 받았으면 다시 눌러도 새로 신청하지 않고 그 서류를 받는다', async () => {
+  it('G-03: 신청이 확인된 뒤 서류를 못 받았으면, 사장님이 정부24에서 직접 출력해 단추가 [열람문서]로 바뀌었어도 새로 신청하지 않고 그 서류를 받는다', async () => {
     signedIn = true;
     daysLater = 20;
     const before = applied.length;
@@ -474,6 +474,7 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
     assert.deepEqual(runs.answer(approval(req)), { ok: true });
     const first = await find(runId, 'end');
     noViewer = false;
+    applied[0]!.status = `처리완료<br><button type="button" title="새 창 열림" class="btn secondary xsm" onclick="window.open('/doc')">열람문서</button>`;
     const again = await find(start('gov24.localtax.cert'), 'end');
     assert.deepEqual([first.documentId, again.status, again.documentId, again.approvalNo, applied.length - before, gates.length - shown], [undefined, 'success', 'doc', applied[0]!.no, 1, 1], JSON.stringify([first, again]));
   });
