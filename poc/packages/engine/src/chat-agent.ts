@@ -279,6 +279,8 @@ interface CardMoney {
   quantity?: string | null;
   unitPrice?: DraftAmount;
 }
+/** "두 장짜리 전단"은 물건을 말한 것이지 계산서 두 장이 아니다 */
+const SHEETS = /(?:[두세네]|\d+) ?장 ?짜리/u;
 const HAS_AMT = /\[AMT_\d+\]/;
 const moneyKey = (c: CardMoney): string => `${JSON.stringify(c.amount)}${c.quantity || c.unitPrice ? `:${c.quantity ?? ''}x${JSON.stringify(c.unitPrice ?? null)}` : ''}`;
 const sameMoney = (a: CardMoney, b: CardMoney): boolean => moneyKey(a) === moneyKey(b);
@@ -1126,7 +1128,7 @@ export class ChatAgent {
       const calls = parsed.flatMap(({ c, p }) => ('status' in p || dupOf.has(c.callId) ? [] : [{ callId: c.callId, ...p }]));
       for (const f of first.values()) {
         const src = turn.pending.find((c) => c.callId === f.callId)!;
-        for (let i = 2; i <= Number(src.args.copies ?? 1); i++) {
+        for (let i = 2; i <= (SHEETS.test(turn.user) ? 1 : Number(src.args.copies ?? 1)); i++) {
           const callId = `${f.callId}#${i}`;
           turn.pending.push({ callId, tool: 'invoice_draft', key: `${src.key}#${i}`, call: f.p, args: src.args, answer: null, extra: true });
           calls.push({ callId, ...f.p });

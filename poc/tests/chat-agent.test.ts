@@ -689,6 +689,16 @@ describe('chat.step 턴 상한·세션 폐기', () => {
     assert.match(r4.text, /세금계산서 3장 차례로 준비할게요\./);
   });
 
+  it('"두 장짜리 전단"에 모델이 copies를 붙여도 카드는 하나다. 계산서 두 장을 시키면 둘이다', async () => {
+    for (const [text, cards] of [['A상사 두 장짜리 전단 300만원 계산서 끊어줘', 1], ['A상사 300만원 계산서 두 장 끊어줘', 2]] as const) {
+      const pc = new FakePc();
+      script((b) => fc('invoice_draft', { counterparty: toks(nowLine(b), 'NAME')[0], amount: toks(nowLine(b), 'AMT')[0], vat: null, item: '전단', copies: 2 }), () => reply({ kind: 'did', text: '띄웠어요.' }));
+      await say(agent(), pc, text);
+      plan.length = 0;
+      assert.equal(pc.drafts.length, cards, text);
+    }
+  });
+
   it('이번 달에 이미 발급한 곳(같은 계산서 두 번 발급 막기): 엔진은 사장님이 마지막 세금계산서 카드 뒤에 그 거래처로 금액을 말했거나 이번 말에 "또", "한 장 더"라고 했는지(sameMonthOk)를 넘기고, 막힌 차례는 앱 문장으로 금액을 묻고 닫는다', async () => {
     const egress = new Egress({ env: {}, testOrigins: { gateway: mock.origin }, gateway: { auth: { headers: async () => ({ authorization: 'DPoP device-token', dpop: 'proof' }) }, bundles: catalog.allowEntries() } });
     const a = new ChatAgent(db, { model: gatewayChatAgentModel(egress), now: () => clock, closeOnCards: true });
