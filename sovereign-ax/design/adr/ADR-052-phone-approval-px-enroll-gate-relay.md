@@ -19,7 +19,7 @@
 - iPhone: Secure Enclave P-256. `kSecAttrTokenIDSecureEnclave`, 접근 제어 `privateKeyUsage + biometryCurrentSet`, `WhenPasscodeSetThisDeviceOnly`. 폰 암호로는 열리지 않는다(앱 잠금과 다르다, D08 §3.1). 백업과 기기 이전에 실리지 않는다.
 - 서명할 때마다 OS 생체 창이 뜬다. 이유 글은 앱이 준다("승인하고 발급").
 - 생체를 다시 등록하면 OS가 키를 못 쓰게 한다. 폰은 키를 지우고 새로 만들어 다시 등록을 청한다(결정 2의 "PC에서 한 번 허용" 길).
-- Android(StrongBox, 없으면 TEE)는 Key Attestation 체인을 PC가 검증한 뒤에만 받는다(D08 §6.1). 검증기는 2단계다. 그때까지 Android 폰은 지금처럼 PC에서 승인한다.
+- Android(StrongBox, 없으면 TEE)는 Key Attestation 체인을 PC가 검증한 뒤에만 받는다(D08 §6.1). (2026-12-23) 검증기와 Android 키는 [ADR-107](ADR-107-android-approval-key-attestation.md)로 넣었다. TEE 키만 받는다.
 - 승인 키가 없거나 PC가 받지 않은 폰은 조회와 맡기기만 한다.
 
 ### 2. 등록: 폰이 PC에 공개키를 알리면 PC가 바로 받는다(자동 등록)
@@ -33,7 +33,7 @@
 - 개정(2026-12-17, 보안 검토): 자동으로 받는 것은 그 연결의 첫 키뿐이다. 받은 키가 있는데 다른 키가 오면(생체 재등록, 앱 재설치) 쓰던 키를 내리고 청한 키를 적어 둔 채 `needs_pc`로 답한다. 기기 화면에 "발급 승인을 켜 달라고 해요"가 뜨고 PC에서 켜면(`allowPx`) 받는다. 폰 기기 암호를 아는 사람이 자기 얼굴을 더해 새 키를 만들면 PC 확인 없이 승인자가 되던 길을 막는다(D08 §3.1 "기기 암호만으로는 발급·승인을 못 한다"). 사장님이 Face ID를 다시 등록하면 PC에서 한 번 켠다.
 - 저장: PC `remote-phones.json`의 그 폰 기록에 `px{pub, hw, enrolledAt, via(auto | pc)}`. 서버에는 올리지 않는다. PC가 여러 대면 PC마다 등록된다(연결이 PC마다 따로다).
 - iPhone의 `hw = ios_se`는 "앱이 Secure Enclave에서 만들었다고 알림"이다. App Attest(앱 무결성 신호)는 붙이지 않았다. D08 §6.1의 `ios_app_attest`보다 한 단계 약하다(잔여 위험 참고).
-- 받는 종류는 지금 `ios_se`뿐이고, 연결 기록의 플랫폼과 맞아야 한다.
+- 받는 종류는 `ios_se`와, 증명 체인이 통과한 `android_tee`(2026-12-23, ADR-107)이고, 연결 기록의 플랫폼과 맞아야 한다.
 
 ### 3. 폐기
 
@@ -47,7 +47,7 @@
 - 폰은 hello에 `approve.v1`을 알린다. PC는 그 폰에 받은 승인 키가 있으면 `cmd.ack.state = accepted`, 없으면 지금처럼 `pc_only`로 답한다.
 - 엔진이 커밋 게이트를 열면(main의 `gate` 이벤트) main은 PC 승인 바를 지금처럼 띄우고, 아래를 모두 지키면 그 폰에도 `gate.request`를 보낸다.
   1. 그 폰이 `cmd.run`으로 시작한 실행이다(PC에서 시작한 일은 폰으로 보내지 않는다).
-  2. 그 폰 기록에 받은 승인 키가 있다(`hw = ios_se`).
+  2. 그 폰 기록에 받은 승인 키가 있다(`hw = ios_se` 또는 `android_tee`).
   3. 세금계산서 카드(`invoice.confirm`)이고, main의 자기 일치 확인(`gateSelfCheck`)과 승인 바 무장 검사(`summarize`)를 지났다.
   4. `$first.bizNo`·`$first.email`이 참이 아니다(처음 거래처, 처음 보내는 이메일은 PC에서. `remote.newCounterpartyRequiresLocal`). (2026-11-24 고침, [ADR-066](ADR-066-phone-counterparty-book.md)) 연결된 폰이 장부에 넣은 거래처(`phone_added_at`)는 이 규칙을 건너뛴다. 엔진의 같은 검사도 같다.
   5. 오늘(한국 시간) 폰 승인이 5건 미만이다(`remote.irreversiblePerDay`).
@@ -109,6 +109,6 @@
 
 1. 계정 이메일 알림(계정 서비스 `remote_approved` 알림 + PC 호출).
 2. PC 기기 화면: 폰 승인 끄기와 다시 허용 단추, 승인 기기 표시(화면 작업, 맥북 미리보기).
-3. Android 키와 Key Attestation 검증.
+3. (끝, ADR-107) Android 키와 Key Attestation 검증.
 4. App Attest(iPhone 앱 무결성 신호).
 5. iPhone 실기기 확인: Face ID 창, 생체 재등록 뒤 재등록, 120초 만료와 다시 요청.

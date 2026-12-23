@@ -209,6 +209,7 @@ export type PxHw = 'ios_se' | 'android_strongbox' | 'android_tee';
 export interface PxEnrollBody {
   pxPub: string;
   hw: PxHw;
+  attChain?: string[];
   sig: string;
 }
 export type PxAckState = 'enrolled' | 'needs_pc' | 'rejected';

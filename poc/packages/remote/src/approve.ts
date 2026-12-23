@@ -29,6 +29,9 @@ export function pxEnrollMessage(pairId: string, deviceId: string, pxPub: Uint8Ar
   return encodeCbor([pairId, deviceId, pxPub, hw]);
 }
 
+/** Android 승인 키를 만들 때 넣는 증명 챌린지. 이 폰의 이 연결 기기에서 만든 키인지 PC가 본다(ADR-107). */
+export const pxAttestChallenge = (deviceId: string): Uint8Array => sha256Hash(concat(utf8(CTX.pxAttest), encodeCbor([deviceId])));
+
 /** 폰 Vm이 서명한 등록 알림인지(PC). */
 export function verifyPxEnroll(vmPub: Uint8Array, pairId: string, deviceId: string, pxPub: Uint8Array, hw: PxHw, sig: Uint8Array): boolean {
   if (!validPxPub(pxPub) || !PX_HW.includes(hw)) return false;
