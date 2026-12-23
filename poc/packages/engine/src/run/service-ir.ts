@@ -1019,7 +1019,7 @@ export class IrRun {
           handOver();
         }
         const left = Math.min(capMs, lifeLeft());
-        const phase = phaseOf[out.at ?? ''] ?? 'login';
+        const turnPhase = phaseOf[out.at ?? ''] ?? (loginSteps.has(out.at ?? '') ? 'login' : phase ?? 'login');
         this.waitingState = out.state;
         this.waitingCode = out.code ?? null;
         const at = stoppedAtOf(ir, out.at ?? null);
@@ -1063,7 +1063,7 @@ export class IrRun {
           rows.forEach(addReadName);
           this.addressTurn = { search: known?.search ?? '', rows, road: known && rows.includes(known.road) ? known.road : null, detail: known?.detail ?? '' };
         } else this.addressTurn = null;
-        i.handoff?.({ phase, ...(out.code ? { code: out.code } : {}), stepId: out.at, ...(guarded && !appHolds ? { formOpen: true } : {}) });
+        i.handoff?.({ phase: turnPhase, ...(out.code ? { code: out.code } : {}), stepId: out.at, ...(guarded && !appHolds ? { formOpen: true } : {}) });
         enforcer.pauseClock();
         const onRequest = (r: Request) => {
           if (appHolds && soleGate && commitPaths.classify({ url: r.url(), method: r.method() }).kind === 'commit') filedInTurn = true;
