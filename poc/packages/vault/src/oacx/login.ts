@@ -1,4 +1,4 @@
-import { checkIdentity, OACX_PROVIDERS, type EventLog, type SimpleAuthIdentity } from '@sax/platform';
+import { checkIdentity, OACX_PROVIDERS, OACX_STATE_SCRIPT, oacxAnswer, type EventLog, type OacxState, type SimpleAuthIdentity } from '@sax/platform';
 import { humanOnlyUrl } from '../relay/policy.ts';
 import type { HumanOnlyPage } from '../constants.ts';
 import type { TargetState } from '../relay/relay.ts';
@@ -12,6 +12,8 @@ const POLL_MS = 300;
 const script = (body: string) => `((a) => { const shown = (e) => !!e && e.getClientRects().length > 0;
   const docs = [document, ...[...document.querySelectorAll('iframe')].map((f) => { try { return f.contentDocument; } catch (e) { return null; } }).filter(Boolean)];
   const D = docs.find((d) => shown(d.getElementById('oacx_name'))) ?? null;
+  const open = docs.find((d) => d.querySelector('[id^="oacx"]'));
+  const button = (re) => open && [...open.querySelectorAll('button')].find((x) => shown(x) && re.test((x.textContent ?? '').trim()));
   try { ${body} } catch (e) { return { ok: false, reason: 'simple.script_error' }; } })`;
 
 /**
@@ -19,6 +21,7 @@ const script = (body: string) => `((a) => { const shown = (e) => !!e && e.getCli
  * 누르면 간편인증 창이 같은 문서나 같은 출처의 iframe(plus.gov.kr/simpleCert.html)에 뜬다.
  */
 export const OACX_OPEN_SCRIPT = script(`if (D) return { ok: true, open: true };
+  if (button(/인증\\s*완료/)) { button(/^닫기$/)?.click(); return { ok: false, reason: 'simple.no_open_button' }; }
   const link = [...document.querySelectorAll('a, button')].find((c) => shown(c) && [...c.querySelectorAll('*')].some((x) => x.children.length === 0 && (x.textContent ?? '').trim() === '간편인증'));
   if (!link) return { ok: false, reason: 'simple.no_open_button' };
   link.click(); return { ok: true, open: false };`);
@@ -55,11 +58,12 @@ export const OACX_REQUEST_SCRIPT = script(`const b = D && D.getElementById('oacx
   if (!shown(b)) return { ok: false, reason: 'simple.no_window' };
   b.click(); return { ok: true };`);
 
-export const OACX_COMPLETE_SCRIPT = script(`const open = docs.find((d) => d.querySelector('[id^="oacx"]'));
-  if (!open) return { ok: true };
-  const b = [...open.querySelectorAll('button')].find((x) => shown(x) && /인증\\s*완료/.test(x.textContent ?? ''));
+export const OACX_COMPLETE_SCRIPT = script(`if (!open) return { ok: true };
+  const b = button(/인증\\s*완료/);
   if (!b) return { ok: false, reason: 'simple.no_complete_button' };
   b.click(); return { ok: true };`);
+
+export const OACX_READ_SCRIPT = script(`return { ok: true, state: open ? ${OACX_STATE_SCRIPT}(open) : 'gone' };`);
 
 export type OacxResult = { ok: true } | { ok: false; reason: string };
 
@@ -100,6 +104,15 @@ export class OacxLogin {
     return v && typeof v === 'object' ? (v as Json) : { ok: false, reason: 'simple.script_error' };
   }
 
+  private answer(p: Json, until: readonly OacxState[]): Promise<OacxState> {
+    return oacxAnswer(async () => {
+      const t = this.loginTarget(p);
+      if (!t) return 'gone';
+      const r = await this.ev(t.vaultSession, OACX_READ_SCRIPT);
+      return typeof r.state === 'string' ? (r.state as OacxState) : 'open';
+    }, until);
+  }
+
   async request(p: Json): Promise<OacxResult> {
     const d = { provider: p.provider, name: p.name, birth: p.birth, phone: p.phone, ...(p.carrier === undefined ? {} : { carrier: p.carrier }) } as SimpleAuthIdentity;
     const bad = checkIdentity(d);
@@ -119,6 +132,7 @@ export class OacxLogin {
     if (filled.ok !== true) return this.refuse(String(filled.reason ?? 'simple.fill_failed'));
     const sent = await this.ev(sid, OACX_REQUEST_SCRIPT);
     if (sent.ok !== true) return this.refuse(String(sent.reason));
+    if ((await this.answer(p, ['sent', 'notice', 'gone'])) === 'notice') return this.refuse('simple.refused');
     this.o.log.event('vault.oacx_requested', { provider: d.provider });
     return { ok: true };
   }
@@ -127,6 +141,7 @@ export class OacxLogin {
     const t = this.loginTarget(p);
     if (!t) return { ok: true };
     const r = await this.ev(t.vaultSession, OACX_COMPLETE_SCRIPT);
-    return r.ok === true ? { ok: true } : this.refuse(String(r.reason));
+    if (r.ok !== true) return this.refuse(String(r.reason));
+    return (await this.answer(p, ['notice', 'gone'])) === 'notice' ? this.refuse('simple.not_approved') : { ok: true };
   }
 }

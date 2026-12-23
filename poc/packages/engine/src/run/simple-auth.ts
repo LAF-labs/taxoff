@@ -1,5 +1,5 @@
 import type { Frame, Page } from 'playwright-core';
-import { checkIdentity, OACX_PROVIDERS, type SimpleAuthIdentity } from '@sax/platform';
+import { checkIdentity, OACX_PROVIDERS, OACX_STATE_SCRIPT, oacxAnswer, type OacxState, type SimpleAuthIdentity } from '@sax/platform';
 
 const OACX_URL = /^https:\/\/(www\.)?hometax\.go\.kr\/oacx\//;
 const findOacx = (page: Page): Frame | null => page.frames().find((f) => OACX_URL.test(f.url())) ?? null;
@@ -14,6 +14,13 @@ async function waitOacx(page: Page, ms: number): Promise<Frame | null> {
   }
 }
 
+const doneButton = (f: Frame) => f.getByRole('button', { name: /인증\s*완료/ }).first();
+const answer = (page: Page, until: readonly OacxState[]): Promise<OacxState> =>
+  oacxAnswer(async () => {
+    const f = findOacx(page);
+    return f ? await f.evaluate<OacxState>(`${OACX_STATE_SCRIPT}(document)`).catch((): OacxState => 'open') : 'gone';
+  }, until);
+
 type SimpleAuthResult = { ok: true } | { ok: false; code: string };
 
 /** 간편인증 창을 열고(이미 열려 있으면 그대로) 칸을 채운 뒤 [인증 요청]을 누른다. */
@@ -21,6 +28,11 @@ export async function oacxRequest(page: Page, d: SimpleAuthIdentity): Promise<Si
   const bad = checkIdentity(d);
   if (bad) return { ok: false, code: bad };
   let f = findOacx(page);
+  if (f && (await doneButton(f).isVisible().catch(() => false))) {
+    await f.getByRole('button', { name: '닫기', exact: true }).first().click({ timeout: 5_000 }).catch(() => {});
+    if ((await oacxAnswer(async () => (findOacx(page) ? 'open' : 'gone'), ['gone'], 5_000)) !== 'gone') return { ok: false, code: 'simple.no_window' };
+    f = null;
+  }
   if (!f) {
     const open = page.locator('a.certibtn:visible').filter({ hasText: '개인용' }).first();
     if ((await open.count().catch(() => 0)) === 0) return { ok: false, code: 'simple.no_open_button' };
@@ -46,21 +58,21 @@ export async function oacxRequest(page: Page, d: SimpleAuthIdentity): Promise<Si
   } catch {
     return { ok: false, code: 'simple.fill_failed' };
   }
-  return { ok: true };
+  return (await answer(page, ['sent', 'notice', 'gone'])) === 'notice' ? { ok: false, code: 'simple.refused' } : { ok: true };
 }
 
-/** 휴대폰 승인 뒤 [인증 완료]를 누른다. 창이 이미 닫혔으면(홈택스가 스스로 넘어감) 그대로 성공으로 본다. */
+/** 휴대폰 승인 뒤 [인증 완료]를 누르고 답을 기다린다. 아직 승인 전이면 창의 안내를 닫고 simple.not_approved다. 창이 이미 닫혔으면(홈택스가 스스로 넘어감) 그대로 성공으로 본다. */
 export async function oacxComplete(page: Page): Promise<SimpleAuthResult> {
   const f = findOacx(page);
   if (!f) return { ok: true };
-  const done = f.getByRole('button', { name: /인증\s*완료/ }).first();
+  const done = doneButton(f);
   if ((await done.count().catch(() => 0)) === 0) return { ok: false, code: 'simple.no_complete_button' };
   try {
     await done.click({ timeout: 5_000 });
   } catch {
     return { ok: false, code: 'simple.complete_failed' };
   }
-  return { ok: true };
+  return (await answer(page, ['notice', 'gone'])) === 'notice' ? { ok: false, code: 'simple.not_approved' } : { ok: true };
 }
 
 export interface SimpleAuthPort {

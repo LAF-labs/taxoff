@@ -31,3 +31,30 @@ export function checkIdentity(d: SimpleAuthIdentity): string | null {
   if (d.provider === 'pass' ? !d.carrier || !Object.hasOwn(OACX_CARRIERS, d.carrier) : d.carrier !== undefined) return 'simple.carrier';
   return null;
 }
+
+/**
+ * 간편인증 창이 지금 어떤 상태인지 읽는 화면 스크립트(정부24와 홈택스가 같은 창을 쓴다). 안내 창이 떠 있으면 [확인]으로 닫고 notice를 돌려준다.
+ * sent: 요청을 보내고 [인증 완료]를 기다리는 화면. 승인 전에 [인증 완료]를 누르면 안내 창이 뜨고 이 화면은 그대로 남는다(2026-12-23 정부24 실화면).
+ */
+export const OACX_STATE_SCRIPT = `((d) => {
+  const shown = (e) => e.getClientRects().length > 0;
+  const text = (e) => String(e.value || e.textContent || '').replace(/\\s+/g, ' ').trim();
+  const close = [...d.querySelectorAll('*')].find((e) => e.children.length === 0 && shown(e) && text(e) === '확인' && (() => {
+    for (let p = e.parentElement; p && text(p).length <= 400; p = p.parentElement) if (text(p).includes('인증')) return true;
+    return false;
+  })());
+  if (close) { close.click(); return 'notice'; }
+  return [...d.querySelectorAll('button')].some((e) => shown(e) && /인증\\s*완료/.test(text(e))) ? 'sent' : 'open';
+})`;
+export type OacxState = 'notice' | 'sent' | 'open' | 'gone';
+export const OACX_ANSWER_MS = 15_000;
+
+/** [인증 요청]이나 [인증 완료]를 누른 뒤 화면의 답을 기다린다. 시간 안에 답이 없으면 마지막 상태를 돌려준다. */
+export async function oacxAnswer(read: () => Promise<OacxState>, until: readonly OacxState[], ms = OACX_ANSWER_MS): Promise<OacxState> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const now = await read();
+    if (until.includes(now) || Date.now() > end) return now;
+    await new Promise((done) => setTimeout(done, 300));
+  }
+}

@@ -18,11 +18,14 @@ import { FileEventLog } from '@sax/platform';
 import type { Page } from 'playwright-core';
 import { GOV24_DOCS, gov24HistoryPackage, gov24Package } from '../scripts/playbooks/gov24-certificate.ts';
 import { bundleOutcomes, signPackage, testKeys } from './core-fixtures.ts';
+import { vaultSimpleAuth } from '../packages/engine/src/run/simple-auth.ts';
 import { startHarness, testPolicy, type Harness } from './harness.ts';
 
 const ADDRESS = '대전광역시 대덕구 신탄진로 12';
 const HISTORY = '온라인 신청민원 내역은 접수번호[신청일시], 민원 사무명, 부수, 처리상태 정보를 제공합니다.';
-const radios = (id: string, labels: string[]) => labels.map((l, i) => `<input type="radio" name="${id}" id="${id}_${i}"${i ? '' : ' checked'}><label for="${id}_${i}">${l}</label>`).join('');
+const radios = (id: string, labels: string[]) => labels.map((l, i) => `<div class="mw_radio"><input type="radio" name="${id}" id="${id}_${i}" required${i ? '' : ' checked'}><label for="${id}_${i}">${l}</label></div>`).join('');
+const LOOKS = `<style>body{padding-top:120px;min-height:3000px}.mw_radio{position:relative;height:40px}.mw_radio input{position:absolute;left:0;top:8px;width:24px;height:24px;margin:0}.mw_radio label{position:relative;display:block;height:40px;line-height:40px;padding-left:32px}
+#top{position:fixed;inset:0 0 auto;height:110px;background:#fff;z-index:9}.scroll-down #top{display:none}</style><div id="top">정부24</div><script>let y = 0; addEventListener('scroll', () => { document.querySelector('#iw_wrap').className = scrollY > y ? 'scroll-down' : 'scroll-up'; y = scrollY; });</script>`;
 
 const localtaxForm = `<h2>지방세 납세증명서 발급</h2>${radios('I_462896A3', ['전체표기', '일부표기'])}
 <dl><dd><div><div><input id="base" title="기본주소" readonly><input hidden data-optional></div><input type="button" id="open" value="검색"></div><div><input title="상세주소"></div></dd>
@@ -39,6 +42,13 @@ $('#open').onclick = () => { $('#layer').innerHTML = '<div class="form-address">
       $('#office a').onclick = (x) => { x.preventDefault(); $('#base').value = a.textContent.split('(')[0]; $('#layer').innerHTML = ''; }; }); }; };
 const filled = () => [...document.querySelectorAll('#iw_container input:not([type]):not([data-optional])')].every((x) => x.value);
 </script>`;
+const simpleWindow = `<div id="oacx_form"><label>카카오톡</label><input id="oacx_name"><input id="oacx_birth"><select><option value="010">010</option></select><input id="oacx_phone2">
+<input type="checkbox" id="totalAgree"><label for="totalAgree">전체동의</label><button id="oacx-request-btn-pc">인증 요청</button></div>
+<div id="oacx_wait" style="display:none">앱에서 인증요청 메시지 확인 <button onclick="parent.document.querySelector('iframe').remove()">닫기</button><button id="done">인증 완료</button></div>
+<div id="notice" style="display:none"><strong>안내</strong><p>입력하신 정보로 인증을 진행할 수 없습니다. 사용자 정보(이름, 생년월일, 휴대폰번호 등)를 확인 후 다시 시도하세요.</p><button onclick="this.parentElement.style.display = 'none'">확인</button></div>
+<script>const el = (id) => document.getElementById(id); const ask = async (path) => (await fetch(path, { method: 'PUT' })).ok || (el('notice').style.display = '', false);
+el('oacx-request-btn-pc').onclick = async () => { if (await ask('/simple/request?name=' + encodeURIComponent(el('oacx_name').value))) { el('oacx_form').style.display = 'none'; el('oacx_wait').style.display = ''; } };
+el('done').onclick = async () => { if (await ask('/simple/complete')) parent.location.href = '/'; };</script>`;
 const residentForm = (seq: string) => {
   const [name, address, scope, receive] = seq === '02' ? ['초본', 'I_4E3C084E', 'I_EE21134B', 'I_BA67C64A'] : ['등본', 'I_35BDE6BE', 'I_404E8A61', 'I_90424F3E'];
   return `<a href="#" aria-label="주민등록표 ${name} 발급(선택됨)">주민등록표 ${name} 발급</a>
@@ -52,11 +62,14 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
   let origin: string;
   let h: Harness;
   let page: Page;
+  let browser: Awaited<ReturnType<typeof connectRunBrowser>>;
   let dir: string;
   let db: Db;
   let data: DataService;
   let runs: RunService;
   let signedIn = false;
+  let approvedOnPhone = false;
+  let requests = 0;
   let stuck = false;
   let unreadable = false;
   let daysLater = 0;
@@ -84,10 +97,30 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
   const approval = (req: GateRequest): LocalApproval => ({ v: 2, runId: req.runId, gateStepId: req.gateStepId, reqId: req.reqId, approvalNonce: req.approvalNonce, actionHash: req.actionHash, exp: Date.now() + 120_000, presence: 'click', mac: 'not-verified-in-phase1' });
   const find = <T extends RunEvent['type']>(runId: string, type: T) => next(() => events.find((e) => e.runId === runId && e.type === type) as Extract<RunEvent, { type: T }> | undefined);
 
+  const ME = { provider: 'kakao', name: '김가나', birth: '19900101', phone: '01012345678' };
+  const signIn = async (runId: string) => {
+    assert.equal((await find(runId, 'handoff')).code, 'login.simple_auth');
+    approvedOnPhone = false;
+    assert.deepEqual(await runs.simpleAuth(runId, 'request', ME), { ok: true });
+    approvedOnPhone = true;
+    assert.deepEqual(await runs.simpleAuth(runId, 'complete'), { ok: true });
+  };
+
   before(async () => {
     server = http.createServer((q, r) => {
       const u = new URL(q.url!, 'http://x');
-      const send = (body: string) => r.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(`<!doctype html><title>정부24</title><div id="iw_wrap">${signedIn ? '<button>로그아웃</button>' : '<button>로그인</button>'}<div id="iw_container">${body}</div></div>`);
+      const send = (body: string) => r.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(`<!doctype html><title>정부24</title><div id="iw_wrap">${signedIn ? '<button>로그아웃</button>' : '<button>로그인</button>'}${LOOKS}<div id="iw_container">${body}</div></div>`);
+      if (u.pathname === '/simple/request') {
+        const ok = u.searchParams.get('name') === '김가나';
+        requests += Number(ok);
+        return void r.writeHead(ok ? 200 : 400).end();
+      }
+      if (u.pathname === '/simple/complete') {
+        signedIn = approvedOnPhone;
+        return void r.writeHead(signedIn ? 200 : 400).end();
+      }
+      if (u.pathname === '/nlogin/simple') return void r.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(simpleWindow);
+      if (u.pathname === '/nlogin') return void send(`<button onclick="document.body.append(Object.assign(document.createElement('iframe'), { src: '/nlogin/simple', width: 600, height: 400 }))"><span>간편인증</span></button>`);
       if (q.method === 'POST') {
         applied.unshift({ no: `2026-${++lastNo} [2026.12.22 14:00]`, name: u.searchParams.get('name')! });
         return void r.writeHead(200).end('{}');
@@ -145,7 +178,7 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
       const pkg = local(load(gov24Package(d), signed));
       return [d.id, {
         pkg, lookupPackages: lookups, fixtureGrant: fixtureOriginGrant(pkg), pdf, verifyTiming: { minElapsedMs: 600, lookups: 2, maxMs: 20_000 },
-        simpleAuth: { request: async () => ({ ok: true }), complete: async () => { signedIn = true; await page.goto(`${origin}/`); return { ok: true }; } },
+        simpleAuth: vaultSimpleAuth({ vault: h.client, targetId: () => browser.targetId }),
         judge: { decide: async () => ({ outcome: 'no_visible_error', confidence: 1, raw: {}, usage: { input_tokens: 0, output_tokens: 0 }, refusals: [], rule: 3, provider: 'openai', model: 'fixture', l0Only: true, injectionHit: false, shadow: [] }) as never },
       } satisfies IrPackage] as const;
     }));
@@ -153,7 +186,8 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
     db = openDatabase(path.join(dir, 'db.sqlite'), new Uint8Array(randomBytes(32)));
     data = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));
     data.profiles.upsert({ kind: 'business', displayName: '가나다컴퍼니', bizNo: '1234567891', corpNo: null, repName: '김가나', bizType: null, bizItem: null, address: '대전 대덕구 신탄진로 12, 101호', email: null, signMethod: 'simple_auth' });
-    page = (await connectRunBrowser(h.client)).page;
+    browser = await connectRunBrowser(h.client);
+    page = browser.page;
     runs = new RunService({
       db, data, ledgerKey: new Uint8Array(randomBytes(32)), portal: { ...portal, verify: { ...portal.verify, maxMs: 20_000 } }, log: new FileEventLog(null, 'engine'), engine: 'ir', page: async () => page, clock: { wall: () => Date.now() + daysLater * 86_400_000, mono: () => performance.now() },
       postGate: (m: GatePortMessage) => {
@@ -196,10 +230,7 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
     it(`${d.code}: 빈 양식에서 [신청하기]가 꺼져 있어도 칸을 다 채워 신청하고 문서를 받는다`, async () => {
       signedIn = d.code !== 'G-03';
       const runId = start(d.id);
-      if (!signedIn) {
-        assert.equal((await find(runId, 'handoff')).code, 'login.simple_auth');
-        assert.deepEqual(await runs.simpleAuth(runId, 'complete'), { ok: true });
-      }
+      if (!signedIn) await signIn(runId);
       const req = await next(() => gates.find((g) => g.runId === runId) ?? (events.some((e) => e.runId === runId && e.type === 'end') ? assert.fail(JSON.stringify([events, runs.inspect(runId)])) : undefined));
       assert.ok(events.some((e) => e.runId === runId && e.type === 'phase' && e.phase === 'login' && e.state === 'done'));
       assert.deepEqual(runs.answer(approval(req)), { ok: true });
@@ -294,8 +325,7 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
     applied.unshift({ no: '2026-0001 [2026.12.01 09:00]', name: '지방세 납세증명서 발급' });
     const before = applied.length;
     const runId = start('gov24.localtax.cert');
-    assert.equal((await find(runId, 'handoff')).code, 'login.simple_auth');
-    assert.deepEqual(await runs.simpleAuth(runId, 'complete'), { ok: true });
+    await signIn(runId);
     await next(() => events.find((x) => x.runId === runId && x.type === 'handoff' && x.phase === 'form'), 40_000);
     await page.evaluate((a) => {
       document.querySelector<HTMLInputElement>('#base')!.value = a;
@@ -338,6 +368,32 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
     await find(again, 'end');
     data.profiles.upsert({ ...profile });
     assert.equal(data.profiles.certAddress(profile.id), null);
+  });
+
+  it('폰에서 승인하기 전에 [승인했어요]를 누르면 안내 창을 닫고 같은 요청을 기다리고, 승인한 뒤 누르면 이어 간다', async () => {
+    signedIn = approvedOnPhone = false;
+    daysLater = 12;
+    const runId = start('gov24.localtax.cert');
+    await find(runId, 'handoff');
+    assert.deepEqual(await runs.simpleAuth(runId, 'request', { ...ME, name: '이다라' }), { ok: false, code: 'simple.refused' });
+    const before = requests;
+    assert.deepEqual(await runs.simpleAuth(runId, 'request', ME), { ok: true });
+    for (let i = 0; i < 2; i++) assert.deepEqual(await runs.simpleAuth(runId, 'complete'), { ok: false, code: 'simple.not_approved' });
+    approvedOnPhone = true;
+    assert.deepEqual(await Promise.all([runs.simpleAuth(runId, 'complete'), runs.simpleAuth(runId, 'complete')]), [{ ok: true }, { ok: true }]);
+    await next(() => gates.find((g) => g.runId === runId));
+    assert.equal(requests - before, 1);
+    runs.stop(runId);
+    await find(runId, 'end');
+
+    signedIn = approvedOnPhone = false;
+    const again = start('gov24.localtax.cert');
+    await find(again, 'handoff');
+    assert.deepEqual(await runs.simpleAuth(again, 'request', ME), { ok: true });
+    assert.deepEqual(await runs.simpleAuth(again, 'request', ME), { ok: true });
+    assert.equal(requests - before, 3);
+    runs.stop(again);
+    await find(again, 'end');
   });
 
   for (const [how, byHand] of [['로그인 화면만 열고', false], ['로그인한 창에서 직접 신청하고', true]] as const) {

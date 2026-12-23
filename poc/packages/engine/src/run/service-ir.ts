@@ -304,6 +304,7 @@ export class IrRun {
   private waitingCode: string | null = null;
   private setAddress: ((a: CertAddress, settled: boolean) => void) | null = null;
   private asked: CertAddress | null = null;
+  private completing: Promise<{ ok: boolean; code?: string }> | null = null;
   private addressTurn: AddressTurn | null = null;
   private addressOpened: ((t: AddressTurn | null) => void) | null = null;
   private lockAsked = false;
@@ -401,10 +402,11 @@ export class IrRun {
       this.i.journal('run.simple_auth', { op, ok: r.ok, ...(r.ok ? {} : { code: r.code }) });
       return r;
     }
-    const r = await port.complete();
-    this.i.journal('run.simple_auth', { op, ok: r.ok, ...(r.ok ? {} : { code: r.code }) });
-    if (!r.ok) return r;
-    return this.command('resume');
+    this.completing ??= port.complete().then((r) => {
+      this.i.journal('run.simple_auth', { op, ok: r.ok, ...(r.ok ? {} : { code: r.code }) });
+      return r.ok ? this.command('resume') : r;
+    }).finally(() => (this.completing = null));
+    return this.completing;
   }
 
   get address(): AddressTurn | null {

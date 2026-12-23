@@ -1521,6 +1521,15 @@ export class ShellRuns extends EventEmitter implements Drafts {
     const res = (await this.host.rpc('run.simpleAuth', { runId: id, op, ...(op === 'request' && d ? d : {}) })) as { ok?: boolean; code?: string } | null;
     if (!res?.ok) {
       this.src.log?.('main.simple_auth', { op, result: String(res?.code ?? 'failed').slice(0, 40) });
+      if (res?.code === 'simple.not_approved' && r.simpleAuth && this.clock() >= r.simpleAuth.deadline) {
+        const gov24 = r.cert?.portal === 'gov24';
+        r.handoff = { ...r.handoff!, code: gov24 ? SIMPLE_ASK : CERT_LOGIN_FAILED };
+        r.simpleAuth = undefined;
+        r.turn = gov24 ? HANDOFF_BY_CODE[SIMPLE_ASK]! : CERT_FAILED_TWICE;
+        this.emit('update', r);
+        await this.simpleAskKnown(id);
+        return r;
+      }
       throw new Error(String(res?.code ?? 'simple.failed'));
     }
     this.src.log?.('main.simple_auth', { op, result: 'ok' });

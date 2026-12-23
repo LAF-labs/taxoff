@@ -164,6 +164,7 @@ export class ReportSync {
     const r = (await this.#o.rpc('run.simpleAuth', { runId, op: 'complete' })) as { ok?: boolean; code?: string } | null;
     this.#o.log('main.report_simple_auth', { op: 'complete', result: r?.ok ? 'ok' : String(r?.code ?? 'failed').slice(0, 40) });
     if (this.#runId !== runId) return;
+    if (r?.code === 'simple.not_approved') throw new Error(r.code);
     if (!r?.ok) return this.#turn({ ...this.#auth, state: 'missed' });
     this.#approved = this.#auth;
     this.#turn(null);

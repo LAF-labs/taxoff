@@ -144,7 +144,8 @@ class FakeHost extends EventEmitter {
 describe('셸 간편인증 차례', () => {
   it('요청을 보내면 login.simple_sent(앱·마감, 값은 카드에 없음), [승인했어요]는 완료 뒤 준비 중', async () => {
     const host = new FakeHost();
-    const runs = new ShellRuns(host, { counterparties: () => [CP], auth: () => '공동인증서' });
+    let now = NOW;
+    const runs = new ShellRuns(host, { counterparties: () => [CP], auth: () => '공동인증서' }, () => now);
     const a = interpret('A상사에 16만원 세금계산서', null, 'business', runs);
     assert.ok(a.kind === 'draft');
     await runs.prepare(a.run.id);
@@ -160,6 +161,13 @@ describe('셸 간편인증 차례', () => {
     assert.deepEqual(host.calls.find(([m]) => m === 'run.simpleAuth')![1], { runId: a.run.id, op: 'request', provider: 'kakao', name: '홍길동', birth: '19900101', phone: '01012345678' });
     host.reply['run.simpleAuth'] = { ok: false, code: 'simple.no_complete_button' };
     await assert.rejects(runs.simpleAuth(a.run.id, 'complete'), /simple\.no_complete_button/);
+    host.reply['run.simpleAuth'] = { ok: false, code: 'simple.not_approved' };
+    await assert.rejects(runs.simpleAuth(a.run.id, 'complete'), /simple\.not_approved/);
+    assert.deepEqual([runs.get(a.run.id)!.status, runs.get(a.run.id)!.handoff?.code], ['turn', SIMPLE_SENT], '승인 전이면 승인 카드 그대로');
+    now = r.simpleAuth!.deadline;
+    assert.equal((await runs.simpleAuth(a.run.id, 'complete')).handoff?.code, 'login.simple_auth', '5분이 지나면 다시 요청하게 한다');
+    host.reply['run.simpleAuth'] = { ok: true };
+    await runs.simpleAuth(a.run.id, 'request', { provider: 'kakao', name: '홍길동', birth: '19900101', phone: '01012345678' });
     host.reply['run.simpleAuth'] = { ok: true };
     const done = await runs.simpleAuth(a.run.id, 'complete');
     assert.equal(done.status, 'preparing');
