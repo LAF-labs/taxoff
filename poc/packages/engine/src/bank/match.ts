@@ -174,6 +174,14 @@ const TAIL_WORDS = ['년분?', '월분?', '차', '회분?', '대표자?', '사�
 const TAIL_COSTS = ['물품', '공사', '납품', '거래', '외상', '자재', '용역', '운송', '운반', '배송', '물류', '택배', '인쇄', '광고', '컨설팅', '관리', '임대', '임차', '수리', '제작', '설치', '디자인', '전기', '통신', '수도', '가스', '이용', '사용', '서비스'];
 const NAME_TAIL = new RegExp(`^(?:\\d+|${TAIL_WORDS.join('|')}|(?:${TAIL_COSTS.join('|')})(?:대금|대|비용|비|요금|료))+$`);
 
+/** 입금한 사람이 거래처와 다르면 통장에 찍힌 그 이름. 같거나(상호에 '대금' 같은 꼬리말이 붙은 것도 같다) 이름이 없으면 null */
+export function otherPayer(payer: string | null, cpName: string | null): string | null {
+  const own = readLatin(normalizePayerName(cpName));
+  const names = payerVariants(payer).filter((p) => p.length >= 2).map(readLatin);
+  const same = (p: string) => p === own || (!!own && p.startsWith(own) && NAME_TAIL.test(p.slice(own.length)));
+  return payer && names.length && !names.some(same) ? payer.trim() : null;
+}
+
 export function nameSignals(txn: MatchTxn, cps: Map<string, CpIndex>): Map<string, NameSignal> {
   const names = payerVariants(txn.payer)
     .filter((p) => p.length >= 2)

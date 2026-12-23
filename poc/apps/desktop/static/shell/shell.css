@@ -1099,6 +1099,9 @@ select.modal-input { appearance: none; padding: 0 28px 0 0; text-overflow: ellip
 .pg-row-sub { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 20px; color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .pg-row-sub .is-attention { color: var(--attention); font-weight: 600; }
 .pg-row-sub .is-late { color: var(--late); font-weight: 600; }
+.pg-row-sub:has(.is-payer) { overflow: hidden; }
+.pg-row-sub .is-payer { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-weight: 600; }
+.pg-row-sub .is-payer ~ :last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pg-sep { flex: none; width: 1px; height: 10px; background: var(--line-strong); }
 .pg-row-end { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .pg-row-end.is-quiet { color: var(--ink-2); font-weight: 400; }
@@ -1342,7 +1345,7 @@ body:not(.browser-embedded) .bp-dock-now { display: none; }
 .bank-list-hd h2 span { color: var(--ink-3); font-weight: 500; }
 .bank-list-sum { font-size: 18px; line-height: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .bank-list .bank-chips { display: flex; flex-wrap: wrap; gap: 4px; }
-.bank-items { display: grid; align-content: start; max-height: calc(100vh - 290px); overflow-y: auto; }
+.bank-items { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; max-height: calc(100vh - 290px); overflow-y: auto; }
 .bank-items-empty { padding: 16px 12px; }
 .bank-list .bank-review { gap: 0; }
 .bank-card-form { padding-top: 4px; }
