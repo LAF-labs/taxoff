@@ -102,6 +102,7 @@ it('열린 수정 카드가 있을 때 "10원 줄여 줘"는 거래처를 묻지
     assert.equal(r.ask, null, how);
     assert.equal(t.cards().length, 1, how);
     const now = t.runs.get(card.id)!;
+    assert.equal(r.text, '말씀하신 대로 고쳤어요.', how);
     assert.deepEqual([now.amend!.what, now.amend!.values!.supply, now.amend!.values!.tax, now.amend!.view.ready], ['amount_changed', 90, 9, true], how);
   }
 });
@@ -124,4 +125,19 @@ it('열린 수정 카드를 닫아 달라면 그 카드만 버린다', async () 
   const card = await t.open();
   await t.say('이 카드 닫아 줘', (b) => fc('draft_discard', { draft: /카드 (d\d+)\(수정세금계산서/.exec(nowText(b))![1] }));
   assert.equal(t.runs.list().some((r) => r.id === card.id), false);
+});
+
+it('날짜로 부른 계산서가 하나뿐이면 모델이 거래처를 물어도 그 계산서의 수정 카드를 연다. 그날 것이 없으면 묻는다', async () => {
+  for (const kind of ['counterparty', 'which_card']) {
+    const t = app();
+    const r = await t.say('12월 7일 발급한 계산서 수정해줘', () => fc('invoice_history', { counterparty: null }), () => ask(kind));
+    assert.ok(r.kind === 'agent');
+    assert.equal(r.ask, null, kind);
+    assert.deepEqual(t.cards().map((c) => c.counterparty.name), ['가람유통'], kind);
+  }
+  const none = app();
+  const r = await none.say('12월 9일 발급한 계산서 수정해줘', () => ask('counterparty'), () => ask('counterparty'));
+  assert.ok(r.kind === 'agent');
+  assert.equal(r.ask?.kind, 'counterparty');
+  assert.equal(none.cards().length, 0);
 });

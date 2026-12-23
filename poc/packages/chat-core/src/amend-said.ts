@@ -355,3 +355,6 @@ export function saidInvoiceDay(line: string, today: string): string | null {
   if (year !== null) return m[1] ? `${year}-${two(m[1])}-${day}` : null;
   return `${m[1] ? `-${two(m[1])}` : ''}-${day}`;
 }
+
+/** 거래처를 부르지 않고 날짜만으로 고칠 계산서를 고른 말인가("11월 7일 발급한 계산서 수정해줘"). 그날 끊은 것이 하나면 앱이 그 계산서를 안다 */
+export const fixesDay = (line: string, today: string): boolean => fixesIssued(line) && !/\[NAME_\d+\]/.test(line) && saidInvoiceDay(line, today) !== null;

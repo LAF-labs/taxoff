@@ -1002,11 +1002,12 @@ export class AgentChat {
       return out('amend_card_shown', call.card);
     }
     const res = call.invoice ? s.results.get(call.invoice) : undefined;
-    if (!res && !cp) return out('needs_input', null, ['counterparty']);
+    if (!res && !cp && !call.issued) return out('needs_input', null, ['counterparty']);
     if (res && res.kind !== 'history' && res.kind !== 'sales' && res.kind !== 'receivables') return out('not_amendable');
     const history = await this.ports.issued(cp?.id);
     const pool = res ? res.rows : newestFirst(history);
-    const rows = cp ? pool.filter((x) => x.counterpartyId === cp.id || (x.counterpartyId === null && x.counterparty === cp.name)) : pool;
+    const rows = cp ? pool.filter((x) => x.counterpartyId === cp.id || (x.counterpartyId === null && x.counterparty === cp.name)) : res ? pool : pool.filter((x) => (x.issueDate ?? x.date).endsWith(call.issued!));
+    if (!res && !cp && rows.length !== 1) return out('needs_input', null, ['counterparty']);
     if (!rows.length) return out('empty');
     const issued = new Map(history.filter((x) => x.approvalNo).map((x) => [x.approvalNo!, x]));
     const sources = rows.flatMap((r): AmendSource[] => {

@@ -32,7 +32,7 @@ import { draftDate, saidOtherDay } from './draft-extra.ts';
 import { amendCurrent } from './amend.ts';
 import { certDocOf, certInputsFor, personalLoginText, type CertCode } from './cert-docs.ts';
 import { asksForAmount, newCardVatSaid, vatSaid } from './turn-said.ts';
-import { unsaidAmount, amendAmountSaid, amountRole, amountToken, answersChange, asksNew, asksOrder, correctsIssued, fillingOrder, fixesIssued, isDraftAmount, leavesOutAmount, newInvoiceFor, picksByDate, saidInvoiceDay, summedItem, type AmendAmountSaid, type CardAmount, changeAnswer } from './amend-said.ts';
+import { unsaidAmount, amendAmountSaid, amountRole, amountToken, answersChange, asksNew, asksOrder, correctsIssued, fillingOrder, fixesDay, fixesIssued, isDraftAmount, leavesOutAmount, newInvoiceFor, picksByDate, saidInvoiceDay, summedItem, type AmendAmountSaid, type CardAmount, changeAnswer } from './amend-said.ts';
 import { amendCardNew, amendCardOriginal, amendCardSay, amendKey, amendSaidMoney, type AmendCard, type AmendSaid, type AmendSource } from './amend-card.ts';
 import { ACK_REPLY_HINT, REACTIONS, TurnRecorder, capStreak, isReaction, reactedLine, replayRounds, routeAck, type ReactionId, type RouteAck, type TurnEvent } from './turn.ts';
 
@@ -973,7 +973,7 @@ export class PhoneChat {
     return { tool: 'invoice_amend', card, invoice: null, counterpartyId: null, amount: value === null ? amount : { value }, heard: amendAmountSaid(said && turn.user.includes(said) ? [turn.user] : turn.said, said), item, date, issued: null };
   }
 
-  private amendNamed(s: Session, turn: Turn, counterpartyId: string, token: string | null): Extract<DomainCall, { tool: 'invoice_amend' }> {
+  private amendNamed(s: Session, turn: Turn, counterpartyId: string | null, token: string | null): Extract<DomainCall, { tool: 'invoice_amend' }> {
     const open = this.openAmend(turn, counterpartyId);
     if (open) return this.amendCard(s, turn, open, null, token);
     const value = token ? parseKrw(s.red.map.valueOf(token) ?? '') : null;
@@ -986,6 +986,7 @@ export class PhoneChat {
     const unread = unreadAmount(s.red, turn.user.split(PICKED)[0]!, s.asked === null || s.asked === 'amount');
     const open = (asked === 'which_card' || asked === 'counterparty') && fixesIssued(turn.user) && !unread ? this.openAmend(turn, null) : null;
     if (open) return this.didAmend(this.exec(st, copy, now, this.amendCard(s, turn, open, null, null), turn));
+    if ((asked === 'which_card' || asked === 'counterparty') && !unread && fixesDay(turn.user, kstDate(this.ports.now()))) return this.didAmend(this.exec(st, copy, now, this.amendNamed(s, turn, null, amountRole([turn.user], []).token), turn));
     const token = unread ? null : changeAnswer(turn.said);
     const lost = token !== null && [...turn.done.values()].every((o) => o.status === 'no_such_draft');
     if (!lost && !(asked === 'which_card' && fixesIssued(turn.user))) return null;
@@ -1126,10 +1127,11 @@ export class PhoneChat {
     const cp = call.counterpartyId === null ? null : copy.counterparties.find((c) => c.id === call.counterpartyId);
     if (cp === undefined) return out('unknown_counterparty');
     const res = call.invoice ? this.results.get(call.invoice) : undefined;
-    if (!res && !cp) return out('needs_input', null, ['counterparty']);
+    if (!res && !cp && !call.issued) return out('needs_input', null, ['counterparty']);
     if (res && res.kind === 'receivables') return out('not_amendable');
     const pool = newestFirst(res ? res.rows : copy.issued);
-    const rows = cp ? pool.filter((x) => x.counterpartyId === cp.id || (x.counterpartyId === null && x.counterparty === cp.name)) : pool;
+    const rows = cp ? pool.filter((x) => x.counterpartyId === cp.id || (x.counterpartyId === null && x.counterparty === cp.name)) : res ? pool : pool.filter((x) => (x.issueDate ?? x.date).endsWith(call.issued!));
+    if (!res && !cp && rows.length !== 1) return out('needs_input', null, ['counterparty']);
     if (!rows.length) return out(copy.issuedFrom ? 'partial' : 'empty');
     const sources = amendSourcesOf(copy, rows);
     if (!sources.length && rows.every((r) => !copy.counterparties.some((c) => c.id === r.counterpartyId))) return out('unknown_counterparty');

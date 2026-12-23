@@ -222,6 +222,15 @@ describe('폰 대화: 수정세금계산서 카드는 같은 계산서에 하나
     assert.deepEqual([picked!.id, picked!.card.view.original?.date, picked!.card.said.supply, picked!.card.said.issueDate], [first!.id, '2026-10-05', 500000, undefined]);
   });
 
+  it('날짜로 부른 계산서가 하나뿐이면 모델이 거래처를 물어도 그 계산서의 카드를 연다. 그날 것이 둘이면 거래처를 묻는다', async () => {
+    const one = { ...issued.find((x) => x.approvalNo)!, date: '2026-10-05', approvalNo: '20261005-41000000-00000002' };
+    const asks: Script = (_r, n) => say(n, 'ask', '어느 거래처로 할까요?', [], 'counterparty');
+    const [card] = await amended(rig({ copy: { ...COPY, issued: [...issued, one] }, script: asks }), '10월 5일 발급한 계산서 고쳐줘');
+    assert.equal(card!.card.view.original?.date, '2026-10-05');
+    const both = rig({ copy: { ...COPY, issued: [one, { ...one, approvalNo: '20261005-41000000-00000003' }] }, script: asks });
+    assert.equal((await amended(both, '10월 5일 발급한 계산서 고쳐줘')).length, 0);
+  });
+
   it('"지난달 5일 거"는 지난달 계산서다. 마다한 날짜이거나 달과 해를 못 정하면 고르지 않고 카드에서 묻는다', async () => {
     const day = (line: string) => saidInvoiceDay(line, '2026-01-16');
     for (const [line, want] of [['지난달 5일 거 고쳐줘', '2025-12-05'], ['이번 달 5일 거', '2026-01-05'], ['지지난달 5일 거', '2025-11-05'], ['작년 11월 5일 거', '2025-11-05'], ['11월 5일 거', '-11-05'], ['11.5일 거', '-11-05'], ['5일에 끊은 거', '-05'], ['어제 끊은 거', '2026-01-15'], ['11월 5일 거 300만원 말고 290만원으로', '-11-05']] as const) assert.equal(day(line), want, line);
