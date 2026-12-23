@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { ColumnCipher, CounterpartyRepo, FileCipher, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
+import { ColumnCipher, CounterpartyRepo, FileCipher, openDatabase, portalApprovalNo, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
 import { analyzeCashFlow, analyzeReport, BankService, categorizeTxn, hometaxReportSink, itemKey, rangesCover, reportLines, settledThrough, type CashFlowMonth, type CashFlowResult, type CfInput, type CfInvoice, type CfTxn, type OutsideSale, type ReportResult, vatNet } from '@sax/engine';
 import { BANK_COMMANDS, BANK_READ_QUERIES } from '@sax/engine/protocol';
 
@@ -417,6 +417,25 @@ describe('현금흐름 조회(엔진, 실제 DB)', () => {
     const b = await call<{ rows: OutsideSale[] }>('db.query.bank.outsideSales', { counterpartyId: cpB });
     assert.deepEqual(b.rows.map((r) => [r.counterpartyId, r.total]), [[cpB, 440_000]]);
     assert.ok((BANK_READ_QUERIES as readonly string[]).includes('db.query.bank.outsideSales'));
+  });
+
+  it('앱 밖 매출에는 승인번호와, 홈택스에서 직접 낸 수정분으로 본 수정 상태가 붙는다', async () => {
+    const biz = syntheticBizNo(69);
+    const cp = new CounterpartyRepo(db).create({ name: '한국상사', bizNo: biz, email: null }).id;
+    const row = (n: number, supply: number | null, amendOf?: number) => ({ approvalNo: approval(n), writtenOn: '2026-11-07', supplierBizNo: me, buyerBizNo: biz, buyerName: '한국상사', supply, tax: supply === null ? null : supply / 10, total: supply === null ? -11_000 : supply + supply / 10, ...(amendOf ? { amendOf: approval(amendOf) } : {}) });
+    await call('bank.importInvoices', { rows: [
+      row(41, 100_000), row(42, 200_000), row(43, -200_000, 42), row(44, 300_000), row(45, -300_000, 44), row(46, 250_000, 44), row(47, 400_000), row(48, -50_000, 47), row(49, 500_000), row(50, null, 49),
+    ] });
+    const { rows } = await call<{ rows: OutsideSale[] }>('db.query.bank.outsideSales', { counterpartyId: cp });
+    const no = (n: number) => portalApprovalNo(approval(n));
+    const of = (n: number) => rows.find((r) => r.approvalNo === no(n))!;
+    const adjusted = { supply: 0, tax: 0 };
+    assert.equal(of(41).amend, null);
+    assert.deepEqual(of(42).amend, { cancelled: true, replaced: false, unconfirmed: false, adjusted });
+    assert.deepEqual(of(44).amend, { cancelled: false, replaced: true, unconfirmed: false, adjusted });
+    assert.deepEqual(of(47).amend, { cancelled: false, replaced: false, unconfirmed: false, adjusted: { supply: -50_000, tax: -5_000 } });
+    assert.equal(of(49).amend?.unconfirmed, true, '금액을 모르는 수정분이 있으면 아는 척하지 않는다');
+    assert.deepEqual([of(46).amendOf, of(42).supply, of(42).tax], [no(44), 200_000, 20_000]);
   });
 });
 

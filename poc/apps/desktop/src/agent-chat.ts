@@ -137,7 +137,7 @@ export interface IssuedRow {
   amend?: IssuedAmend | null;
   /** 수정분이면 당초분 승인번호(그 줄은 "수정분"으로 보인다). */
   amendOf?: string | null;
-  /** 앱 밖(홈택스에서 직접, 종이)에서 낸 계산서라 장부에서 읽었다. 수정 이력을 몰라 앱에서 고치지 않는다 */
+  /** 앱 밖(홈택스에서 직접, 종이)에서 낸 계산서라 장부에서 읽었다. 승인번호가 있으면 앱에서 고치고, 종이로 낸 것은 고치지 않는다 */
   outside?: true;
 }
 /** unconfirmed: 통장 기록 전에 쓴 계산서라 입금을 볼 수 없었다(못 받은 돈으로 세지 않는다) */
@@ -1013,7 +1013,7 @@ export class AgentChat {
     const sources = rows.flatMap((r): AmendSource[] => {
       const x = r.approvalNo ? (issued.get(r.approvalNo) ?? r) : null;
       const c = x?.counterpartyId ? book.find((b) => b.id === x.counterpartyId) : undefined;
-      if (!x || !c || x.amendOf || typeof x.supply !== 'number' || typeof x.tax !== 'number') return [];
+      if (!x || !c || x.amendOf || typeof x.supply !== 'number' || typeof x.tax !== 'number' || x.supply <= 0) return [];
       const a = x.amend ?? null;
       return [{
         approvalNo: x.approvalNo!, issueDate: x.issueDate ?? x.date, issuedOn: x.date, counterpartyId: c.id, counterpartName: c.name, counterpartBizNo: c.bizNo ?? '',

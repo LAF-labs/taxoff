@@ -241,6 +241,7 @@ async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: Messa
       other: (bytes, o) => data!.documents.importOtherCert(bytes, o),
     });
     const secret = { vault, targetId: () => slot.current?.targetId ?? '' };
+    const saleList = new VaultReportPort({ vault, targetId: () => slot.current?.targetId ?? '' });
     const packagePortals = ir ? [GOV24_PORTAL] : [];
     runs = new RunService({
       db, data, ledgerKey, portal, packagePortals, engine: ir ? 'ir' : 'h01',
@@ -254,12 +255,12 @@ async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: Messa
       ...(ir && registry ? { bulkRehearsalSource: rehearsalIrSource(registry, { id: PRODUCT_PACKAGES.bulk, unsignedBaseline: PRODUCT_PACKAGES.h01, dir: path.join(paths.root, REHEARSAL_PACKAGES_DIR), portal, pdf, secret, bulk: new VaultBulkPort({ vault, targetId: () => slot.current?.targetId ?? '' }), ...(runJudge ? { judge: runJudge.judge, runTokenFor: runJudge.runTokenFor, locate: runJudge.locate } : {}) }) } : {}),
       rehearsalSnapDir: path.join(paths.root, 'rehearsal-snaps'),
       ...(msg.record === true ? { record: { dir: path.join(paths.root, 'recordings'), app: typeof msg.appVersion === 'string' ? msg.appVersion : null } } : {}),
-      ...(ir && registry ? { reportSource: irSource({ id: PRODUCT_PACKAGES.report, portal, secret, report: new VaultReportPort({ vault, targetId: () => slot.current?.targetId ?? '' }), ...(runJudge ? { judge: runJudge.judge, runTokenFor: runJudge.runTokenFor, locate: runJudge.locate } : {}) }) } : {}),
+      ...(ir && registry ? { reportSource: irSource({ id: PRODUCT_PACKAGES.report, portal, secret, report: saleList, ...(runJudge ? { judge: runJudge.judge, runTokenFor: runJudge.runTokenFor, locate: runJudge.locate } : {}) }) } : {}),
       reportSink: hometaxReportSink({ bank: bank!, profileId: () => data!.profiles.byKind('business')?.id ?? null, triggerOf: (id) => reportTriggers.get(id) ?? null }),
       ...(ir && registry ? { rehearsalIrSource: rehearsalIrSource(registry, { id: PRODUCT_PACKAGES.h01, dir: path.join(paths.root, REHEARSAL_PACKAGES_DIR), portal, pdf, secret, ...(runJudge ? { judge: runJudge.judge, runTokenFor: runJudge.runTokenFor, locate: runJudge.locate } : {}) }) } : {}),
       ...(ir && registry ? {
-        amendSource: () => irSource({ id: PRODUCT_PACKAGES.h06, portal, pdf, secret, ...(runJudge ? { judge: runJudge.judge, runTokenFor: runJudge.runTokenFor, locate: runJudge.locate } : {}) })(),
-        amendRehearsalSource: () => rehearsalIrSource(registry!, { id: PRODUCT_PACKAGES.h06, unsignedBaseline: PRODUCT_PACKAGES.h01, dir: path.join(paths.root, REHEARSAL_PACKAGES_DIR), portal, pdf, secret, ...(runJudge ? { judge: runJudge.judge, runTokenFor: runJudge.runTokenFor, locate: runJudge.locate } : {}) })(),
+        amendSource: () => irSource({ id: PRODUCT_PACKAGES.h06, portal, pdf, secret, report: saleList, ...(runJudge ? { judge: runJudge.judge, runTokenFor: runJudge.runTokenFor, locate: runJudge.locate } : {}) })(),
+        amendRehearsalSource: () => rehearsalIrSource(registry!, { id: PRODUCT_PACKAGES.h06, unsignedBaseline: PRODUCT_PACKAGES.h01, dir: path.join(paths.root, REHEARSAL_PACKAGES_DIR), portal, pdf, secret, report: saleList, ...(runJudge ? { judge: runJudge.judge, runTokenFor: runJudge.runTokenFor, locate: runJudge.locate } : {}) })(),
       } : {}),
       ...(ir && registry ? {
         certRehearsalSource: (id: string) => PRODUCT_CERT_IDS.includes(id)
@@ -350,6 +351,7 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
     if (!runs) throw new Error('runs_not_ready');
     const p = params as unknown as AmendStartParams;
     const started = runs.startAmend(p);
+    reportTriggers.set(started.runId, 'run');
     try {
       const sheet = runs.amendSheetOf(started.runId);
       if (history && sheet) recordRunInputs(history.db, history.cipher, started.runId, sheet);

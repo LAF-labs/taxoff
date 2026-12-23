@@ -128,6 +128,8 @@ export interface IrRunInput {
   gates: GateRepo;
   history: (rb: Readonly<Record<string, string>>, card: string, listed: boolean) => GateHistory | null;
   issuedElsewhere?: (listed: ReadonlySet<string>) => string[];
+  /** 승인 카드를 띄운 동안과 승인 뒤 누르기 전에 한 번씩 더 보는 것. ok가 아니면 발급하지 않는다 */
+  beforeFiling?: (page: Page, policy: RunEnforcer, signal: AbortSignal) => Promise<ActResult>;
   readbackFixed?: (values: ReadonlyMap<string, string>, card: string) => void;
   manualRow: (stepId: string) => ArmRow | null;
   journal: (type: string, payload?: Record<string, string | number | boolean>) => void;
@@ -831,6 +833,44 @@ export class IrRun {
       return result;
     };
 
+    const baseline = async (g: StepOf<'gate'>, signal: AbortSignal): Promise<ActResult> => {
+      const result = await takeBaseline(verifyDeps, ir, g, signal);
+      if (!result.ok) return result;
+      i.baselineFinished?.();
+      if (!sole || !soleVerify || !book.baseline(soleVerify.id)) return result;
+      if (handed && !covers()) return { ok: false, code: closeUnknown() ? LISTED_SINCE : 'verify.baseline_missing' };
+      if (kind === 'cert' || formOpened) {
+        const claim = kind === 'cert' || formTurn;
+        const same = claim ? claimListed() : result;
+        if (!same.ok) return same;
+        const wait = handedBackAt === null ? 0 : handedBackAt + settleMs - clock.now();
+        if (wait > 0) {
+          await pause(clock, wait, signal);
+          const later = await readList(signal, claim);
+          if (!later.ok) return later;
+        }
+        if (kind === 'cert') {
+          nothingByHand();
+          return result;
+        }
+      }
+      const listed = book.baseline(soleVerify.id)!;
+      if (approvedList && [...listed].some((n) => !approvedList!.has(n))) {
+        book.setBaseline(soleVerify.id, approvedList);
+        return { ok: false, code: handOver() ? LISTED_SINCE : 'verify.baseline_missing' };
+      }
+      const shown = this.history?.reserved.find((f) => f.fieldKey === '$dup.businessKey')?.value.split(',') ?? [];
+      const unknown = shown.includes('committed') ? [] : (i.issuedElsewhere?.(listed) ?? []);
+      if (!unknown.length) {
+        nothingByHand();
+        return result;
+      }
+      elsewhere = true;
+      i.journal(PORTAL_EXISTING, { stepId: g.id, count: String(unknown.length) });
+      i.phase('gate', 'now');
+      return { ok: false, code: PORTAL_EXISTING };
+    };
+
     const lifetimeEnd = clock.now() + (i.lifetimeMs ?? RUN_LIFETIME_MS);
     const lifeLeft = () => Math.max(0, lifetimeEnd - clock.now());
     const capMs = i.handoffCapMs ?? HANDOFF_CAP_MS;
@@ -891,41 +931,10 @@ export class IrRun {
         return this.takeIssueLock(clock);
       },
       baseline: async (g, signal) => {
-        const result = await takeBaseline(verifyDeps, ir, g, signal);
-        if (!result.ok) return result;
-        i.baselineFinished?.();
-        if (!sole || !soleVerify || !book.baseline(soleVerify.id)) return result;
-        if (handed && !covers()) return { ok: false, code: closeUnknown() ? LISTED_SINCE : 'verify.baseline_missing' };
-        if (kind === 'cert' || formOpened) {
-          const claim = kind === 'cert' || formTurn;
-          const same = claim ? claimListed() : result;
-          if (!same.ok) return same;
-          const wait = handedBackAt === null ? 0 : handedBackAt + settleMs - clock.now();
-          if (wait > 0) {
-            await pause(clock, wait, signal);
-            const later = await readList(signal, claim);
-            if (!later.ok) return later;
-          }
-          if (kind === 'cert') {
-            nothingByHand();
-            return result;
-          }
-        }
-        const listed = book.baseline(soleVerify.id)!;
-        if (approvedList && [...listed].some((n) => !approvedList!.has(n))) {
-          book.setBaseline(soleVerify.id, approvedList);
-          return { ok: false, code: handOver() ? LISTED_SINCE : 'verify.baseline_missing' };
-        }
-        const shown = this.history?.reserved.find((f) => f.fieldKey === '$dup.businessKey')?.value.split(',') ?? [];
-        const unknown = shown.includes('committed') ? [] : (i.issuedElsewhere?.(listed) ?? []);
-        if (!unknown.length) {
-          nothingByHand();
-          return result;
-        }
-        elsewhere = true;
-        i.journal(PORTAL_EXISTING, { stepId: g.id, count: String(unknown.length) });
-        i.phase('gate', 'now');
-        return { ok: false, code: PORTAL_EXISTING };
+        const r = await baseline(g, signal);
+        if (!i.beforeFiling || !(r.ok || r.code === PORTAL_EXISTING)) return r;
+        const more = await i.beforeFiling(page, enforcer, AbortSignal.any([signal, this.stopAbort.signal]));
+        return more.ok ? r : more;
       },
       baselineAfterApproval: !!i.issuedElsewhere,
       baselineDiagnosticFailed: i.baselineDiagnosticFailed,

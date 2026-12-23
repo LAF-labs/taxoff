@@ -2,9 +2,10 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
-  AMOUNT_MAX, AmendRepo, BankRepo, bizNoKind, CardRepo, CounterpartyRepo, docFileLabel, DocumentRepo, isValidBizNo, normalizePayerName, normalizePayTerms, ProfileRepo, ReceiptRepo, ValidationError,
+  AMOUNT_MAX, AmendRepo, BankRepo, bizNoKind, CardRepo, CounterpartyRepo, docFileLabel, DocumentRepo, isValidBizNo, normalizePayerName, normalizePayTerms, portalApprovalNo, ProfileRepo, ReceiptRepo, ValidationError,
   type Alloc, type AllocMethod, type BankTxn, type ColumnCipher, type Db, type FileCipher, type PayTerms, type Profile, type Receivable, type ReceivableEvent, type TxnInput, type SaleAdjust,
 } from '@sax/db';
+import { amendStates, type RunHistoryAmend } from '../amend-state.ts';
 import { SOURCE_NEEDS_USER, SourceError, type SourceProgress, type SourceRow, type TxnSource } from './source.ts';
 import { analyzeCashFlow, cashFlowMonths, classifyTxns, coveredThrough, HUMAN_CATEGORIES, isOwnerAccount, isPayout, isReturned, lastDay, onInvoices, paidPairs, rangesCover, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfCardTxn, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
 import { coveredTo, partnerStep, syncPlan, syncDue, SYNC_KINDS, type SyncRecord } from './hometax-sync.ts';
@@ -28,7 +29,8 @@ const approvalKey = (v: string) => v.replace(/[^0-9A-Za-z]/g, '');
 
 const isWon = (x: unknown): x is number => Number.isSafeInteger(x) && Math.abs(x as number) <= AMOUNT_MAX;
 
-const amendLineId = (runId: string) => `amend:${runId}`;
+const AMEND_LINE = 'amend:';
+const amendLineId = (runId: string) => `${AMEND_LINE}${runId}`;
 
 function amendsByMonth(booked: readonly CfInvoice[], adjusts: readonly SaleAdjust[]): CfInvoice[] {
   const of = new Map<string, SaleAdjust[]>();
@@ -165,6 +167,11 @@ export interface OutsideSale {
   supply: number | null;
   tax: number | null;
   item: string | null;
+  /** 홈택스 승인번호. 종이로 낸 것은 null */
+  approvalNo: string | null;
+  /** 수정분이면 당초 승인번호 */
+  amendOf: string | null;
+  amend: RunHistoryAmend | null;
 }
 
 export interface TxnView {
@@ -863,7 +870,7 @@ export class BankService {
     }
     const num = (x: unknown) => (Number.isSafeInteger(x) ? (x as number) : null);
     try {
-      const r = this.repo.upsertReceivable(pid, { kind, approvalNo: approval, counterpartyId: cpId, cpBizNo: side.bizNo || null, cpName: text(side.name), cpRep: text(side.rep), item: text(raw.item), writtenOn, supply: num(raw.supply), tax: num(raw.tax), total, from: 'hometax', receipt: raw.receipt === '영수' || raw.receipt === '청구' ? raw.receipt : null }, at);
+      const r = this.repo.upsertReceivable(pid, { kind, approvalNo: approval, counterpartyId: cpId, cpBizNo: side.bizNo || null, cpName: text(side.name), cpRep: text(side.rep), item: text(raw.item), writtenOn, supply: num(raw.supply), tax: num(raw.tax), total, from: 'hometax', receipt: raw.receipt === '영수' || raw.receipt === '청구' ? raw.receipt : null, amendOf: typeof raw.amendOf === 'string' && approvalKey(raw.amendOf).length === 24 ? approvalKey(raw.amendOf) : null }, at);
       return { kind, created: r.created, newCounterparty };
     } catch (e) {
       if (e instanceof ValidationError && e.code === 'kind_mismatch') return null;
@@ -1242,13 +1249,15 @@ export class BankService {
   private outsideSales(pid: string, counterpartyId: unknown): { rows: OutsideSale[]; complete: boolean } {
     const id = counterpartyId === undefined || counterpartyId === null ? null : typeof counterpartyId === 'string' ? counterpartyId : fail('bad_counterparty');
     const recv = new Map(this.repo.receivables(pid, 'sale').map((r) => [r.id, r]));
+    const amends = amendStates(this.db);
     const all = this.ledgerInput(pid).invoices
-      .filter((v) => v.kind === 'sale' && !v.fromLedger && !recv.get(v.id)?.runId && (id === null || v.counterpartyKey === id))
+      .filter((v) => v.kind === 'sale' && !v.fromLedger && !v.id.startsWith(AMEND_LINE) && !recv.get(v.id)?.runId && (id === null || v.counterpartyKey === id))
       .sort((a, b) => b.writtenOn.localeCompare(a.writtenOn) || a.id.localeCompare(b.id));
     const rows = all.slice(0, OUTSIDE_SALES_MAX).map((v): OutsideSale => {
       const r = recv.get(v.id);
       const tax = v.tax ?? null;
-      return { counterpartyId: v.counterpartyKey.includes(':') ? null : v.counterpartyKey, counterparty: v.cpName, writtenOn: v.writtenOn, total: v.total, supply: tax === null ? (r?.supply ?? null) : v.total - tax, tax, item: v.item ?? r?.item ?? null };
+      const no = r?.approvalNo ? portalApprovalNo(r.approvalNo) : null;
+      return { approvalNo: no, amendOf: r?.amendOf ? portalApprovalNo(r.amendOf) : null, amend: no ? (amends.get(no) ?? null) : null, counterpartyId: v.counterpartyKey.includes(':') ? null : v.counterpartyKey, counterparty: v.cpName, writtenOn: v.writtenOn, total: v.total, supply: tax === null ? (r?.supply ?? null) : v.total - tax, tax, item: v.item ?? r?.item ?? null };
     });
     return { rows, complete: all.length <= OUTSIDE_SALES_MAX };
   }

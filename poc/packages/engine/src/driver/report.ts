@@ -31,7 +31,7 @@ export class VaultReportPort implements ReportPort {
   }
 
   async read(r: Parameters<ReportPort['read']>[0]): ReturnType<ReportPort['read']> {
-    const res = await withTimeout(this.vault.rpc<Json>('report.readScreen', { runId: r.runId, targetId: this.targetId(), screen: r.kind, period: { from: r.from, to: r.to } }), this.timeoutMs, { ok: false, reason: 'timeout' } as Json);
+    const res = await withTimeout(this.vault.rpc<Json>('report.readScreen', { runId: r.runId, targetId: this.targetId(), ...(r.popup ? { popup: true } : {}), screen: r.kind, period: { from: r.from, to: r.to } }), this.timeoutMs, { ok: false, reason: 'timeout' } as Json);
     if (res.ok === true && Array.isArray(res.rows) && res.rows.length <= ROWS_MAX && res.screen === r.kind && res.rows.every((x) => !!x && typeof x === 'object' && !Array.isArray(x))) {
       return { ok: true, rows: res.rows as Array<Record<string, unknown>> };
     }
