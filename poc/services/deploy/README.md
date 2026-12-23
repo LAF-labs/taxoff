@@ -23,10 +23,11 @@ Phase 1 클라우드 배포 구성이다. 근거는 다음과 같다.
 | `/api/registry-cron` | Vercel 함수 `api/registry-cron`(`Bearer <CRON_SECRET>`) | 타임스탬프 자동 재서명(매시 15분). 7절 |
 | `/api/internal/internal/v1/devices/:id`(GET 하나) | Vercel 함수 `api/internal`(`INTERNAL_CALL_KEY` 서명) | 룸 호스트의 기기 상태 조회 전용. 아래 6절 ① |
 | `/api/cron` | Vercel 함수 `api/cron`(`Bearer <CRON_SECRET>`) | 네 서비스 정리 |
+| `/api/charge-cron` | Vercel 함수 `api/charge-cron`(`Bearer <CRON_SECRET>`) | 구독 청구(10분마다). 계정 서비스만 조립한다 |
 | `/internal/*`, `/healthz` | 공개 경로로 닿지 않음. `api/sax`는 `/internal/*`을 점 구간·인코딩 우회까지 모두 404 | 시험이 확인 |
 
 - **Vercel 프로젝트 루트**: [`vercel/`](vercel/)(`vercel.json`·`api/*.js`·`public/`).
-  - 함수는 여섯이다: 백오피스 `api/admin`은 `services/admin/dist/index.js`를 쓴다. 공개 `api/sax`, 내부 `api/internal`, 정리 `api/cron`은 `pnpm build`가 만든 `services/cloud/dist/index.js`를 쓴다. 레지스트리 `api/registry`·`api/registry-cron`은 `services/registry/dist/index.js`를 쓴다(실패 영역 분리: 레지스트리 구성이 틀려도 로그인·게이트웨이는 돈다).
+  - 함수는 일곱이다: 백오피스 `api/admin`은 `services/admin/dist/index.js`를 쓴다. 공개 `api/sax`, 내부 `api/internal`, 정리 `api/cron`, 청구 `api/charge-cron`은 `pnpm build`가 만든 `services/cloud/dist/index.js`를 쓴다. 레지스트리 `api/registry`·`api/registry-cron`은 `services/registry/dist/index.js`를 쓴다(실패 영역 분리: 레지스트리 구성이 틀려도 로그인·게이트웨이는 돈다).
   - 조립은 `services/cloud/src/index.ts`(`@sax/svc-cloud`)다. 네 서비스를 한 프로세스에서 조립하고, 서비스 사이 호출(기기 상태·자동 정지·정지 알림)은 **HTTP 없이 함수로** 부른다(팀장 결정 2026-11-06 #135 (1)). 서비스마다 자기 DB 역할·키를 따로 쓰고, 상시 서버의 `build*`와 같은 코드다.
 - **경로 복원**: 재작성 규칙이 원래 경로를 `__p`로 넘기고 진입점이 되살린다(`services/shared/src/deploy.ts`). DPoP `htu`는 공개 origin에 원래 경로를 붙인 값이다.
   - Vercel은 재작성 소스의 이름 붙은 매개변수(`:path*`의 `path`, `:id`의 `id`)를 목적지에서 이미 썼어도 쿼리에 다시 붙인다(2026-11-06 운영 확인: `/registry/log/head.json` → `?__p=/registry/log/head.json&path=head.json`, 레지스트리 로그의 엄격한 쿼리 검사가 400을 냈다).

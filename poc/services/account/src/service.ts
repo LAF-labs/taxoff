@@ -603,15 +603,23 @@ export class AccountService {
     return { status: 200, html: this.resultPage(canceled ? '카드 등록을 취소했어요' : '카드를 등록하지 못했어요', '앱에서 구독하기를 다시 눌러 주세요.', nonce) };
   }
 
-  async chargeDue(limit = 200): Promise<{ paid: number; declined: number; uncertain: number }> {
+  /** 갱신일이 된 구독을 청구하고 답을 못 받은 청구를 끝낸다. `until`이 지나면 새로 시작하지 않고 다음 실행에 남긴다. */
+  async runCharges(until: number): Promise<{ paid: number; declined: number; uncertain: number }> {
+    const out = await this.chargeDue(until);
+    await this.settleCharges(undefined, until);
+    return out;
+  }
+
+  async chargeDue(until = Infinity): Promise<{ paid: number; declined: number; uncertain: number }> {
     const out = { paid: 0, declined: 0, uncertain: 0 };
     if (!this.d.payments.billing) return out;
     const now = this.now();
     const due = await this.db.all<{ pg_customer_ref: string }>(
-      "SELECT pg_customer_ref FROM subscriptions WHERE billing_key_sealed IS NOT NULL AND status IN ('pending', 'active', 'past_due') AND renew_at IS NOT NULL AND renew_at <= $1 AND (next_charge_at IS NULL OR next_charge_at <= $1) ORDER BY renew_at LIMIT $2",
-      [now, limit],
+      "SELECT pg_customer_ref FROM subscriptions WHERE billing_key_sealed IS NOT NULL AND status IN ('pending', 'active', 'past_due') AND renew_at IS NOT NULL AND renew_at <= $1 AND (next_charge_at IS NULL OR next_charge_at <= $1) ORDER BY COALESCE(next_charge_at, renew_at) LIMIT $2",
+      [now, BILLING.chargeBatch],
     );
     for (const d of due) {
+      if (this.now() >= until) break;
       const r = await this.chargeRef(d.pg_customer_ref);
       if (r !== 'busy') out[r]++;
     }
@@ -694,16 +702,17 @@ export class AccountService {
    * 답을 못 받은 청구를 주문번호로 물어 끝낸다. 해지나 삭제로 빌링키가 없어도 물을 수 있다.
    * 아직 답을 기다리는 중이거나 물어도 모르면 false. 계정을 주면 그 계정 것만 본다.
    */
-  async settleCharges(accountId?: string): Promise<boolean> {
+  async settleCharges(accountId?: string, until = Infinity): Promise<boolean> {
     const b = this.d.payments.billing;
     if (!b) return true;
-    const open = await this.db.all<{ order_id: string; account_id: string; at: number }>(`SELECT order_id, account_id, at FROM payments WHERE status = 'charging' AND mode = $1${accountId ? ' AND account_id = $2' : ''}`, accountId ? [b.mode, accountId] : [b.mode]);
+    const open = await this.db.all<{ order_id: string; account_id: string; at: number }>(`SELECT order_id, account_id, at FROM payments WHERE status = 'charging' AND mode = $1${accountId ? ' AND account_id = $2' : ''} ORDER BY at`, accountId ? [b.mode, accountId] : [b.mode]);
     let known = true;
     for (const p of open) {
       if (Number(p.at) > this.now() - BILLING.chargeLeaseMs) {
         known = false;
         continue;
       }
+      if (this.now() >= until) return false;
       const r = await b.lookup({ orderId: p.order_id, amountKrw: PLAN.amountKrw });
       if (r.state === 'paid') await this.settlePaid(p.order_id, p.account_id, r.paymentKey, Number(p.at));
       else if (r.state === 'none') await this.db.run("UPDATE payments SET status = 'failed' WHERE order_id = $1 AND status = 'charging' AND at = $2", [p.order_id, Number(p.at)]);
@@ -1219,8 +1228,6 @@ export class AccountService {
     await this.db.run('DELETE FROM sessions WHERE expires_at <= $1', [now]);
     await this.db.run('DELETE FROM refresh_tokens WHERE expires_at <= $1', [now]);
     await this.drainNotices();
-    await this.chargeDue();
-    await this.settleCharges();
     await this.settleRefunds();
     await this.db.run('DELETE FROM admin_sessions WHERE expires_at <= $1', [now]);
     await this.db.run('DELETE FROM device_events WHERE day < $1', [kstDay(now - DEVICE.churnWindowDays * MS.D)]);
