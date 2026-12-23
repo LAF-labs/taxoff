@@ -2009,7 +2009,7 @@ const DOC_SORTS = [
   ['name', '이름순'],
 ];
 const DOC_GROUP = { check: ['확인할 서류', 0], cert: ['증명서', 1], mine: ['직접 올린 서류', 2], tax: ['세금계산서', 3] };
-const DOC_GETS = ['사업자등록증명', '국세 납세증명서', '지방세 납세증명서', '부가세 과세표준증명', '표준재무제표증명'];
+const DOC_GETS = ['사업자등록증명', '지방세 납세증명서', '부가세 과세표준증명', '표준재무제표증명'];
 const mdKo = (s) => dayText(s) ?? '';
 
 const refreshOf = (d) => (d ? state.docRefresh.rows.find((r) => r.docIds.includes(d.id)) ?? null : null);
