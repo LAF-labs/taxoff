@@ -156,7 +156,7 @@ const SCREEN = {
   },
 
   docs: (o, u, act) => ({
-    left: [title('증명서도 말하면', '폰으로 보내 드려요'), line('사업자등록증명, 납세증명서를 바로 발급해요'), introNav(act)],
+    left: [title('증명서도 말하면', '폰으로 보내 드려요'), line('사업자등록증명을 바로 발급해요'), introNav(act)],
     right: art(
       'PC에서 발급한 사업자등록증명이 폰 문서함에 바로 들어와요',
       h(
@@ -168,7 +168,7 @@ const SCREEN = {
           'div',
           { class: 'onb-phone' },
           h('div', { class: 'onb-phone-h' }, '문서함'),
-          ...[['사업자등록증명', '11월 30일', true], ['납세증명서', '11월 12일'], ['동네마트 세금계산서', '11월 8일'], ['부가세 과세표준증명', '10월 28일']].map(([name, d, fresh]) => h('div', { class: `onb-prow${fresh ? ' k-new' : ''}` }, ic('doc'), h('span', {}, fresh ? h('b', {}, name) : h('span', {}, name), h('span', { class: 'd' }, d)))),
+          ...[['사업자등록증명', '11월 30일', true], ['부가세 과세표준증명', '11월 12일'], ['동네마트 세금계산서', '11월 8일'], ['한빛식품 세금계산서', '10월 28일']].map(([name, d, fresh]) => h('div', { class: `onb-prow${fresh ? ' k-new' : ''}` }, ic('doc'), h('span', {}, fresh ? h('b', {}, name) : h('span', {}, name), h('span', { class: 'd' }, d)))),
         ),
       ),
     ),
