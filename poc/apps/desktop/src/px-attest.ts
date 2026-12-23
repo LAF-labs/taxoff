@@ -8,6 +8,7 @@ export const ATTEST_ROOTS: readonly string[] = [
 ];
 
 const KEY_DESCRIPTION_OID = '2b06010401d679020111';
+const VM_KEY_OID = '2b06010401d67902011d01';
 const TEE = 1;
 const PURPOSE_SIGN_ONLY = '3103020102';
 const ALGORITHM_EC = 3;
@@ -65,13 +66,13 @@ const uint = (b: Uint8Array): number => {
   return b.reduce((n, x) => n * 256 + x, 0);
 };
 
-function keyDescription(cert: X509Certificate): Uint8Array | null {
+function extension(cert: X509Certificate, oid: string): Uint8Array | null {
   const tbs = tlvs(tlvs(only(cert.raw).body)[0]!.body);
   const extensions = tbs.at(-1);
   if (extensions?.tag !== 3) return null;
   for (const e of tlvs(only(extensions.body).body)) {
     const parts = tlvs(e.body);
-    if (Buffer.from(parts[0]!.body).toString('hex') === KEY_DESCRIPTION_OID) return only(parts.at(-1)!.body).body;
+    if (Buffer.from(parts[0]!.body).toString('hex') === oid) return parts.at(-1)!.body;
   }
   return null;
 }
@@ -89,11 +90,11 @@ function fault(chain: readonly string[], pub: Uint8Array, deviceId: string): PxA
   if (!leaf || !issuers.length) return 'attest_chain';
   if (!issuers.every((issuer, i) => certs[i]!.verify(issuer.publicKey))) return 'attest_chain';
   if (!ATTEST_ROOTS.includes(spki(issuers.at(-1)!))) return 'attest_chain';
-  const described = keyDescription(leaf);
-  if (!described || issuers.some((c) => keyDescription(c))) return 'attest_chain';
+  const described = extension(leaf, KEY_DESCRIPTION_OID);
+  if (!described || issuers.some((c) => extension(c, KEY_DESCRIPTION_OID) || extension(c, VM_KEY_OID))) return 'attest_chain';
   if (!samePub(leaf, pub)) return 'attest_key';
 
-  const [, attestLevel, , keyLevel, challenge, , software, hardware] = tlvs(described).map((x) => x.body);
+  const [, attestLevel, , keyLevel, challenge, , software, hardware] = tlvs(only(described).body).map((x) => x.body);
   if (!attestLevel || !keyLevel || !challenge || !software || !hardware) return 'attest_malformed';
   if (!equal(challenge, pxAttestChallenge(deviceId))) return 'attest_challenge';
   if (uint(attestLevel) !== TEE || uint(keyLevel) !== TEE) return 'attest_level';
