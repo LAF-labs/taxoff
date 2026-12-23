@@ -163,7 +163,6 @@ export async function openQaDoor(shell: Shell, o: { socket: string; log: EventLo
     if (!runs.certOffered(def.code)) throw new Error('cert.not_offered');
     if (runs.anyActive()) throw new Error('busy');
     const inputs = card?.cert?.inputs ?? certInputsFor(def, '', kstDate(Date.now()), target);
-    if (checkOnly && def.portal !== 'hometax') throw new Error('check_only_hometax');
     if (dryRun) return { dryRun: true, code: def.code, name: def.name, portal: def.portal, inputs };
     const run = (!checkOnly && card) || runs.createCertDraft(def.code, inputs, checkOnly ? { checkOnly: 'session' } : {});
     emit({ event: 'run', cert: certView(run) });

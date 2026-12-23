@@ -40,7 +40,7 @@ export function chromeLikeUserAgent(fallback = app.userAgentFallback, chromeVers
   const major = chromeVersion.split('.')[0];
   return fallback
     .split(' ')
-    .filter((t) => !/^[A-Za-z][\w.-]*\/[\w.-]+$/.test(t) || /^(Mozilla|AppleWebKit|Chrome|Safari)\//.test(t))
+    .filter((t) => !t.includes('/') || /^(Mozilla|AppleWebKit|Chrome|Safari)\//.test(t))
     .join(' ')
     .replace(/Chrome\/[\d.]+/, `Chrome/${major}.0.0.0`);
 }
