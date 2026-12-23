@@ -313,6 +313,7 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
         vatDefault: () => w.runs.vatDefault?.() ?? 'separate',
       } : {}),
       ...(w.runs.createCertDraft ? {
+        openCerts: () => w.runs.list().flatMap((r) => (r.cert && r.status === 'draft' ? [{ runId: r.id, doc: r.cert.code }] : [])),
         cert: (doc: string, purpose: string | null, said: string) => {
           const def = certDocOf(doc);
           if (!def) return { none: true as const };
