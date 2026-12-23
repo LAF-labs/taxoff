@@ -3294,7 +3294,7 @@ const loginCard = () => {
 };
 const accountLinks = () =>
   state.account?.step === 'signed_in' && !devices.gone()
-    ? setList({ 'data-account': 'signed_in' }, setLink('로그아웃', devices.askSignOut, { 'data-act': 'account-signout' }), state.deletion && !state.deletion.deleteAfter && !state.deletion.confirm ? setLink('탈퇴', () => ((state.deletion = { ...state.deletion, confirm: true }), render()), { 'data-act': 'account-delete-open' }) : null)
+    ? setList({ 'data-account': 'signed_in' }, state.lock?.pin ? setItem('휴대폰 번호', null, {}, btn('바꾸기', () => lockCall('account.phone'), 'sx-btn-quiet', { 'data-act': 'phone-change' })) : null, setLink('로그아웃', devices.askSignOut, { 'data-act': 'account-signout' }), state.deletion && !state.deletion.deleteAfter && !state.deletion.confirm ? setLink('탈퇴', () => ((state.deletion = { ...state.deletion, confirm: true }), render()), { 'data-act': 'account-delete-open' }) : null)
     : null;
 const IDLE_LOCK = [[5, '5분'], [15, '15분'], [30, '30분'], [60, '1시간']];
 const lockCard = () => {
@@ -3995,6 +3995,7 @@ window.sax.onEvent((ev) => {
     return resumeAsk();
   }
   if (ev.type === 'pin-changed') return void (pinChanged() || toast('PIN을 바꿨어요', 'done'));
+  if (ev.type === 'phone-changed') return void (ev.error ? toast(accountErrText(ev.error)) : toast('번호를 바꿨어요', 'done'));
   if (ev.type === 'account') {
     setAccount(ev.account);
     if (state.view === 'settings' || loginGate()) render();

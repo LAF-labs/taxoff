@@ -140,14 +140,14 @@ describe('함수 진입점 공용(serviceEnv·restorePath·functionEntry·cronEn
   it('cron 함수는 GET + 32자 이상 CRON_SECRET의 Bearer로만 정리를 돌린다', async () => {
     let swept = 0;
     const secret = hex();
-    const f = await serve(cronEntry({ cronSecret: secret, run: async () => void swept++ }));
+    const f = await serve(cronEntry({ cronSecret: secret, sweep: async () => void swept++ }));
     assert.equal((await f.req('GET', '/api/cron')).status, 401);
     assert.equal((await f.req('GET', '/api/cron', { headers: { authorization: 'Bearer wrong' } })).status, 401);
     assert.equal((await f.req('POST', '/api/cron', { headers: { authorization: `Bearer ${secret}` } })).status, 401);
     assert.equal((await f.req('GET', '/api/cron', { headers: { authorization: `Bearer ${secret}` } })).status, 200);
     assert.equal(swept, 1);
     f.close();
-    const weak = await serve(cronEntry({ cronSecret: 'short', run: async () => void swept++ }));
+    const weak = await serve(cronEntry({ cronSecret: 'short', sweep: async () => void swept++ }));
     assert.equal((await weak.req('GET', '/api/cron', { headers: { authorization: 'Bearer short' } })).status, 401);
     weak.close();
     assert.equal(swept, 1);
@@ -294,12 +294,11 @@ describe('한 프로세스 조립(@sax/svc-cloud): 서비스 사이 호출은 HT
 
   it('Vercel api/*.js는 빌드된 dist의 진입점을 기본 내보내기로 둔다(공개·내부·정리 + 레지스트리·레지스트리 재서명)', () => {
     const dir = path.join(DEPLOY, 'vercel', 'api');
-    assert.deepEqual(fs.readdirSync(dir).sort(), ['admin.js', 'charge-cron.js', 'cron.js', 'internal.js', 'registry-cron.js', 'registry.js', 'sax.js']);
+    assert.deepEqual(fs.readdirSync(dir).sort(), ['admin.js', 'cron.js', 'internal.js', 'registry-cron.js', 'registry.js', 'sax.js']);
     for (const [f, fn, pkg] of [
       ['sax', 'cloudFunction', 'cloud'],
       ['internal', 'internalFunction', 'cloud'],
       ['cron', 'cronFunction', 'cloud'],
-      ['charge-cron', 'chargeCronFunction', 'cloud'],
       ['admin', 'adminFunction', 'admin'],
       ['registry', 'registryFunction', 'registry'],
       ['registry-cron', 'registryCronFunction', 'registry'],
@@ -398,9 +397,9 @@ describe('vercel.json 재작성 규칙(tax.laf-co.com 한 origin, 내부 경로 
     assert.equal(routeOf('/admin/v1/status')?.destination, '/api/registry?__p=/admin/v1/:path*');
   });
 
-  it('cron은 정리(/api/cron), 청구(/api/charge-cron), 레지스트리 재서명(/api/registry-cron) 셋, 공개 함수는 게이트웨이 때문에 60초', () => {
-    assert.deepEqual(vercel.crons.map((x) => x.path), ['/api/cron', '/api/charge-cron', '/api/registry-cron']);
-    assert.deepEqual(Object.keys(vercel.functions).sort(), ['api/admin.js', 'api/charge-cron.js', 'api/cron.js', 'api/internal.js', 'api/registry-cron.js', 'api/registry.js', 'api/sax.js']);
+  it('cron은 정리(/api/cron)와 레지스트리 재서명(/api/registry-cron) 둘, 공개 함수는 게이트웨이 때문에 60초', () => {
+    assert.deepEqual(vercel.crons.map((x) => x.path), ['/api/cron', '/api/registry-cron']);
+    assert.deepEqual(Object.keys(vercel.functions).sort(), ['api/admin.js', 'api/cron.js', 'api/internal.js', 'api/registry-cron.js', 'api/registry.js', 'api/sax.js']);
     assert.deepEqual(vercel.functions['api/sax.js'], { maxDuration: 60 });
   });
 
@@ -420,7 +419,7 @@ describe('vercel.json 재작성 규칙(tax.laf-co.com 한 origin, 내부 경로 
         assert.ok(!path.posix.matchesGlob(rel('lib/database.js'), glob!), f);
       }
     }
-    for (const f of ['api/sax.js', 'api/internal.js', 'api/cron.js', 'api/charge-cron.js', 'api/admin.js']) assert.equal((vercel.functions[f] as { excludeFiles?: string }).excludeFiles, undefined, f);
+    for (const f of ['api/sax.js', 'api/internal.js', 'api/cron.js', 'api/admin.js']) assert.equal((vercel.functions[f] as { excludeFiles?: string }).excludeFiles, undefined, f);
   });
 
   it('레지스트리: 공개 정적 GET은 공개 버킷의 같은 경로로, 로그 GET·게시 PUT만 레지스트리 함수로(__p가 원래 경로). 다른 함수와 겹치지 않는다', () => {
@@ -480,8 +479,8 @@ describe('Supabase 마이그레이션 내보내기', () => {
     for (const [name, digest] of Object.entries(applied)) assert.equal(createHash('sha256').update(out.get(name) ?? '').digest('hex'), digest, name);
     const names = [...out.keys()];
     assert.deepEqual(names, [...names].sort());
-    assert.deepEqual(names.slice(7), ['20261106020100_sax_account.sql', '20261107000100_sax_account.sql', '20261113000100_sax_gateway.sql', '20261116000100_sax_account.sql', '20261116010100_sax_account.sql', '20261116010200_sax_gateway.sql', '20261117000100_sax_account.sql', '20261117010100_sax_account.sql', '20261118000100_sax_account.sql', '20261119000100_sax_account.sql', '20261119010100_sax_relay.sql', '20261124000100_sax_account.sql', '20261124010100_sax_account.sql', '20261124020100_sax_gateway.sql', '20261124100100_sax_account.sql', '20261127000100_sax_account.sql', '20261130000100_sax_gateway.sql', '20261201000100_sax_account.sql', '20261204000100_sax_account.sql', '20261217000100_sax_account.sql', '20261217010100_sax_gateway.sql', '20261217020100_sax_registry.sql', '20261222000100_sax_account.sql', '20261223010100_sax_account.sql']);
-    assert.deepEqual(SUPABASE_PHASES.map((p) => p.services.map((s) => `${s.name}:${s.versions.from}-${s.versions.to}`)), [['account:1-1', 'gateway:1-1', 'relay:1-1', 'push:1-1'], ['registry:1-1'], ['account:2-2'], ['account:3-3'], ['gateway:2-2'], ['account:4-4'], ['account:5-6', 'gateway:3-3'], ['account:7-8'], ['account:9-9'], ['account:10-10'], ['account:11-11'], ['relay:2-2'], ['account:12-12'], ['account:13-13'], ['gateway:4-4'], ['account:14-14'], ['account:15-15'], ['gateway:5-5'], ['account:16-16'], ['account:17-17'], ['account:18-18'], ['gateway:6-6'], ['registry:2-2'], ['account:19-19'], ['account:20-20']]);
+    assert.deepEqual(names.slice(7), ['20261106020100_sax_account.sql', '20261107000100_sax_account.sql', '20261113000100_sax_gateway.sql', '20261116000100_sax_account.sql', '20261116010100_sax_account.sql', '20261116010200_sax_gateway.sql', '20261117000100_sax_account.sql', '20261117010100_sax_account.sql', '20261118000100_sax_account.sql', '20261119000100_sax_account.sql', '20261119010100_sax_relay.sql', '20261124000100_sax_account.sql', '20261124010100_sax_account.sql', '20261124020100_sax_gateway.sql', '20261124100100_sax_account.sql', '20261127000100_sax_account.sql', '20261130000100_sax_gateway.sql', '20261201000100_sax_account.sql', '20261204000100_sax_account.sql', '20261217000100_sax_account.sql', '20261217010100_sax_gateway.sql', '20261217020100_sax_registry.sql', '20261222000100_sax_account.sql', '20261223000100_sax_gateway.sql', '20261223010100_sax_account.sql', '20261223020100_sax_account.sql']);
+    assert.deepEqual(SUPABASE_PHASES.map((p) => p.services.map((s) => `${s.name}:${s.versions.from}-${s.versions.to}`)), [['account:1-1', 'gateway:1-1', 'relay:1-1', 'push:1-1'], ['registry:1-1'], ['account:2-2'], ['account:3-3'], ['gateway:2-2'], ['account:4-4'], ['account:5-6', 'gateway:3-3'], ['account:7-8'], ['account:9-9'], ['account:10-10'], ['account:11-11'], ['relay:2-2'], ['account:12-12'], ['account:13-13'], ['gateway:4-4'], ['account:14-14'], ['account:15-15'], ['gateway:5-5'], ['account:16-16'], ['account:17-17'], ['account:18-18'], ['gateway:6-6'], ['registry:2-2'], ['account:19-19'], ['gateway:7-7'], ['account:21-21'], ['account:22-22']]);
   });
 
   it('비밀번호·키 같은 값은 생성 SQL에 없다', () => {

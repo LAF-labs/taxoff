@@ -457,7 +457,7 @@ CREATE INDEX ON doc_index(account_id, slot_token, doc_type, expires_on);
 
 ## 10. 계정 공유 기록 (ADR-048 결정 5, `[검토]` SP-5)
 
-계정의 PC(3대까지)와 폰(3대까지)이 **발급 기록·거래처·내 사업자·받을 돈과 낼 돈 요약·맡긴 일**을 같이 쓴다. 대화, 문서함 파일, 계좌 거래내역, 금고는 싣지 않는다. 구현은 `poc/packages/remote/src/share.ts`(줄 봉인·서명·검증·합치기)와 계정 서비스(`share_rows`·`share_tasks`, D09 §2.3)다. PC 쪽은 금고 키 연산(D05 §5.1 `crypto.shareKey`·`crypto.signShare`), main의 동기화(`poc/apps/desktop/src/share-sync.ts`), 엔진 장부(`poc/packages/engine/src/share/service.ts`, 아래 "PC 장부")다. 폰에는 PC가 라이브 세션의 `share.key`(D08 §6, remote-envelope v1.9)로 열쇠를 준다. 받은 거래처는 그 PC의 거래처 목록에 반영한다(아래 "받은 거래처"). 맡긴 일의 실행, 돈 요약 올리기, 폰 앱이 줄을 읽는 일은 다음 PR이다.
+계정의 PC(2대까지)와 폰(3대까지)이 **발급 기록·거래처·내 사업자·받을 돈과 낼 돈 요약·맡긴 일**을 같이 쓴다. 대화, 문서함 파일, 계좌 거래내역, 금고는 싣지 않는다. 구현은 `poc/packages/remote/src/share.ts`(줄 봉인·서명·검증·합치기)와 계정 서비스(`share_rows`·`share_tasks`, D09 §2.3)다. PC 쪽은 금고 키 연산(D05 §5.1 `crypto.shareKey`·`crypto.signShare`), main의 동기화(`poc/apps/desktop/src/share-sync.ts`), 엔진 장부(`poc/packages/engine/src/share/service.ts`, 아래 "PC 장부")다. 폰에는 PC가 라이브 세션의 `share.key`(D08 §6, remote-envelope v1.9)로 열쇠를 준다. 받은 거래처는 그 PC의 거래처 목록에 반영한다(아래 "받은 거래처"). 맡긴 일의 실행, 돈 요약 올리기, 폰 앱이 줄을 읽는 일은 다음 PR이다.
 
 **키**
 

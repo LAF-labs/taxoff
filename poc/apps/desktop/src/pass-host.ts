@@ -20,12 +20,16 @@ export interface PassWindow {
   close(): void;
 }
 
-export interface RunPassOptions {
-  client: Pick<AccountClient, 'startPass' | 'redeemPass'>;
+interface WaitPassOptions {
+  client: Pick<AccountClient, 'startPass'>;
   install: string;
   open: (url: string, windowKey: string) => PassWindow;
-  log: (name: string, data: Record<string, string | number>) => void;
   pollMs?: number;
+}
+
+export interface RunPassOptions extends WaitPassOptions {
+  client: Pick<AccountClient, 'startPass' | 'redeemPass'>;
+  log: (name: string, data: Record<string, string | number>) => void;
 }
 
 const PASS_POLL_MS = 1_500;
@@ -33,11 +37,18 @@ const codeOf = (e: unknown): string => String((e as { code?: unknown } | null)?.
 const TRANSIENT = new Set(['net.network', 'net.timeout', 'server.internal', 'server.unknown']);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** 확인을 마친 계정을 돌려준다. 사람이 마치지 않고 창을 닫았으면 null이다. */
+export async function runPass(o: RunPassOptions): Promise<PassCheck | null> {
+  const r = await waitPass(o, (passId) => o.client.redeemPass(passId));
+  o.log('main.pass', { result: r === null ? 'closed' : r.created ? 'created' : 'found' });
+  return r;
+}
+
 /**
- * 대행사 창을 열고, 사람이 휴대폰으로 확인을 마칠 때까지 서버에 결과를 묻는다. 확인을 마치면 창을 닫고 계정을 돌려준다.
+ * 대행사 창을 열고, 사람이 휴대폰으로 확인을 마칠 때까지 finish로 서버에 결과를 묻는다. 확인을 마치면 창을 닫고 그 답을 돌려준다.
  * 사람이 창을 닫으면 마지막으로 한 번 더 묻고, 그때도 아직이면 null이다.
  */
-export async function runPass(o: RunPassOptions): Promise<PassCheck | null> {
+export async function waitPass<T>(o: WaitPassOptions, finish: (passId: string) => Promise<T>): Promise<T | null> {
   const { passId, url, expiresInSec, windowKey } = await o.client.startPass(o.install);
   const expiresAt = Date.now() + expiresInSec * 1000;
   const win = o.open(url, windowKey);
@@ -47,17 +58,12 @@ export async function runPass(o: RunPassOptions): Promise<PassCheck | null> {
     for (;;) {
       const last = closed;
       try {
-        const r = await o.client.redeemPass(passId);
-        o.log('main.pass', { result: r.created ? 'created' : 'found' });
-        return r;
+        return await finish(passId);
       } catch (e) {
         const code = codeOf(e);
         if (code !== 'account.pass_pending' && !(TRANSIENT.has(code) && !last && Date.now() < expiresAt)) throw e;
       }
-      if (last) {
-        o.log('main.pass', { result: 'closed' });
-        return null;
-      }
+      if (last) return null;
       await Promise.race([sleep(o.pollMs ?? PASS_POLL_MS), win.closed]);
     }
   } finally {

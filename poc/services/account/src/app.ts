@@ -16,7 +16,7 @@ import {
   type TokenVerifier,
   type Limits,
 } from '@sax/svc-shared';
-import { ACCOUNT, DEVICE, FEEDBACK, INVOICE_MAIL, ISSUE_LOCK, MS, PASS } from './constants.ts';
+import { ACCOUNT, DEVICE, FEEDBACK, INVOICE_MAIL, ISSUE_LOCK, MEMBER, MS, PASS } from './constants.ts';
 import { pageHeaders } from './pg-toss.ts';
 import { PASS_WINDOW_COOKIE, passWindowCookie } from './pass.ts';
 import { plainPdf } from './pdf.ts';
@@ -69,9 +69,10 @@ const V = {
   deviceToken: validator<{ deviceId: string; scopes?: Scope[]; model?: string }>(obj({ deviceId: S.uuid4, scopes: { type: 'array', minItems: 1, maxItems: ALL_SCOPES.length, uniqueItems: true, items: { enum: [...ALL_SCOPES] } }, model: { type: 'string', minLength: 1, maxLength: 40 } }, ['deviceId'])),
   passRedeem: validator<{ passId: string }>(obj({ passId: S.token })),
   passWebSend: validator<{ txn: string; phone: string }>(obj({ txn: S.token, phone: { type: 'string', pattern: '^[0-9 -]{0,13}$' } })),
-  passWebVerify: validator<{ txn: string; phone: string; code: string; st: string; exp: string }>(
-    obj({ txn: S.token, phone: { type: 'string', pattern: '^[0-9]{10,11}$' }, code: { type: 'string', pattern: '^[0-9]{0,6}$' }, st: S.hex64, exp: { type: 'string', pattern: '^[0-9]{13}$' } }),
+  passWebVerify: validator<{ txn: string; phone: string; code: string; st: string; exp: string; name?: string }>(
+    obj({ txn: S.token, phone: { type: 'string', pattern: '^[0-9]{10,11}$' }, code: { type: 'string', pattern: '^[0-9]{0,6}$' }, st: S.hex64, exp: { type: 'string', pattern: '^[0-9]{13}$' }, name: { type: 'string', minLength: 1, maxLength: 40 } }, ['txn', 'phone', 'code', 'st', 'exp']),
   ),
+  business: validator<{ regNo: string }>(obj({ regNo: { type: 'string', pattern: '^[1-9][0-9]{9}$' } })),
   passStart: validator<{ tag?: string }>(obj({ tag: S.b64key32 }, [])),
   passShare: validator<{ sp: string; tag?: string }>(obj({ sp: S.b64key32, tag: S.b64key32 }, ['sp'])),
   unlockLogin: validator<{ session: string; Tx: string }>(obj({ session: { type: 'string', pattern: '^sxs1\\.[A-Za-z0-9_-]{43}$' }, Tx: S.b64key32 })),
@@ -245,6 +246,20 @@ export function accountRouter(o: AccountAppOpts): Router {
   r.add('POST', '/v1/devices/:id/reactivate', async (ctx) => {
     const c = await desktop(ctx);
     await svc.reactivate({ accountId: c.acc, deviceId: c.dev }, ctx.params.id!);
+    return json(204, undefined);
+  });
+
+  r.add('POST', '/v1/account/phone', async (ctx) => {
+    const c = await desktop(ctx);
+    await limit(`phone:${await devSalt.hash(c.dev)}`, PASS.redeemsPerDeviceHour, MS.H);
+    await svc.changePhone(c.acc, V.passRedeem(ctx.body).passId);
+    return json(204, undefined);
+  });
+  r.add('GET', '/v1/account/business', async (ctx) => json(200, { collect: await svc.collectsBusiness((await desktop(ctx)).acc) }));
+  r.add('PUT', '/v1/account/business', async (ctx) => {
+    const c = await desktop(ctx);
+    await limit(`business:${await devSalt.hash(c.dev)}`, MEMBER.businessPutsPerDeviceDay, MS.D);
+    await svc.addBusiness(c.acc, V.business(ctx.body).regNo);
     return json(204, undefined);
   });
 

@@ -53,8 +53,8 @@ Phase 1 클라우드 배포 구성이다. 근거는 다음과 같다.
 
 | 서비스 | 이름(`<서비스>__` 접두) |
 |---|---|
-| 계정 `ACCOUNT__` | `DATABASE_URL` ⚿, `TOKEN_SIGNING_SEED` ⚿, `TOKEN_KID`, `LIMIT_ID_KEY` ⚿, `ACCOUNT_PUBLIC_ORIGIN`, `BILLING_RETURN_URL`, `PG_PROVIDER`(`mock`, 토스를 켤 때만 `toss`), `MOCK_PG_SECRET` ⚿, `TOSS_CLIENT_KEY`·`TOSS_SECRET_KEY` ⚿·`BILLING_KEY_SEAL_KEY` ⚿(`PG_PROVIDER=toss`일 때만), `MAIL_PROVIDER`(`mock`, SES를 켤 때만 `ses`, 3절 6번·아래 ⑤), `SES_FROM_ADDRESS`·`SES_ACCESS_KEY_ID` ⚿·`SES_SECRET_ACCESS_KEY` ⚿(`MAIL_PROVIDER=ses`일 때만), `PASS_PROVIDER`(`mock`·`sms`, 대행사 계약 뒤 그 값), `PASS_CI_KEY` ⚿, `SOLAPI_API_KEY`·`SOLAPI_API_SECRET` ⚿·`SOLAPI_SENDER`(`PASS_PROVIDER=sms`일 때만), `STOP_HOOK_URLS`, `RELAY_INTERNAL_URL`, `DOCS_S3_ENDPOINT`·`DOCS_S3_REGION`·`DOCS_S3_BUCKET`·`DOCS_S3_ACCESS_KEY_ID` ⚿·`DOCS_S3_SECRET_ACCESS_KEY` ⚿(문서함, 없으면 문서함 경로만 404, 아래 3절 3.12) |
-| 게이트웨이 `GATEWAY__` | `DATABASE_URL` ⚿, `GATEWAY_PUBLIC_ORIGIN`, `RUN_TOKEN_SEED` ⚿, `LIMIT_ID_KEY` ⚿, `CACHE_KEY_SECRET` ⚿, `SAFETY_ID_KEY` ⚿, `REPLAY_TAG_KEY` ⚿, `RUN_SCOPE_KEY` ⚿, `GW_PROVIDER`(`openai+openrouter`), `OPENAI_API_KEY` ⚿, `OPENROUTER_API_KEY` ⚿, `OPENROUTER_ZDR`, `OPENROUTER_DATA_COLLECTION`, `OPENROUTER_PROVIDERS`, `MODEL_DECIDE`, `MODEL_RESPOND`, `MODEL_AGENT`(선택), `GW_RESPOND_PROVIDER`(선택, 시험 중 `anthropic`), `ANTHROPIC_API_KEY` ⚿(`anthropic`일 때), `GW_MONTHLY_TOKENS`, `GW_PRICES_JSON`, `NTS_PROVIDER`(`odcloud`), `NTS_BIZ_API_KEY` ⚿, `NTS_BIZ_API_BASE` |
+| 계정 `ACCOUNT__` | `DATABASE_URL` ⚿, `TOKEN_SIGNING_SEED` ⚿, `TOKEN_KID`, `LIMIT_ID_KEY` ⚿, `ACCOUNT_PUBLIC_ORIGIN`, `BILLING_RETURN_URL`, `PG_PROVIDER`(`mock`, 토스를 켤 때만 `toss`), `MOCK_PG_SECRET` ⚿, `TOSS_CLIENT_KEY`·`TOSS_SECRET_KEY` ⚿·`BILLING_KEY_SEAL_KEY` ⚿(`PG_PROVIDER=toss`일 때만), `MAIL_PROVIDER`(`mock`, SES를 켤 때만 `ses`, 3절 6번·아래 ⑤), `SES_FROM_ADDRESS`·`SES_ACCESS_KEY_ID` ⚿·`SES_SECRET_ACCESS_KEY` ⚿(`MAIL_PROVIDER=ses`일 때만), `PASS_PROVIDER`(`mock`·`sms`, 대행사 계약 뒤 그 값), `PASS_CI_KEY` ⚿, `MEMBER_INFO_FROM`·`MEMBER_INFO_KEY` ⚿(처리방침을 게시한 뒤에만, ADR-108), `SOLAPI_API_KEY`·`SOLAPI_API_SECRET` ⚿·`SOLAPI_SENDER`(`PASS_PROVIDER=sms`일 때만), `STOP_HOOK_URLS`, `RELAY_INTERNAL_URL`, `DOCS_S3_ENDPOINT`·`DOCS_S3_REGION`·`DOCS_S3_BUCKET`·`DOCS_S3_ACCESS_KEY_ID` ⚿·`DOCS_S3_SECRET_ACCESS_KEY` ⚿(문서함, 없으면 문서함 경로만 404, 아래 3절 3.12) |
+| 게이트웨이 `GATEWAY__` | `DATABASE_URL` ⚿, `GATEWAY_PUBLIC_ORIGIN`, `RUN_TOKEN_SEED` ⚿, `LIMIT_ID_KEY` ⚿, `CACHE_KEY_SECRET` ⚿, `SAFETY_ID_KEY` ⚿, `REPLAY_TAG_KEY` ⚿, `RUN_SCOPE_KEY` ⚿, `GW_PROVIDER`(`openai+openrouter`), `OPENAI_API_KEY` ⚿, `OPENROUTER_API_KEY` ⚿, `OPENROUTER_ZDR`, `OPENROUTER_DATA_COLLECTION`, `OPENROUTER_PROVIDERS`, `MODEL_DECIDE`, `MODEL_RESPOND`, `MODEL_AGENT`(선택), `GW_RESPOND_PROVIDER`(선택, 시험 중 `anthropic`), `ANTHROPIC_API_KEY` ⚿(`anthropic`일 때), `GW_MONTHLY_TOKENS`, `GW_DAILY_SPEND_USD`(선택), `NTS_PROVIDER`(`odcloud`), `NTS_BIZ_API_KEY` ⚿, `NTS_BIZ_API_BASE` |
 | 릴레이 `RELAY__` | `DATABASE_URL` ⚿, `QUEUE_KEY` ⚿, `LIMIT_ID_KEY` ⚿, `RELAY_PUBLIC_ORIGIN` |
 | 푸시 `PUSH__` | `DATABASE_URL` ⚿, `PUSH_TOKEN_KEY` ⚿, `LIMIT_ID_KEY` ⚿, `PUSH_PUBLIC_ORIGIN`, `PUSH_PROVIDER`(`mock`, 깨우기를 켤 때 `apns`), `APNS_TEAM_ID`·`APNS_KEY_ID`·`APNS_TOPIC`·`APNS_P8` ⚿(`apns`·`sandbox`일 때만, ADR-053) |
 | 백오피스 `ADMIN__` | `INVITES`(비밀번호를 정하는 1회용 링크의 해시, [`admin-invite.sh`](admin-invite.sh)가 넣는다). DB와 결제 값은 `ACCOUNT__`·`GATEWAY__`를 같이 쓴다 |
@@ -156,6 +156,8 @@ Phase 1 클라우드 배포 구성이다. 근거는 다음과 같다.
   - `2026120400…`: 계정 마이그레이션 017(ADR-080 결정 7에서 지운 길의 표와 칸: `login_codes`, `unlock_email_shares`, `unlock_codes`, `recovery_keys`, `key_escrow`, `key_escrow_off`, `pc_links`, `pc_moves`, `share_*`, `accounts.aik_*`·`device_list_*`, `devices.email_hold_until`, `20261204000100_sax_account.sql`). **새 계정 코드를 배포한 뒤에 적용한다**(옛 코드의 주기 작업이 이 표를 쓴다, 결정 9). 순서: 016 적용 → PR 머지된 main으로 게이트웨이와 PC 앱 같은 커밋 배포 → 017 적용.
   - `2026121702…`: 레지스트리 마이그레이션 002(경로별 기준선 원문 `log_docs`, ADR-043 결정 8, `20261217020100_sax_registry.sql`). 역할 파일 없음. 새 표 하나뿐이다. **레지스트리 코드보다 먼저 적용한다**(새 코드는 게시와 재서명마다 이 표를 읽고 쓴다). 적용한 뒤 첫 cron이 마지막 로그 줄과 같은 버킷 파일을 기준선으로 받는다.
   - `2026122200…`: 계정 마이그레이션 019(백오피스 ADR-102: `accounts.promo_until`·`admin_name`, 새 표 `payments`·`admin_users`·`admin_sessions`·`admin_log`, `20261222000100_sax_account.sql`). 역할 파일 없음. 더하기만 해서 옛 코드도 그대로 돈다. **계정 코드보다 먼저 적용한다**(새 코드는 결제마다 `payments`에 쓴다). 토스 live 키를 넣기 전에 배포해야 첫 실결제부터 기록된다.
+  - `2026122300…`: 게이트웨이 마이그레이션 007(회원·날짜별 AI 사용 표 `usage_by_day`, ADR-067 개정 2026-12-23, `20261223000100_sax_gateway.sql`). 역할 파일 없음. 더하기만 해서 옛 코드도 그대로 돈다. **게이트웨이 코드보다 먼저 적용한다**(새 코드는 모델 호출마다 이 표를 읽고 쓴다). 옛 금액은 옮기지 않아 배포한 주의 대화 사용량과 그달 토큰 수가 0에서 다시 시작한다.
+  - `2026122301…`: 계정 마이그레이션 021(회원 정보 ADR-108: `accounts.trial_until`, `pass_checks.name`·`phone_sealed`, 새 표 `member_info`·`member_businesses`·`payer_archive`·`left_phones`, `20261223010100_sax_account.sql`). 역할 파일 없음. 더하고 운영자가 적은 이름을 옮겨 적기만 해서 옛 코드도 그대로 돈다. **계정·백오피스 코드보다 먼저 적용하고 바로 배포한다**(그 사이 옛 백오피스에서 바꾼 이름은 옮겨지지 않는다).
 - **증분 내보내기**: 적용된 단계의 파일은 바꾸지 않는다(Supabase는 파일 이름으로 적용 여부를 기억한다). 시험이 적용된 단계 파일의 SHA-256을 고정한다. 새 서비스나 새 마이그레이션은 `SUPABASE_PHASES`(`services/shared/src/supabase.ts`)에 새 단계로 더한다.
 
 ```bash
@@ -308,3 +310,27 @@ cd poc && node --conditions=development services/deploy/check-vercel-output.ts <
 - **패키지 게시 크기**: 게시 PUT 본문은 base64 JSON이라 함수 요청 상한(4.5MB) 때문에 원본 약 3.3MB를 넘는 `.sxp`는 함수로 올릴 수 없다. 그 크기가 생기면 관문 검증 뒤 서명된 업로드 URL로 바로 올리는 경로를 더한다(후속).
 - Supabase 공개 객체가 S3로 넣은 `Cache-Control`·`Content-Type`을 그대로 돌려주는지는 배포 뒤 스모크로 확인한다.
 - 게시 PUT의 직렬화(`serial`)는 인스턴스 안에서만이다. 운영자 게시 둘이 다른 인스턴스에서 겹치면 나중 쓰기가 이긴다(기존 상시 서버와 같은 한계, 게시는 운영자 한 명이 한다). 재서명과 게시가 겹치는 경우는 위 `changed`로 막는다.
+
+## 8. 출시(서버와 앱)
+
+0.1.57부터 적용한다.
+
+1. 기능 브랜치에서 일하고 PR로 `main`에 합친다. 개발용 브랜치는 두지 않는다.
+2. `main`은 언제나 배포할 수 있어야 한다. 아직 나가면 안 되는 것은 합치지 않거나 꺼 둔 채로 합친다.
+3. `main`의 커밋 하나를 골라 배포하고 그 커밋에 태그를 단다(`v0.1.57`).
+4. 서버와 앱은 같은 커밋이다. 순서는 DB, 서버, 앱이다.
+5. `release/*` 브랜치는 급한 수정에만 쓰고, 그 수정은 바로 `main`에도 넣는다. 지금 운영 서버에 있는 것이 빠진 커밋으로는 서버를 배포하지 않는다(`release/0.1.55`, `release/0.1.56`에는 백오피스가 없다).
+6. 배포하기 전에 두 사람이 서로 버전과 내용을 알린다. 둘 다 자기 Mac에서 배포할 수 있다.
+
+`<커밋>`은 모든 단계에서 같은 전체 SHA다. Mac 앱과 Windows 설치본은 서버를 배포하기 전에 만들어 둔다.
+
+| 순서 | 할 일 |
+|---|---|
+| 준비 | 서명 신원이 있는 Mac: `bash poc/scripts/release-mac.sh <판> <커밋>`. Windows: `gh workflow run ci.yml -R LAF-labs/taxoff --ref main -f windows_installer=true -f version=<판>`. 실행의 커밋이 `<커밋>`인지 확인하고 `gh run download`로 받는다 |
+| DB | [4절](#4-마이그레이션-적용-절차)에서 이 판에 새로 생긴 파일만 넣는다. 운영에는 `supabase db push`를 돌리지 않는다. 직접 넣은 파일은 Supabase 기록에 없어 다시 실행될 수 있다. "새 계정 코드를 배포한 뒤에"라고 적힌 단계만 서버 다음에 넣는다 |
+| 서버 | `git archive <커밋>`으로 푼 깨끗한 사본에 `.vercel/project.json`(`publish-update.sh`의 `VERCEL_PROJECT`)을 두고 4절의 함수 묶음 점검을 한 뒤 `vercel deploy --prod --yes`. 이전 배포 주소를 먼저 적어 둔다. [5절](#5-배포-뒤-스모크사용자-또는-팀장)이 틀리면 `vercel rollback <이전 배포>` |
+| 앱 | `bash poc/scripts/publish-update.sh <release-mac.sh 결과 out> --win <Windows 폴더>`. 서버가 새 앱의 대화 판을 모르면 스스로 멈춘다 |
+| 홈택스·정부24 패키지 | 실제 통과가 기록된 것만 [PUBLISH-H01.md](../registry/PUBLISH-H01.md)대로 올린다. 이번 앱부터 되는 패키지는 `--min-app-version <판>`을 붙인다 |
+| 태그 | `git tag -a v<판> <커밋> -m "<판>" && git push origin v<판>` |
+
+폰의 [chat-core](../../packages/chat-core/)는 새 서버가 나간 뒤에 맞춘다.

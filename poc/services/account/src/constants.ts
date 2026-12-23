@@ -16,7 +16,7 @@ export const NOTICE = {
 } as const;
 
 export const DEVICE = {
-  maxDesktops: 3,
+  maxDesktops: 2,
   maxMobiles: 3,
   churnWindowDays: 30,
   churnDesktop: 5,
@@ -36,6 +36,8 @@ export const PASS = {
   startsPerIpHour: 20,
   returnsPerIpHour: 40,
   redeemsPerIpHour: 8000,
+  /** 번호 바꾸기는 창을 연 10분 동안 1.5초마다 묻는다 */
+  redeemsPerDeviceHour: 1200,
   sharePutsPerDeviceHour: 30,
   unlocksPerDeviceHour: 5,
 } as const;
@@ -109,6 +111,16 @@ export const BILLING = {
   pastDueGraceMs: 3 * D,
   refundSettleAfterMs: 5 * 60_000,
   refundSettleForMs: 14 * D,
+} as const;
+
+/** 회원 정보(ADR-108) */
+export const MEMBER = {
+  noticeMs: 30 * D,
+  payerKeepYears: 5,
+  leftPhoneKeepMs: 365 * D,
+  blockedKeepMs: 7 * D,
+  consent: 'member-info-1',
+  businessPutsPerDeviceDay: 60,
 } as const;
 
 export const MS = { H, D };
