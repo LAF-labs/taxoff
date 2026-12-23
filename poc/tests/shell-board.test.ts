@@ -103,7 +103,7 @@ describe('서류 알림', () => {
 
 describe('알림함 시각과 지우기', () => {
   const inv = (detail = 'A상사에 지난달처럼 110만원 발급할까요?'): BoardItem => ({ id: 'cp:2026-11:A상사', kind: 'invoice', label: '세금계산서', detail, tone: null, target: { to: 'again', counterpartyId: 'a', draft: { amount: 1_100_000, vat: 'included', item: null } } });
-  const dep = (n: number, about = Array.from({ length: n }, (_, i) => `t${i}`)): BoardItem => ({ id: 'bank-review', kind: 'deposit', label: '입금 확인', detail: `누가 보냈는지 모르는 입금이 ${n}건 있어요.`, tone: null, target: { to: 'view', view: 'bank', filter: 'review' }, about });
+  const dep = (n: number, about = Array.from({ length: n }, (_, i) => `t${i}`)): BoardItem => ({ id: 'bank-review', kind: 'deposit', label: '입금 확인', detail: `맞춰 볼 입금이 ${n}건 있어요.`, tone: null, target: { to: 'view', view: 'bank', filter: 'review' }, about });
   const board = (...items: BoardItem[]): Board => ({ month: '2026-11', items, setup: [] });
   const T1 = '2026-11-05T01:00:00.000Z';
   const T2 = '2026-11-05T03:00:00.000Z';

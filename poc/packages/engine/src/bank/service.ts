@@ -10,7 +10,7 @@ import { SOURCE_NEEDS_USER, SourceError, type SourceProgress, type SourceRow, ty
 import { analyzeCashFlow, cashFlowMonths, classifyTxns, coveredThrough, HUMAN_CATEGORIES, isOwnerAccount, isPayout, isReturned, lastDay, onInvoices, paidPairs, rangesCover, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfCardTxn, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
 import { coveredTo, partnerStep, syncPlan, syncDue, SYNC_KINDS, type SyncRecord } from './hometax-sync.ts';
 import { analyzeReport, periodEnd, REPORT_WINDOWS, reportLines, reportMonthOk, vatDue, type Line, type ReportLineRow, type ReportInput, type ReportPurchase, type VatRegime, type ReportResult, type ReportSales, type ReportWindow, type VatDue } from './report.ts';
-import { addDays, FEE_TOLERANCE, nearReceipt, runMatch, type Arrival, type Candidate, type SplitSuggestion, type MatchCounterparty, type MatchReceivable, type MatchTxn, type Side } from './match.ts';
+import { addDays, FEE_TOLERANCE, nearReceipt, otherPayer, runMatch, type Arrival, type Candidate, type SplitSuggestion, type MatchCounterparty, type MatchReceivable, type MatchTxn, type Side } from './match.ts';
 
 export class BankError extends Error {
   readonly code: string;
@@ -141,8 +141,10 @@ export interface ReceivableView {
   dueIn: number | null;
   overdue: boolean;
   status: ReceivableStatus;
-  arrival: { txnId: string; day: string; amount: number; payer: string | null; bank: string; accountLast4: string; receivableIds: string[]; fit: Candidate['fit'] } | null;
+  arrival: { txnId: string; day: string; amount: number; payer: string | null; otherPayer: string | null; bank: string; accountLast4: string; receivableIds: string[]; fit: Candidate['fit'] } | null;
   via: 'auto' | 'manual' | 'card' | null;
+  /** 붙은 입금 중 거래처와 이름이 다른 첫 입금자 */
+  otherPayer: string | null;
   offAccount: AllocMethod | null;
   sources: Array<'ledger' | 'hometax'>;
   excludedReason: string | null;
@@ -188,7 +190,7 @@ export interface TxnView {
   memo: string | null;
   ignoredReason: string | null;
   assignedCounterpartyId: string | null;
-  candidates: Array<{ receivableIds: string[]; cpName: string | null; fit: Candidate['fit']; named: boolean; amounts: number[]; feeGap: number; reason: string; writtenOn: string; total: number }>;
+  candidates: Array<{ receivableIds: string[]; cpName: string | null; otherPayer: string | null; fit: Candidate['fit']; named: boolean; amounts: number[]; feeGap: number; reason: string; writtenOn: string; total: number }>;
 }
 
 export interface BankSummary {
@@ -1461,14 +1463,15 @@ export class BankService {
     const credit = this.creditsOf(pid, rows, new Map([...byRecv].map(([id, as]) => [id, as.reduce((s, a) => s + a.amount, 0)])));
     const acct = new Map(this.repo.accounts(pid).map((a) => [a.id, a]));
     const { byCard, receiptOn } = this.paidOutside(pid, kind, rows);
-    const arrivalOf = (id: string): ReceivableView['arrival'] => {
+    const arrivalOf = (id: string, cpName: string | null): ReceivableView['arrival'] => {
       const a = arrived.get(id);
       const t = a ? this.repo.txn(a.txnId) : null;
       if (!a || !t) return null;
-      return { txnId: t.id, day: t.day, amount: t.amount, payer: t.payer, bank: acct.get(t.accountId)?.bank ?? '', accountLast4: acct.get(t.accountId)?.last4 ?? '', receivableIds: a.candidate.receivableIds, fit: a.candidate.fit };
+      return { txnId: t.id, day: t.day, amount: t.amount, payer: t.payer, otherPayer: otherPayer(t.payer, cpName), bank: acct.get(t.accountId)?.bank ?? '', accountLast4: acct.get(t.accountId)?.last4 ?? '', receivableIds: a.candidate.receivableIds, fit: a.candidate.fit };
     };
     const list = rows.map((r): ReceivableView => {
       const as = byRecv.get(r.id) ?? [];
+      const cpName = (r.counterpartyId ? cpNames.get(r.counterpartyId) : null) ?? r.cpName;
       // 영수 계산서는 이미 받은 돈이다(현금, 카드 등). 매출에는 들고 받을 돈에는 없다(파이프라인 점검 11-28 F10)
       const paidOutside = r.receipt === '영수' || byCard.has(r.id) || receiptOn.has(r.id);
       const received = paidOutside ? r.total : as.reduce((s, a) => s + a.amount, 0);
@@ -1478,17 +1481,18 @@ export class BankService {
       const waiting = !!r.promisedOn && r.promisedOn >= today;
       // 계산서를 쓴 날부터 거래내역을 다 받지 못한 계좌가 있으면(기록 시작 전이거나 사이에 빠진 달) 그 사이 입금을 앱이 못 봤다. 못 받았다고 하지 않는다(대형 사업자 시험 11-28 B2, 리포트 점검 12-15).
       const unseen = latestDay === null || !seenRanges.length || seenRanges.some((rs) => !rangesCover(rs, r.writtenOn, latestDay));
-      const arrival = r.excludedAt || remaining === 0 ? null : arrivalOf(r.id);
+      const arrival = r.excludedAt || remaining === 0 ? null : arrivalOf(r.id, cpName);
       const status: ReceivableStatus = r.excludedAt ? 'excluded' : remaining === 0 ? 'received' : arrival ? 'arrived' : waiting ? 'waiting' : received > 0 ? 'partial' : stale || unseen ? 'unknown' : 'unpaid';
       const eff = r.promisedOn ?? due;
       const dueIn = eff ? Math.round((Date.parse(`${eff}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000) : null;
       const off = as.find((a) => a.txnId === null && a.method !== 'fee');
       return {
-        id: r.id, counterpartyId: r.counterpartyId, cpName: (r.counterpartyId ? cpNames.get(r.counterpartyId) : null) ?? r.cpName, cpBizNo: r.cpBizNo, item: r.item,
+        id: r.id, counterpartyId: r.counterpartyId, cpName, cpBizNo: r.cpBizNo, item: r.item,
         approvalTail: r.approvalNo ? r.approvalNo.slice(-8) : null, writtenOn: r.writtenOn, total: r.total, tax: r.tax, received, credited, remaining, lastReceivedOn: lastIn.get(r.id) ?? null, dueOn: due, promisedOn: r.promisedOn, dueIn,
         // 영수/청구를 아직 모르는 줄(앱 발급 뒤 홈택스 목록 전, 옛 줄)은 기한 지남으로 치지 않는다
         overdue: (status === 'unpaid' || status === 'partial') && r.receipt === '청구' && dueIn !== null && dueIn < 0,
         status, arrival, via: status === 'received' && !paidOutside ? (as.every((a) => a.decidedBy === 'auto' || a.method === 'fee') ? 'auto' : 'manual') : status === 'received' && byCard.has(r.id) ? 'card' : null,
+        otherPayer: as.map((a) => (a.txnId ? otherPayer(this.repo.txn(a.txnId)?.payer ?? null, cpName) : null)).find((x) => x !== null) ?? null,
         offAccount: off?.method ?? null, sources: [...(r.fromLedger ? ['ledger' as const] : []), ...(r.fromHometax ? ['hometax' as const] : [])], excludedReason: r.excludedReason, excludedOn: r.excludedAt ? kstDay(new Date(r.excludedAt)) : null,
       };
     });
@@ -1502,7 +1506,7 @@ export class BankService {
       payer: t.payer, memo: t.memo, ignoredReason: t.ignoredReason, assignedCounterpartyId: t.assignedCounterpartyId,
       candidates: cands.map((c) => {
         const v = views.get(c.receivableIds[0]!);
-        return { receivableIds: c.receivableIds, cpName: v?.cpName ?? null, fit: c.fit, named: !!c.signal && c.signal !== 'longer', amounts: c.amounts, feeGap: c.feeGap, reason: c.reason, writtenOn: v?.writtenOn ?? '', total: c.receivableIds.reduce((s, id) => s + (views.get(id)?.total ?? 0), 0) };
+        return { receivableIds: c.receivableIds, cpName: v?.cpName ?? null, otherPayer: otherPayer(t.payer, v?.cpName ?? null), fit: c.fit, named: !!c.signal && c.signal !== 'longer', amounts: c.amounts, feeGap: c.feeGap, reason: c.reason, writtenOn: v?.writtenOn ?? '', total: c.receivableIds.reduce((s, id) => s + (views.get(id)?.total ?? 0), 0) };
       }),
     };
   }
@@ -1542,8 +1546,13 @@ export class BankService {
     const m = this.rematch(pid);
     const s = this.sideLists(pid, 'sale', m);
     const o = this.sideLists(pid, 'purchase', m);
+    const nameOf = new Map(s.list.map((v) => [v.id, v.cpName]));
+    const lastPayer = (x: SplitSuggestion) => {
+      const last = x.txnIds.map((id) => this.repo.txn(id)!).reduce((a, b) => (b.day >= a.day ? b : a));
+      return otherPayer(last.payer, nameOf.get(x.receivableId) ?? null);
+    };
     return {
-      consent: this.consentOf(pid), summary: this.summaryOf(pid, s.list, s.review, o.list, o.review, m.splits), unpaid: s.unpaid, received: s.received, excluded: s.excluded, review: s.review, recent: s.recent, splits: m.splits,
+      consent: this.consentOf(pid), summary: this.summaryOf(pid, s.list, s.review, o.list, o.review, m.splits), unpaid: s.unpaid, received: s.received, excluded: s.excluded, review: s.review, recent: s.recent, splits: m.splits.map((x) => ({ ...x, otherPayer: lastPayer(x) })),
       defaultTerms: this.defaultTerms(pid),
       payables: { unpaid: o.unpaid, paid: o.received, excluded: o.excluded, review: o.review, recent: o.recent, defaultTerms: this.defaultTerms(pid, 'purchase') },
     };

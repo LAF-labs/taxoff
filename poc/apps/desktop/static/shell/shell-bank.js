@@ -469,7 +469,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       seen.add(a.txnId);
       const fee = a.fit === 'fee';
       const txn = { id: a.txnId, day: a.day, amount: a.amount, payer: a.payer, bank: a.bank, accountLast4: a.accountLast4 };
-      out.push({ key: a.txnId, kind: 'exact', fee, v, bills: a.receivableIds.map((id) => byId.get(id)).filter(Boolean), txns: [txn], name: v.cpName ?? '거래처 미상', day: a.day, amount: a.amount, gap: left(a.receivableIds) - a.amount, def: true, named: true, accept: [[a.txnId, a.receivableIds, fee]] });
+      out.push({ key: a.txnId, kind: 'exact', fee, v, bills: a.receivableIds.map((id) => byId.get(id)).filter(Boolean), txns: [txn], name: v.cpName ?? '거래처 미상', day: a.day, amount: a.amount, payer: a.otherPayer, gap: left(a.receivableIds) - a.amount, def: true, named: true, accept: [[a.txnId, a.receivableIds, fee]] });
     }
     for (const sp of d.splits ?? []) {
       const v = byId.get(sp.receivableId);
@@ -477,7 +477,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       if (!v || ts.some((t) => !t)) continue;
       for (const t of ts) seen.add(t.id);
       const txns = ts.map((t) => ({ ...t, amount: t.unallocated })).sort((x, y) => (x.day < y.day ? -1 : 1));
-      out.push({ key: `split:${v.id}`, kind: 'split', v, bills: [v], txns, name: v.cpName ?? '거래처 미상', day: txns.at(-1).day, amount: txns.reduce((n, t) => n + t.amount, 0), gap: 0, def: false, named: sp.named, accept: txns.map((t) => [t.id, [v.id], false]) });
+      out.push({ key: `split:${v.id}`, kind: 'split', v, bills: [v], txns, name: v.cpName ?? '거래처 미상', day: txns.at(-1).day, amount: txns.reduce((n, t) => n + t.amount, 0), payer: sp.otherPayer, gap: 0, def: false, named: sp.named, accept: txns.map((t) => [t.id, [v.id], false]) });
     }
     for (const t of review) {
       if (seen.has(t.id)) continue;
@@ -485,7 +485,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       const one = t.candidates.length === 1;
       const base = { key: t.id, t, txns: [{ ...t, amount: t.unallocated }], day: t.day, amount: t.unallocated, def: false };
       if (!c) out.push({ ...base, kind: 'unknown', bills: [], name: t.payer ?? '이름 없는 입금', gap: 0, accept: null });
-      else out.push({ ...base, kind: 'cand', c, bills: c.receivableIds.map((id) => byId.get(id)).filter(Boolean), name: (one ? c.cpName : null) ?? t.payer ?? '이름 없는 입금', gap: one ? left(c.receivableIds) - t.unallocated : 0, named: c.named, accept: one ? [[t.id, c.receivableIds, c.fit === 'fee']] : null });
+      else out.push({ ...base, kind: 'cand', c, bills: c.receivableIds.map((id) => byId.get(id)).filter(Boolean), name: (one ? c.cpName : null) ?? t.payer ?? '이름 없는 입금', payer: one && c.cpName ? c.otherPayer : null, gap: one ? left(c.receivableIds) - t.unallocated : 0, named: c.named, accept: one ? [[t.id, c.receivableIds, c.fit === 'fee']] : null });
     }
     return out.sort((x, y) => (x.day < y.day ? 1 : x.day > y.day ? -1 : 0));
   }
@@ -517,7 +517,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       : short ? `${x.bills.length}건`
       : x.bills.length > 1 ? `계산서 ${x.bills.length}장`
       : `${md(x.bills[0].writtenOn)} 계산서`;
-    return [`${md(x.day)} 입금`, tail];
+    return [x.payer ? [`${md(x.day)} ${x.payer} 입금`, 'payer'] : `${md(x.day)} 입금`, tail];
   };
   const openItem = (x) => () => ((s.mkey = x.key), (s.cp = null), (s.sel = null), (s.detail = null), (s.form = null), (s.assign = null), rerender());
   const itemRow = (x, on, short = false) =>
@@ -863,7 +863,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
         rows.push(listGroup(monthLabel(ym), `${list.filter((x) => x.writtenOn.startsWith(ym)).length}장`, month === null));
         month = ym;
       }
-      rows.push(listRow({ name: v.cpName ?? '거래처 미상', sub: [`${md(v.writtenOn)} 발급`, statusText(v)], end: won(v.total), on: v.id === s.sel, onclick: () => select(v.id, true), attrs: { role: 'listitem', 'data-bank-row': v.id, 'data-bank-status': v.status } }));
+      rows.push(listRow({ name: v.cpName ?? '거래처 미상', sub: [`${md(v.writtenOn)} 발급`, v.via === 'auto' && v.otherPayer ? [`${v.otherPayer} 입금`, 'payer'] : statusText(v)], end: won(v.total), on: v.id === s.sel, onclick: () => select(v.id, true), attrs: { role: 'listitem', 'data-bank-row': v.id, 'data-bank-status': v.status } }));
     }
     return h('div', { class: 'pg-split' }, h('section', { class: 'pg-list', 'aria-label': '받은 계산서' }, h('div', { class: 'pg-rows', role: 'list' }, ...rows)), h('section', { class: 'pg-detail', 'aria-label': '상세' }, detailCard()));
   }

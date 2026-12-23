@@ -9,7 +9,7 @@ describe('알림함 받을 돈·입금 확인', () => {
     const items = bankBoardItems(base);
     assert.deepEqual(items.map((x) => [x.kind, x.label, x.detail, x.tone]), [
       ['recv', '받을 돈', '기한이 지난 돈이 440만원 있어요.', 'late'],
-      ['deposit', '입금 확인', '누가 보냈는지 모르는 입금이 1건 있어요.', null],
+      ['deposit', '입금 확인', '맞춰 볼 입금이 1건 있어요.', null],
     ]);
     assert.deepEqual(items.map((x) => x.target), [{ to: 'view', view: 'bank', filter: 'overdue' }, { to: 'view', view: 'bank', filter: 'review' }]);
   });
