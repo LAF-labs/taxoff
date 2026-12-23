@@ -164,17 +164,17 @@ export function cloudPorts(o: CloudPortsOptions): CloudPorts {
     },
     async billingCheckout(auth) {
       const url = `${accountOrigin}/v1/billing/checkout`;
-      const b = (await call('POST', url, [200], { headers: await authed(auth, 'POST', url) })) as Record<string, unknown> | null;
+      const b = (await call('POST', url, [200], { headers: await authed(auth, 'POST', url), body: {} })) as Record<string, unknown> | null;
       if (!isObj(b) || !str(b.checkoutUrl, 512) || !(b.checkoutUrl as string).startsWith(`${accountOrigin}/v1/billing/card?ref=`)) shape();
       return { checkoutUrl: (b as Record<string, unknown>).checkoutUrl as string };
     },
     async billingCancel(auth) {
       const url = `${accountOrigin}/v1/billing/cancel`;
-      await call('POST', url, [204], { headers: await authed(auth, 'POST', url) });
+      await call('POST', url, [204], { headers: await authed(auth, 'POST', url), body: {} });
     },
     async billingRefund(auth) {
       const url = `${accountOrigin}/v1/billing/refund`;
-      const b = (await call('POST', url, [200], { headers: await authed(auth, 'POST', url) })) as Record<string, unknown> | null;
+      const b = (await call('POST', url, [200], { headers: await authed(auth, 'POST', url), body: {} })) as Record<string, unknown> | null;
       if (!isObj(b) || !int(b.amountKrw)) shape();
       return { amountKrw: (b as Record<string, unknown>).amountKrw as number };
     },

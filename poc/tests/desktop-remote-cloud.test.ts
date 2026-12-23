@@ -162,8 +162,9 @@ describe('계정 화면 경로(#224 계정 경로가 실제 앱에서 net.path�
   it('대조: main 계정·릴레이 클라이언트가 부르는 모든 (메서드, 경로)가 CLOUD_ROUTES에 있다(메서드를 더하면 이 표도 채워야 통과)', async () => {
     const seen: Array<{ method: string; url: string; route: string }> = [];
     const recorder = {
-      cloud: async (req: { method: string; url: string }) => {
+      cloud: async (req: { method: string; url: string; body?: string }) => {
         const c = cloudRequestCheck(req.method, req.url);
+        assert.equal(req.body !== undefined, req.method === 'POST' || req.method === 'PUT', `${req.method} ${req.url}: Egress는 POST·PUT에 본문이 없으면 보내지 않는다`);
         seen.push({ method: req.method, url: req.url, route: typeof c === 'object' ? c.route : c });
         return { status: 599, json: null };
       },
