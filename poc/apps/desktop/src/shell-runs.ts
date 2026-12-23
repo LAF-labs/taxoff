@@ -76,6 +76,9 @@ const HANDOFF_BY_CODE: Record<string, { text: string; note: string }> = {
   'commit.precheck_failed': { text: '다른 PC와 겹치는지 다시 확인해야 해요', note: '발급 버튼을 누르지 않았어요. [이어서]를 누르면 다시 확인한 뒤 승인을 받아요.' },
 };
 const RESUME_ONLY: ReadonlySet<string> = new Set(['issue.locked_elsewhere', 'issue.lock_unavailable', 'issue.lock_lost', 'commit.precheck_failed']);
+const AWAY_FROM_WINDOW: ReadonlySet<string> = new Set([...RESUME_ONLY, ADDRESS_ASK, SIMPLE_ASK, 'login.simple_sent']);
+/** 사람이 홈택스 화면 안에서 직접 해야 하는 차례. 이때만 앱이 브라우저 패널을 스스로 연다(ADR-086 결정 4). */
+export const handsInWindow = (r: Pick<RunView, 'status' | 'handoff'>): boolean => r.status === 'turn' && !!r.handoff && !AWAY_FROM_WINDOW.has(r.handoff.code ?? '');
 export function handoffTurn(phase: Phase, code: string | undefined, auth?: string, labels: readonly string[] = STEP_LABELS['H-01']): { kind: 'login' | 'sign' | 'other'; text: string; note: string } {
   const byCode = code ? HANDOFF_BY_CODE[code] : undefined;
   if (byCode && RESUME_ONLY.has(code!)) return { kind: 'login', ...byCode };

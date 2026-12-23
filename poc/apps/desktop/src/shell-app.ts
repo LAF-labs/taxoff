@@ -66,7 +66,7 @@ import { engineDocsProvider, type DocsProvider } from './shell-docs.ts';
 import { AMEND_PLAYBOOK, readPastRuns, type PastRun } from './run-history.ts';
 import { IssueCheck, issueUnsure } from './issue-check.ts';
 import { pendingWork, resumePlan, RunResumeStore } from './run-resume.ts';
-import { ADDRESS_ASK, BATCH_AUTO_NOTE, BATCH_CHANGED_NOTE, CERT_ISSUE_NOTE, DOC_REFRESH_NOTE, fatalText, REHEARSAL, ShellRuns, vaultNotice, type SimpleIdentity, QUEUED_NOTE, REPLACED_NOTE, REPLACING_NOTE, SAME_NOTE } from './shell-runs.ts';
+import { BATCH_AUTO_NOTE, BATCH_CHANGED_NOTE, CERT_ISSUE_NOTE, DOC_REFRESH_NOTE, fatalText, handsInWindow, REHEARSAL, ShellRuns, vaultNotice, type SimpleIdentity, QUEUED_NOTE, REPLACED_NOTE, REPLACING_NOTE, SAME_NOTE } from './shell-runs.ts';
 import { AgentChat, type AgentPhase, type AuthChoices } from './agent-chat.ts';
 import { AGENT_HISTORY_LIMIT, agentPorts } from './agent-wiring.ts';
 import { DOC_TYPE_CHOICES, type DocPhoneRow, type DocumentView, type ReportResult, type RunHistoryRow, type StepParams, type StepResult } from '@sax/engine';
@@ -2807,7 +2807,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       chromeSpot.delete(r.id);
       return;
     }
-    const turn = r.status === 'turn' && r.handoff?.code !== ADDRESS_ASK ? `turn:${r.handoff?.phase ?? ''}` : r.status === 'issuing' && !r.cert && r.steps[5]?.state === 'now' ? 'sign' : null;
+    const turn = handsInWindow(r) ? `turn:${r.handoff?.phase ?? ''}` : null;
     const want = turn ?? 'back';
     if (chromeSpot.get(r.id) === want) return;
     if (want === 'back' && chromeSpot.has(r.id)) {
