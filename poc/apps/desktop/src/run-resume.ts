@@ -87,7 +87,7 @@ export function pendingWork(
     .filter((r) => (running(r) && maybeIssued(r)) || issueUnsure(r))
     .map((r) => ({ from: r.id, name: r.counterparty.name, total: r.total, handed: r.handUnchecked === true, item: itemOf(r), writeDate: r.writeDate, ...(r.endedAt !== undefined ? { at: r.endedAt } : {}), ...(r.check ? { check: r.check } : {}) }));
   const certs = list
-    .filter((r) => r.cert?.portal === 'hometax' && !r.rehearsal && r.checkOnly !== 'restart' && !followed(r))
+    .filter((r) => r.cert && !r.rehearsal && r.checkOnly !== 'restart' && !followed(r))
     .filter((r) => (running(r) ? maybeIssued(r) || r.stopsNow || r.checkOnly : r.certEnd?.kind === 'missing' && r.endCode !== 'cert.not_applied'))
     .map((r) => ({ from: r.id, code: r.cert!.code, inputs: { ...r.cert!.inputs } }));
   return { items, approved, certs };
@@ -147,7 +147,7 @@ const phoneOk = (x: unknown): x is PhoneRun => {
 
 const certOk = (x: unknown): x is ResumeCert => {
   const o = x as Partial<ResumeCert> | null;
-  return !!o && typeof o.from === 'string' && typeof o.code === 'string' && certDocByCode(o.code)?.portal === 'hometax' && !!o.inputs && typeof o.inputs === 'object' && Object.values(o.inputs).every((v) => typeof v === 'string');
+  return !!o && typeof o.from === 'string' && typeof o.code === 'string' && !!certDocByCode(o.code) && !!o.inputs && typeof o.inputs === 'object' && Object.values(o.inputs).every((v) => typeof v === 'string');
 };
 
 export class RunResumeStore {

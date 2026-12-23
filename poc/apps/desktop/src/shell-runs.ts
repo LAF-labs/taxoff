@@ -4,7 +4,7 @@ import type { AddressTurn } from '@sax/engine';
 import { attestSelfCheck, gateSelfCheck, type AttestRequest, type GateRequest } from '@sax/engine/gate';
 import { actionText, ISSUED_OR_UNKNOWN, kstToday, summarize, type BatchLine } from './approval-gate.ts';
 import type { AttestAnswerResult, AttestWithdrawn, EngineHost, GateAnswerResult } from './engine-host.ts';
-import { certChoices, certDocByCode, PORTAL_NAME, type CertCode, type CertPickKey, type CertPortal } from '@sax/chat-core';
+import { certChoices, certDocByCode, PORTAL_NAME, type CertCode, type CertPickKey } from '@sax/chat-core';
 import { AMEND_TEXT, cleanItem, issueDateRule, splitVat, type Vat } from '@sax/chat-core';
 import { dayOffset, draftExtraOf, SIGN_LABEL, emptyPending, hm, maybeIssued, parseAmount, pastGate, RUN_STATUS_NEXT, type Counterparty, type Doc, type Drafts, type Pending, type RunStatus, type RunView, type StepState } from './shell-model.ts';
 import { emailOk } from './onboarding.ts';
@@ -1324,7 +1324,9 @@ export class ShellRuns extends EventEmitter implements Drafts {
     setImmediate(() => this.fetchCert(r, 'session'));
   }
 
+  /** 정부24는 들어갈 때마다 사장님이 폰에서 승인해야 해서 혼자 다시 들어가지 않는다. */
   private fetchLater(id: string, ms: number, how: NonNullable<RunView['checkOnly']>, until = this.clock() + CERT_FETCH_MAX_MS): void {
+    if (this.runs.get(id)?.cert?.portal !== 'hometax') return;
     const again = () => this.fetchLater(id, CERT_FETCH_BUSY_MS, how, until);
     const t = setTimeout(() => {
       const r = this.runs.get(id);
@@ -1652,7 +1654,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       if (e.state === 'now' && PHASES.indexOf(e.phase) <= PHASES.indexOf('gate') && (r.status === 'issuing' || r.status === 'waiting' || r.stopsNow || r.steps[i6()]?.state === 'done')) this.beforeGateAgain(r);
       if (e.state === 'now' && e.phase === 'verify' && r.status === 'turn' && r.handoff) this.checkIssued(r);
       const n = e.phase === 'sign' && e.state === 'now' ? (r.cert ? undefined : (signFor(r.auth)?.now ?? SIGN_NOW_DEFAULT)) : e.phase === 'login' && e.state === 'now' ? LOGIN_NOW : e.code ? NOTE[e.code] : undefined;
-      if (r.cert && e.phase === 'mail') this.step(r, 'verify', e.state, e.state === 'now' ? CERT_FETCH_NOW : undefined);
+      if (r.cert && e.phase === 'mail') this.step(r, 'verify', e.state, e.state === 'now' ? portalText(r, CERT_FETCH_NOW) : undefined);
       else this.step(r, e.phase, e.state === 'attention' ? 'attention' : e.state, n);
       if (r.cert && (e.phase === 'verify' || e.phase === 'mail') && e.state === 'now') {
         r.stopsNow = true;
@@ -1815,7 +1817,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     r.approvedPending = false;
     const code = e.status === 'in_doubt' ? (IN_DOUBT_NOTE.has(e.code ?? '') ? e.code : BLOCK_CODES.has(e.code ?? '') ? 'portal.blocked_in_doubt' : 'in_doubt') : (this.endCodes.get(r.id) ?? e.code);
     this.endCodes.delete(r.id);
-    r.certEnd = r.cert && !e.documentId ? this.certEndOf(r.cert.portal, e.status, code, looked || !!r.checkOnly) : undefined;
+    r.certEnd = r.cert && !e.documentId ? this.certEndOf(e.status, code, looked || !!r.checkOnly) : undefined;
     if (r.certEnd?.kind !== 'refused' && typeof e.portalNotice === 'string' && e.portalNotice.trim()) r.notices = [...(r.notices ?? []), portalNoticeText(e.portalNotice)];
     this.src.log?.('main.run_end', { status: e.status, code: (code ?? 'none').slice(0, 80) });
     if (e.status === 'failed' || e.status === 'in_doubt') this.src.crash?.report('pc.run.failed', null, `${e.status}:${code ?? ''}`);
@@ -1847,7 +1849,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       if (code === 'package.app_old' || settled) r.endCode = code;
       r.inDoubt = e.status === 'in_doubt';
       r.check = undefined;
-      r.redo = !r.inDoubt && (!past || r.cert?.portal === 'hometax') && !settled;
+      r.redo = !r.inDoubt && (!past || !!r.cert) && !settled;
       if (code === MAINTENANCE_CODE && !r.inDoubt && !past) this.maintenanceEnd(r, e.maintenanceUntil ?? e.until);
       else if (e.status === 'handoff' && !past) {
         r.handoffEnd = true;
@@ -1868,13 +1870,12 @@ export class ShellRuns extends EventEmitter implements Drafts {
   }
 
   /** 증명서는 PDF를 받아야 발급이다(ADR-104). 신청이 나가기 전에 멈춘 실행이면 undefined이고 여느 실행처럼 끝난다. */
-  private certEndOf(portal: CertPortal, status: string, code: string | undefined, looked: boolean): RunView['certEnd'] {
+  private certEndOf(status: string, code: string | undefined, looked: boolean): RunView['certEnd'] {
     const reason = CERT_REFUSED[code ?? ''];
     if (reason) return { kind: 'refused', reason };
     if (status === 'stopped' || status === 'expired') return undefined;
     const issued = status === 'success' || status === 'completed_with_issues';
-    const listed = portal === 'hometax';
-    return issued || (listed && (looked || status === 'in_doubt' || CERT_LOOKED.has(code ?? ''))) ? { kind: 'missing', again: listed } : undefined;
+    return issued || looked || status === 'in_doubt' || CERT_LOOKED.has(code ?? '') ? { kind: 'missing', again: true } : undefined;
   }
 
   private certEnded(r: RunView, code: string | undefined): void {
@@ -1882,7 +1883,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     r.redo = false;
     r.endCode = code;
     const end = r.certEnd!;
-    r.stoppedNote = end.kind === 'missing' ? CERT_MISSING_NOTE : end.reason === CERT_NO_REASON ? CERT_REFUSED_NOTE : `${CERT_REFUSED_NOTE} ${end.reason}`;
+    r.stoppedNote = end.kind === 'missing' ? CERT_MISSING_NOTE : portalText(r, end.reason === CERT_NO_REASON ? CERT_REFUSED_NOTE : `${CERT_REFUSED_NOTE} ${end.reason}`);
     const at = r.steps.findLastIndex((s) => s.state === 'done' || s.state === 'now');
     if (at >= 0) r.steps[at] = { ...r.steps[at]!, state: 'attention', note: undefined };
   }
@@ -1899,7 +1900,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       return void this.emit('update', r);
     }
     if (r.cert) {
-      r.certEnd = { kind: 'missing', again: r.cert.portal === 'hometax' };
+      r.certEnd = { kind: 'missing', again: true };
       this.certEnded(r, undefined);
       return void this.emit('update', r);
     }

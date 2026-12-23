@@ -1483,6 +1483,7 @@ export class RunService extends EventEmitter {
     const a = this.active;
     if (!search || a?.runId !== runId || !a.ir) return null;
     this.journal.append(runId, 'run.address_find_requested', {});
+    this.d.log.event('run.address_find_requested', { runId });
     return a.ir.findAddress(search);
   }
 
@@ -1491,6 +1492,7 @@ export class RunService extends EventEmitter {
     if (a?.runId !== runId || !a.ir) return { ok: false, code: 'not_handed_off' };
     const r = a.ir.pickAddress(road, detail.normalize('NFC').replace(/\s+/g, ' ').trim());
     this.journal.append(runId, 'run.address_picked', { ok: r.ok });
+    this.d.log.event('run.address_picked', { runId, ok: r.ok });
     return r;
   }
 

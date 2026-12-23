@@ -1,7 +1,7 @@
 {
  "ir": 2,
  "id": "gov24.apply.history",
- "version": "1.0.0",
+ "version": "1.0.1",
  "portal": "gov24",
  "profileKinds": [
   "business"
@@ -28,12 +28,6 @@
    "type": "wait",
    "for": "selector",
    "value": "gov24.history.searchButton"
-  },
-  {
-   "id": "s2",
-   "type": "fill",
-   "target": "gov24.history.searchKey",
-   "value": "$inputs.certDoc"
   },
   {
    "id": "s3",

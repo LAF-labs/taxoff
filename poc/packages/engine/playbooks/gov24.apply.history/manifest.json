@@ -1,6 +1,6 @@
 {
  "id": "gov24.apply.history",
- "version": "1.0.0",
+ "version": "1.0.1",
  "kind": "lookup",
  "portal": "gov24",
  "title": "history.title",

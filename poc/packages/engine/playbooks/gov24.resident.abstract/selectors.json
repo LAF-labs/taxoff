@@ -5,7 +5,7 @@
    "match": {
     "method": "POST",
     "host": "plus.gov.kr",
-    "pathPattern": "^/minwon/apply/jumin/api/iwcas/apply/aplyPrcs$"
+    "pathPattern": "^(/minwon/apply/[a-z]+)?/api/iwcas/apply(/v1\\.0)?/(aplyPrcs(Async|Kupload)?|stlmCvlcptAplyPrcs(Kupload)?)$"
    },
    "effect": "issue_document",
    "maxRequests": 1,
@@ -199,7 +199,7 @@
    "rows": {
     "item": "tbody > tr",
     "name": "td:first-child",
-    "button": "button.btn.xsm"
+    "button": "button.btn.xsm:not(.secondary)"
    },
    "reviewNote": {
     "by": "gov24-docs",

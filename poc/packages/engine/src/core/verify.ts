@@ -230,6 +230,12 @@ export function rowStateOf(strings: Strings, rule: RowStateRule, row: LookupRow)
   return (['refused', 'spent', 'done', 'closed'] as const).find((k) => hit(rule[k])) ?? 'processing';
 }
 
+const PORTAL_TIME = /(\d{4})-?(\d{2})-?(\d{2}) (\d{2}:\d{2}:\d{2})/;
+const portalTime = (text: string): string => {
+  const m = PORTAL_TIME.exec(text);
+  return m ? `${m[1]}-${m[2]}-${m[3]} ${m[4]}` : text;
+};
+
 type Ids = { ok: true; ids: Set<string>; rows: Map<string, LookupRow[]>; near: Set<string>; raw: readonly LookupRow[]; more: boolean } | { ok: false; code: string };
 
 export const LOOKUP_POPUP_EXPOSE_FAILED = 'lookup.popup_expose_failed';
@@ -293,7 +299,7 @@ export async function readPrior(d: VerifyDeps, ir: PlaybookIR, s: StepOf<'prior'
     const ref = normalizeName(row[VERIFY_ID_COLUMN] ?? '');
     if (!ref || seen.has(ref)) return [];
     seen.add(ref);
-    return [{ ref, named: r.rows.has(ref), receivedAt: normalizeName(row[rule.receivedAt] ?? ''), state: rowStateOf(d.strings, rule, row), row }];
+    return [{ ref, named: r.rows.has(ref), receivedAt: portalTime(normalizeName(row[rule.receivedAt] ?? '')), state: rowStateOf(d.strings, rule, row), row }];
   });
   return { ok: true, more: r.more, portalAt: d.portalNow?.() ?? null, rows };
 }

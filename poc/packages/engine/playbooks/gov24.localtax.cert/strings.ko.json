@@ -2,5 +2,9 @@
  "cert.title": "지방세 납세증명서 발급",
  "gov24.confirm": "지방세 납세증명서를 발급할까요?",
  "login.simpleAuth": "간편인증으로 로그인해 주세요.",
+ "cert.result.refused": "^처리불가",
+ "cert.result.cancelled": "^취소",
+ "cert.result.print": "^처리완료[\\s\\S]*문서출력",
+ "cert.result.closed": "^처리완료",
  "gov24.address": "주소(영업소)를 넣어 주세요."
 }

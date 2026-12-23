@@ -1,4 +1,5 @@
 import { bizNoKind } from '@sax/db';
+import { GOV24_CERTS } from '../cert.ts';
 import { extractDocMeta } from '../docmeta/index.ts';
 
 /** 이 증명서를 누가 신청했는가. app: 이 앱이 눌렀다. unsure: 앱이 누른 뒤 사람에게 넘겼거나 접수 시각으로만 찾았다. hand: 이 앱이 누른 것이 아니다. */
@@ -31,7 +32,7 @@ const READ_ON_PAPER: ReadonlySet<string> = new Set(['fiscalYear', 'periodStartYe
 const NO_PERIOD: ReadonlySet<string> = new Set(['biz_registration_cert', 'national_tax_cert', 'closure_fact_cert', 'suspension_fact_cert', 'model_taxpayer_cert', 'unit_branch_cert']);
 
 /** 양식에서 연도나 기간을 고르는 증명서인가. 이런 증명서는 한 해가 거절되거나 발급돼도 다른 해는 따로다. */
-export const certByYear = (docType: string): boolean => !NO_PERIOD.has(docType);
+export const certByYear = (docType: string): boolean => !NO_PERIOD.has(docType) && !GOV24_DOC_TYPES.has(docType);
 
 const LABEL_GAP = String.raw`[:|()\[\]·]*(?:제\d{1,3}기)?[:|()\[\]·]*`;
 const DATE = String.raw`(20\d{2})[년.\-/](\d{1,2})[월.\-/](\d{1,2})(?:일|\.)?`;
@@ -107,8 +108,12 @@ function residentNo(t: string, a: AskedPaper): 'shown' | 'hidden' | 'absent' | n
 const halfName = (h: Half) => `${h.year}년 ${h.half}기`;
 const is = (same: boolean): PaperVerdict => (same ? 'same' : 'different');
 
+/** 정부24 서류는 로그인한 본인 것뿐이고 연도나 기간을 고르지 않는다. 이름이 같은 신청이면 부탁한 서류다. */
+const GOV24_DOC_TYPES: ReadonlySet<string> = new Set(GOV24_CERTS.map((d) => d.docType));
+
 /** 받은 원본의 글자가 부탁한 증명서인지 본다. */
 export function readCertPaper(text: string | null, a: AskedPaper): PaperVerdict {
+  if (GOV24_DOC_TYPES.has(a.docType)) return 'same';
   if (!text) return 'unknown';
   const t = text.normalize('NFKC').replace(/\s/g, '').replace(/[‐-―−]/g, '-');
   const meta = extractDocMeta(text);

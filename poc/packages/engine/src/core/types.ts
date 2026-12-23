@@ -67,7 +67,7 @@ export interface Lookup {
 
 /**
  * 신청 행의 상태를 정하는 열(IR rev v1.3.12, ADR-104). 위에서부터 처음 맞는 것이다: refused = 거절, spent = 이미 받아 간 것, done = 지금 받을 수 있음,
- * closed = 처리는 끝났지만 여기서 받는 것이 아님(우편 등). 어디에도 안 맞으면 아직 처리 중이다. receivedAt은 접수일시 열이다(「YYYY-MM-DD HH:mm:ss」).
+ * closed = 처리는 끝났지만 여기서 받는 것이 아님(우편 등). 어디에도 안 맞으면 아직 처리 중이다. receivedAt은 접수일시가 적힌 열이다(「YYYY-MM-DD HH:mm:ss」나 「YYYYMMDD HH:mm:ss」).
  */
 export interface RowStateRule {
   receivedAt: string;
