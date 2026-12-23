@@ -1977,3 +1977,24 @@ section[data-view="report"] .rp-why-i { background: color-mix(in srgb, var(--sur
 .pg-row-name .doc-name-in { font: inherit; color: inherit; width: 100%; min-width: 0; padding: 2px 6px; margin: -3px -7px; border: 1px solid transparent; border-radius: var(--radius-md); background: transparent; outline: none; }
 .pg-row-name .doc-name-in:hover { border-color: var(--line); }
 .pg-row-name .doc-name-in:focus { border-color: var(--accent); background: var(--canvas); }
+
+.addr-card { box-sizing: border-box; width: 100%; max-width: 420px; padding: 20px; gap: 16px; border-radius: 20px; }
+.addr-card .sx-card-title { font-size: 15px; }
+.addr-q { margin: 0; font-size: 20px; line-height: 28px; font-weight: 700; }
+.addr-find { display: grid; grid-template-columns: minmax(0, 1fr) 76px; gap: 8px; }
+.addr-card .sx-field-input { height: 52px; padding: 0 16px; border-radius: 14px; font-size: 17px; }
+.addr-find .sx-btn { height: 52px; padding: 0; border-radius: 14px; font-size: 16px; font-weight: 600; }
+.addr-area { display: grid; align-content: start; gap: 6px; height: 192px; overflow-y: auto; }
+.addr-area .sx-reply { width: 100%; min-height: 60px; padding: 8px 16px; border-radius: 14px; font-size: 16px; line-height: 22px; }
+.addr-area:has(> :nth-child(4)) .sx-reply { min-height: 52px; }
+.addr-area .sx-reply svg { width: 18px; height: 18px; }
+.addr-area .sx-reply.is-picked:hover { background: var(--accent-soft); }
+.addr-area:has(.addr-detail) { overflow: visible; }
+.addr-area.is-none { align-content: center; justify-items: center; text-align: center; font-size: 16px; line-height: 24px; color: var(--ink-2); }
+.addr-area.is-none b { font-size: 17px; color: var(--ink); }
+.addr-detail { display: grid; gap: 6px; margin-top: 12px; }
+.addr-detail > span { font-size: 14px; line-height: 20px; color: var(--ink-2); }
+.addr-card .addr-go:disabled { background: var(--surface-sunken); }
+.addr-card .addr-go { width: 100%; height: 56px; border-radius: 16px; font-size: 17px; font-weight: 600; }
+.addr-line { margin: 0; font-size: 14px; line-height: 20px; color: var(--ink-2); }
+.addr-card .sx-card-now { font-size: 15px; line-height: 22px; }

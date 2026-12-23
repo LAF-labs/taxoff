@@ -173,7 +173,7 @@ export const DOC_PHONE_QUERIES = ['db.query.docs.phone'] as const;
  * run.startFind {runId, certName} = 처음 설정의 사업자번호 찾기. 같은 읽기 전용 패키지로 로그인한 뒤 발급 화면의 공급자 칸을 읽어 found 이벤트로 준다.
  * run.reverify는 재시작 뒤 원장 in_doubt 행을 발급목록 조회로만 확정한다(run/reverify.ts). 발급·클릭은 없다.
  */
-export const RUN_COMMANDS = ['run.start', 'run.startCert', 'run.startAmend', 'run.startReport', 'run.startFind', 'run.stop', 'run.inspect', 'run.resume', 'run.manualDone', 'run.reverify', 'run.simpleAuth', 'run.prewarm', 'run.warm'] as const;
+export const RUN_COMMANDS = ['run.start', 'run.startCert', 'run.startAmend', 'run.startReport', 'run.startFind', 'run.stop', 'run.inspect', 'run.resume', 'run.manualDone', 'run.reverify', 'run.simpleAuth', 'run.address', 'run.addressFind', 'run.addressPick', 'run.prewarm', 'run.warm'] as const;
 /** 실행 이력(재시작 뒤 활동 기록·결과 카드·지난 실행 안내, run-history.ts). main만 부른다. */
 export const RUN_HISTORY_QUERIES = ['db.query.runs.history', 'db.query.runs.issued'] as const;
 /** 중계 통로로 오면 거부하고 보안 이벤트(security.gate_answer_from_relay)를 남기는 이름. */

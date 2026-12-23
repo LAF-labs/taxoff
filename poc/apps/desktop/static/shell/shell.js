@@ -11,6 +11,7 @@ import { createBankChat } from './shell-bank-chat.js';
 import { createReportScreen, neverFetched, SYNC_ERR } from './shell-report.js';
 import { simpleDraft, simpleForm, simpleIdentity, SIMPLE_ERR } from './shell-simple.js';
 import { createBulk } from './shell-bulk.js';
+import { createAddressCards } from './shell-address.js';
 import { SCREEN_TARGET } from './shell-screens.js';
 import { createFeedback, FEEDBACK_DONE } from './shell-feedback.js';
 import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
@@ -431,6 +432,8 @@ const act = {
       draftError(id, human(e, { bad_amount: '금액을 다시 확인해 주세요. 예: 330만원, 3,300,000' }), 'amount', { amount: String(text) });
     }
   },
+  addressCard: (run, title) => addresses.card(run, title),
+  addressLine: (id) => addresses.line(id),
   resume: (id) => handoffCall('run.resume', id),
   retryCert: (id) => handoffCall('run.retryCert', id),
   simpleDone: (id) => handoffCall('run.simpleDone', id),
@@ -1333,6 +1336,7 @@ async function sendBulk(text) {
   }
 }
 
+const addresses = createAddressCards({ call, putRun, stop: (id) => act.stop(id), toast });
 const bulk = createBulk({
   call,
   importDoc: (o) => importDoc(o),
@@ -1668,8 +1672,8 @@ function renderRun(run) {
   // 승인 카드(별도 화면)가 떠 있는 동안 승인 대기 줄은 숨긴다: 카드 머리와 같은 내용이다(인수 시험 11-28 #10). 렌더러는 카드가 어느 실행 것인지 받지 않으므로 상태로 고른다.
   el.hidden = state.barActive && run.status === 'waiting';
   const old = chat.thread.querySelector(`[data-run="${run.id}"]`);
-  if (old) old.replaceWith(el);
-  else appendThread(el);
+  if (old && old !== el) old.replaceWith(el);
+  else if (!old) appendThread(el);
   if (old && (chat.thread.lastElementChild === el || run.status === 'waiting')) followEnd(wasNear);
   renderHandoff();
 }

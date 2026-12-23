@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import type { AddressTurn } from '@sax/engine';
 import { attestSelfCheck, gateSelfCheck, type AttestRequest, type GateRequest } from '@sax/engine/gate';
 import { actionText, ISSUED_OR_UNKNOWN, kstToday, summarize, type BatchLine } from './approval-gate.ts';
 import type { AttestAnswerResult, AttestWithdrawn, EngineHost, GateAnswerResult } from './engine-host.ts';
@@ -59,9 +60,11 @@ export const SIGN_NOW_DEFAULT = '홈택스 창에서 인증을 마쳐 주세요'
 const signFor = (auth: string | undefined) => (auth && Object.hasOwn(SIGN_BY_AUTH, auth) ? SIGN_BY_AUTH[auth]! : null);
 /** 간편인증만 받는 포털(정부24)의 로그인 차례: 정보를 받아 앱이 요청을 보낸다. 홈택스의 login.simple_auth(공동인증서 실패 뒤)와 다르다. */
 export const SIMPLE_ASK = 'login.simple_ask';
+export const ADDRESS_ASK = 'gov24.address_card';
 const HANDOFF_BY_CODE: Record<string, { text: string; note: string }> = {
   'portal.captcha': { text: '홈택스 창에서 자동입력방지 문자를 넣고 로그인해 주세요', note: '마치면 [이어서]를 눌러 주세요. 30분 안에 마치지 않으면 멈춰요.' },
   'cert.pick_needed': { text: '홈택스 창의 인증서 목록에서 쓸 인증서를 한 번 눌러 주세요', note: '고른 뒤 [이어서]를 눌러 주세요. 비밀번호는 앱이 넣어요. 다음부터는 이 인증서를 자동으로 골라요.' },
+  [ADDRESS_ASK]: { text: '주소를 골라 주세요', note: '' },
   [SIMPLE_ASK]: { text: '간편인증 정보를 넣어 주세요', note: '' },
   'login.simple_auth': { text: '공동인증서로 로그인하지 못했어요. 아래 홈택스 화면에서 간편인증으로 로그인해 주세요', note: '이름/휴대폰 번호를 넣고 휴대폰에서 인증을 승인한 뒤 [이어서]를 눌러 주세요. 30분 안에 마치지 않으면 멈춰요.' },
   'portal.mfa_pending': { text: '홈택스 창에서 추가 인증을 마치고 로그인해 주세요', note: '마치면 [이어서]를 눌러 주세요. 30분 안에 마치지 않으면 멈춰요.' },
@@ -1537,6 +1540,29 @@ export class ShellRuns extends EventEmitter implements Drafts {
     return r;
   }
 
+  address(id: string): Promise<AddressTurn | null> {
+    this.asksAddress(id);
+    return this.host.rpc('run.address', { runId: id }) as Promise<AddressTurn | null>;
+  }
+
+  findAddress(id: string, search: string): Promise<AddressTurn | null> {
+    this.asksAddress(id);
+    return this.host.rpc('run.addressFind', { runId: id, search }) as Promise<AddressTurn | null>;
+  }
+
+  async pickAddress(id: string, road: string, detail: string): Promise<RunView> {
+    const r = this.asksAddress(id);
+    refused(await this.host.rpc('run.addressPick', { runId: id, road, detail }));
+    this.leaveHandoff(r, 'preparing');
+    return r;
+  }
+
+  private asksAddress(id: string): RunView {
+    const r = this.handedOff(id);
+    if (r.handoff!.code !== ADDRESS_ASK) throw new Error('not_handed_off');
+    return r;
+  }
+
   private async simpleAskKnown(id: string): Promise<void> {
     const known = await this.src.simpleIdentity?.().catch(() => null);
     const r = this.runs.get(id);
@@ -1680,7 +1706,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
         r.turn = { text: CERT_FAILED_TWICE.text, note: CERT_FAILED_TWICE.note };
         if (r.info === CERT_RETRY_NOTE) r.info = undefined;
       }
-      this.step(r, e.phase, 'attention', t.kind === 'sign' ? '홈택스 창에서 서명 중' : e.code === CERT_LOGIN_FAILED ? undefined : '직접 해 주세요');
+      this.step(r, e.phase, 'attention', t.kind === 'sign' ? '홈택스 창에서 서명 중' : e.code === CERT_LOGIN_FAILED || e.code === ADDRESS_ASK ? undefined : '직접 해 주세요');
       this.emit('update', r);
       return;
     }

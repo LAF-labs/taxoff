@@ -79,6 +79,11 @@ export const GOV24_CERTS = [
 
 export type Gov24CertDocType = (typeof GOV24_CERTS)[number]['docType'];
 
+export const ADDRESS_ASK = 'gov24.address_card';
+export const ADDRESS_ROWS = 'gov24.address.results';
+export interface CertAddress { search: string; road: string; detail: string }
+export interface AddressTurn { search: string; rows: string[]; road: string | null; detail: string }
+
 const SIDO_FULL: Readonly<Record<string, string>> = {
   서울: '서울특별시', 부산: '부산광역시', 대구: '대구광역시', 인천: '인천광역시', 광주: '광주광역시', 대전: '대전광역시', 울산: '울산광역시', 세종: '세종특별자치시',
   경기: '경기도', 강원: '강원특별자치도', 강원도: '강원특별자치도', 충북: '충청북도', 충남: '충청남도', 전북: '전북특별자치도', 전라북도: '전북특별자치도',
@@ -87,12 +92,12 @@ const SIDO_FULL: Readonly<Record<string, string>> = {
 const ROAD_NO = /^(.*?([가-힣A-Za-z0-9·.]+(?:로|길)))\s*(\d+(?:-\d+)?)(?=$|[\s,(])/u;
 
 /** 정부24 주소 검색은 "도로명 건물번호"만 찾고(시도를 붙이면 0건), 결과는 "시도 … 건물번호(동,건물명)"이다(2026-12-21 실화면, ADR-078). */
-export function gov24Address(address: string | null | undefined): { addressSearch: string; addressRoad: string; addressDetail?: string } | null {
+export function gov24Address(address: string | null | undefined): CertAddress | null {
   const a = (address ?? '').normalize('NFC').replace(/\s+/g, ' ').trim();
   const m = ROAD_NO.exec(a);
   if (!m) return null;
   const head = m[1]!.trim().split(' ');
   head[0] = SIDO_FULL[head[0]!] ?? head[0]!;
   const detail = a.slice(m[0].length).replace(/^[\s,]+/, '').replace(/\s*\([^()]*\)$/, '').trim();
-  return { addressSearch: `${m[2]} ${m[3]}`, addressRoad: `${head.join(' ')} ${m[3]}`, ...(detail ? { addressDetail: detail } : {}) };
+  return { search: `${m[2]} ${m[3]}`, road: `${head.join(' ')} ${m[3]}`, detail };
 }

@@ -9,6 +9,8 @@ export const LIMITS = Object.freeze({
   bizType: 100,
   bizItem: 100,
   address: 200,
+  addressSearch: 60,
+  addressDetail: 40,
   email: 254,
   item: 100,
   remark: 75,

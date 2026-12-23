@@ -65,7 +65,7 @@ import { engineDocsProvider, type DocsProvider } from './shell-docs.ts';
 import { AMEND_PLAYBOOK, readPastRuns, type PastRun } from './run-history.ts';
 import { IssueCheck, issueUnsure } from './issue-check.ts';
 import { pendingWork, resumePlan, RunResumeStore } from './run-resume.ts';
-import { BATCH_AUTO_NOTE, BATCH_CHANGED_NOTE, CERT_ISSUE_NOTE, DOC_REFRESH_NOTE, fatalText, REHEARSAL, ShellRuns, vaultNotice, type SimpleIdentity, QUEUED_NOTE, REPLACED_NOTE, REPLACING_NOTE, SAME_NOTE } from './shell-runs.ts';
+import { ADDRESS_ASK, BATCH_AUTO_NOTE, BATCH_CHANGED_NOTE, CERT_ISSUE_NOTE, DOC_REFRESH_NOTE, fatalText, REHEARSAL, ShellRuns, vaultNotice, type SimpleIdentity, QUEUED_NOTE, REPLACED_NOTE, REPLACING_NOTE, SAME_NOTE } from './shell-runs.ts';
 import { AgentChat, type AgentPhase, type AuthChoices } from './agent-chat.ts';
 import { AGENT_HISTORY_LIMIT, agentPorts } from './agent-wiring.ts';
 import { DOC_TYPE_CHOICES, type DocPhoneRow, type DocumentView, type ReportResult, type RunHistoryRow, type StepParams, type StepResult } from '@sax/engine';
@@ -153,6 +153,7 @@ const FILES: Record<string, string> = {
   '/issuer-wetax.png': 'image/png',
   '/fields.js': 'text/javascript',
   '/shell-g24.js': 'text/javascript',
+  '/shell-address.js': 'text/javascript',
   '/shell-chat-cards.js': 'text/javascript',
   '/shell-simple.js': 'text/javascript',
   '/shell-onboarding.js': 'text/javascript',
@@ -2238,6 +2239,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       checkIssue: (id) => void issueCheck?.again(id, false).catch(() => {}),
       changed: () => void saveResume(),
       simpleAuth: (id, op, d) => runs.simpleAuth(id, op, d),
+      address: { read: (id) => runs.address(id), find: (id, search) => runs.findAddress(id, search), pick: (id, road, detail) => runs.pickAddress(id, road, detail), stop: (id) => runs.stop(id) },
       get: (id) => runs.get(id),
       onDraft: () => pushBoard(),
       held: (d) => runs.emit('update', d),
@@ -2756,7 +2758,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       chromeSpot.delete(r.id);
       return;
     }
-    const turn = r.status === 'turn' ? `turn:${r.handoff?.phase ?? ''}` : r.status === 'issuing' && !r.cert && r.steps[5]?.state === 'now' ? 'sign' : null;
+    const turn = r.status === 'turn' && r.handoff?.code !== ADDRESS_ASK ? `turn:${r.handoff?.phase ?? ''}` : r.status === 'issuing' && !r.cert && r.steps[5]?.state === 'now' ? 'sign' : null;
     const want = turn ?? 'back';
     if (chromeSpot.get(r.id) === want) return;
     if (want === 'back' && chromeSpot.has(r.id)) {
@@ -3161,6 +3163,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'run.resume': (p) => {
       needGesture(3_000);
       return runs.resume(String(p.id));
+    },
+    'run.address': (p) => runs.address(String(p.id)),
+    'run.addressFind': (p) => runs.findAddress(String(p.id), String(p.search)),
+    'run.addressPick': (p) => {
+      needGesture(3_000);
+      return runs.pickAddress(String(p.id), String(p.road), String(p.detail));
     },
     'run.manualDone': (p) => {
       needGesture(3_000);
