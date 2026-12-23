@@ -472,7 +472,7 @@ describe('폰 대화: 도구와 카드', () => {
 
   it('모델이 답 없이 도구만 부르다 상한에 닿아도 만든 카드는 버리지 않고, 빈 칸이 남았으면 그것을 묻는다', async () => {
     const loop = async (text: string, name: string, args: (n: number) => object) => reply(await rig({ script: (_r, n) => call(n, name, args(n)) }).chat.send(text));
-    const cert = await loop('납세증명서 발급해 줘', 'cert_draft', (n) => ({ doc: '납세증명서', purpose: n % 2 ? null : '은행 제출' }));
+    const cert = await loop('사업자등록증명 발급해 줘', 'cert_draft', (n) => ({ doc: '사업자등록증명', purpose: n % 2 ? null : '은행 제출' }));
     assert.deepEqual([cert.text, cert.show.map((x) => x.type)], ['카드를 만들었어요. 맞으면 발급하기를 눌러 주세요.', ['cert']]);
     const asked = await loop('A상사에 끊어줘', 'invoice_draft', () => ({ counterparty: '[NAME_4]', amount: null, vat: null, item: null }));
     assert.deepEqual([asked.ask?.kind, asked.show], ['amount', []]);

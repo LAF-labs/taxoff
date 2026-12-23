@@ -41,7 +41,7 @@ describe('3개월마다 새로 발급(ADR-077)', () => {
     ] as const) {
       const r = await refreshRun(end);
       assert.equal(r.result, null, end.code);
-      const row = certRows(settleRefresh(LIST, 'H-03', refreshEndOf(r)!, TODAY), OLD, '2026-12-17')[0]!;
+      const row = certRows(settleRefresh(LIST, 'H-03', refreshEndOf(r)!, TODAY), OLD, '2026-12-17', true)[0]!;
       assert.equal(nextToRun([row]), null, end.code);
       assert.deepEqual([row.dueOn, row.failure], ['2027-03-16', failure], end.code);
     }
@@ -51,10 +51,10 @@ describe('3개월마다 새로 발급(ADR-077)', () => {
     const saved = await refreshRun({ status: 'success', approvalNo: '123-2026-1-500-000002', documentId: 'doc-1' });
     assert.equal(saved.result?.noFile, false);
     const docs = [...OLD, { id: 'doc-1', docType: 'biz_registration_cert', issuedOn: TODAY, createdAt: '2026-12-16T01:00:00Z' }];
-    assert.equal(certRows(settleRefresh(LIST, 'H-03', refreshEndOf(saved)!, TODAY), docs, TODAY)[0]!.dueOn, '2027-03-16');
+    assert.equal(certRows(settleRefresh(LIST, 'H-03', refreshEndOf(saved)!, TODAY), docs, TODAY, true)[0]!.dueOn, '2027-03-16');
     const stopped = await refreshRun({ status: 'failed', code: 'login.failed' });
     const list = settleRefresh(LIST, 'H-03', refreshEndOf(stopped)!, TODAY);
-    assert.equal(nextToRun(certRows(list, OLD, TODAY)), null);
-    assert.equal(nextToRun(certRows(list, OLD, '2026-12-17'))?.code, 'H-03');
+    assert.equal(nextToRun(certRows(list, OLD, TODAY, true)), null);
+    assert.equal(nextToRun(certRows(list, OLD, '2026-12-17', true))?.code, 'H-03');
   });
 });

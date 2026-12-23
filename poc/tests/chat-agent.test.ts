@@ -948,9 +948,9 @@ describe('chat.step 기억 노트와 이 PC 안 값(ADR-088)', () => {
     script(() => fc('setting_set', { setting: 'inbox.doc', value: 'off', doc: null }), () => reply({ kind: 'did', text: '문서 알림을 껐어요.' }));
     const set = await say(a, new FakePc(), '문서 알림 꺼줘');
     assert.deepEqual(set.calls.map((c) => c.tool === 'setting_set' && [c.setting, c.value]), [['inbox.doc', 'off']]);
-    script(() => fc('setting_set', { setting: 'doc_refresh', value: 'on', doc: '납세 증명서' }), () => reply({ kind: 'did', text: '켰어요.' }));
-    const refresh = await say(a, new FakePc(), '납세증명서 석 달마다 새로 떼 줘');
-    assert.deepEqual(refresh.calls.map((c) => c.tool === 'setting_set' && [c.setting, c.value, c.doc]), [['doc_refresh', 'on', 'H-04']]);
+    script(() => fc('setting_set', { setting: 'doc_refresh', value: 'on', doc: '사업자 등록 증명' }), () => reply({ kind: 'did', text: '켰어요.' }));
+    const refresh = await say(a, new FakePc(), '사업자등록증명 석 달마다 새로 떼 줘');
+    assert.deepEqual(refresh.calls.map((c) => c.tool === 'setting_set' && [c.setting, c.value, c.doc]), [['doc_refresh', 'on', 'H-03']]);
     assert.equal(await statusOf(a, '등본 석 달마다 떼 줘', () => fc('setting_set', { setting: 'doc_refresh', value: 'on', doc: '주민등록등본' })), 'no_script');
     script(() => fc('setting_set', { setting: 'phone_approve', value: 'on', doc: null }), () => reply({ kind: 'did', text: '켰어요.' }));
     assert.deepEqual((await say(a, new FakePc(), '폰으로 승인하게 해 줘')).calls.map((c) => c.tool === 'setting_set' && [c.setting, c.value, c.doc]), [['phone_approve', 'on', undefined]]);

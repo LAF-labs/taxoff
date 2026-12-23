@@ -97,10 +97,13 @@ const page = (body: string, crumb = '') => `<!doctype html><html lang="ko"><head
 
 const openLayer = (name: string, id?: string) => `<button type="button"${id ? ` id="${id}"` : ''} onclick="document.getElementById('mf_txppWframe_UTECAAA0A016').hidden = false">${name}</button>`;
 
-const ALERT = '<div id="mf_wfHeader_info7" class="w2window w2popup_window"><h2>알림</h2><p id="mf_wfHeader_info7_wframe_tbx_message">해당 화면은 개인사업자는 이용할 수 없습니다.</p></div>';
+const REFUSED_MENU = `<div id="mf_txppWframe" class="w2pageFrame"></div>
+    <div id="mf_wfHeader_info7" class="w2window w2popup_window" hidden><h2>알림</h2><p id="mf_wfHeader_info7_wframe_tbx_message">해당 화면은 개인사업자는 이용할 수 없습니다.</p>
+      <input type="button" id="mf_wfHeader_info7_wframe_btn_close" class="w2trigger btn_close" value="닫기" onclick="location.href = '/'"></div>
+    <script>setTimeout(() => { document.getElementById('mf_wfHeader_info7').hidden = false; }, 800);</script>`;
 
 function certForm(doc: Doc, k: CertKnobs): string {
-  if (k.personal) return page(ALERT);
+  if (k.personal) return page(REFUSED_MENU);
   const title = k.formChanged ? '민원 신청' : FORM_TITLE[doc];
   const docName = CERT_DOC_NAME[doc];
   const layer = '<div id="mf_txppWframe_UTECAAA0A016" class="w2window w2popup_window" hidden><p>' + esc(CERT_DOC_NAME[doc]) + '작성이 완료되었어요. 신청하시겠습니까?</p>'

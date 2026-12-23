@@ -30,7 +30,8 @@ import { type PhoneScreen } from './features.ts';
 import { estimateTokens } from './tokens.ts';
 import { draftDate, saidOtherDay } from './draft-extra.ts';
 import { amendCurrent } from './amend.ts';
-import { certDocOf, certInputsFor, personalLoginText, type CertCode } from './cert-docs.ts';
+import { certDocOf, certInputsFor, needsPersonalLogin, personalLoginText, type CertCode } from './cert-docs.ts';
+import { isSoleProprietor } from './bizno.ts';
 import { asksForAmount, newCardVatSaid, vatSaid } from './turn-said.ts';
 import { unsaidAmount, amendAmountSaid, amountRole, amountToken, answersChange, asksNew, asksOrder, correctsIssued, fillingOrder, fixesDay, fixesIssued, plainFix, isDraftAmount, leavesOutAmount, newInvoiceFor, picksByDate, saidInvoiceDay, summedItem, type AmendAmountSaid, type CardAmount, changeAnswer } from './amend-said.ts';
 import { amendCardNew, amendCardOriginal, amendCardSay, amendKey, amendSaidMoney, type AmendCard, type AmendSaid, type AmendSource } from './amend-card.ts';
@@ -1075,7 +1076,7 @@ export class PhoneChat {
       case 'cert_draft': {
         const def = certDocOf(call.doc);
         if (!def) return out('no_script');
-        if (def.personalLogin) {
+        if (needsPersonalLogin(def, isSoleProprietor(copy?.profile?.bizNo, null))) {
           turn.personal.push(personalLoginText(def));
           return out('personal_login');
         }
