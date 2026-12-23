@@ -25,6 +25,8 @@ export const GATEWAY = {
   chatRetryMinMs: 4_000,
   backoffBaseMs: 250,
   callRecordRetentionDays: 35,
+  usageRetentionDays: 365,
+  capMemberDays: 30,
   abuseWindowMs: MS.H,
   abuseThreshold: 20,
   bizPerRequest: 10,
@@ -34,19 +36,17 @@ export const GATEWAY = {
   crashRetentionDays: 30,
 } as const;
 
-/** 단가(마이크로 달러 / 100만 토큰). S9 실측·계약 전에는 0이고 ENV(GW_PRICES_JSON)로 넣는다. 토큰 수 계량은 단가와 무관하게 정확하다. */
 export interface Prices {
   decideIn: number;
   decideOut: number;
   respondIn: number;
   respondOut: number;
-  decideCached?: number;
-  respondCached?: number;
-  agentIn?: number;
-  agentCached?: number;
-  agentOut?: number;
+  decideCached: number;
+  respondCached: number;
+  agentIn: number;
+  agentCached: number;
+  agentOut: number;
 }
-export const ZERO_PRICES: Prices = { decideIn: 0, decideOut: 0, respondIn: 0, respondOut: 0 };
 
 /**
  * 주간 한도용 기본 단가(마이크로 달러 / 100만 토큰). 공급사가 금액(usage.cost)을 주지 않은 호출만 이 값으로 센다(Anthropic, 모의, 금액 없는 응답).
@@ -55,7 +55,7 @@ export const ZERO_PRICES: Prices = { decideIn: 0, decideOut: 0, respondIn: 0, re
  * 한도는 DeepSeek 공식 피크 단가(입력 $0.30, 캐시 $0.006, 출력 $1.20)로 센다(실제보다 많게 세는 쪽).
  * 에이전트 라우터(jev-router) 단가는 모르므로 gpt-6.1-terra(입력 $1, 캐시 $0.05, 출력 $5)로 잡는다(보수적).
  */
-export const LIMIT_PRICES: Required<Prices> = {
+export const LIMIT_PRICES: Prices = {
   decideIn: 100_000,
   decideCached: 10_000,
   decideOut: 0,

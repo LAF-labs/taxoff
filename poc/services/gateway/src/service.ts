@@ -25,7 +25,8 @@ import {
   type Limits,
   type Sql,
 } from '@sax/svc-shared';
-import { GATEWAY, LIMIT_PRICES, WEEKLY, WORK_PASS_MS, ZERO_PRICES, limitWeek, type Prices } from './constants.ts';
+import { GATEWAY, LIMIT_PRICES, WORK_PASS_MS, limitWeek, type Prices } from './constants.ts';
+import { dailyCap, monthTokens, recordUsage, sweepUsage, todayCost, weekChatCost, weeklyBudgetMicroUsd } from './usage.ts';
 import { ProviderError, type ModelProvider, type ProviderUsage } from './providers.ts';
 import { NtsUnavailable, type BizStatus, type BizStatusSource } from './nts.ts';
 
@@ -154,9 +155,8 @@ export interface GatewayDeps {
   models: { decide: string; respond: string; agent?: string; agentFallback?: string; vision?: string; decision?: string };
   monthlyTokens?: number;
   dailySpendMicroUsd?: number;
-  prices?: Prices;
   weekly?: { krw: number; krwPerUsd: number };
-  limitPrices?: Required<Prices>;
+  limitPrices?: Prices;
   nts: BizStatusSource;
   limits?: Limits;
   onEvent?: (event: string) => void;
@@ -259,10 +259,7 @@ export class GatewayService {
   }
 
   private async weekSpent(acc: string): Promise<{ spent: number; budget: number; resetAt: number }> {
-    const w = this.d.weekly ?? WEEKLY;
-    const { week, resetAt } = limitWeek(this.now());
-    const r = await this.d.db.one<{ c: number }>('SELECT cost_micro_usd AS c FROM usage_weekly WHERE account_id = $1 AND week = $2', [acc, week]);
-    return { spent: Number(r?.c ?? 0), budget: (w.krw / w.krwPerUsd) * 1_000_000, resetAt };
+    return { spent: await weekChatCost(this.d.db, acc, this.now()), budget: weeklyBudgetMicroUsd(this.d.weekly), resetAt: limitWeek(this.now()).resetAt };
   }
 
   /** 대화 범위 호출의 주간 한도. pass면 한도를 넘어도 보낸다(판정, 일 시키는 대화의 에이전트 턴) */
@@ -284,16 +281,14 @@ export class GatewayService {
     return Number(r?.w ?? 0) > this.now();
   }
 
+  private cap: { day: string; microUsd: number } | null = null;
   private async spendPaused(): Promise<boolean> {
-    const r = await this.d.db.one<{ c: number }>('SELECT cost_micro_usd AS c FROM spend_daily WHERE day = $1', [kstDay(this.now())]);
-    if (Number(r?.c ?? 0) < (this.d.dailySpendMicroUsd ?? GATEWAY.dailySpendMicroUsd)) return false;
+    const now = this.now();
+    const day = kstDay(now);
+    if (this.cap?.day !== day) this.cap = { day, microUsd: await dailyCap(this.d.db, now, { floorMicroUsd: this.d.dailySpendMicroUsd ?? GATEWAY.dailySpendMicroUsd, weeklyMicroUsd: weeklyBudgetMicroUsd(this.d.weekly) }) };
+    if ((await todayCost(this.d.db, now)) < this.cap.microUsd) return false;
     this.event('spend_paused');
     return true;
-  }
-
-  private async tokensThisMonth(acc: string): Promise<number> {
-    const r = await this.d.db.one<{ t: number }>('SELECT input_tokens + output_tokens AS t FROM usage_monthly WHERE account_id = $1 AND month = $2', [acc, kstMonth(this.now())]);
-    return Number(r?.t ?? 0);
   }
 
   safetyId(acc: string): string {
@@ -347,7 +342,6 @@ export class GatewayService {
 
   private async meter(who: Who, surface: string, usage: ProviderUsage | null, outcome: string, latencyMs: number, kind: 'decide' | 'respond', scope: 'run' | 'chat'): Promise<void> {
     const now = this.now();
-    const p = this.d.prices ?? ZERO_PRICES;
     await this.d.db.run('INSERT INTO ops_stats (day, surface, outcome, n, latency_ms_sum) VALUES ($1, $2, $3, 1, $4) ON CONFLICT (day, surface, outcome) DO UPDATE SET n = ops_stats.n + 1, latency_ms_sum = ops_stats.latency_ms_sum + $4', [
       kstDay(now),
       surface,
@@ -358,18 +352,10 @@ export class GatewayService {
     const lp = this.d.limitPrices ?? LIMIT_PRICES;
     const lk = kind === 'decide' ? 'decide' : (AGENT_TOOLSETS as readonly string[]).includes(surface) ? 'agent' : 'respond';
     const cached = Math.min(usage.cachedTokens ?? 0, usage.inputTokens);
-    const limitCost = usage.costUsd !== undefined ? Math.ceil(usage.costUsd * 1_000_000) : Math.ceil((lp[`${lk}In`] * (usage.inputTokens - cached) + lp[`${lk}Cached`] * cached + lp[`${lk}Out`] * usage.outputTokens) / 1_000_000);
-    if (scope === 'chat') {
-      await this.d.db.run('INSERT INTO usage_weekly (account_id, week, cost_micro_usd) VALUES ($1, $2, $3) ON CONFLICT (account_id, week) DO UPDATE SET cost_micro_usd = usage_weekly.cost_micro_usd + $3', [who.acc, limitWeek(now).week, limitCost]);
-    }
-    const cost = Math.round(((kind === 'decide' ? p.decideIn : p.respondIn) * usage.inputTokens + (kind === 'decide' ? p.decideOut : p.respondOut) * usage.outputTokens) / 1_000_000);
+    const cost = usage.costUsd !== undefined ? Math.ceil(usage.costUsd * 1_000_000) : Math.ceil((lp[`${lk}In`] * (usage.inputTokens - cached) + lp[`${lk}Cached`] * cached + lp[`${lk}Out`] * usage.outputTokens) / 1_000_000);
     await this.d.db.tx(async (q) => {
-      await q.run(
-        'INSERT INTO usage_monthly (account_id, month, input_tokens, output_tokens, cost_micro_usd) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (account_id, month) DO UPDATE SET input_tokens = usage_monthly.input_tokens + $3, output_tokens = usage_monthly.output_tokens + $4, cost_micro_usd = usage_monthly.cost_micro_usd + $5',
-        [who.acc, kstMonth(now), usage.inputTokens - cached, usage.outputTokens, cost],
-      );
+      await recordUsage(q, { accountId: who.acc, now, kind: scope === 'chat' ? 'chat' : 'task', inputTokens: usage.inputTokens - cached, outputTokens: usage.outputTokens, costMicroUsd: cost });
       await q.run('INSERT INTO call_records (call_id, account_id, device_id, at, surface, input_tokens, output_tokens) VALUES ($1, $2, $3, $4, $5, $6, $7)', [randomToken(16), who.acc, who.dev, now, surface, usage.inputTokens, usage.outputTokens]);
-      await q.run('INSERT INTO spend_daily (day, cost_micro_usd) VALUES ($1, $2) ON CONFLICT (day) DO UPDATE SET cost_micro_usd = spend_daily.cost_micro_usd + $2', [kstDay(now), limitCost]);
     });
   }
 
@@ -412,7 +398,7 @@ export class GatewayService {
     }
     const rt = this.verifyRunToken(b.runToken, who);
     if (who.role === 'mobile' && rt.k !== 'chat') fail('gateway.run_token_invalid');
-    const used = await this.tokensThisMonth(who.acc);
+    const used = await monthTokens(this.d.db, who.acc, this.now());
     const limit = this.d.monthlyTokens ?? GATEWAY.monthlyTokensDefault;
     const over = used >= limit * GATEWAY.hardCapMultiplier ? 'gateway.quota_exceeded' : (await this.spendPaused()) ? 'gateway.spend_paused' : null;
     if (over) {
@@ -504,7 +490,7 @@ export class GatewayService {
       await this.abuseHit(who.dev);
       fail('gateway.pii_tripwire');
     }
-    if ((await this.tokensThisMonth(who.acc)) >= (this.d.monthlyTokens ?? GATEWAY.monthlyTokensDefault)) fail('gateway.quota_exceeded');
+    if ((await monthTokens(this.d.db, who.acc, this.now())) >= (this.d.monthlyTokens ?? GATEWAY.monthlyTokensDefault)) fail('gateway.quota_exceeded');
     if (await this.spendPaused()) fail('gateway.spend_paused');
     const agent = (AGENT_TOOLSETS as readonly string[]).includes(t!.id);
     if (rt.k === 'chat') await this.weeklyCheck(who, WORK_TOOLSETS.has(t!.id) ? () => this.workPass(rt.sh) : undefined);
@@ -609,8 +595,7 @@ export class GatewayService {
     await this.d.db.run('DELETE FROM crash_reports WHERE at <= $1', [now - GATEWAY.crashRetentionDays * 24 * 3600_000]);
     await this.d.db.run('DELETE FROM call_records WHERE at <= $1', [now - GATEWAY.callRecordRetentionDays * 24 * 3600_000]);
     await this.d.db.run('DELETE FROM run_scopes WHERE expires_at <= $1', [now]);
-    await this.d.db.run('DELETE FROM usage_weekly WHERE week < $1', [limitWeek(now).week]);
-    await this.d.db.run('DELETE FROM spend_daily WHERE day < $1', [kstDay(now - GATEWAY.callRecordRetentionDays * 24 * 3600_000)]);
+    await sweepUsage(this.d.db, now);
     await this.limits.limiter.sweep();
   }
 }

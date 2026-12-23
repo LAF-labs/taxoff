@@ -2,10 +2,11 @@ import { fileURLToPath } from 'node:url';
 import { BundleCatalog } from '@sax/model';
 import { HttpDeviceDirectory, Logger, TokenVerifier, createServer, ed25519Private, fromB64, key32, listen, migrate, openFromEnv, LIMITS_MIGRATIONS_DIR, sqlLimits, type DeviceDirectory } from '@sax/svc-shared';
 import { gatewayRouter } from './app.ts';
-import { LIMIT_PRICES, WEEKLY, ZERO_PRICES, type Prices } from './constants.ts';
+import { GATEWAY, LIMIT_PRICES, WEEKLY, type Prices } from './constants.ts';
 import { MockNtsSource, OdcloudNtsSource, type BizStatusSource } from './nts.ts';
 import { AnthropicProvider, GenerationSplitProvider, MockProvider, OpenAICompatProvider, OpenRouterProvider, SplitProvider, UpstageSystemOneStub, parseAgentPrivacy, parseOpenRouterRouting, type ModelProvider } from './providers.ts';
 import { DEFAULT_AGENT_FALLBACK_MODEL, GatewayService } from './service.ts';
+import { weeklyBudgetMicroUsd, type SpendCap } from './usage.ts';
 
 export const MIGRATIONS_DIR = fileURLToPath(new URL('../migrations/', import.meta.url));
 
@@ -27,6 +28,17 @@ export function positiveInt(v: string, name: string): number {
   if (!/^[1-9][0-9]{0,14}$/.test(v)) fail(name);
   return Number(v);
 }
+
+const weeklyFromEnv = (env: NodeJS.ProcessEnv) => ({
+  krw: env.GW_WEEKLY_KRW === undefined ? WEEKLY.krw : positiveInt(env.GW_WEEKLY_KRW, 'GW_WEEKLY_KRW'),
+  krwPerUsd: env.GW_KRW_PER_USD === undefined ? WEEKLY.krwPerUsd : positiveInt(env.GW_KRW_PER_USD, 'GW_KRW_PER_USD'),
+});
+
+/** 하루 전체 상한의 재료. 게이트웨이와 백오피스가 같은 상한을 쓴다 */
+export const spendCapFromEnv = (env: NodeJS.ProcessEnv): SpendCap => ({
+  floorMicroUsd: env.GW_DAILY_SPEND_USD === undefined ? GATEWAY.dailySpendMicroUsd : positiveInt(env.GW_DAILY_SPEND_USD, 'GW_DAILY_SPEND_USD') * 1_000_000,
+  weeklyMicroUsd: weeklyBudgetMicroUsd(weeklyFromEnv(env)),
+});
 
 /** TOKEN_PUBLIC_KEYS = "kid:base64(32B),kid2:…" (계정 서비스 토큰 키, 회전 중 둘 이상) */
 export function parseTokenKeys(v: string | undefined): Record<string, Buffer> {
@@ -110,7 +122,6 @@ export async function buildGateway(env: NodeJS.ProcessEnv = process.env, deps: G
     await migrate(db, 'gateway', MIGRATIONS_DIR);
     await migrate(db, 'limits', LIMITS_MIGRATIONS_DIR);
   }
-  const prices: Prices = env.GW_PRICES_JSON ? { ...ZERO_PRICES, ...(JSON.parse(env.GW_PRICES_JSON) as Partial<Prices>) } : ZERO_PRICES;
   const remote = () => ({ base: env.ACCOUNT_INTERNAL_URL ?? fail('ACCOUNT_INTERNAL_URL'), key: key32(env.INTERNAL_CALL_KEY, 'INTERNAL_CALL_KEY') });
   const nts = deps.nts ?? ntsFromEnv(env);
   const logger = new Logger('gateway');
@@ -126,13 +137,9 @@ export async function buildGateway(env: NodeJS.ProcessEnv = process.env, deps: G
     scopeKey: key32(env.RUN_SCOPE_KEY, 'RUN_SCOPE_KEY'),
     models: { decide: env.MODEL_DECIDE ?? fail('MODEL_DECIDE'), ...generationModels(env), ...(env.MODEL_DECISION ? { decision: env.MODEL_DECISION } : {}) },
     monthlyTokens: env.GW_MONTHLY_TOKENS === undefined ? undefined : positiveInt(env.GW_MONTHLY_TOKENS, 'GW_MONTHLY_TOKENS'),
-    dailySpendMicroUsd: env.GW_DAILY_SPEND_USD === undefined ? undefined : positiveInt(env.GW_DAILY_SPEND_USD, 'GW_DAILY_SPEND_USD') * 1_000_000,
-    weekly: {
-      krw: env.GW_WEEKLY_KRW === undefined ? WEEKLY.krw : positiveInt(env.GW_WEEKLY_KRW, 'GW_WEEKLY_KRW'),
-      krwPerUsd: env.GW_KRW_PER_USD === undefined ? WEEKLY.krwPerUsd : positiveInt(env.GW_KRW_PER_USD, 'GW_KRW_PER_USD'),
-    },
+    dailySpendMicroUsd: spendCapFromEnv(env).floorMicroUsd,
+    weekly: weeklyFromEnv(env),
     limitPrices: env.GW_LIMIT_PRICES_JSON ? { ...LIMIT_PRICES, ...(JSON.parse(env.GW_LIMIT_PRICES_JSON) as Partial<Prices>) } : LIMIT_PRICES,
-    prices,
     nts,
     limits: sqlLimits(db, Date.now, key32(env.LIMIT_ID_KEY, 'LIMIT_ID_KEY')),
   });
