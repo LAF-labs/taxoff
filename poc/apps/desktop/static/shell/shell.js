@@ -106,7 +106,7 @@ function toast(text, kind = 'note') {
   t.replaceChildren(icon(kind === 'done' ? 'check' : 'info'), h('span', {}, text));
   t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (t.hidden = true), 2400);
+  toastTimer = setTimeout(() => (t.hidden = true), 6000);
 }
 const errText = (e) => String(e?.message || e).replace(/^Error invoking remote method 'sax': (\w*Error: )?/, '');
 const COMMON_ERR = {

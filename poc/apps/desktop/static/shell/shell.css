@@ -175,7 +175,7 @@ body.bp-dragging, body.bp-dragging * { cursor: col-resize !important; user-selec
 /* 폭은 #center 폭으로 렌더러가 정한 --col-w(스크롤 막대와 무관하게 안팎이 같은 폭). */
 .col { width: var(--col-w, min(var(--l-chat-max), calc(100% - 2 * var(--l-gutter)))); margin-left: auto; margin-right: auto; box-sizing: border-box; }
 .thread-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-gutter: stable both-edges; mask-image: linear-gradient(to bottom, transparent 0, var(--ink) 32px); }
-.thread-scroll .sx-thread { padding: var(--space-4) 0 var(--space-6); max-width: none; }
+.thread-scroll .sx-thread { padding: var(--space-4) 0 72px; max-width: none; }
 /* 읽던 자리 지키기(11-19): 위로 올려 읽는 중 새 답이 오면 대화 아래 가운데 작은 알약 하나. 누르면 맨 아래로. 대화를 밀지 않는다. */
 .thread-wrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .sx-new-reply { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px 0 12px; border: 0; border-radius: var(--radius-full); background: var(--surface-overlay); color: var(--ink); font: inherit; font-size: 13px; font-weight: 600; line-height: 20px; box-shadow: var(--shadow-overlay); cursor: pointer; z-index: 2; animation: new-reply-in var(--motion-fast) var(--ease-out); }
@@ -733,13 +733,15 @@ button.set-link { width: 100%; border: 0; border-radius: 0; background: none; co
 .auth-row .opt-main { flex: 1; min-width: 0; }
 .auth-name { font-size: 14px; font-weight: 600; }
 
-/* 토스트: 반전 알약 하나 */
-#toast { position: fixed; top: calc(var(--l-titlebar) + 8px); left: 50%; transform: translateX(-50%); display: flex; align-items: flex-start; gap: 8px; box-sizing: border-box; width: max-content; max-width: min(480px, calc(100% - 48px)); padding: 10px 16px 10px 12px; border-radius: var(--radius-md); background: var(--surface-overlay); color: var(--ink); font-size: 13px; line-height: 20px; z-index: 30; pointer-events: none; box-shadow: 0 0 0 1px var(--line), var(--shadow-overlay); }
+#center { anchor-name: --toast-column; }
+.bar-slot { anchor-name: --toast-floor; }
+#toast { position: fixed; left: anchor(--toast-column left, 0px); right: anchor(--toast-column right, 0px); bottom: calc(anchor(--toast-floor top, 0px) + 12px); margin: 0 auto; display: flex; align-items: flex-start; gap: 10px; box-sizing: border-box; width: max-content; max-width: min(var(--l-chat-max), calc(anchor-size(--toast-column width, 100vw) - 2 * var(--l-gutter))); padding: 14px 20px 14px 16px; border-radius: var(--radius-md); background: var(--surface-overlay); color: var(--ink); font-size: 16px; font-weight: 500; line-height: 24px; word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; z-index: 30; pointer-events: none; box-shadow: 0 0 0 1px var(--line), var(--shadow-overlay); }
+body:has(#modal > *, #onb) #toast { left: 0; right: 0; bottom: 12px; max-width: min(var(--l-chat-max), calc(100vw - 2 * var(--l-gutter))); }
 #toast[hidden] { display: none; }
-#toast svg { flex: none; width: 16px; height: 16px; margin-top: 2px; color: var(--ink-3); }
+#toast svg { flex: none; width: 20px; height: 20px; margin-top: 2px; color: var(--ink-3); }
 #toast.is-done svg { color: var(--accent); }
 @media (prefers-reduced-motion: no-preference) { #toast { animation: toast-in var(--motion-base) var(--ease-out); } }
-@keyframes toast-in { from { opacity: 0; translate: 0 -8px; } }
+@keyframes toast-in { from { opacity: 0; translate: 0 8px; } }
 
 /* 문서함 보관함 서류(PoC-8): 확인 필요 표시, 만료일 출처, 열기 암호 자물쇠, 확인 구역 */
 .doc-tag { margin-left: 6px; }
