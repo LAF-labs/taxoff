@@ -25,7 +25,7 @@ export function createAddressCards({ call, putRun, stop, toast }) {
       const detail = textInput({ value: a.detail, max: LIMITS.addressDetail, placeholder: '예: 101호' });
       detail.addEventListener('input', () => (a.detail = detail.value));
       detail.addEventListener('keydown', keys(() => pick(a)));
-      return h('div', { class: 'addr-area' }, row(a, a.road), h('label', { class: 'addr-detail' }, h('span', {}, '동·호'), detail));
+      return h('div', { class: 'addr-area' }, row(a, a.road), h('label', { class: 'addr-detail' }, h('span', {}, '동/호'), detail));
     }
     if (a.turn.rows.length || !a.turn.search) return h('div', { class: 'addr-area' }, a.turn.rows.map((r) => row(a, r)));
     return h('div', { class: 'addr-area is-none', role: 'status' }, h('b', {}, '찾는 주소가 없어요'), h('span', {}, '길 이름과 번호를 넣어 주세요', h('br'), '예: 신탄진로 12'));
