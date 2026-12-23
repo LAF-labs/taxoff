@@ -4,8 +4,8 @@
 
 SET search_path TO account;
 
--- account/migrations/021_member_info.sql
--- 계정 서비스 v21: 회원 정보(ADR-108). 칸과 표를 더하기만 한다. accounts.admin_name은 새 코드가 운영에서 돈 뒤에 지운다.
+-- account/migrations/020_member_info.sql
+-- 계정 서비스 v20: 회원 정보(ADR-108). 칸과 표를 더하기만 한다. accounts.admin_name은 새 코드가 운영에서 돈 뒤에 지운다.
 ALTER TABLE accounts ADD COLUMN trial_until BIGINT;   -- 가입 체험이 끝나는 시각(ms). 비어 있으면 가입한 날부터 1개월
 ALTER TABLE pass_checks ADD COLUMN name TEXT;
 ALTER TABLE pass_checks ADD COLUMN phone_sealed BYTEA;
@@ -38,7 +38,7 @@ CREATE TABLE left_phones (
 );
 
 CREATE TABLE IF NOT EXISTS schema_migrations (service TEXT NOT NULL, version INTEGER NOT NULL, PRIMARY KEY (service, version));
-INSERT INTO schema_migrations (service, version) VALUES ('account', 21) ON CONFLICT DO NOTHING;
+INSERT INTO schema_migrations (service, version) VALUES ('account', 20) ON CONFLICT DO NOTHING;
 
 -- 권한: 이 서비스 역할만 행을 읽고 쓴다(DDL 없음). Supabase API 역할(anon·authenticated)과 PUBLIC에는 아무것도 없다.
 REVOKE ALL ON ALL TABLES IN SCHEMA account, account_limits FROM PUBLIC;
