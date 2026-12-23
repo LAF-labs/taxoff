@@ -1,4 +1,4 @@
--- 계정 서비스 v21: 회원 정보(ADR-108). 칸과 표를 더하기만 한다. accounts.admin_name은 새 코드가 운영에서 돈 뒤에 지운다.
+-- 계정 서비스 v20: 회원 정보(ADR-108). 칸과 표를 더하기만 한다. accounts.admin_name은 새 코드가 운영에서 돈 뒤에 지운다.
 ALTER TABLE accounts ADD COLUMN trial_until {{BIGINT}};   -- 가입 체험이 끝나는 시각(ms). 비어 있으면 가입한 날부터 1개월
 ALTER TABLE pass_checks ADD COLUMN name TEXT;
 ALTER TABLE pass_checks ADD COLUMN phone_sealed {{BLOB}};
