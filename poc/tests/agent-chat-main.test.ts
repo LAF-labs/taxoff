@@ -37,7 +37,7 @@ const ISSUED: IssuedRow[] = [
   { counterpartyId: null, counterparty: 'C테크', date: '2026-11-02', total: null },
 ];
 const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'vat', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId', 'board', 'documents', 'bundle', 'setting', 'promise', 'reportSync', 'lockAfterTurn', 'again', 'retry', 'checkBiz', 'report', 'reportPdf', 'bizStatus', 'myBusiness', 'depositMatch', 'canChangePin', 'authChoices', 'canPair', 'setRemarks'];
-const DRAFT_KEYS = ['list', 'setupMissing', 'create', 'update', 'redraft', 'discard', 'amend', 'amendReady'];
+const DRAFT_KEYS = ['list', 'setupMissing', 'create', 'update', 'redraft', 'discard', 'amend', 'amendReady', 'openAmends'];
 
 type Handler = (p: StepParams) => StepResult;
 const reply = (r: Partial<ShownReply>): StepResult => ({ kind: 'reply', reply: { kind: 'answer', text: '확인했어요.', show: [], ask: null, filtered: null, values: {}, unknownName: null, ...r } });
@@ -92,6 +92,9 @@ class FakeDrafts {
   }
   amendReady() {
     return true;
+  }
+  openAmends() {
+    return [];
   }
 }
 
@@ -441,6 +444,16 @@ describe('AgentChat 기간·거래처 매출과 앱 밖 발급', () => {
     await say(a, 'A상사 계산서 취소해줘', () => tools(amend('cpA')), (p) => ((status = outputs(p)[0]!.status), reply({})));
     assert.equal(status, 'amend_card_shown');
     assert.deepEqual(drafts.amends.map((o) => o.map((x) => x.approvalNo)), [['20261105-41000012-00000009']]);
+  });
+
+  it('지운 거래처의 계산서는 이미 취소했다고 하지 않고 거래처 목록에 없다고 알린다', async () => {
+    issued = [{ counterpartyId: 'cpGone', counterparty: '지운상사', date: '2026-11-05', issueDate: '2026-11-05', total: 1_100_000, supply: 1_000_000, tax: 100_000, item: '컨설팅', approvalNo: '20261105-41000012-00000009', amend: null }];
+    const a = chat();
+    let ref = '';
+    let status = '';
+    await say(a, '발급 기록 보여줘', () => tools({ tool: 'invoice_history', counterpartyId: null }), (p) => ((ref = outputs(p)[0]!.ref!), reply({ show: [ref] })));
+    await say(a, '맨 위에 거 고쳐줘', () => tools({ tool: 'invoice_amend', invoice: ref, counterpartyId: null, amount: null, item: null, date: null }), (p) => ((status = outputs(p)[0]!.status), reply({})));
+    assert.equal(status, 'unknown_counterparty');
   });
 });
 

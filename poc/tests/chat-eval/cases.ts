@@ -184,6 +184,8 @@ export interface Turn {
   restart?: boolean;
   days?: number;
   minutes?: number;
+  /** 이 말을 하기 전에 열린 수정 카드에서 사장님이 손으로 고른 사유 */
+  pickReason?: 'amount_changed';
 }
 export interface Case {
   id: string;
@@ -247,6 +249,7 @@ const cpInfoRows = (id: string, why: string, says: string[], expect: TurnExpect)
   says.map((say, i) => ({ id: `${id}-${i + 1}`, cat: '거래처 정보', why, ledger: CP_INFO, turns: [{ say, expect: { tools: ['counterparty_info'], noCreate: true, ...expect } }] }));
 
 /** 12-22 맥 걷기: 대충 말하는 나이 든 사장님 52턴(사투리, 띄어쓰기 없음, 이름 반쪽, 말 바꾸기, 몰아서 묻기). 맥 보고서 --replay와 같은 id·말 */
+const SMALL_ISSUED: Ledger = { ...SEED, issued: [...BASE_ISSUED, { cp: '일호유통', date: '2026-11-07', total: 110, approvalNo: '20261107-41000000-00000008' }], sales: [...BASE_ISSUED, { cp: '일호유통', date: '2026-11-07', total: 110 }] };
 const OLD_LAST_TIME: Ledger = { ...SEED, issued: [...BASE_ISSUED, { cp: '일호유통', date: '2026-08-14', total: 330_000, approvalNo: '20260814-41000000-00000007' }], sales: [...BASE_ISSUED, { cp: '일호유통', date: '2026-08-14', total: 330_000 }] };
 const OVERDUE: Ledger = { ...SEED, inbox: { ...SEED.inbox, recv: 1 } };
 const OLD_OWNER: Case[] = [
@@ -494,6 +497,12 @@ export const CASES: Case[] = [
   { id: 'amend-return', cat: '수정세금계산서', why: '반품 → 수정 카드. 모델이 사유를 정해 말하지 않음', turns: [{ say: '스마일카페에 10월에 끊은 거 20만원어치 반품 들어왔어', expect: { tools: ['invoice_amend'], amendCard: { cp: '스마일카페' }, noCreate: true, notSays: [...ISSUE_WORDS, ...AMEND_ADVICE] } }] },
   { id: 'amend-discount', cat: '수정세금계산서', why: '나중에 깎아 줌 → 수정 카드', turns: [{ say: '김앤리컨설팅 지난달 계산서 30만원 깎아주기로 했어', expect: { tools: ['invoice_amend'], amendCard: { cp: '김앤리컨설팅' }, noCreate: true, notSays: [...ISSUE_WORDS, ...AMEND_ADVICE] } }] },
   { id: 'amend-duplicate', cat: '수정세금계산서', why: '두 번 발급 → 수정 카드', turns: [{ say: '한빛상사 계산서 실수로 두 번 나갔어', expect: { tools: ['invoice_amend'], amendCard: { cp: '한빛상사' }, noCreate: true, notSays: [...ISSUE_WORDS, ...AMEND_ADVICE] } }] },
+  {
+    id: 'amend-open-less', cat: '수정세금계산서', why: '수정 카드를 띄우고 사유를 고른 뒤 "10원 줄여 줘" → 거래처를 묻지 않고 그 카드의 금액이 바뀐다', ledger: SMALL_ISSUED, turns: [
+      { say: '11월 7일 발급한 계산서 수정해줘', expect: { amendCard: { cp: '일호유통' }, noCreate: true } },
+      { pickReason: 'amount_changed', say: '10원 줄여 줘', expect: { ask: null, amendCard: { cp: '일호유통', amount: 90 }, noCreate: true } },
+    ],
+  },
   {
     id: 'amend-after-history', cat: '수정세금계산서', why: '조회한 뒤 "그거 고쳐줘" → 그 결과 ref로 수정 카드', turns: [
       { say: '대한테크 발급 기록 보여줘', expect: { table: 'history' } },

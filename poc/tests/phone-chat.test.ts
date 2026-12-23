@@ -194,6 +194,24 @@ describe('폰 대화: 수정세금계산서 카드는 같은 계산서에 하나
     assert.notEqual((await amended(t, '한빛전자 계산서 고쳐줘'))[0]!.id, first!.id);
   });
 
+  it('열린 카드가 있을 때 "10만원 줄여 줘"는 거래처를 묻지 않고 그 카드의 금액을 바꾼다. 거래처를 부르면 그 거래처의 계산서다', async () => {
+    const nulls = { vat: null, item: null, date_month_offset: null, date_day: null };
+    const scripts: Record<string, Script> = {
+      '거래처 없이 invoice_amend': (r, n) => (r.replay.length ? say(n, 'did', '네.') : call(n, 'invoice_amend', { ...nulls, invoice: null, counterparty: null, amount: r.text.match(/\[AMT_\d+\]/g)!.at(-1) })),
+      '카드 번호로 draft_edit': (r, n) => (r.replay.length ? say(n, 'did', '네.') : call(n, 'draft_edit', { ...nulls, draft: r.text.match(/카드 (d\d+)\(수정세금계산서/)![1], amount: r.text.match(/\[AMT_\d+\]/g)!.at(-1), quantity: null, unit_price: null })),
+      '거래처를 되물음': (_r, n) => say(n, 'ask', '어느 거래처로 할까요?', [], 'counterparty'),
+    };
+    for (const [how, script] of Object.entries(scripts)) {
+      const t = rig({ copy: { ...COPY, issued }, script: amending });
+      await t.chat.send('한빛전자 입금 55만원 들어왔어?');
+      const [first] = await amended(t, '한빛전자 계산서 고쳐줘');
+      t.amends.push({ id: first!.id, card: amendCardUpdate(first!.card, { what: 'amount_changed' }) });
+      t.setScript(script);
+      const [now, ...more] = await amended(t, '10만원 줄여 줘');
+      assert.deepEqual([more.length, now!.id, now!.card.values!.supply, now!.card.values!.tax], [0, first!.id, 450000, 45000], how);
+    }
+  });
+
   it('여러 장 가운데 "10월 5일 거"라고 하면 그 계산서를 고르고, 앞서 말한 금액과 카드는 그대로다', async () => {
     const two = [...issued, { ...issued.find((x) => x.approvalNo)!, date: '2026-10-05', approvalNo: '20261005-41000000-00000002' }];
     const t = rig({ copy: { ...COPY, issued: two }, script: amending });
@@ -202,6 +220,15 @@ describe('폰 대화: 수정세금계산서 카드는 같은 계산서에 하나
     t.amends.push({ id: first!.id, card: first!.card });
     const [picked] = await amended(t, '한빛전자 10월 5일 거');
     assert.deepEqual([picked!.id, picked!.card.view.original?.date, picked!.card.said.supply, picked!.card.said.issueDate], [first!.id, '2026-10-05', 500000, undefined]);
+  });
+
+  it('날짜로 부른 계산서가 하나뿐이면 모델이 거래처를 물어도 그 계산서의 카드를 연다. 그날 것이 둘이면 거래처를 묻는다', async () => {
+    const one = { ...issued.find((x) => x.approvalNo)!, date: '2026-10-05', approvalNo: '20261005-41000000-00000002' };
+    const asks: Script = (_r, n) => say(n, 'ask', '어느 거래처로 할까요?', [], 'counterparty');
+    const [card] = await amended(rig({ copy: { ...COPY, issued: [...issued, one] }, script: asks }), '10월 5일 발급한 계산서 고쳐줘');
+    assert.equal(card!.card.view.original?.date, '2026-10-05');
+    const both = rig({ copy: { ...COPY, issued: [one, { ...one, approvalNo: '20261005-41000000-00000003' }] }, script: asks });
+    assert.equal((await amended(both, '10월 5일 발급한 계산서 고쳐줘')).length, 0);
   });
 
   it('"지난달 5일 거"는 지난달 계산서다. 마다한 날짜이거나 달과 해를 못 정하면 고르지 않고 카드에서 묻는다', async () => {
