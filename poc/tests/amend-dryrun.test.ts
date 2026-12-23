@@ -43,6 +43,12 @@ describe('수정세금계산서 패키지: 가짜 홈택스 건조 실행(ADR-05
     } } }), /amend\.already_cancelled/);
   });
 
+  it('작성일자를 되읽지 못해 멈추면 로그인이 아니라 내용 넣기 차례를 사장님께 넘긴다', async () => {
+    const o = await realDryRun({ loggedIn: true, handoffCapMs: 500, amend: { what: 'deal_cancelled' }, patchIssue: (f) => void (f.selectors.entries['hometax.amend.form.writeDate']!.inputType = 'text') });
+    assert.deepEqual([o.end?.code, o.handoffs, o.gate], ['run.handoff_timeout', ['input:step.readback_mismatch'], false], show(o));
+    assert.deepEqual(commits(o), []);
+  });
+
   it('반품(50만): 남는 금액으로 음수 1장', async () => {
     const o = await realDryRun({ loggedIn: true, amend: { what: 'returned', values: { supply: 2_800_000, tax: 280_000 } } });
     assert.equal(o.end?.status, 'success', show(o));

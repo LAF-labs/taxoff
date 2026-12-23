@@ -11,7 +11,7 @@ import { AMEND_HOMETAX, AMEND_READY, AMEND_WHATS } from '../../packages/chat-cor
  * 손으로 고치지 말고 이 파일을 고친 뒤 `node --conditions=development scripts/gen-amend-playbook.ts`로 다시 만든다.
  */
 export const AMEND_ID = 'hometax.invoice.amend';
-export const AMEND_VERSION = '1.1.7';
+export const AMEND_VERSION = '1.1.8';
 const VERIFIED = '2026-11-24';
 const FORM_VERIFIED = '2026-11-25';
 /** 수정발급 1단계 주소. 상위 메뉴(tm2lIdx)는 건별발급과 같은 4601000000이다. 메뉴 링크는 접힌 메뉴 안에 숨어 있어 누를 수 없다(2026-12-22 실화면). */
@@ -49,6 +49,7 @@ function amendEntries(): Record<string, SelectorEntry> {
   }
   const form = (css: string, role: string, extra: Partial<SelectorEntry> = {}) => ent(css, role, extra, FORM_VERIFIED);
   const shown = { inputType: 'text', expect: { visible: true, enabled: true } } as const;
+  const WRITE_DATE = { namePattern: '^(날짜 입력|작성일자)?$', inputType: 'date' } as const;
   // 사유 안내 창(공급가액 변동의 증가와 감소, 계약의 해제의 확인)은 같은 창 mdfRsnMsgPopup이다.
   const NOTICE = 'hometax.amend.notice.root';
   const W = `${P}mdfRsnMsgPopup_wframe_`;
@@ -61,11 +62,11 @@ function amendEntries(): Record<string, SelectorEntry> {
     'hometax.amend.form.originalApprovalNo': form(`${P}edtTfstAprvNo`, 'generic', { namePattern: '^.{0,40}$' }),
     'hometax.amend.form.originalBizNo': form(`${P}edtDmnrBsnoDispTop`, 'generic', { namePattern: '^.{0,20}$', fieldKey: 'originalCounterpartBizNo' }),
     'hometax.amend.form.cancelTotal': form(`${P}edtTotaAmtTop`, 'generic', { namePattern: '^.{0,30}$', fieldKey: 'cancelTotalAmount', inputType: 'number' }),
-    'hometax.amend.form.writeDate': form(`${P}calWrtDtTop_input`, 'textbox', { namePattern: '^(날짜 입력)?$', ...shown }),
+    'hometax.amend.form.writeDate': form(`${P}calWrtDtTop_input`, 'textbox', { ...shown, ...WRITE_DATE }),
     // 기재사항 착오 정정의 아래쪽(새로 작성하는 계산서). 위쪽은 당초분 취소로 홈택스가 채우고 잠근다.
     'hometax.amend.new.counterpartBizNo': form(`${P}edtDmnrTxprNoBot`, 'textbox', shown),
     'hometax.amend.new.bizNoConfirm': form(`${P}btnDmnrBsnoCnfrBot`, 'button', { namePattern: '^(확인)?$', inputType: 'button', reviewNote: { by: 'amend-package', reason: '새 계산서 공급받는자 등록번호 확인(조회, 커밋 요청 없음)' } } as never),
-    'hometax.amend.new.writeDate': form(`${P}calWrtDtBot_input`, 'textbox', { namePattern: '^(날짜 입력)?$', ...shown }),
+    'hometax.amend.new.writeDate': form(`${P}calWrtDtBot_input`, 'textbox', { ...shown, ...WRITE_DATE }),
     'hometax.amend.new.item1.day': form(`${P}genEtxivLsatBot_0_edtLsatSplDdBot`, 'textbox', shown),
     'hometax.amend.new.item1.name': form(`${P}genEtxivLsatBot_0_edtLsatNmBot`, 'textbox', shown),
     'hometax.amend.new.item1.supply': form(`${P}genEtxivLsatBot_0_edtLsatSplCftBot`, 'textbox', { ...shown, inputType: 'number' }),

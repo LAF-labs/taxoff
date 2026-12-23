@@ -619,6 +619,14 @@ ${REPORT_CLIENT}
     const lock = (id) => { v(id).disabled = true; };
     const sameDate = what === 'wrong_entry' || what === 'duplicate';
     const ymd = orig.wrtDt.replaceAll('-', '');
+    const calendar = (id) => {
+      const c = v(id);
+      c.title = '작성일자';
+      const bare = () => { c.value = digits(c.value).slice(0, 8); };
+      c.addEventListener('focus', bare);
+      c.addEventListener('input', bare);
+      c.addEventListener('blur', () => { if (/^\d{8}$/.test(c.value)) c.value = c.value.slice(0, 4) + '-' + c.value.slice(4, 6) + '-' + c.value.slice(6); });
+    };
     const rmrk = sameDate ? '당초 승인번호 (' + orig.etan + ')' : '당초 작성일자 (' + ymd + '), 당초 승인번호 (' + orig.etan + ')';
     // 위쪽: 당초 승인번호, 공급받는자 번호(글), 수정사유 라디오(잠김)
     const head = document.createElement('div');
@@ -635,6 +643,7 @@ ${REPORT_CLIENT}
     if (what !== 'wrong_entry') for (const id of ['edtDmnrMchrgEmlIdTop', 'edtDmnrMchrgEmlDmanTop']) v(id).readOnly = false;
     if (at > 0) { v('edtDmnrMchrgEmlIdTop').value = orig.dmnrEmail.slice(0, at); v('edtDmnrMchrgEmlDmanTop').value = orig.dmnrEmail.slice(at + 1); }
     v('calWrtDtTop_input').value = sameDate ? orig.wrtDt : C.today;
+    calendar('calWrtDtTop_input');
     if (sameDate) lock('calWrtDtTop_input');
     v('edtRmrkCntnTop').value = rmrk; lock('edtRmrkCntnTop');
     const g = 'genEtxivLsatTop_0_';
@@ -669,6 +678,7 @@ ${REPORT_CLIENT}
       ' 비고 ' + tx('edtRmrkCntnBot', rmrk) + '</td></tr><tr><td>' + tx('genEtxivLsatBot_0_edtLsatSplDdBot', orig.wrtDt.slice(8, 10)) + tx('genEtxivLsatBot_0_edtLsatNmBot', orig.lsatNm) +
       tx('genEtxivLsatBot_0_edtLsatSplCftBot', '') + tx('genEtxivLsatBot_0_edtLsatTxamtBot', '') + '</td></tr><tr><td>합계 <span id="' + P + 'edtTotaAmtBot"></span> 공급가액 <span id="' + P + 'edtSumSplCftBot"></span> 세액 <span id="' + P + 'edtSumTxamtBot"></span></td></tr>';
     v('btnIsnPreview').before(bot);
+    calendar('calWrtDtBot_input');
     setTotals('Bot', os, ot);
     signed('Bot');
     v('btnDmnrBsnoCnfrBot').addEventListener('click', async () => {
