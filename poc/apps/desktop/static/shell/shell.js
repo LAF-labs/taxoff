@@ -2894,6 +2894,7 @@ function setTab(tab) {
   state.setTab = tab;
   render();
   if (tab === 'auth') void loadCertMemory();
+  if (tab === 'general') void checkUpdate();
   if (tab === 'devices') void refreshAccount();
   if (tab === 'account') void Promise.all([refreshAccount(), billing.load()]);
 }
@@ -3176,8 +3177,7 @@ const generalBody = () =>
     setTitle('일반'),
     themeRow(),
     setList({ 'data-legal-row': '' }, setLink('의견 보내기', () => feedback.open(), { 'data-feedback-open': '' }), setLink('이용약관', () => openLegal('terms'), { 'data-legal': 'terms' }), setLink('개인정보 처리방침', () => openLegal('privacy'), { 'data-legal': 'privacy' })),
-    setList({}, updateRow()),
-    versionLine(),
+    setList({}, versionRow()),
   );
 const THEME_PICKS = [['system', '시스템'], ['light', '라이트'], ['dark', '다크']];
 const themeRow = () => {
@@ -3231,9 +3231,9 @@ const vatDefaultRow = () => {
   );
 };
 const CHANNEL_TEXT = { beta: '베타', hotfix: '긴급 수정판' };
-const versionLine = () => {
+const versionText = () => {
   const v = state.boot?.version;
-  return v?.app ? h('p', { class: 'set-version', 'data-app-version': '' }, [`택스오프 ${v.app}`, CHANNEL_TEXT[v.channel]].filter(Boolean).join(' ')) : null;
+  return v?.app ? [`택스오프 ${v.app}`, CHANNEL_TEXT[v.channel]].filter(Boolean).join(' ') : null;
 };
 
 const setTitle = (title) => h('h2', { class: 'set-title' }, title);
@@ -3266,22 +3266,23 @@ const lockCard = () => {
     ),
   );
 };
-const UPDATE_TEXT = { none: '최신 버전이에요', ready: '새 버전을 받았어요', failed: '확인하지 못했어요' };
+const UPDATE_TEXT = { busy: '새 버전 확인하는 중', none: '최신 버전이에요', ready: '새 버전을 받았어요', failed: '새 버전을 확인하지 못했어요' };
 async function checkUpdate() {
+  if (state.update || state.updateCheck === 'busy') return;
   state.updateCheck = 'busy';
   render();
-  state.updateCheck = await call('update.check').then((r) => r.state, () => 'failed');
+  state.updateCheck = await call('update.check').then((r) => r.state, (e) => (errText(e) === 'gesture_required' ? null : 'failed'));
   if (state.updateCheck === 'ready') state.update = true;
-  render();
+  if (state.view === 'settings') render();
   renderRail();
 }
-const updateRow = () => {
+const versionRow = () => {
   const s = state.update ? 'ready' : state.updateCheck;
   return setItem(
-    '업데이트',
-    UPDATE_TEXT[s] ?? null,
-    { 'data-update-check': s ?? '' },
-    s === 'ready' ? btn('업데이트', () => void installUpdate(), 'sx-btn-primary', { 'data-act': 'update-install-settings' }) : btn(s === 'busy' ? '확인하는 중' : '확인', () => void checkUpdate(), 'sx-btn-quiet', { 'data-act': 'update-check', disabled: s === 'busy' }),
+    h('span', { class: 'opt-main' }, '버전', UPDATE_TEXT[s] ? h('span', { class: 'sx-meta set-last', role: 'status' }, UPDATE_TEXT[s]) : null),
+    versionText(),
+    { 'data-app-version': '', 'data-update-check': s ?? '' },
+    s === 'ready' ? btn('업데이트', () => void installUpdate(), 'sx-btn-primary', { 'data-act': 'update-install-settings' }) : null,
   );
 };
 const NOTIFY_ROWS = [
@@ -3442,6 +3443,7 @@ async function go(v) {
     if (v === 'bank') await bankUi.load();
   }
   if (v === 'settings' && state.setTab === 'auth') void loadCertMemory();
+  if (v === 'settings' && state.setTab === 'general') void checkUpdate();
   if (v === 'report') void reportUi.load();
   if (v === 'docs') void loadDocs();
   if (v === 'chat') {
@@ -3900,6 +3902,7 @@ window.sax.onEvent((ev) => {
   if (ev.type === 'update') {
     state.update = ev.ready === true;
     renderToday();
+    if (state.view === 'settings' && state.setTab === 'general') render();
     return renderRail();
   }
   if (ev.type === 'open' && ev.to === 'run' && typeof ev.id === 'string') return void openRun(ev.id);
