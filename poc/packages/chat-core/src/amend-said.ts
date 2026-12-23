@@ -58,17 +58,17 @@ function amountPart(said: string): string {
   return said;
 }
 
-function read(line: string, token: string): { means: AmendAmountMeans; vat: Vat | null } {
+/** near는 금액을 말한 말과 그 앞뒤 말. 합계나 공급가액 가운데 무엇을 말했는지는 여기서 본다. 줄이거나 늘릴 만큼이나 둘 다 말한 것은 어느 쪽 금액인지 몰라 비운다. */
+function read(line: string, token: string, near: readonly string[]): { means: AmendAmountMeans; vat: Vat | null } {
   if (line.length > LINE_MAX) return UNCLEAR;
   const vatWord = VAT_WORD.exec(plain(line));
-  const whole = plain(plain(line).replace(VAT_WORD, ' ')).replace(token, '#');
-  const said = amountPart(whole);
+  const said = amountPart(plain(plain(line).replace(VAT_WORD, ' ')).replace(token, '#'));
   const vat = vatWord ? (vatWord[1] === '포함' ? 'included' : 'separate') : null;
-  if (LESS.test(said)) return { means: 'less', vat };
-  if (MORE.test(said)) return { means: 'more', vat };
-  if (!NEW.test(said)) return UNCLEAR;
-  const field = /합계|공급가액/u.exec(whole)?.[0];
-  const by = field === '합계' ? 'included' : field === '공급가액' ? 'separate' : null;
+  const fields = [...new Set(near.join(' ').match(/합계|공급가액/gu) ?? [])];
+  const less = LESS.test(said);
+  if (less || MORE.test(said)) return fields.length ? UNCLEAR : { means: less ? 'less' : 'more', vat };
+  if (!NEW.test(said) || fields.length > 1) return UNCLEAR;
+  const by = fields[0] === '합계' ? 'included' : fields[0] === '공급가액' ? 'separate' : null;
   return vat && by && vat !== by ? UNCLEAR : { means: 'new', vat: vat ?? by };
 }
 
@@ -82,8 +82,9 @@ export const amountToken = (v: unknown): string | null => (/^\s*(\[AMT_\d+\])\s*
 export function amendAmountSaid(lines: readonly string[], token: string | null): AmendAmountSaid {
   const at = token === null ? -1 : lines.findLastIndex((line) => line.includes(token));
   if (token === null || at < 0) return { ...UNCLEAR, now: false };
-  const settled = lines.slice(Math.max(0, at - EARLIER)).every((line, i) => i === Math.min(at, EARLIER) || isNeutral(line));
-  return { ...(settled ? read(lines[at]!, token) : UNCLEAR), now: at === lines.length - 1 };
+  const near = lines.slice(Math.max(0, at - EARLIER));
+  const settled = near.every((line, i) => i === Math.min(at, EARLIER) || isNeutral(line));
+  return { ...(settled ? read(lines[at]!, token, near) : UNCLEAR), now: at === lines.length - 1 };
 }
 
 /**

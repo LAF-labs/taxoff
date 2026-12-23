@@ -1,3 +1,4 @@
+import { amendAmountSaid } from '@sax/chat-core';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
@@ -240,4 +241,15 @@ it('기다리는 증명서 카드를 취소해 달라면 그 카드가 없어진
   const r = await t.say('지방세 납세증명서 카드는 취소해줘', (b) => fc('draft_discard', { draft: /카드 (d\d+)\(지방세 납세증명서/.exec(nowText(b))![1] }), () => did('취소했어요.'));
   assert.ok(r.kind === 'agent');
   assert.deepEqual(certCards(t), ['H-08']);
+});
+
+it('줄일 만큼에 합계나 공급가액을 붙였거나 둘 다 말했으면 금액을 비운다. 앞말에서 말한 합계도 합계다', () => {
+  const read = (...lines: string[]) => {
+    const { means, vat } = amendAmountSaid(lines, '[AMT_1]');
+    return [means, vat];
+  };
+  for (const line of ['합계 [AMT_1] 줄여줘', '공급가액 [AMT_1] 늘려줘', '합계를 잘못 적었어. [AMT_1] 빼줘', '공급가액을 잘못 적었어. 합계 [AMT_1]으로 고쳐줘']) assert.deepEqual(read(line), ['unclear', null], line);
+  assert.deepEqual(read('공급가액을 잘못 적었어', '합계 [AMT_1]으로 고쳐줘'), ['unclear', null]);
+  assert.deepEqual(read('합계를 잘못 적었어', '[AMT_1]으로 고쳐줘'), ['new', 'included']);
+  assert.deepEqual(read('공급가액을 잘못 적었어. [AMT_1]으로 고쳐줘'), ['new', 'separate']);
 });
