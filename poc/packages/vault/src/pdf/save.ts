@@ -100,14 +100,14 @@ export function isPrintedViewer(url: string): boolean {
 /**
  * 출력 단추를 누르고, 뷰어가 브라우저 인쇄를 부르는 순간 인쇄 창 대신 그때 그려 둔 쪽들을 이 창에 옮겨 담는다. 뷰어는 거기서 멈춰 있고 DONE_SCRIPT가 이어 가게 한다.
  * 뷰어 틀은 실릴 때 잡아 둔 브라우저 인쇄를 print.call(window)로 부르고, 바로 이어 거는 타이머가 끝을 알려 출력 횟수를 정부24에 적는다(공개 스크립트 yex.release.js).
- * 누를 준비가 안 됐으면 누르지 않고 0, 누르면 전체 쪽수다.
+ * 쪽을 다 읽기 전(pageViewsReady)에 누르면 뷰어는 인쇄하지 않는다. 누를 준비가 안 됐으면 누르지 않고 0, 누르면 전체 쪽수다.
  */
 const PRESS_PRINT_SCRIPT = `(() => {
   const view = document.getElementById('viewerFrame')?.contentWindow;
   const pages = view?.document.getElementById('printContainer');
   const button = document.getElementById('btnPrint');
   const total = Number(document.getElementById('tbTotalPages')?.value);
-  if (!pages || pages.childElementCount || !view.document.querySelector('canvas') || !(total >= 1) || !button?.getClientRects().length) return 0;
+  if (!pages || pages.childElementCount || !view.PDFViewerApplication?.pdfViewer?.pageViewsReady || !(total >= 1) || !button?.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return 0;
   const { call, toString } = view.Function.prototype;
   view.Function.prototype.call = function (...args) {
     if (args[0] !== view || this.name !== 'print' || !Reflect.apply(toString, this, []).includes('[native code]')) return Reflect.apply(call, this, args);
@@ -353,7 +353,7 @@ export class PdfSaver {
     if (!await wait(PAPER_READY_SCRIPT)) return this.refuse('viewer_not_printed', 'original');
     let bytes: Uint8Array | 'too_large';
     try {
-      bytes = await this.printStream(v.vaultSession, false);
+      bytes = await this.printHeld(v.vaultSession);
     } catch {
       return this.refuse('viewer_failed', 'original');
     }
@@ -368,6 +368,16 @@ export class PdfSaver {
     this.o.emit('download.completed', { fileId });
     await this.o.send('Target.closeTarget', { targetId: v.targetId }).catch(() => {});
     return { ok: true, fileId };
+  }
+
+  /** PDF를 만들 때 브라우저도 afterprint를 낸다. 저장하기 전에 뷰어가 그것을 듣고 출력으로 적지 않게 그동안 창의 스크립트를 멈춘다. */
+  private async printHeld(sid: string): Promise<Uint8Array | 'too_large'> {
+    await this.o.send('Emulation.setScriptExecutionDisabled', { value: true }, sid);
+    try {
+      return await this.printStream(sid, false);
+    } finally {
+      await this.o.send('Emulation.setScriptExecutionDisabled', { value: false }, sid);
+    }
   }
 
   private async printStream(sid: string, landscape: boolean): Promise<Uint8Array | 'too_large'> {

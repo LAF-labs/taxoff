@@ -26,16 +26,20 @@ const viewer = (button: boolean) => `<!doctype html><title>문서출력</title><
 let printCnt = -1;
 onload = () => setTimeout(() => {
   const view = document.getElementById('viewerFrame').contentWindow;
-  view.addEventListener('afterprint', () => { if (printCnt < 0) { printCnt = 0; fetch('/prdocOtptHstryReg', { method: 'PUT' }).then(() => { printCnt = 1; }); } });
+  for (const w of [window, view]) w.addEventListener('afterprint', () => { if (printCnt < 0) { printCnt = 0; fetch('/prdocOtptHstryReg', { method: 'PUT' }).then(() => { printCnt = 1; }); } });
   document.getElementById('btnPrint').onclick = () => view.print();
   document.getElementById('btnPrint').style.display = '${button ? '' : 'none'}';
   document.getElementById('tbTotalPages').value = '2';
 }, 500);</script>`;
 const viewerFrame = `<!doctype html><style>#printContainer { display: none } @media print { #screen { display: none } #printContainer { display: block } }</style><div id="screen">열람용<canvas></canvas></div><div id="printContainer"></div><script>
 const print = window.print;
+const pdfViewer = { pageViewsReady: false };
+window.PDFViewerApplication = { pdfViewer };
+setTimeout(() => { pdfViewer.pageViewsReady = true; }, 1500);
 const box = document.getElementById('printContainer');
 const image = (src) => new Promise((done) => { const i = new Image(); i.onload = () => done(i); i.src = src; });
 window.print = async () => {
+  if (!pdfViewer.pageViewsReady) return;
   for (const n of [1, 2]) {
     const c = Object.assign(document.createElement('canvas'), { width: 595, height: 842 });
     Object.assign(c.getContext('2d'), { font: '60px serif' }).fillText('PAPER ' + n, 100, 100);
