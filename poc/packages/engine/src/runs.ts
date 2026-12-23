@@ -1177,11 +1177,7 @@ export class RunService extends EventEmitter {
       const byHand = sent.filter((x) => x.businessKey === cert.byHandKey && x.state !== 'committed' && x.inputsHash === a.inputsHash);
       const own = sent
         .filter((x) => a.commitSteps.includes(x.stepId) && x.businessKey !== cert.byHandKey)
-        .map((x) => {
-          const armed = Date.parse(x.armedAt);
-          const same = [armed, armed - 24 * 3_600_000].some((t) => certBusinessKey({ playbookId: a.playbookId, bizNo: profile.bizNo!, day: kstDay(t), inputs: cert.inputs }) === x.businessKey);
-          return { ref: x.verifyRef, sentAt: sentAt(x), timed: !!x.portalAt || r.portalAt !== null, baselineRefs: x.baselineRefs, same, row: x };
-        });
+        .map((x) => ({ ref: x.verifyRef, sentAt: sentAt(x), timed: !!x.portalAt || r.portalAt !== null, baselineRefs: x.baselineRefs, same: x.inputsHash === a.inputsHash, row: x }));
       const said = byHand.map((x) => ({ ref: null, sentAt: sentAt(x), timed: false, baselineRefs: x.baselineRefs, same: true, row: x }));
       const st = certStanding({ rows: r.rows, more: r.more, own, byHand: said, now, askedAt: asked ? Date.parse(asked) + ahead : now, onlyCheck: cert.checkOnly, others: cert.others, byYear: cert.byYear });
       for (const x of st.tied) this.settle(x.own.row, { state: 'committed', reason: 'reverify', ref: x.ref });

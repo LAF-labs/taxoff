@@ -55,7 +55,7 @@ import type { RunStatus } from '../run-end.ts';
 import { SIGNAL_DICT, type SignalDict } from '../signals.ts';
 import { ISSUE_LOCK_LOST, ISSUE_LOCK_RETRY_MS, ISSUE_LOCK_UNAVAILABLE, ISSUE_LOCK_WAIT_MS, ISSUE_LOCKED_ELSEWHERE, type IssueLockPort } from '../issue-lock.ts';
 import { readbackCard } from './card.ts';
-import { PORTAL_EXISTING, RunController, type HumanPort, type RunOutcome } from './controller.ts';
+import { PORTAL_EXISTING, RunController, thrownCause, type HumanPort, type RunOutcome } from './controller.ts';
 import { bundleInfoFrom, DecideRunner } from './decide.ts';
 import { LedgerCommitPort } from './ledger-port.ts';
 import { BundleCatalog } from '@sax/model';
@@ -831,6 +831,44 @@ export class IrRun {
       return result;
     };
 
+    const gateBaseline = async (g: StepOf<'gate'>, signal: AbortSignal): Promise<ActResult> => {
+      const result = await takeBaseline(verifyDeps, ir, g, signal);
+      if (!result.ok) return result;
+      i.baselineFinished?.();
+      if (!sole || !soleVerify || !book.baseline(soleVerify.id)) return result;
+      if (handed && !covers()) return { ok: false, code: closeUnknown() ? LISTED_SINCE : 'verify.baseline_missing' };
+      if (kind === 'cert' || formOpened) {
+        const claim = kind === 'cert' || formTurn;
+        const same = claim ? claimListed() : result;
+        if (!same.ok) return same;
+        const wait = handedBackAt === null ? 0 : handedBackAt + settleMs - clock.now();
+        if (wait > 0) {
+          await pause(clock, wait, signal);
+          const later = await readList(signal, claim);
+          if (!later.ok) return later;
+        }
+        if (kind === 'cert') {
+          nothingByHand();
+          return result;
+        }
+      }
+      const listed = book.baseline(soleVerify.id)!;
+      if (approvedList && [...listed].some((n) => !approvedList!.has(n))) {
+        book.setBaseline(soleVerify.id, approvedList);
+        return { ok: false, code: handOver() ? LISTED_SINCE : 'verify.baseline_missing' };
+      }
+      const shown = this.history?.reserved.find((f) => f.fieldKey === '$dup.businessKey')?.value.split(',') ?? [];
+      const unknown = shown.includes('committed') ? [] : (i.issuedElsewhere?.(listed) ?? []);
+      if (!unknown.length) {
+        nothingByHand();
+        return result;
+      }
+      elsewhere = true;
+      i.journal(PORTAL_EXISTING, { stepId: g.id, count: String(unknown.length) });
+      i.phase('gate', 'now');
+      return { ok: false, code: PORTAL_EXISTING };
+    };
+
     const lifetimeEnd = clock.now() + (i.lifetimeMs ?? RUN_LIFETIME_MS);
     const lifeLeft = () => Math.max(0, lifetimeEnd - clock.now());
     const capMs = i.handoffCapMs ?? HANDOFF_CAP_MS;
@@ -856,7 +894,7 @@ export class IrRun {
         if (!layersDone) await closeLayers();
         if (this.recheck()) return { ok: true };
         const p = phaseOf[s.id];
-        if (p) enter(p);
+        if (p && !(kind === 'cert' && s.type === 'gate')) enter(p);
         if (s.id === ir.steps[0]?.id) return { ok: true };
         const quiet = (s.type === 'goto' && raw.willSkipGoto(s.url)) || (s.type === 'press' && s.key === 'Tab');
         return enforcer.beforeStep(quiet ? 'wait' : s.type);
@@ -884,49 +922,19 @@ export class IrRun {
         i.readbackFixed?.(scope.readback, g.card);
         return { readback: rb, reserved: h.reserved };
       },
-      preGate: async (): Promise<ActResult> => {
+      preGate: async (g): Promise<ActResult> => {
         const safe = decide?.safeForGate() ?? { ok: true as const };
         if (!safe.ok) return safe;
         if (this.stopRequested) return { ok: false, code: 'run.aborted' };
-        return this.takeIssueLock(clock);
+        if (kind !== 'cert') return this.takeIssueLock(clock);
+        const listed = await gateBaseline(g, this.stopAbort.signal).catch((e: unknown): ActResult => {
+          i.journal('verify.baseline_threw', { stepId: g.id, ...thrownCause(e) });
+          return { ok: false, code: 'verify.baseline_missing' };
+        });
+        if (listed.ok) enter('gate');
+        return listed;
       },
-      baseline: async (g, signal) => {
-        const result = await takeBaseline(verifyDeps, ir, g, signal);
-        if (!result.ok) return result;
-        i.baselineFinished?.();
-        if (!sole || !soleVerify || !book.baseline(soleVerify.id)) return result;
-        if (handed && !covers()) return { ok: false, code: closeUnknown() ? LISTED_SINCE : 'verify.baseline_missing' };
-        if (kind === 'cert' || formOpened) {
-          const claim = kind === 'cert' || formTurn;
-          const same = claim ? claimListed() : result;
-          if (!same.ok) return same;
-          const wait = handedBackAt === null ? 0 : handedBackAt + settleMs - clock.now();
-          if (wait > 0) {
-            await pause(clock, wait, signal);
-            const later = await readList(signal, claim);
-            if (!later.ok) return later;
-          }
-          if (kind === 'cert') {
-            nothingByHand();
-            return result;
-          }
-        }
-        const listed = book.baseline(soleVerify.id)!;
-        if (approvedList && [...listed].some((n) => !approvedList!.has(n))) {
-          book.setBaseline(soleVerify.id, approvedList);
-          return { ok: false, code: handOver() ? LISTED_SINCE : 'verify.baseline_missing' };
-        }
-        const shown = this.history?.reserved.find((f) => f.fieldKey === '$dup.businessKey')?.value.split(',') ?? [];
-        const unknown = shown.includes('committed') ? [] : (i.issuedElsewhere?.(listed) ?? []);
-        if (!unknown.length) {
-          nothingByHand();
-          return result;
-        }
-        elsewhere = true;
-        i.journal(PORTAL_EXISTING, { stepId: g.id, count: String(unknown.length) });
-        i.phase('gate', 'now');
-        return { ok: false, code: PORTAL_EXISTING };
-      },
+      ...(kind === 'cert' ? {} : { baseline: gateBaseline }),
       baselineAfterApproval: !!i.issuedElsewhere,
       baselineDiagnosticFailed: i.baselineDiagnosticFailed,
       ...(lock ? { beforeCommit: async (): Promise<ActResult> => (this.lockAsked ? lock.renew().catch((): ActResult => ({ ok: false, code: ISSUE_LOCK_LOST })) : { ok: false, code: ISSUE_LOCK_LOST }) } : {}),
@@ -1081,7 +1089,8 @@ export class IrRun {
         enforcer.resumeClock();
         this.waitingState = null;
         this.waitingCode = null;
-        handedBackAt = cmd === 'manual' ? null : clock.now();
+        if (cmd === 'manual') handedBackAt = null;
+        else if (!asksAddress || filedInTurn) handedBackAt = clock.now();
         if (cmd === 'stop') {
           c.abort();
           out = { state: c.state.name, at: out.at, code: 'run.aborted' };

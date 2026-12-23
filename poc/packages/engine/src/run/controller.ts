@@ -214,7 +214,7 @@ const CONTROLLER_EFFECTS: ReadonlySet<string> = new Set([
 const THROWN_KINDS: ReadonlyArray<readonly [string, abstract new (...a: never[]) => Error]> = [
   ['RunEnd', RunEnd], ['LedgerError', LedgerError], ['TypeError', TypeError], ['RangeError', RangeError], ['ReferenceError', ReferenceError], ['SyntaxError', SyntaxError], ['Error', Error],
 ];
-function thrownCause(e: unknown): Record<string, string> {
+export function thrownCause(e: unknown): Record<string, string> {
   const error = THROWN_KINDS.find(([, k]) => e instanceof k)?.[0] ?? 'non_error';
   return e instanceof RunEnd || e instanceof LedgerError ? { error, code: e.code } : { error };
 }
