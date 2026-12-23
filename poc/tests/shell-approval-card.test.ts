@@ -6,6 +6,8 @@ import type { GateField } from '@sax/engine/gate';
 import {
   ACTION_TEXT_DUP,
   BarGate,
+  batchAllowed,
+  batchSummary,
   buildCardHtml,
   CARD_ROWS,
   cardHeight,
@@ -171,6 +173,16 @@ describe('음성 ②: 렌더러는 승인 카드를 흉내 내거나 겹쳐 승�
     assert.ok(!/<script|<img|<[^>]*\son\w+=|style=|<button|<a |<input|<form/i.test(html), html);
     assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;') && html.includes('&quot;&gt;&lt;script&gt;x()&lt;/script&gt;'), '값은 이스케이프한 글자로만');
     assert.match(html, /default-src 'none'; style-src 'self'/);
+  });
+
+  it('여러 건을 한 번에 승인하는 카드의 합계는 모든 건을 더한 금액이고, 첫 건의 금액은 제 줄에 보인다', () => {
+    const req = { fields: Object.entries({ counterpartName: 'A상사', counterpartBizNo: '2148651233', totalAmount: '110000', supplyAmount: '100000', taxAmount: '10000', itemName: '용역', issueDate: '2026-11-06' }).map(([fieldKey, value]) => ({ fieldKey, value })) as GateField[] };
+    const lines = batchSummary(summarize(req, '2026-11-06') as SummaryLine[], req, [{ name: 'B상사', supply: 200_000, tax: 20_000, total: 220_000 }, { name: 'C상사', supply: 5_000, tax: 500, total: 5_500 }]);
+    const shown = lines.map((l) => `${l.label} ${l.pieces.map((p) => p.text).join(' ')}`);
+    assert.equal(shown[0], '합계 335,500원 공급가액 305,000원 + 부가세 30,500원');
+    assert.deepEqual(shown.filter((l) => l.includes('번째')), ['1번째 A상사 , 214-86-51233 , 110,000원', '2번째 B상사 , 220,000원', '3번째 C상사 , 5,500원']);
+    assert.equal(batchAllowed(req), true);
+    assert.equal(batchAllowed({ fields: [...req.fields, { fieldKey: '$dup.businessKey', value: 'committed' } as GateField] }), false, '이미 발급한 건이 섞이면 한 건씩 승인한다');
   });
 
   it('렌더러의 대화 카드는 승인 대기 중 제목 한 줄(서류·거래처·합계): 되읽은 값 전체·승인 버튼을 그리지 않는다', () => {

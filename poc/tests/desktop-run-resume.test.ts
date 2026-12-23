@@ -64,6 +64,17 @@ describe('앱이 꺼졌다 켜진 뒤 이어하기', () => {
     assert.deepEqual([back.status, back.total, back.amend], ['draft', 330_000, amend.amend]);
   });
 
+  it('수정 발급은 여러 건을 한 번에 승인하는 묶음에 들어가지 않는다', () => {
+    const runs = make();
+    const src = { approvalNo: '20261221-10000001-00000001', issueDate: dayOffset(-1), issuedOn: dayOffset(-1), counterpartyId: CP.id, counterpartBizNo: CP.bizNo, counterpartName: CP.name, item: CP.item, supply: 100_000, tax: 10_000 };
+    const amend = runs.createAmendFrom(src, 'wrong_entry', { issueDate: dayOffset(-1), supply: 300_000, tax: 30_000, item: CP.item, counterpartBizNo: CP.bizNo });
+    const made = [runs.createDraft(CP, 100_000, 'separate', null), amend, runs.createDraft(CP, 200_000, 'separate', null)];
+    assert.equal(runs.makeBatch([made[0]!.id, amend.id]), null);
+    const batch = runs.makeBatch(made.map((r) => r.id))!;
+    assert.deepEqual(runs.batchRuns(batch).map((r) => r.supply), [100_000, 200_000]);
+    assert.equal(amend.batch, undefined);
+  });
+
   it('승인한 건은 장부에 보낸 적이 없을 때만 새 승인을 받게 되살리고, 보냈을 수 있으면 다시 만들지 않는다', async () => {
     const runs = make();
     const run = at(runs.createDraft(CP, 400_000, 'separate', null), 'issuing');

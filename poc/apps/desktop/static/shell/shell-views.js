@@ -1281,8 +1281,8 @@ function checkListGuide(run, act) {
   return h(
     'div',
     { class: 'sx-check', 'data-check-list': run.id },
-    h('div', { class: 'sx-panel-sec' }, '홈택스에서 직접 확인'),
-    note('홈택스 발급목록에 이 건이 있으면 이미 발급된 거예요. 다시 발급하지 마세요.', !(run.attest?.note && run.attest.state !== 'sent')),
+    h('div', { class: 'sx-panel-sec' }, `${portalOf(run)}에서 직접 확인`),
+    note(`${portalOf(run)} 발급목록에 이 건이 있으면 이미 발급된 거예요. 다시 발급하지 마세요.`, !(run.attest?.note && run.attest.state !== 'sent')),
     kv(
       run.cert
         ? [
@@ -1297,7 +1297,6 @@ function checkListGuide(run, act) {
             ['합계', won(run.total), { copy: c(String(run.total)) }],
           ],
     ),
-    h('div', { class: 'sx-meta' }, '목록에 없으면 대화 아래 카드에서 [홈택스 발급목록에 없음을 확인했어요]를 눌러 주세요.'),
     run.attest?.note ? note(run.attest.note, run.attest.state !== 'sent') : null,
   );
 }

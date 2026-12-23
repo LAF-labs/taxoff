@@ -23,7 +23,8 @@ export interface SummaryLine {
 const won = (v: string) => `${v.replace(/^-/, '−').replace(/\B(?=(\d{3})+(?!\d))/g, ',')}원`;
 const bizNo = (v: string) => `${v.slice(0, 3)}-${v.slice(3, 5)}-${v.slice(5)}`;
 const dayText = (day: string, todayKst: string) => `${day.slice(0, 4) === todayKst.slice(0, 4) ? '' : `${day.slice(0, 4)}년 `}${Number(day.slice(5, 7))}월 ${Number(day.slice(8, 10))}일`;
-const amountParts = (f: Map<string, string>): Piece[] => [{ text: won(f.get('totalAmount')!) }, { text: `공급가액 ${won(f.get('supplyAmount')!)} + 부가세 ${won(f.get('taxAmount')!)}` }];
+const amounts = (total: string, supply: string, tax: string): Piece[] => [{ text: won(total) }, { text: `공급가액 ${won(supply)} + 부가세 ${won(tax)}` }];
+const amountParts = (f: Map<string, string>): Piece[] => amounts(f.get('totalAmount')!, f.get('supplyAmount')!, f.get('taxAmount')!);
 
 export const UNSAFE_CHARS = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029\u2800]/u;
 
@@ -66,6 +67,30 @@ export function actionText(req: Pick<GateRequest, 'fields'>): string {
   const d = dupState(new Map(req.fields.map((x) => [x.fieldKey, x.value])));
   if (d) return d.action;
   return req.fields.some((x) => x.fieldKey.startsWith('$dup.')) ? ACTION_TEXT_DUP : ACTION_TEXT;
+}
+
+export interface BatchLine {
+  name: string;
+  supply: number;
+  tax: number;
+  total: number;
+}
+
+export const batchAllowed = (req: Pick<GateRequest, 'fields'>): boolean => !amendOf(req) && !req.fields.some((x) => x.fieldKey.startsWith('$dup.'));
+
+export function batchSummary(first: SummaryLine[], req: Pick<GateRequest, 'fields'>, rest: readonly BatchLine[]): SummaryLine[] {
+  const f = new Map<string, string>(req.fields.map((x) => [x.fieldKey, x.value]));
+  const sum = (field: string, k: 'supply' | 'tax' | 'total') => String(rest.reduce((n, x) => n + x[k], Number(f.get(field))));
+  return [
+    ...first.map((l) =>
+      l.amount
+        ? { ...l, pieces: amounts(sum('totalAmount', 'total'), sum('supplyAmount', 'supply'), sum('taxAmount', 'tax')) }
+        : l.label === '거래처'
+          ? { ...l, label: '1번째', pieces: [...l.pieces, { text: `, ${won(f.get('totalAmount')!)}` }] }
+          : l,
+    ),
+    ...rest.map((x, i) => ({ label: `${i + 2}번째`, pieces: [{ text: x.name, shrink: true }, { text: `, ${won(String(x.total))}` }] })),
+  ];
 }
 
 export function kstToday(nowMs: number): string {
