@@ -85,8 +85,8 @@ export function isOriginalViewer(url: string): boolean {
 }
 
 /**
- * 정부24 문서출력 창(ezPDF 웹뷰어, 2026-11-30 실측). PDF 파일을 주지 않고 안쪽 틀의 캔버스에 그리므로, 다 그려진 뒤 그 창을 PDF로 인쇄해 받는다
- * (사람이 인쇄 창에서 PDF로 저장하는 것과 같다, ADR-078).
+ * 정부24 문서출력 창(ezPDF 웹뷰어, 2026-11-30 실측). PDF 파일을 주지 않는다. 화면에 보이는 것은 "열람용" 글자가 찍히고 발급번호와 바코드가 없는 사본이라 받지 않고,
+ * 그 창의 출력 단추를 눌러 뷰어가 인쇄로 넘긴 서류를 받는다(사람이 인쇄 창에서 PDF로 저장하는 것과 같다, ADR-078).
  */
 export function isPrintedViewer(url: string): boolean {
   try {
@@ -97,15 +97,26 @@ export function isPrintedViewer(url: string): boolean {
   }
 }
 
-/** 문서출력 창이 다 그렸는가: 안쪽 틀에 캔버스가 있고 전체 쪽수 칸이 1 이상이다. */
-export const PRINTED_VIEWER_READY_SCRIPT = `(() => {
+/** 인쇄 창을 띄우는 대신, 인쇄하려던 문서를 이 창에 그대로 남긴다. 뒤이은 뷰어의 정리가 그 문서를 지우지 않게 거기서 멈춘다. */
+const HOLD_PRINT = `((w) => { w.print = () => {
+  const to = w.top.document;
+  if (w !== w.top) to.replaceChild(to.adoptNode(w.document.documentElement), to.documentElement);
+  to.documentElement.dataset.saxPaper = '1';
+  throw new Error('print held');
+}; })`;
+const HOLD_PRINT_SCRIPT = `{ const hold = (w) => { ${HOLD_PRINT}(w); for (const f of w.document.querySelectorAll('iframe')) if (f.contentDocument) hold(f.contentWindow); }; hold(window); }`;
+/** 다 그려진 뒤 출력 단추를 누른다. 누르기 전이면 0, 누르면 전체 쪽수다. */
+const PRESS_PRINT_SCRIPT = `(() => {
   const frame = document.getElementById('viewerFrame');
   const total = Number((document.getElementById('tbTotalPages') || {}).value);
-  let canvases = 0;
-  try { canvases = frame && frame.contentDocument ? frame.contentDocument.querySelectorAll('canvas').length : 0; } catch (e) {}
-  return canvases > 0 && Number.isSafeInteger(total) && total >= 1;
+  if (!frame || !frame.contentDocument || !frame.contentDocument.querySelector('canvas') || !Number.isSafeInteger(total) || total < 1) return 0;
+  const name = (e) => (e.innerText || e.value || e.title || e.getAttribute('aria-label') || '').replace(/\\s/g, '');
+  const button = [document, frame.contentDocument].flatMap((d) => [...d.querySelectorAll('button, a, input[type="button"]')]).find((e) => e.getClientRects().length && /^(문서)?(출력|인쇄)(하기)?$/.test(name(e)));
+  if (!button) return 0;
+  button.click();
+  return total;
 })()`;
-const PRINTED_VIEWER_SETTLE_MS = 1_500;
+const PAPER_READY_SCRIPT = `document.documentElement.dataset.saxPaper === '1' && document.fonts.status === 'loaded' && [...document.images].every((i) => i.complete && i.naturalWidth > 0)`;
 const A4_INCHES = { paperWidth: 8.27, paperHeight: 11.69 };
 
 /**
@@ -304,13 +315,21 @@ export class PdfSaver {
   }
 
   private async printViewer(v: TargetState, until: number): Promise<PdfPrintResult> {
-    for (;;) {
-      const r = await this.o.send<{ result?: { value?: unknown } }>('Runtime.evaluate', { expression: PRINTED_VIEWER_READY_SCRIPT, returnByValue: true }, v.vaultSession).catch(() => null);
-      if (r?.result?.value === true) break;
-      if (Date.now() >= until || this.closed) return this.refuse('viewer_not_ready', 'original');
-      await new Promise((done) => setTimeout(done, 250));
-    }
-    await new Promise((done) => setTimeout(done, PRINTED_VIEWER_SETTLE_MS));
+    const run = async (expression: string): Promise<unknown> =>
+      (await this.o.send<{ result?: { value?: unknown } }>('Runtime.evaluate', { expression, returnByValue: true }, v.vaultSession).catch(() => null))?.result?.value;
+    const wait = async <T>(expression: string): Promise<T | null> => {
+      for (;;) {
+        const value = await run(expression);
+        if (value) return value as T;
+        if (Date.now() >= until || this.closed) return null;
+        await new Promise((done) => setTimeout(done, 250));
+      }
+    };
+    await this.o.send('Page.addScriptToEvaluateOnNewDocument', { source: `${HOLD_PRINT}(window)` }, v.vaultSession);
+    await run(HOLD_PRINT_SCRIPT);
+    const pages = await wait<number>(PRESS_PRINT_SCRIPT);
+    if (!pages) return this.refuse('viewer_not_ready', 'original');
+    if (!await wait(PAPER_READY_SCRIPT)) return this.refuse('viewer_not_printed', 'original');
     let bytes: Uint8Array | 'too_large';
     try {
       bytes = await this.printStream(v.vaultSession, false, A4_INCHES);
@@ -320,6 +339,7 @@ export class PdfSaver {
     if (bytes === 'too_large') return this.refuse('too_large', 'original');
     const verdict = checkPdfBytes(bytes, this.max);
     if (verdict !== 'ok') return this.refuse(verdict === 'empty' ? 'not_pdf' : verdict, 'original');
+    if ((Buffer.from(bytes).toString('latin1').match(/\/Type\s*\/Page\b/g) ?? []).length < pages) return this.refuse('viewer_not_printed', 'original');
     const fileId = await this.writeStaged(bytes);
     this.o.log.event('vault.pdf_saved', { via: 'viewer_print', bytes: bytes.length });
     this.o.emit('download.completed', { fileId });
