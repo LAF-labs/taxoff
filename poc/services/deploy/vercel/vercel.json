@@ -14,6 +14,9 @@
     "api/cron.js": {
       "maxDuration": 60
     },
+    "api/charge-cron.js": {
+      "maxDuration": 60
+    },
     "api/admin.js": {
       "maxDuration": 60
     },
@@ -208,6 +211,10 @@
     {
       "path": "/api/cron",
       "schedule": "0 * * * *"
+    },
+    {
+      "path": "/api/charge-cron",
+      "schedule": "*/10 * * * *"
     },
     {
       "path": "/api/registry-cron",

@@ -149,13 +149,13 @@ describe('카드 정기결제(빌링키 PG)', () => {
     assert.equal((await e.svc.chargeDue()).uncertain, 1);
     const orderId = e.pg.charges.at(-1)!.orderId;
     await e.svc.cancelSubscription({ accountId });
-    await e.svc.sweep();
+    await e.svc.runCharges(Infinity);
     assert.deepEqual(e.pg.lookups, [], '아직 답을 기다리는 동안에는 묻지 않는다');
     e.clock.advance(BILLING.chargeLeaseMs + 1);
     e.pg.nextLookup.push({ state: 'uncertain', code: 'network' });
-    await e.svc.sweep();
+    await e.svc.runCharges(Infinity);
     e.pg.nextLookup.push({ state: 'paid', paymentKey: 'pay_late' });
-    await e.svc.sweep();
+    await e.svc.runCharges(Infinity);
     assert.deepEqual(e.pg.lookups, [orderId, orderId]);
     assert.deepEqual([(await st(e, ref)).status, (await st(e, ref)).renewAt], ['canceled', addMonthKst(due)]);
     assert.deepEqual(await e.svc.refundPayment(orderId, { reason: '시험' }), { amountKrw: 19900, state: 'refunded' });
