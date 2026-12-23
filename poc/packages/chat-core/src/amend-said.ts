@@ -14,6 +14,8 @@ export interface AmendAmountSaid {
   vat: Vat | null;
   /** 지금 한 말에 든 금액인가. 앞서 한 말의 금액을 모델이 다시 넘긴 것이면 false */
   now: boolean;
+  /** 금액과 함께 계산서를 때나 차례로 불렀는가("지난달 계산서 90원으로"). 부른 것과 다른 계산서에는 이 금액을 채우지 않는다 */
+  which?: true;
 }
 
 /**
@@ -45,6 +47,9 @@ const isNeutral = (line: string): boolean => {
   const said = line.split(PICKED)[0]!;
   return said.length <= LINE_MAX && plain(said).split(' ').every((w) => w === '' || NEUTRAL.test(w));
 };
+
+/** 어느 계산서인지 때나 차례로 부른 말(NEUTRAL 가운데) */
+const WHICH = /방금|오늘|어제|이번|지난|첫|번째|\d ?[월일]/u;
 
 /** 금액을 말한 마디. 앞에 붙은 "방금 발급한 계산서 공급가액을 잘못 적었어" 같은 말은 따로 한 말처럼 뗀다. 계산서를 고른 날짜가 아니면 바꿀 작성일일 수 있어 떼지 않는다. */
 function amountPart(said: string): string {
@@ -84,7 +89,7 @@ export function amendAmountSaid(lines: readonly string[], token: string | null):
   if (token === null || at < 0) return { ...UNCLEAR, now: false };
   const near = lines.slice(Math.max(0, at - EARLIER));
   const settled = near.every((line, i) => i === Math.min(at, EARLIER) || isNeutral(line));
-  return { ...(settled ? read(lines[at]!, token, near) : UNCLEAR), now: at === lines.length - 1 };
+  return { ...(settled ? read(lines[at]!, token, near) : UNCLEAR), now: at === lines.length - 1, ...(WHICH.test(lines[at]!) ? { which: true as const } : {}) };
 }
 
 /**

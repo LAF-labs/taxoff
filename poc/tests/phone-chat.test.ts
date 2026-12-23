@@ -221,6 +221,10 @@ describe('폰 대화: 수정세금계산서 카드는 같은 계산서에 하나
       assert.deepEqual([card!.card.view.stage, card!.card.said.supply, card!.card.what], [stage, 90, null]);
       if (stage === 'what') assert.deepEqual(card!.card.originals.map((o) => o.approvalNo), [more[0]!.approvalNo]);
     }
+    for (const [text, said] of [['방금 발급한 한빛전자 계산서 90원으로 고쳐줘', undefined], ['지난달 한빛전자 계산서 90원으로 고쳐줘', undefined], ['한빛전자 계산서 90원으로 고쳐줘', 90]] as const) {
+      const [card] = await amended(rig({ copy: { ...COPY, issued: [{ ...more[0]!, date: '2026-01-02' }] }, script: omit }), text);
+      assert.deepEqual([card!.card.view.stage, card!.card.said.supply], ['what', said], text);
+    }
   });
 
   it('여러 장 가운데 "10월 5일 거"라고 하면 그 계산서를 고르고, 앞서 말한 금액과 카드는 그대로다', async () => {

@@ -7,7 +7,7 @@ import { CHAT_ERROR_TEXT } from './chat-reply.ts';
 import { g24DocOf, type BizState, type G24Doc } from './shell-model.ts';
 import type { AgainDraft } from './board.ts';
 import { dayRange } from './report-pdf.ts';
-import { amendSaidMoney, amendStateText, type AmendSaid, type AmendSource, type WebBank } from '@sax/chat-core';
+import { amendSaidMoney, heardFor, amendStateText, type AmendSaid, type AmendSource, type WebBank } from '@sax/chat-core';
 export type { AmendSaid } from '@sax/chat-core';
 
 export type BankStart = { bank: WebBank | null } & ({ state: 'fetching'; accountId: string } | { state: 'connect'; banks: WebBank[] } | { state: 'unsupported' });
@@ -1002,7 +1002,7 @@ export class AgentChat {
     if (call.card) {
       const runId = s.runOfRef.get(call.card);
       if (!runId || !this.ports.drafts.openAmends?.().some((d) => d.runId === runId)) return out('no_such_draft');
-      return out(this.ports.drafts.amendSay!(runId, this.amendSaid(s, call)) ? 'card_updated' : 'amend_card_shown', call.card);
+      return out(this.ports.drafts.amendSay!(runId, this.amendSaid(s, call, [], null)) ? 'card_updated' : 'amend_card_shown', call.card);
     }
     const res = call.invoice ? s.results.get(call.invoice) : undefined;
     if (!res && !cp && !call.issued) return out('needs_input', null, ['counterparty']);
@@ -1031,7 +1031,7 @@ export class AgentChat {
     if (!open.length) return out('not_amendable');
     if (open.length === 1 && amendCurrent(open[0]!).total <= 0) return out('nothing_left');
     const last = open.filter((x) => x.approvalNo === just?.approvalNo);
-    const r = this.ports.drafts.amend(last.length ? last : open, this.amendSaid(s, call));
+    const r = this.ports.drafts.amend(last.length ? last : open, this.amendSaid(s, call, open, just?.approvalNo ?? null));
     if ('setup' in r) return out('setup_missing');
     if (!r.open) created.push(r.runId);
     return out('amend_card_shown', this.cardRef(s, r.runId));
@@ -1043,13 +1043,13 @@ export class AgentChat {
     return (await this.ports.issued(cpId)).filter((x) => x.date.startsWith(month)).map((x) => `${x.approvalNo ?? ''} ${x.date} ${x.total}`).sort().join();
   }
 
-  private amendSaid(s: Session, call: Extract<DomainCall, { tool: 'invoice_amend' }>): AmendSaid {
+  private amendSaid(s: Session, call: Extract<DomainCall, { tool: 'invoice_amend' }>, open: readonly AmendSource[], just: string | null): AmendSaid {
     const today = this.ports.today();
     const said: AmendSaid = {};
     const d = call.date ? draftDate(today, call.date.monthOffset, call.date.day) : null;
     if (d && d !== 'bad') said.issueDate = d;
     const a = this.amount(s, call.amount);
-    if (a) Object.assign(said, amendSaidMoney(a.value, call.heard, this.ports.drafts.vatDefault?.() ?? 'separate'));
+    if (a) Object.assign(said, amendSaidMoney(a.value, heardFor(call.heard, open, call.issued, just), this.ports.drafts.vatDefault?.() ?? 'separate'));
     const item = call.item === null ? null : cleanItem(call.item);
     if (item) said.item = item;
     if (call.issued && call.issued !== JUST_ISSUED) said.issued = call.issued;

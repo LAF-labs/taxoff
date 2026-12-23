@@ -202,9 +202,9 @@ export function certDocOf(text: string): CertDocDef | null {
   return CERT_DOCS.find((d) => d.match.test(text)) ?? null;
 }
 
-/** 이번 말이 부른 증명서가 doc가 아니면 부른 것을 준다("납세증명서"는 지방세 납세증명서가 아니다). 부르지 않았거나 맞으면 null */
+/** 이번 말이 부른 증명서가 doc가 아니면 부른 것을 준다("납세증명서"는 지방세 납세증명서가 아니다). 부르지 않았거나 맞거나 "A 말고 B"처럼 마다한 말이 있으면 null */
 export function otherCertSaid(line: string, doc: CertDocDef | null): CertDocDef | null {
-  return !doc || doc.match.test(line) ? null : certDocOf(line);
+  return !doc || doc.match.test(line) || /말고|아니/u.test(line) ? null : certDocOf(line);
 }
 
 export const needsPersonalLogin = (doc: CertDocDef, soleProprietor: boolean): boolean => !!doc.personalLogin || (!!doc.solePersonalLogin && soleProprietor);
