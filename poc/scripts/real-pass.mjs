@@ -11,7 +11,7 @@ const LOGIN_ENDS = new Set(['rehearsal.gate_reached', 'warm.ready']);
 const HELP = `node scripts/real-pass.mjs <명령> [옵션]
 
 홈택스 패키지를 게시하기 전에, 맥 설치본이 실홈택스에서 그 내용을 끝까지 돌렸다는 기록을 남긴다(ADR-093).
-게시 CLI(prepare·dry-run)는 바뀐 로그인 부분·패키지 부분마다 이 기록이 없으면 publish.real_pass_missing으로 멈춘다.
+게시 CLI(prepare·dry-run)는 게시할 패키지의 로그인 부분·패키지 부분마다 이 기록이 없으면 publish.real_pass_missing으로 멈춘다.
 
 명령:
   list                최근 실행: runId, 패키지, 판, 끝난 상태, 로그인·자기 부분 다이제스트(JSON 한 줄씩)
