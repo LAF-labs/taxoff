@@ -223,7 +223,7 @@ const REFUSED = 'cert.result.refused';
 const CANCELLED = 'cert.result.cancelled';
 const PRINT = 'cert.result.print';
 const CLOSED = 'cert.result.closed';
-/** 신청내역 한 행의 상태. 처리상태 칸에는 상태와 단추 글이 같이 적힌다(「처리완료 문서출력」). 접수, 처리중, 신청완료, 결제대기는 아직 처리 중이다. */
+/** 신청내역 한 행의 상태. 처리상태 칸에는 상태와 단추 글이 같이 적힌다(「처리완료 문서출력」). 접수, 처리중, 신청완료, 결제대기, 단추 없는 처리완료([문서생성중], [발급문서 등록중])는 아직 처리 중이다. */
 const ROW_STATE = {
   receivedAt: 'approvalNo',
   refused: { column: 'status', patternRef: REFUSED },
@@ -296,7 +296,7 @@ export function gov24Package(doc: Gov24Doc): PackageFiles {
       [REFUSED]: '^처리불가',
       [CANCELLED]: '^취소',
       [PRINT]: '^처리완료[\\s\\S]*문서출력',
-      [CLOSED]: '^처리완료',
+      [CLOSED]: '^처리완료[\\s\\S]*(출력완료|기간만료|전자문서지갑)',
       ...(doc.form.kind === 'localtax' ? { 'gov24.address': '주소(영업소)를 넣어 주세요.' } : {}),
     },
   } as unknown as PackageFiles;

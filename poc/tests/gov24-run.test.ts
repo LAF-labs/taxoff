@@ -76,6 +76,7 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
   let listDelay = 0;
   let lists = 0;
   let rename = '';
+  let listFails = false;
   let listsAtGate = 0;
   let lastNo = 1000;
   const fakeNow = () => Date.now() + daysLater * 86_400_000;
@@ -144,7 +145,7 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
           document.querySelector('#requestBtn').onclick = () => fetch('${commit}?name=' + encodeURIComponent('${name}'), { method: 'POST' });</script>`);
       }
       if (u.pathname.startsWith('/mypage/')) {
-        const rows = (listDelay > 0 ? applied.slice(1) : applied).filter((a) => recent(a.no)).map((a) => `<tr><td>${a.no}</td><td>${a.name}</td><td>1</td><td>${a.status ?? `처리완료<br><button class="btn xsm" onclick="window.open('/doc')">문서출력</button>`}</td></tr>`).join('');
+        const rows = (listFails ? [] : listDelay > 0 ? applied.slice(1) : applied).filter((a) => recent(a.no)).map((a) => `<tr><td>${a.no}</td><td>${a.name}</td><td>1</td><td>${a.status ?? `처리완료<br><button class="btn xsm" onclick="window.open('/doc')">문서출력</button>`}</td></tr>`).join('');
         const list = `<table><caption>${HISTORY}</caption><colgroup><col></colgroup>${rows && `<thead><tr><th>접수번호[신청일시]</th><th>민원 사무명</th><th>부수</th><th>처리상태 <div><button><span>툴팁 열기</span></button></div></th></tr></thead><tbody>${rows}</tbody>`}</table>${rows ? '' : '<div class="no-data">민원신청내역이 없습니다.</div>'}`;
         if (u.pathname === '/mypage/search') {
           lists++;
@@ -238,7 +239,25 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
     Object.assign(applied[0]!, { name: '지방세 납세증명서 발급', status: '처리중' });
     const third = start('gov24.localtax.cert');
     assert.deepEqual([(await find(third, 'end')).code, applied.length, gates.length], ['cert.not_ready', 1, 1], JSON.stringify(runs.inspect(third)));
+    applied[0]!.status = '처리완료 [문서생성중]';
+    const fourth = start('gov24.localtax.cert');
+    assert.deepEqual([(await find(fourth, 'end')).code, applied.length, gates.length], ['cert.not_ready', 1, 1], JSON.stringify(runs.inspect(fourth)));
     applied[0]!.status = '취소';
+    daysLater = 0;
+  });
+
+  it('G-02: 앱이 신청한 뒤 신청내역이 0건으로만 보이면 그날은 다시 신청하지 않는다', async () => {
+    signedIn = listFails = true;
+    daysLater = -1;
+    const before = applied.length;
+    const runId = start('gov24.resident.abstract');
+    assert.deepEqual(runs.answer(approval(await next(() => gates.find((g) => g.runId === runId)))), { ok: true });
+    assert.equal((await find(runId, 'end')).status, 'in_doubt');
+    daysLater += 5 / 1440;
+    const again = start('gov24.resident.abstract');
+    const e = await next(() => events.find((x) => x.runId === again && x.type === 'end') ?? (gates.some((g) => g.runId === again) ? assert.fail('gate') : undefined));
+    assert.deepEqual([(e as { code?: string }).code, applied.length - before], ['cert.earlier_unconfirmed', 1], JSON.stringify(runs.inspect(again)));
+    listFails = false;
     daysLater = 0;
   });
 

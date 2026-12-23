@@ -111,6 +111,9 @@ describe('증명서 실행의 끝(ADR-104)', () => {
       if (btns.length) assert.equal(t.runs.redraft(t.id).cert!.code, 'H-09');
       else assert.throws(() => t.runs.redraft(t.id), /not_redoable/);
     }
+    const g = await started('G-02');
+    g.issuing();
+    assert.deepEqual(card(g.end({ status: 'failed', code: 'cert.not_issued', approvalNo: '1' })).text.slice(-2), ['정부24에서 발급할 수 없대요.', '이유는 정부24가 알려 주지 않았어요.']);
     const t = await started();
     t.issuing();
     const r = t.end({ status: 'success', approvalNo: '1', documentId: 'doc-1' });

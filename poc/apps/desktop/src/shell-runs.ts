@@ -1817,7 +1817,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     r.approvedPending = false;
     const code = e.status === 'in_doubt' ? (IN_DOUBT_NOTE.has(e.code ?? '') ? e.code : BLOCK_CODES.has(e.code ?? '') ? 'portal.blocked_in_doubt' : 'in_doubt') : (this.endCodes.get(r.id) ?? e.code);
     this.endCodes.delete(r.id);
-    r.certEnd = r.cert && !e.documentId ? this.certEndOf(e.status, code, looked || !!r.checkOnly) : undefined;
+    r.certEnd = r.cert && !e.documentId ? this.certEndOf(r, e.status, code, looked || !!r.checkOnly) : undefined;
     if (r.certEnd?.kind !== 'refused' && typeof e.portalNotice === 'string' && e.portalNotice.trim()) r.notices = [...(r.notices ?? []), portalNoticeText(e.portalNotice)];
     this.src.log?.('main.run_end', { status: e.status, code: (code ?? 'none').slice(0, 80) });
     if (e.status === 'failed' || e.status === 'in_doubt') this.src.crash?.report('pc.run.failed', null, `${e.status}:${code ?? ''}`);
@@ -1870,9 +1870,9 @@ export class ShellRuns extends EventEmitter implements Drafts {
   }
 
   /** 증명서는 PDF를 받아야 발급이다(ADR-104). 신청이 나가기 전에 멈춘 실행이면 undefined이고 여느 실행처럼 끝난다. */
-  private certEndOf(status: string, code: string | undefined, looked: boolean): RunView['certEnd'] {
+  private certEndOf(r: RunView, status: string, code: string | undefined, looked: boolean): RunView['certEnd'] {
     const reason = CERT_REFUSED[code ?? ''];
-    if (reason) return { kind: 'refused', reason };
+    if (reason) return { kind: 'refused', reason: portalText(r, reason) };
     if (status === 'stopped' || status === 'expired') return undefined;
     const issued = status === 'success' || status === 'completed_with_issues';
     return issued || looked || status === 'in_doubt' || CERT_LOOKED.has(code ?? '') ? { kind: 'missing', again: true } : undefined;
@@ -1883,7 +1883,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     r.redo = false;
     r.endCode = code;
     const end = r.certEnd!;
-    r.stoppedNote = end.kind === 'missing' ? CERT_MISSING_NOTE : portalText(r, end.reason === CERT_NO_REASON ? CERT_REFUSED_NOTE : `${CERT_REFUSED_NOTE} ${end.reason}`);
+    r.stoppedNote = end.kind === 'missing' ? CERT_MISSING_NOTE : portalText(r, end.reason === portalText(r, CERT_NO_REASON) ? CERT_REFUSED_NOTE : `${CERT_REFUSED_NOTE} ${end.reason}`);
     const at = r.steps.findLastIndex((s) => s.state === 'done' || s.state === 'now');
     if (at >= 0) r.steps[at] = { ...r.steps[at]!, state: 'attention', note: undefined };
   }

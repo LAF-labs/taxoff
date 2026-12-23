@@ -5,6 +5,6 @@
  "cert.result.refused": "^처리불가",
  "cert.result.cancelled": "^취소",
  "cert.result.print": "^처리완료[\\s\\S]*문서출력",
- "cert.result.closed": "^처리완료",
+ "cert.result.closed": "^처리완료[\\s\\S]*(출력완료|기간만료|전자문서지갑)",
  "gov24.address": "주소(영업소)를 넣어 주세요."
 }
