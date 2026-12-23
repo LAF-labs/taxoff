@@ -2021,7 +2021,19 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       .set({ url: passOrigin, name: PASS_WINDOW_COOKIE, value: windowKey, path: '/v1/pass/', httpOnly: true, secure, sameSite: secure ? 'no_restriction' : 'lax' })
       .then(() => w.loadURL(url))
       .catch((e: Error) => log.event('main.pass_window', { error: e.message.slice(0, 80) }));
-    const closed = new Promise<void>((r) => w.on('closed', () => r()));
+    const withMain = () => {
+      if (!win.isVisible()) w.hide();
+      else if (!w.isVisible()) w.show();
+    };
+    win.on('hide', withMain);
+    win.on('show', withMain);
+    const closed = new Promise<void>((r) =>
+      w.on('closed', () => {
+        win.off('hide', withMain);
+        win.off('show', withMain);
+        r();
+      }),
+    );
     return { closed, close: () => (w.isDestroyed() ? undefined : w.close()) };
   };
   const passFile = (r: string) => new PendingPassFile(appPaths(r).userData, tokenSeal);
