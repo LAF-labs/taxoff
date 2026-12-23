@@ -82,7 +82,11 @@ async function main() {
   const acct = fakeAccount();
   let who = OWNER;
   let passGate: Promise<void> | null = null;
-  acct.client.redeemPass = async () => (await passGate, acct.calls.push('redeem'), { session: 'sxs1.fake', accountId: who, created: who === OWNER });
+  let passPending = false;
+  acct.client.redeemPass = async () => {
+    if (passPending) throw Object.assign(new Error('pending'), { code: 'account.pass_pending' });
+    return (await passGate, acct.calls.push('redeem'), { session: 'sxs1.fake', accountId: who, created: who === OWNER });
+  };
   const front = await serveAccount(acct.client);
   const egress = new Egress({ cloudDevLocal: true });
   const keys = softKeys();
@@ -104,10 +108,24 @@ async function main() {
   await sleep(3_100);
   check('PASS는 실제 입력 뒤에만', (await callErr('account.pass', {})) === 'gesture_required');
 
+  const passWin = () => BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.webContents.getURL().startsWith(`${front.origin}/v1/pass/page/`));
+  const closePass = async (at: string, act: string, back: () => Promise<boolean>) => {
+    passPending = true;
+    await press(`[data-act=${act}]`);
+    check(`${at}: 본인 확인 창이 뜬다`, await until('pass window', async () => !!passWin()));
+    const w = passWin()!;
+    check(`${at}: 창에 닫기가 있다(맥은 시트가 아니다)`, w.isClosable() && w.isModal() === (process.platform !== 'darwin'));
+    await sleep(2_000);
+    check(`${at}: 확인을 기다리는 동안 앱은 본인 확인 중이다`, await js<boolean>(`document.querySelector('[data-act=${act}]').disabled`));
+    w.close();
+    check(`${at}: 창을 닫으면 앞 화면으로 돌아가고 다시 누를 수 있다`, await until('pass closed', async () => !passWin() && (await back()) && js<boolean>(`!document.querySelector('[data-act=${act}]').disabled && !document.querySelector('.acct-err')`)));
+    passPending = false;
+  };
+  await closePass('가입', 'account-pass', async () => (await acctScreen()) === 'pass');
+
   let openGate!: () => void;
   passGate = new Promise((r) => (openGate = r));
   await press('[data-act=account-pass]');
-  const passWin = () => BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.webContents.getURL().startsWith(`${front.origin}/v1/pass/page/`));
   check('PASS 창이 계정 서버 주소로 뜬다', await until('pass window', async () => !!passWin()));
   const pw = passWin()!;
   check('PASS 창은 시작한 확인의 창 키 쿠키를 계정 서버에만 낸다', front.cookies.some((c) => c.startsWith('GET /v1/pass/page/') && c.endsWith(`sax_pass_window=${'a'.repeat(64)}`)), front.cookies);
@@ -152,7 +170,7 @@ async function main() {
   await shot('b2-pin-enter');
   await shot('b2-pin-enter-window', pinWin());
   await typePin('000000');
-  check('틀리면 "PIN이 맞지 않아요"와 남은 횟수', await until('wrong', async () => js<boolean>(`document.querySelector('[data-lock] .lk-h')?.textContent === 'PIN이 맞지 않아요' && /\\d번 더 틀리면 PASS로 확인해야 해요/.test(document.querySelector('[data-lock] .lk-sub')?.textContent ?? '')`)));
+  check('틀리면 "PIN이 맞지 않아요"와 남은 횟수', await until('wrong', async () => js<boolean>(`document.querySelector('[data-lock] .lk-h')?.textContent === 'PIN이 맞지 않아요' && /\\d번 더 틀리면 문자로 확인해야 해요/.test(document.querySelector('[data-lock] .lk-sub')?.textContent ?? '')`)));
   await shot('b3-wrong-pin');
   await shot('b3-wrong-pin-window', pinWin());
   await typePin('123456');
@@ -162,6 +180,19 @@ async function main() {
   await sleep(30);
   await js(`window.sax.call('lock.now', {})`);
   await until('locked again', async () => (await lockStep()) === 'start');
+  await js(`window.sax.call('lock.step', { step: 'pass' })`);
+  await until('pass step', async () => (await lockStep()) === 'pass');
+  await closePass('PIN을 잊었을 때', 'lock-pass', async () => (await lockStep()) === 'pass' && js<boolean>(`!!document.querySelector('[data-act=lock-back]')`));
+  await press('[data-act=lock-back]');
+  await until('back to start', async () => (await lockStep()) === 'start');
+  await press('[data-act=lock-pin]');
+  await pinReady();
+  await typePin('123456');
+  check('PIN을 잊었을 때: 창을 닫은 뒤에도 쓰던 PIN으로 열린다', await until('old pin', async () => (await lockStep()) === null));
+  S.win.webContents.sendInputEvent({ type: 'mouseUp', x: 1, y: 1, button: 'left', clickCount: 1 });
+  await sleep(30);
+  await js(`window.sax.call('lock.now', {})`);
+  await until('locked for wrong pins', async () => (await lockStep()) === 'start');
   await press('[data-act=lock-pin]');
   await pinReady();
   for (let i = 0; i < 5 && pinWin(); i++) {
