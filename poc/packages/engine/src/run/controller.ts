@@ -584,22 +584,25 @@ export class RunController {
   };
 
   private readonly checkpointStep: Handler<'checkpoint'> = async (cp) => {
-    if (!this.visitedCp.has(cp.id)) {
-      const startUrl = this.i.ir.steps[0]?.id === cp.id ? cp.url : undefined;
-      if (startUrl) {
-        try {
-          await this.i.reentry.navigate(startUrl);
-        } catch {
-          return fail('step.assert_failed');
-        }
+    if (this.visitedCp.has(cp.id)) return (await this.reenter(cp)) ?? this.handoffWith('portal.unexpected_page');
+    const startUrl = this.i.ir.steps[0]?.id === cp.id ? cp.url : undefined;
+    if (startUrl) {
+      try {
+        await this.i.reentry.navigate(startUrl);
+      } catch {
+        return fail('step.assert_failed');
       }
-      const r = startUrl ? await this.expectSettled(cp) : await evalCond(cp.expect, this.i.env);
-      if (!r.ok) return fail(r.code);
-      if (!r.value) return fail('step.assert_failed');
-      this.visitedCp.add(cp.id);
-      this.lastCp = cp.id;
-      return NEXT;
     }
+    const r = await this.expectSettled(cp);
+    if (!r.ok) return fail(r.code);
+    if (!r.value && (startUrl || !cp.url)) return fail('step.assert_failed');
+    this.visitedCp.add(cp.id);
+    if (!r.value) return (await this.reenter(cp)) ?? fail('step.assert_failed');
+    this.lastCp = cp.id;
+    return NEXT;
+  };
+
+  private async reenter(cp: StepOf<'checkpoint'>): Promise<Outcome | null> {
     const expect = async () => this.expectSettled(cp).then((r) => r.ok && r.value, () => false);
     const outcome = await reenterCheckpoint(cp, { expect, navigate: this.i.reentry.navigate, loggedIn: this.i.reentry.loggedIn }, { discardAll: (t) => this.discard(t) });
     this.i.journal('checkpoint.reentry', { stepId: cp.id, outcome });
@@ -614,8 +617,8 @@ export class RunController {
         return { t: 'jump', to: session };
       }
     }
-    return this.handoffWith('portal.unexpected_page');
-  };
+    return null;
+  }
 
   private async expectSettled(cp: StepOf<'checkpoint'>): Promise<{ ok: true; value: boolean } | { ok: false; code: string }> {
     const env = this.i.env;

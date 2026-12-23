@@ -102,7 +102,15 @@ describe('수정세금계산서 패키지: 가짜 홈택스 건조 실행(ADR-05
       const o = await realDryRun({ loggedIn: true, email, amend: { what: 'deal_cancelled' } });
       assert.equal(o.end?.status, 'success', show(o));
       assert.deepEqual(amends(o).map((i) => i.dmnrEmail), [email ?? '']);
+      const two = await realDryRun({ loggedIn: true, email, amend: { what: 'wrong_entry', values: { supply: 3_000_000, tax: 300_000 } } });
+      assert.equal(two.end?.status, 'success', show(two));
+      assert.deepEqual(amends(two).map((i) => i.dmnrEmail), [email ?? '', email ?? ''], '취소 장과 새 장을 같은 이메일로 보낸다');
     }
+  });
+
+  it('잘못 적음에서 새 장의 이메일이 미리보기에 다르게 나오면 멈추고 게이트, 커밋 요청이 없다', async () => {
+    const o = await realDryRun({ loggedIn: true, email: 'new@asangsa.example', amend: { what: 'wrong_entry', values: { supply: 3_000_000, tax: 300_000 } }, patchIssue: (f) => void (f.playbook.steps = f.playbook.steps.filter((s) => s.id !== 's70d')) });
+    assert.deepEqual([o.end?.code, o.gate, commits(o)], ['assert.input_mismatch', false, []], show(o));
   });
 
   it('홈택스 작성 화면의 당초 공급받는자 번호가 장부와 다르면 멈추고 게이트, 커밋 요청이 없다', async () => {

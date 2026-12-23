@@ -13,6 +13,7 @@
 2. 발급 카드를 만들던 길 다섯이 이 값을 보고 만들지 않는다: PC 대화 `cert_draft`(상태 `personal_login`), 폰 대화 `cert_draft`(같은 상태), 입력창 해석(`interpret`), 폰이 PC에 맡기는 증명서(`playbook_unavailable`), 문서함 자동 새로 받기 목록.
 3. 답은 앱 문장 하나다: `personalLoginText` "소득금액증명은 대표자 개인 인증서로 홈택스에서 받아야 해요."(서류 이름과 조사만 바뀐다). PC는 그 차례를 모델 없이 닫고(카드 결과와 섞이면 카드 문장 뒤에 잇는다), 폰은 그 차례의 도구 결과가 모두 `personal_login`이면 닫는다. 카드와 단추는 없다.
 4. 머리말(chat_agent, chat_phone, chat_reply)에서 두 서류 이름을 뗄 수 있는 서류 목록에서 빼고 `personal_login` 뜻을 적는다. 툴셋 판이 바뀌어 게이트웨이와 PC가 같은 커밋으로 나가고, 폰은 chat-core를 다시 받는다(`PHONE_TOOLSET_DIGESTS.chat_phone`).
+5. 납세증명서(H-04)는 사업자가 개인이면 같은 한 줄로 답하고 법인이면 지금처럼 발급한다(`CertDocDef.solePersonalLogin`, `needsPersonalLogin`, 2026-12-23). 실홈택스 녹화(2026-12-22)에서 개인사업자 로그인으로 이 화면을 열면 같은 알림이 뜨고, 그 알림의 [닫기]를 누르면 홈택스가 첫 화면으로 돌아간다. 0.1.55는 알림을 닫고 양식을 찾다 멈췄다. 개인인지는 사업자번호 가운데 두 자리와 법인번호로 본다(`isSoleProprietor`, 정부24 지방세 납세증명서와 같은 기준). 개인도 법인도 아닌 번호(80, 83, 89)는 전처럼 시도하고, 막히면 `portal.personal_login_required`로 끝난다.
 
 ## 결과
 

@@ -43,6 +43,7 @@ export interface CertDocDef {
   quick?: boolean;
   noRrn?: true;
   personalLogin?: true;
+  solePersonalLogin?: true;
   soleOnly?: true;
 }
 
@@ -148,7 +149,7 @@ export const CERT_DOCS: readonly CertDocDef[] = [
     match: /^(?!.*지방세).*(납세\s*증명|국세\s*완납)/, paper: { title: /(?<!지방세)납세증명서/, body: /^(?=.*국세징수법).*체납/ },
     portal: 'hometax', picks: { purposes: ['대금수령', '관공서 제출', '금융기관 제출', '입찰 참가', '해외이주', '기타'], submitTo: ['관공서', '금융기관', '공공기관', '기타'],
     defaults: { purpose: '금융기관 제출', submitTo: '금융기관' } },
-    noRrn: true,
+    noRrn: true, solePersonalLogin: true,
   },
   {
     code: 'H-08', playbookId: 'hometax.cert.vat_tax_base', name: '부가가치세 과세표준증명', label: '부가세 과세표준증명', docType: 'vat_tax_base_cert',
@@ -200,6 +201,8 @@ export const CERT_DOCS_SHOWN: readonly CertDocDef[] = CERT_DOCS.filter((d) => d.
 export function certDocOf(text: string): CertDocDef | null {
   return CERT_DOCS.find((d) => d.match.test(text)) ?? null;
 }
+
+export const needsPersonalLogin = (doc: CertDocDef, soleProprietor: boolean): boolean => !!doc.personalLogin || (!!doc.solePersonalLogin && soleProprietor);
 
 export const personalLoginText = (doc: CertDocDef): string => `${doc.label}${fixJosa(doc.label, '은 대표자 개인 인증서로 홈택스에서 받아야 해요.')}`;
 

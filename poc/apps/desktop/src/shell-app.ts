@@ -3,7 +3,7 @@ import { rmSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { bizNoKind, type ChatCard, type ChatLogPage, type ChatSide, type Counterparty as DbCounterparty, type PayrollLine, type PortalProfileKey, type Profile as DbProfile } from '@sax/db';
+import { type ChatCard, type ChatLogPage, type ChatSide, type Counterparty as DbCounterparty, type PayrollLine, type PortalProfileKey, type Profile as DbProfile } from '@sax/db';
 import type { OpenSite, Vat } from '@sax/chat-core';
 import type { EnginePortal } from '@sax/engine/protocol';
 import { gateSelfCheck } from '@sax/engine/gate';
@@ -24,7 +24,7 @@ import { osOcrText } from './paper-ocr.ts';
 import { readKeypadImage } from './keypad-ocr.ts';
 import { prepareExistingExports, writeOpenCopy } from './private-exports.ts';
 import { batchAllowed, issueLocalApproval, kstToday, verifyLocalApproval, verifyLocalAttestation, type LocalApproval } from './approval-gate.ts';
-import { CERT_DOCS_SHOWN, CHAT_TEXT_MAX, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, type CertCode, type CertDocDef, type CertPickKey } from '@sax/chat-core';
+import { CERT_DOCS_SHOWN, CHAT_TEXT_MAX, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, isSoleProprietor, type CertCode, type CertDocDef, type CertPickKey } from '@sax/chat-core';
 import { normalizeForRedaction, numericSpans } from '@sax/redaction';
 import { certRows, keepIssuedOn, nextToRun, refreshEndKey, refreshEndOf, settleRefresh, type DocRefresh, type RefreshEnd } from './doc-refresh.ts';
 import { ACTIVE_RUN, againCps, againDraft, againFor, boardIds, buildBoard, dismissSeen, groupAgain, issuedFromSales, lastMonthIssued, stampSeen, type Board, type BoardItem, type BoardKind, type BoardSeen, type PartnerSale } from './board.ts';
@@ -368,7 +368,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const b = ps.find((p) => p.kind === 'business');
     business = b ? profileView(b) : null;
     businessId = b?.id ?? null;
-    businessSole = !!b && !b.corpNo && ['individual', 'exempt'].includes(bizNoKind(b.bizNo) ?? '');
+    businessSole = !!b && isSoleProprietor(b.bizNo, b.corpNo);
     if (b?.bizNo && b.bizNo !== taxKindAsked) {
       taxKindAsked = b.bizNo;
       void host.rpc('profile.refreshTaxKind', {}).then(
@@ -2861,7 +2861,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const refreshRuns = new Set<string>();
   const refreshEnded = new Map<string, string>();
   const vaultDocs = async () => (await host.rpc('db.query.documents.list', {})) as DocumentView[];
-  const refreshNow = async () => certRows(refreshList, await vaultDocs(), kstToday(Date.now()));
+  const refreshNow = async () => certRows(refreshList, await vaultDocs(), kstToday(Date.now()), businessSole);
   const saveRefresh = async (list: DocRefresh[]) => {
     await host.rpc('docRefresh.save', { list });
     refreshList = list;

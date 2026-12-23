@@ -2,7 +2,7 @@ import type { DraftResultCard, OutsideSale, ReactionId, RouteStep, ChatStartPara
 import { kstToday } from './approval-gate.ts';
 import type { AgentChatPorts, AgentPhase, BoardFacts, CashFlowValues, DraftCard, DraftExtraValues, DraftPatch, IssuedAmend, IssuedList, IssuedRow, InvoiceMonth, ReceivableRow } from './agent-chat.ts';
 import { amendCardMoved, type AmendSaid, type AmendSource } from '@sax/chat-core';
-import { BACKGROUND_STOP, BOARD_AGAIN_MAX, BOARD_DOCS_MAX, BOARD_DONE_MAX, BOARD_REDO_MAX, BOARD_RUNNING_MAX, certDocOf, certInputsFor, type BackgroundJob, type BoardDone, type BoardRedo, type BoardRun, type BoardTabs, type CertCode, type InboxKind, type RunState, type StopWay } from '@sax/chat-core';
+import { BACKGROUND_STOP, BOARD_AGAIN_MAX, BOARD_DOCS_MAX, BOARD_DONE_MAX, BOARD_REDO_MAX, BOARD_RUNNING_MAX, certDocOf, certInputsFor, needsPersonalLogin, type BackgroundJob, type BoardDone, type BoardRedo, type BoardRun, type BoardTabs, type CertCode, type InboxKind, type RunState, type StopWay } from '@sax/chat-core';
 import type { ToolOutput } from '@sax/engine';
 import { isInvoicePlaybook } from './run-history.ts';
 import type { Vat } from '@sax/chat-core';
@@ -43,6 +43,7 @@ export interface AgentRuns {
   sayAmendCard?(id: string, said: AmendSaid): RunView;
   createCertDraft?(code: CertCode, inputs: Record<string, string>): RunView;
   certOffered?(code: CertCode): boolean;
+  soleProprietor?(): boolean;
   /** 카드의 [다시 준비]. 다시 할 수 없으면 not_redoable·no_counterparty를 던진다 */
   redraft?(id: string): RunView;
 }
@@ -315,7 +316,7 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
         cert: (doc: string, purpose: string | null, said: string) => {
           const def = certDocOf(doc);
           if (!def) return { none: true as const };
-          if (def.personalLogin) return { personalLogin: true as const };
+          if (needsPersonalLogin(def, w.runs.soleProprietor?.() === true)) return { personalLogin: true as const };
           if (w.runs.certOffered?.(def.code) === false) return { none: true as const };
           if (w.setupMissing()) return { setup: true as const };
           if (w.runs.list().some((r) => r.cert?.code === def.code && isBusy(r))) return { busy: 'running' as const };
