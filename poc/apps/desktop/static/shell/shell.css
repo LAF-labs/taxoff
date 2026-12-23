@@ -726,7 +726,7 @@ button.set-link { width: 100%; border: 0; border-radius: 0; background: none; co
 .set-link + .set-link { border-top: 1px solid var(--line); }
 .set-link svg { flex: none; width: 16px; height: 16px; color: var(--ink-3); transform: rotate(-90deg); }
 .set-link:hover .set-k { text-decoration: underline; text-underline-offset: 3px; }
-.set-version { margin: 24px 0 0; font-size: 12px; line-height: 16px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.set-item[data-app-version] .set-v { flex: none; font-variant-numeric: tabular-nums; }
 .set-body { flex: 1 1 480px; min-width: 0; max-width: 640px; display: flex; flex-direction: column; gap: var(--space-4); }
 .set-body > .rs-waiting { align-self: flex-end; }
 .auth-row { display: flex; align-items: center; gap: 12px; }
