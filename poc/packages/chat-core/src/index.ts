@@ -19,3 +19,4 @@ export * from './contacts.ts';
 export * from './cert-docs.ts';
 export * from './board.ts';
 export * from './memory.ts';
+export * from './bizno.ts';

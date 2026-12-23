@@ -177,7 +177,7 @@
 ### 4.1 조건식
 
 열거형 객체만: `{exists}`, `{textMatches:{target, patternRef}}`, `{varEquals}`, `{varSet}`, `{varMatches:{name, patternRef}}`(IR rev v1.3.12), `{inputPresent}`, `{sumEquals}`, `{readbackEquals:{fieldKey, ref, ifAbsent?}}`, `{readbackEmpty: fieldKey}`, `{fieldsFilled:{fields[]}}`, `{all}`, `{any}`, `{not}`, `{profileHas}`(IR rev v1.3.11부터 스텝에서도 쓴다: 실행 프로필 값이 비지 않았는가, ADR-078), 그리고 전제·사후조건 전용 `{inputVerified}`, `{artifact}`. `patternRef`는 strings 파일의 정규식 키이고 RE2로 컴파일되어야 한다(V-01, B-35). 임의 스크립트 없음.
-- `readbackEquals`(B-05): readback 값과 `$profile.*`·`$inputs.*` 참조를 정규화해 비교한다. 대표 용도는 `supplierBizNo == $profile.bizNo`로, 잘못된 사업자 세션으로 발급하는 것과 대리 사용(B-28)을 함께 막는다.
+- `readbackEquals`(B-05): readback 값과 `$profile.*`·`$inputs.*` 참조를 정규화해 비교한다. IR rev v1.3.14부터 `$vars.이름`도 받는다(미리보기 한 창에 같은 값이 두 장 나올 때 둘째 칸을 `extract`로 읽어 대조한다, ADR-058). 게이트 앞 `$inputs` 대조(V-03m)를 대신하지 못한다. 대표 용도는 `supplierBizNo == $profile.bizNo`로, 잘못된 사업자 세션으로 발급하는 것과 대리 사용(B-28)을 함께 막는다.
 - `readbackEquals.ifAbsent: "empty"`(V-03m, 팀장 결정 2026-11-06, 엔진 #158·스키마 rev v1.3.3): 참조한 입력이 없으면, 되읽은 칸이 비었을 때만 참이다. 입력이 있으면 보통의 `readbackEquals`다. 선택 입력과 대조할 때 쓴다(포털이 미리 채운 이전 주소가 남는 것을 막는다). `ifAbsent`가 없으면 입력 없음은 평가 오류다(fail-closed).
 - `readbackEmpty`(엔진 #158): readback이 고정한 `$readback.<fieldKey>`가 빈 값인지 본다. 화면을 다시 읽지 않는다. 그 칸을 입력으로 채우지 않는 플레이북이 빈 칸을 확인할 때 쓴다.
 - `fieldsFilled`(B-34): 나열한 `fieldKey` 칸이 비어 있지 않은지 엔진이 결정적으로 검사한다(값·길이는 기록하지 않음). 모델 predicate `required_fields_filled`를 대체한다.

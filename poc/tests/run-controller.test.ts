@@ -630,14 +630,14 @@ describe('체크포인트 복귀(D03 §5.5)', () => {
     h.approve();
     assert.equal((await p).state, 'Completed');
   });
-  it('첫 스텝 체크포인트가 url로 가 봐도 expect가 거짓이면 전처럼 step.assert_failed, 첫 스텝이 아닌 체크포인트는 가지 않는다', async () => {
+  it('첫 스텝 체크포인트가 url로 가 봐도 expect가 거짓이면 전처럼 step.assert_failed, 첫 스텝이 아닌 체크포인트는 기다려 보고 url로 한 번 가 본다', async () => {
     const S0: Step = { id: 's0', type: 'checkpoint', name: 'session', expect: { exists: 'p.root' }, url: 'https://hometax.go.kr/' };
     const a = mk([S0, GATE, SUBMIT, SV, END], { els: [] });
     assert.equal((await a.c.start()).code, 'step.assert_failed');
     assert.deepEqual(a.rec.navs, ['https://hometax.go.kr/']);
     const b = mk([{ id: 's1', type: 'goto', url: 'https://hometax.go.kr/a' }, { ...CP, id: 's2' } as Step, END], { els: [] });
     assert.equal((await b.c.start()).code, 'step.assert_failed');
-    assert.deepEqual(b.rec.navs, []);
+    assert.deepEqual(b.rec.navs, [FORM_URL]);
   });
   it('복귀해 expect가 맞지 않으면 url로 다시 가 보고, 그래도 아니면 핸드오프', async () => {
     const h = mk(GATE_FLOW);

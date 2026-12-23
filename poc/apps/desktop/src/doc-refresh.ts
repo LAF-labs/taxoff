@@ -1,4 +1,4 @@
-import { CERT_DOCS } from '@sax/chat-core';
+import { CERT_DOCS, needsPersonalLogin } from '@sax/chat-core';
 import type { DocRefresh, DocumentView } from '@sax/engine';
 import type { RunView } from './shell-model.ts';
 
@@ -28,8 +28,8 @@ export function addMonths(day: string, months: number): string {
 
 type VaultDoc = Pick<DocumentView, 'id' | 'docType' | 'issuedOn' | 'createdAt'>;
 
-export function certRows(list: readonly DocRefresh[], docs: readonly VaultDoc[], today: string): CertRow[] {
-  return CERT_DOCS.filter((def) => def.portal === 'hometax' && !def.personalLogin).flatMap((def) => {
+export function certRows(list: readonly DocRefresh[], docs: readonly VaultDoc[], today: string, soleProprietor: boolean): CertRow[] {
+  return CERT_DOCS.filter((def) => def.portal === 'hometax' && !needsPersonalLogin(def, soleProprietor)).flatMap((def) => {
     const mine = docs.filter((d) => d.docType === def.docType).sort((a, b) => (b.issuedOn ?? '').localeCompare(a.issuedOn ?? '') || b.createdAt.localeCompare(a.createdAt));
     const r = list.find((x) => x.code === def.code);
     if (!mine.length && !r) return [];

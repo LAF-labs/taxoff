@@ -213,6 +213,11 @@ describe('홈택스 증명서는 거절하지 않는다(대표 지시 2026-11-27
     assert.throws(() => runs.createCertDraft('G-03', {}), /cert\.not_offered/, '어느 길로 와도 카드를 만들지 않는다');
     const sole = new ShellRuns({ control: async () => ({}), on: () => {} } as never, { counterparties: () => [], auth: () => '', soleProprietor: () => true });
     const r = interpret('지방세납부증명서 떼줘', null, 'business', sole, localTax);
+    const national = parseRegex('납세증명서 떼줘', []);
+    assert.deepEqual(interpret('납세증명서 떼줘', null, 'business', sole, national), { kind: 'say', text: '납세증명서는 대표자 개인 인증서로 홈택스에서 받아야 해요.' }, '개인사업자 로그인은 홈택스가 막는다');
+    assert.throws(() => sole.createCertDraft('H-04', {}), /cert\.not_offered/);
+    const corp = interpret('납세증명서 떼줘', null, 'business', runs, national);
+    assert.deepEqual([corp.kind, corp.kind === 'draft' ? corp.run.cert?.code : null], ['draft', 'H-04']);
     assert.deepEqual([r.kind, r.kind === 'draft' ? r.run.cert?.code : null], ['draft', 'G-03']);
     const published = new Set(['gov24.resident.copy', 'hometax.cert.biz_registration']);
     const unpublished = new ShellRuns({ control: async () => ({}), on: () => {} } as never, { counterparties: () => [], auth: () => '', soleProprietor: () => true, playbookReady: (id) => published.has(id) });
