@@ -46,6 +46,15 @@ h2 small { font-size: inherit; font-weight: 400; color: var(--ink-3); }
 .bars { display: flex; align-items: flex-end; gap: 4px; height: 120px; margin-top: 20px; border-bottom: 1px solid var(--line); }
 .bars i { flex: 1; border-radius: 4px 4px 0 0; background: var(--accent); }
 .bars i.zero { height: 2px; background: #DADCDF; }
+.ai { margin-top: 48px; }
+.ai h2 { font-size: 20px; }
+.ai .nums { padding: 16px 0 28px; }
+.ai .nums b span { display: inline; font: inherit; color: inherit; }
+.ai .nums b .late { color: var(--late); }
+.ai h3 { font-size: 17px; }
+.side .bars { height: 80px; margin-top: 0; }
+.side .ends { margin-bottom: 28px; }
+.stack > span { display: block; }
 .ends { display: flex; justify-content: space-between; padding-top: 8px; font-size: 13px; color: var(--ink-3); }
 .todo { list-style: none; margin-top: 8px; }
 .todo li { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 60px; border-bottom: 1px solid var(--line); }
@@ -67,9 +76,9 @@ h2 small { font-size: inherit; font-weight: 400; color: var(--ink-3); }
 .side header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .side h2 { font-size: 22px; overflow-wrap: anywhere; }
 .side dl { margin: 16px 0 20px; }
-.side dl div { display: flex; justify-content: space-between; gap: 16px; padding: 7px 0; }
+.side dl div { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 40px; }
 .side dt { color: var(--ink-3); flex: none; }
-.side dd { text-align: right; }
+.side dd { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; text-align: right; }
 .side h3 { font-size: 15px; }
 .line { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 56px; border-bottom: 1px solid var(--line); }
 .line > span:last-child { display: flex; align-items: center; gap: 16px; }
@@ -105,7 +114,7 @@ dialog .acts { justify-content: flex-end; margin: 0; }
   .nums > * { flex-basis: 130px; }
   .nums b { font-size: 24px; line-height: 34px; }
   .side { border-left: 0; padding-left: 0; }
-  .split.open .list { display: none; }
+  .split.open .list, .wide { display: none; }
   table { min-width: 0; font-size: 14px; }
   th, td { padding: 0 5px; }
   td { white-space: normal; }

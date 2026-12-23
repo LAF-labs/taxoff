@@ -1,3 +1,4 @@
+import type { openRouterAccount } from '@sax/svc-gateway';
 import { Router, S, fail, json, validator, type Ctx, type Reply, type RouteOpts } from '@sax/svc-shared';
 import { ADMIN, COOKIE, type AdminAuth, type Opened } from './auth.ts';
 import type { AdminService, MemberState } from './service.ts';
@@ -16,6 +17,7 @@ const V = {
   add: validator<{ phone: string; name: string; until: string | null }>(obj({ phone: PHONE, name: NAME, until: { anyOf: [DAY, { type: 'null' }] } })),
   promo: validator<{ until: string }>(obj({ until: DAY })),
   name: validator<{ name: string }>(obj({ name: NAME })),
+  phone: validator<{ phone: string }>(obj({ phone: PHONE })),
   payments: validator<{ month: string }>(obj({ month: { type: 'string', pattern: '^20[0-9]{2}-(0[1-9]|1[0-2])$' } })),
   log: validator<{ offset: number }>(obj({ offset: OFFSET })),
 } as const;
@@ -24,7 +26,7 @@ const V = {
 const endOfDay = (day: string) => Date.parse(`${day}T00:00:00+09:00`) + 24 * 3600_000 - 1;
 
 /** `/admin/api/*`. 로그인과 초대 말고는 모든 길이 세션을 먼저 확인한다. */
-export function adminRouter(o: { svc: AdminService; auth: AdminAuth; publicOrigin: string; smsBalance: (() => Promise<number>) | null }): Router {
+export function adminRouter(o: { svc: AdminService; auth: AdminAuth; publicOrigin: string; smsBalance: (() => Promise<number>) | null; openRouter: () => ReturnType<typeof openRouterAccount> }): Router {
   const r = new Router();
   const at = '/admin/api';
   const cookie = (v: string, maxAge: number) => ({ 'set-cookie': `${COOKIE}=${v}; Path=${at}; HttpOnly; Secure; SameSite=Strict; Max-Age=${maxAge}` });
@@ -70,13 +72,16 @@ export function adminRouter(o: { svc: AdminService; auth: AdminAuth; publicOrigi
 
   add('/home', () => o.svc.home());
   add('/sms', async () => ({ won: o.smsBalance ? await o.smsBalance() : null }));
-  add('/members', (ctx) => o.svc.members(V.members(ctx.body)));
+  add('/openrouter', async () => (await o.openRouter()) ?? { balanceUsd: null, monthUsd: null });
+  add('/members', (ctx, by) => o.svc.members(by, V.members(ctx.body)));
   add('/members/add', (ctx, by) => {
     const b = V.add(ctx.body);
     return o.svc.add(by, { ...b, until: b.until === null ? null : endOfDay(b.until) });
   });
   add('/member/:id', (ctx, by) => o.svc.member(by, ctx.params.id!));
   add('/member/:id/name', (ctx, by) => o.svc.rename(by, ctx.params.id!, V.name(ctx.body).name));
+  add('/member/:id/phone', (ctx, by) => o.svc.changePhone(by, ctx.params.id!, V.phone(ctx.body).phone));
+  add('/member/:id/phone/show', (ctx, by) => o.svc.showPhone(by, ctx.params.id!));
   add('/member/:id/promo', (ctx, by) => o.svc.promo(by, ctx.params.id!, endOfDay(V.promo(ctx.body).until)));
   add('/member/:id/cancel', (ctx, by) => o.svc.cancel(by, ctx.params.id!));
   add('/member/:id/delete', (ctx, by) => o.svc.remove(by, ctx.params.id!));

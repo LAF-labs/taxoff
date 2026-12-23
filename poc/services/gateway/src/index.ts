@@ -4,4 +4,5 @@ export * from './main.ts';
 export * from './nts.ts';
 export * from './providers.ts';
 export * from './service.ts';
+export * from './usage.ts';
 export * from './visibility.ts';

@@ -56,6 +56,7 @@ export const ERROR_STATUS = {
   'account.mail_rejected': 422,
   'account.mail_unavailable': 503,
   'account.device_churn_limit': 429,
+  'account.phone_taken': 409,
   'account.device_not_found': 404,
   'account.device_suspended': 403,
   'account.aik_not_pinned': 409,

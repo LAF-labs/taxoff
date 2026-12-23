@@ -8,6 +8,7 @@ import { SolapiSms } from './sms-solapi.ts';
 import { MS, SMS } from './constants.ts';
 import { TossPaymentGateway } from './pg-toss.ts';
 import { accountRouter } from './app.ts';
+import { MemberInfo } from './member-info.ts';
 import { AccountService } from './service.ts';
 
 export const MIGRATIONS_DIR = fileURLToPath(new URL('../migrations/', import.meta.url));
@@ -76,6 +77,13 @@ export async function buildAccount(env: NodeJS.ProcessEnv = process.env, deps: A
     if (others.includes(env.BILLING_KEY_SEAL_KEY!)) fail('BILLING_KEY_SEAL_KEY');
     logger.event(`account.pg_mode.${payments.billing.mode}`);
   }
+  let member: MemberInfo | undefined;
+  if (env.MEMBER_INFO_FROM) {
+    const from = Date.parse(`${env.MEMBER_INFO_FROM}T00:00:00+09:00`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(env.MEMBER_INFO_FROM) || Number.isNaN(from)) fail('MEMBER_INFO_FROM');
+    if ([env.TOKEN_SIGNING_SEED, env.INTERNAL_CALL_KEY, env.LIMIT_ID_KEY, env.PASS_CI_KEY, env.BILLING_KEY_SEAL_KEY].includes(env.MEMBER_INFO_KEY)) fail('MEMBER_INFO_KEY');
+    member = new MemberInfo({ key: key32(env.MEMBER_INFO_KEY, 'MEMBER_INFO_KEY'), from });
+  }
   const svc = new AccountService({
     db,
     mail,
@@ -87,6 +95,7 @@ export async function buildAccount(env: NodeJS.ProcessEnv = process.env, deps: A
     stopHooks: [...(deps.stopHooks ?? []), ...(env.STOP_HOOK_URLS ?? '').split(',').filter(Boolean).map((u) => httpStopHook(u, internalKey))],
     pairing: env.RELAY_INTERNAL_URL ? httpPairingRooms(env.RELAY_INTERNAL_URL, internalKey) : undefined,
     pass,
+    member,
     onEvent: (n) => logger.event(n),
   });
   const router = accountRouter({ svc, verifier: new TokenVerifier({ [kid]: ed25519RawPublic(signKey) }), publicOrigin, internal: new InternalAuth({ key: internalKey, nonces: new SqlNonceStore(db), now: svc.now }), limits });

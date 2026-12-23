@@ -22,9 +22,10 @@ import {
 } from '@sax/svc-shared';
 import { TERMS_VERSION, resultPageHtml } from './pg-toss.ts';
 import { PLAN, type DeviceStopHook, type FeedbackMail, type InvoiceMail, type MailSender, type PairingRooms, type NoticeKind, type PaymentEvent, type PaymentGateway } from './adapters.ts';
-import { ACCOUNT, BILLING, DEVICE, ISSUE_LOCK, MS, NOTICE, PASS, PROFILE } from './constants.ts';
+import { ACCOUNT, BILLING, DEVICE, ISSUE_LOCK, MEMBER, MS, NOTICE, PASS, PROFILE } from './constants.ts';
+import type { MemberInfo } from './member-info.ts';
 import { isPassTxn, passDonePage, passPageCsp, type PassProvider } from './pass.ts';
-import { phoneCi, type SmsPassProvider } from './pass-sms.ts';
+import { MEMBER_NAME, phoneCi, type SmsPassProvider } from './pass-sms.ts';
 import { hpkeSeal } from './hpke.ts';
 
 /** 세션을 준 수단. 계정 세션은 PASS로만 받는다(ADR-080 결정 7) */
@@ -75,6 +76,7 @@ export interface AccountDeps {
   pairing?: PairingRooms;
   pass?: { provider: PassProvider; ciKey: Buffer };
   billingKeySealKey?: Buffer;
+  member?: MemberInfo;
   onEvent?: (name: string) => void;
   defer?: (task: () => Promise<void>) => void;
   now?: () => number;
@@ -85,6 +87,9 @@ const SESSION_PREFIX = 'sxs1.';
 /** 옛 계정에 합쳐져 물러난 계정의 신원 머리말. 행은 남기고 목록에는 보이지 않는다. */
 export const MERGED = 'merged:';
 const CHARGE_ORDER = /^(.+)-([0-9a-z]+)-\d+-.{8}$/;
+
+type HeldPhone = { id: string; status: string; pass_at: number | null; promo_until: number | null };
+type PassRow = { txn: string; ci_hmac: string; tag_hash: string | null; name: string | null; phone_sealed: Buffer | null };
 
 const passTagHash = (ciKey: Buffer, tag: string): string => hmacHex(ciKey, 'SAX-pass-install-v1', '\u0000', tag);
 const passWindowKey = (ciKey: Buffer, txn: string): string => hmacHex(ciKey, 'SAX-pass-window-v1', '\u0000', txn);
@@ -208,9 +213,9 @@ export class AccountService {
       this.d.onEvent?.('account.pass_window_mismatch');
       return { status: 403, html: passDonePage('failed', nonce), csp: passPageCsp(nonce) };
     }
-    const row = isPassTxn(txn) ? await this.db.one<{ verified_at: number | null; expires_at: number }>('SELECT verified_at, expires_at FROM pass_checks WHERE txn = $1', [txn]) : undefined;
+    const row = isPassTxn(txn) ? await this.db.one<{ verified_at: number | null; expires_at: number; tag_hash: string | null }>('SELECT verified_at, expires_at, tag_hash FROM pass_checks WHERE txn = $1', [txn]) : undefined;
     if (!row || row.verified_at !== null || Number(row.expires_at) <= this.now()) return { status: 404, html: passDonePage('expired', nonce), csp: passPageCsp(nonce) };
-    return { status: 200, ...(await provider.page({ txn, returnUrl: this.passReturnUrl(), nonce })) };
+    return { status: 200, ...(await provider.page({ txn, returnUrl: this.passReturnUrl(), nonce, ask: await this.asks(row.tag_hash) })) };
   }
 
   private passReturnUrl(): string {
@@ -219,7 +224,7 @@ export class AccountService {
 
   /** 창이 보낸 폼. 창 키와 열린 거래를 확인한 뒤에만 대행사에 넘긴다(그 전에는 문자도 보내지 않는다). CI는 HMAC만 남기고, 끝난 거래는 바꾸지 않는다. */
   async passReturn(form: Record<string, string>, nonce: string, windowKey: string): Promise<{ status: number; html: string; csp: string }> {
-    const { provider, ciKey } = this.passOrFail();
+    const { provider } = this.passOrFail();
     const done = (status: number, state: 'done' | 'failed' | 'expired') => ({ status, html: passDonePage(state, nonce), csp: passPageCsp(nonce) });
     const txn = form.txn ?? '';
     if (!isPassTxn(txn)) {
@@ -236,19 +241,32 @@ export class AccountService {
     };
     const state = await open();
     if (state !== 'open') return done(state === 'done' ? 200 : 404, state);
-    const r = await provider.result(form, { txn, returnUrl: this.passReturnUrl(), nonce });
+    const ask = await this.asks((await this.db.one<{ tag_hash: string | null }>('SELECT tag_hash FROM pass_checks WHERE txn = $1', [txn]))?.tag_hash ?? null);
+    const r = await provider.result(form, { txn, returnUrl: this.passReturnUrl(), nonce, ask });
     if (!r) {
       this.d.onEvent?.('account.pass_result_rejected');
       return done(400, 'failed');
     }
     if ('html' in r) return { status: 200, ...r };
     const now = this.now();
-    if (await this.db.run('UPDATE pass_checks SET ci_hmac = $1, verified_at = $2 WHERE txn = $3 AND verified_at IS NULL AND expires_at > $2', [hmacHex(ciKey, 'SAX-pass-ci-v1', '\u0000', r.ci), now, txn])) {
-      this.d.onEvent?.('account.pass_verified');
-      return done(200, 'done');
-    }
+    if (await this.verified(txn, r.ci, ask && { name: r.name }, now)) return done(200, 'done');
     const after = await open();
     return done(after === 'done' ? 200 : 404, after === 'done' ? 'done' : 'expired');
+  }
+
+  /** 이 설치에서 쓰던 계정이 아직 모으지 않는 회원이면 묻지 않고, 이름이 이미 있으면 번호만 받는다. */
+  private async asks(tagHash: string | null): Promise<'phone' | 'name' | null> {
+    if (!this.collectsMemberInfo) return null;
+    const a = tagHash && (await this.db.one<{ created_at: number; name: string | null }>('SELECT a.created_at, i.name FROM unlock_pass_shares s JOIN accounts a ON a.id = s.account_id LEFT JOIN member_info i ON i.account_id = a.id WHERE s.tag_hash = $1 ORDER BY s.set_at DESC LIMIT 1', [tagHash]));
+    if (a && !this.d.member!.covers(Number(a.created_at), this.now())) return null;
+    return a && a.name ? 'phone' : 'name';
+  }
+
+  private async verified(txn: string, ci: string, agreed: { name?: string | undefined } | null, now: number): Promise<boolean> {
+    const phone = agreed && this.collectsMemberInfo && ci.startsWith('phone:') ? this.d.member!.seal(txn, ci.slice(6)) : null;
+    const n = await this.db.run('UPDATE pass_checks SET ci_hmac = $1, verified_at = $2, name = $4, phone_sealed = $5 WHERE txn = $3 AND verified_at IS NULL AND expires_at > $2', [hmacHex(this.passOrFail().ciKey, 'SAX-pass-ci-v1', '\u0000', ci), now, txn, phone && (agreed?.name ?? null), phone]);
+    if (n) this.d.onEvent?.('account.pass_verified');
+    return n === 1;
   }
 
   /** 사이트 가입 화면의 문자 확인. 창 키 쿠키와 열린 거래를 확인한 뒤에만 문자 대행에 넘긴다. */
@@ -269,13 +287,13 @@ export class AccountService {
     return 'warn' in r ? { warn: r.warn } : r;
   }
 
-  async passWebVerify(txn: string, windowKey: string, f: { phone: string; code: string; st: string; exp: string }): Promise<{ warn?: string; again?: boolean }> {
+  async passWebVerify(txn: string, windowKey: string, f: { phone: string; code: string; st: string; exp: string; name?: string }): Promise<{ warn?: string; again?: boolean }> {
     const r = await (await this.smsForWeb(txn, windowKey)).checkCode(txn, f);
     if (!r) fail('request.param_rejected');
     if (!('ci' in r!)) return r!;
-    const now = this.now();
-    if (!(await this.db.run('UPDATE pass_checks SET ci_hmac = $1, verified_at = $2 WHERE txn = $3 AND verified_at IS NULL AND expires_at > $2', [hmacHex(this.passOrFail().ciKey, 'SAX-pass-ci-v1', '\u0000', r.ci), now, txn]))) fail('account.unauthorized');
-    this.d.onEvent?.('account.pass_verified');
+    const name = f.name?.normalize('NFC').trim();
+    if (name !== undefined && !MEMBER_NAME.test(name)) fail('request.param_rejected');
+    if (!(await this.verified(txn, r.ci, name === undefined ? null : { name }, this.now()))) fail('account.unauthorized');
     return {};
   }
 
@@ -285,21 +303,157 @@ export class AccountService {
    */
   private async phoneIdentity(q: Sql, ciHmac: string, tagHash: string | null): Promise<string> {
     const ci = `phone:${ciHmac}`;
-    const held = await q.one<{ id: string; status: string; pass_at: number | null; promo_until: number | null; admin_name: string | null }>(`SELECT id, status, pass_at, promo_until, admin_name FROM accounts WHERE pass_ci_hmac = $1${q.forUpdate}`, [ci]);
+    const held = await q.one<HeldPhone>(`SELECT id, status, pass_at, promo_until FROM accounts WHERE pass_ci_hmac = $1${q.forUpdate}`, [ci]);
     if (!tagHash || (held && held.pass_at !== null)) return ci;
     const old = await q.one<{ id: string }>(
       "SELECT a.id FROM unlock_pass_shares s JOIN accounts a ON a.id = s.account_id WHERE s.tag_hash = $1 AND a.status = 'active' AND a.pass_ci_hmac NOT LIKE 'phone:%' ORDER BY s.set_at DESC LIMIT 1",
       [tagHash],
     );
     if (!old) return ci;
-    if (held) await q.run("UPDATE accounts SET status = 'frozen', pass_ci_hmac = $2 WHERE id = $1", [held.id, `${MERGED}${held.id}`]);
+    if (held) await this.retire(q, held, old.id);
     await q.run('UPDATE accounts SET pass_ci_hmac = $1 WHERE id = $2', [ci, old.id]);
-    if (held?.status === 'active') {
-      await q.run('UPDATE accounts SET admin_name = COALESCE($2, admin_name) WHERE id = $1', [old.id, held.admin_name]);
-      if (held.promo_until !== null) await this.setPromo(q, old.id, Number(held.promo_until));
-    }
     this.d.onEvent?.('account.pass_phone_linked');
     return ci;
+  }
+
+  /** 번호를 넘겨주고 물러난다. 아무도 쓰지 않은 계정이면 운영자가 준 이름과 프로모션도 넘긴다. */
+  private async retire(q: Sql, held: HeldPhone, into: string): Promise<void> {
+    await q.run("UPDATE accounts SET status = 'frozen', pass_ci_hmac = $2 WHERE id = $1", [held.id, `${MERGED}${held.id}`]);
+    if (held.status === 'active' && held.pass_at === null) {
+      await this.saveMember(q, into, { name: (await q.one<{ name: string | null }>('SELECT name FROM member_info WHERE account_id = $1', [held.id]))?.name });
+      if (held.promo_until !== null) await this.setPromo(q, into, Number(held.promo_until));
+    }
+    await q.run('DELETE FROM member_info WHERE account_id = $1', [held.id]);
+    await q.run('DELETE FROM member_businesses WHERE account_id = $1', [held.id]);
+  }
+
+  /** 준 것만 적고 나머지는 그대로 둔다. */
+  async saveMember(q: Sql, accountId: string, o: { name?: string | null | undefined; phone?: string }): Promise<void> {
+    if (!o.name && !o.phone) return;
+    await q.run('INSERT INTO member_info (account_id, name, phone_sealed) VALUES ($1, $2, $3) ON CONFLICT (account_id) DO UPDATE SET name = COALESCE(excluded.name, member_info.name), phone_sealed = COALESCE(excluded.phone_sealed, member_info.phone_sealed)', [
+      accountId,
+      o.name ?? null,
+      o.phone ? this.d.member!.seal(accountId, o.phone) : null,
+    ]);
+    if (o.phone) await q.run('INSERT INTO consents (account_id, version, at) VALUES ($1, $2, $3) ON CONFLICT (account_id, version) DO NOTHING', [accountId, MEMBER.consent, this.now()]);
+  }
+
+  /** 지금 회원 정보를 모으는지(ADR-108) */
+  get collectsMemberInfo(): boolean {
+    return this.d.member?.on(this.now()) ?? false;
+  }
+
+  /** 회원의 이름과 번호. 모으지 않거나 아직 받은 번호가 없으면 null. */
+  async contactOf(accountId: string): Promise<{ name: string | null; phone: string } | null> {
+    if (!this.collectsMemberInfo) return null;
+    const row = await this.db.one<{ name: string | null; phone_sealed: Buffer | null }>('SELECT name, phone_sealed FROM member_info WHERE account_id = $1', [accountId]);
+    const phone = this.openPhone(accountId, row?.phone_sealed ?? null);
+    return phone === null ? null : { name: row!.name, phone };
+  }
+
+  openPhone(accountId: string, sealed: Buffer | null): string | null {
+    if (!sealed || !this.d.member) return null;
+    const phone = this.d.member.open(accountId, sealed);
+    if (phone === null) this.d.onEvent?.('account.member_phone_unsealable');
+    return phone;
+  }
+
+  /** PC에 등록한 사업자번호. 보기만 하는 값이라 결제나 권한에 쓰지 않는다. */
+  async addBusiness(accountId: string, regNo: string): Promise<void> {
+    if (!(await this.collectsBusiness(accountId))) return;
+    await this.db.run('INSERT INTO member_businesses (account_id, reg_no, added_at) VALUES ($1, $2, $3) ON CONFLICT (account_id, reg_no) DO NOTHING', [accountId, regNo, this.now()]);
+  }
+
+  async collectsBusiness(accountId: string): Promise<boolean> {
+    return this.d.member?.covers(Number((await this.account(accountId)).created_at), this.now()) ?? false;
+  }
+
+  /** 새 계정. 1년 안에 떠난 번호면 체험은 처음 가입한 날부터 센다. */
+  async openAccount(q: Sql, ci: string, passAt: number | null): Promise<{ id: string; created: boolean }> {
+    const now = this.now();
+    const left = await q.one<{ joined_at: number }>('SELECT joined_at FROM left_phones WHERE ci_hmac = $1 AND until > $2', [ci, now]);
+    const id = randomUUID();
+    const created = (await q.run("INSERT INTO accounts (id, email, status, created_at, pass_ci_hmac, pass_at, trial_until) VALUES ($1, NULL, 'active', $2, $3, $4, $5) ON CONFLICT (pass_ci_hmac) DO NOTHING", [id, now, ci, passAt, left ? trialEnd(Number(left.joined_at)) : null])) === 1;
+    return created ? { id, created } : { id: (await q.one<{ id: string }>('SELECT id FROM accounts WHERE pass_ci_hmac = $1', [ci]))!.id, created };
+  }
+
+  private async leavePhone(q: Sql, a: { pass_ci_hmac: string | null; created_at: number }): Promise<void> {
+    if (!this.collectsMemberInfo || !a.pass_ci_hmac?.startsWith('phone:')) return;
+    await q.run('INSERT INTO left_phones (ci_hmac, joined_at, until) VALUES ($1, $2, $3) ON CONFLICT (ci_hmac) DO UPDATE SET until = excluded.until', [a.pass_ci_hmac, Number(a.created_at), this.now() + MEMBER.leftPhoneKeepMs]);
+  }
+
+  /** 회원 정보를 지운다. 결제한 회원 것은 따로 떼어 마지막 결제 5년까지 둔다. */
+  private async forgetMember(q: Sql, accountId: string): Promise<void> {
+    const info = await q.one<{ name: string | null; phone_sealed: Buffer | null }>('SELECT name, phone_sealed FROM member_info WHERE account_id = $1', [accountId]);
+    const nos = await q.all<{ reg_no: string }>('SELECT reg_no FROM member_businesses WHERE account_id = $1 ORDER BY added_at, reg_no', [accountId]);
+    if (!info && !nos.length) return;
+    const paid = await q.one<{ at: number | null }>("SELECT MAX(at) AS at FROM payments WHERE account_id = $1 AND mode = 'live' AND status IN ('charging', 'paid', 'refunding', 'refunded')", [accountId]);
+    if (this.collectsMemberInfo && paid?.at != null) {
+      const until = new Date(Number(paid.at));
+      until.setUTCFullYear(until.getUTCFullYear() + MEMBER.payerKeepYears);
+      await q.run('INSERT INTO payer_archive (account_id, name, phone_sealed, reg_nos, until) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (account_id) DO UPDATE SET name = COALESCE(excluded.name, payer_archive.name), phone_sealed = COALESCE(excluded.phone_sealed, payer_archive.phone_sealed), reg_nos = COALESCE(excluded.reg_nos, payer_archive.reg_nos), until = excluded.until', [
+        accountId,
+        info?.name ?? null,
+        info?.phone_sealed ?? null,
+        nos.map((n) => n.reg_no).join(',') || null,
+        until.getTime(),
+      ]);
+    }
+    await q.run('DELETE FROM member_info WHERE account_id = $1', [accountId]);
+    await q.run('DELETE FROM member_businesses WHERE account_id = $1', [accountId]);
+  }
+
+  /** 새 번호로 문자 확인을 끝낸 계정이 그 번호로 이어진다(ADR-108). 로그인 세션은 모두 끊는다. */
+  async changePhone(accountId: string, passId: string): Promise<void> {
+    if (this.passOrFail().provider.mode !== 'sms') fail('request.not_found');
+    const out = await this.db.tx(async (q) => {
+      const row = await this.takePass(q, passId);
+      if (typeof row === 'string') return row;
+      const phone = this.checkedPhone(row);
+      const moved = await this.movePhone(q, accountId, `phone:${row.ci_hmac}`, phone);
+      const { created_at } = (await q.one<{ created_at: number }>('SELECT created_at FROM accounts WHERE id = $1', [accountId]))!;
+      if (moved === 'moved' && phone && this.d.member!.covers(Number(created_at), this.now())) await this.saveMember(q, accountId, { phone });
+      return moved;
+    });
+    if (out === 'invalid') fail('account.unauthorized');
+    if (out === 'pending') fail('account.pass_pending');
+    if (out === 'taken') fail('account.phone_taken');
+    this.d.onEvent?.('account.phone_changed');
+  }
+
+  /** 계정의 번호를 바꾼다. 이미 받아 둔 번호만 새 번호로 고치고, 동의 없이 새로 남기지 않는다. 그 번호의 계정을 이미 쓰고 있으면 'taken', 가입만 하고 쓰지 않았으면 그 계정이 물러난다. */
+  async movePhone(q: Sql, accountId: string, ci: string, phone: string | null): Promise<'moved' | 'taken'> {
+    const me = await q.one<{ status: string; pass_ci_hmac: string | null; created_at: number }>(`SELECT status, pass_ci_hmac, created_at FROM accounts WHERE id = $1${q.forUpdate}`, [accountId]);
+    if (me?.status !== 'active') return fail('request.not_found');
+    if (me.pass_ci_hmac !== ci) {
+      const held = await q.one<HeldPhone & { used: number }>(
+        `SELECT id, status, pass_at, promo_until,
+          CASE WHEN EXISTS (SELECT 1 FROM devices d WHERE d.account_id = accounts.id AND d.state <> 'revoked') OR EXISTS (SELECT 1 FROM payments p WHERE p.account_id = accounts.id)
+            OR EXISTS (SELECT 1 FROM subscriptions s WHERE s.account_id = accounts.id AND (s.status IN ('active', 'past_due') OR s.billing_key_sealed IS NOT NULL)) THEN 1 ELSE 0 END AS used
+          FROM accounts WHERE pass_ci_hmac = $1${q.forUpdate}`,
+        [ci],
+      );
+      if (held && (held.status !== 'active' || Number(held.used))) return 'taken';
+      if (held) await this.retire(q, held, accountId);
+      await this.leavePhone(q, me);
+      await q.run('UPDATE accounts SET pass_ci_hmac = $2 WHERE id = $1', [accountId, ci]);
+      await this.revokeAllSessions(accountId, undefined, q);
+    }
+    await q.run('UPDATE member_info SET phone_sealed = $2 WHERE account_id = $1 AND phone_sealed IS NOT NULL', [accountId, (phone && this.d.member?.seal(accountId, phone)) || null]);
+    return 'moved';
+  }
+
+  private checkedPhone(row: PassRow): string | null {
+    return row.phone_sealed && (this.d.member?.open(row.txn, row.phone_sealed) ?? null);
+  }
+
+  /** 끝난 확인을 한 번만 꺼내 쓴다. */
+  private async takePass(q: Sql, passId: string): Promise<PassRow | 'invalid' | 'pending'> {
+    const h = sha256hex(passId);
+    const row = await q.one<PassRow & { expires_at: number }>(`SELECT txn, ci_hmac, tag_hash, name, phone_sealed, expires_at FROM pass_checks WHERE id_hash = $1${q.forUpdate}`, [h]);
+    if (row && Number(row.expires_at) > this.now() && !row.ci_hmac) return 'pending';
+    if (row) await q.run('DELETE FROM pass_checks WHERE id_hash = $1', [h]);
+    return row && Number(row.expires_at) > this.now() ? row : 'invalid';
   }
 
   /**
@@ -308,23 +462,18 @@ export class AccountService {
    */
   async redeemPass(passId: string): Promise<{ session: string; accountId: string; created: boolean }> {
     const { provider, ciKey } = this.passOrFail();
-    const h = sha256hex(passId);
     const now = this.now();
     const out = await this.db.tx(async (q) => {
-      const row = await q.one<{ ci_hmac: string | null; tag_hash: string | null; expires_at: number }>(`SELECT ci_hmac, tag_hash, expires_at FROM pass_checks WHERE id_hash = $1${q.forUpdate}`, [h]);
-      if (!row || Number(row.expires_at) <= now) {
-        if (row) await q.run('DELETE FROM pass_checks WHERE id_hash = $1', [h]);
-        return 'invalid' as const;
-      }
-      if (!row.ci_hmac) return 'pending' as const;
-      await q.run('DELETE FROM pass_checks WHERE id_hash = $1', [h]);
+      const row = await this.takePass(q, passId);
+      if (typeof row === 'string') return row;
       const ci = provider.mode === 'mock' ? await mockPassIdentity(q, ciKey, row.ci_hmac, row.tag_hash) : provider.mode === 'sms' ? await this.phoneIdentity(q, row.ci_hmac, row.tag_hash) : row.ci_hmac;
       if (!ci) return 'unbound' as const;
-      const id = randomUUID();
-      const created = (await q.run("INSERT INTO accounts (id, email, status, created_at, pass_ci_hmac, pass_at) VALUES ($1, NULL, 'active', $2, $3, $2) ON CONFLICT (pass_ci_hmac) DO NOTHING", [id, now, ci])) === 1;
-      if (!created) await q.run('UPDATE accounts SET pass_at = $1 WHERE pass_ci_hmac = $2', [now, ci]);
-      const acc = (await q.one<{ id: string; status: string }>('SELECT id, status FROM accounts WHERE pass_ci_hmac = $1', [ci]))!;
-      return { ...acc, created };
+      const { id, created } = await this.openAccount(q, ci, now);
+      if (!created) await q.run('UPDATE accounts SET pass_at = $1 WHERE id = $2', [now, id]);
+      const acc = (await q.one<{ status: string; created_at: number }>('SELECT status, created_at FROM accounts WHERE id = $1', [id]))!;
+      const phone = this.checkedPhone(row);
+      if (phone && acc.status === 'active' && this.d.member!.covers(Number(acc.created_at), now)) await this.saveMember(q, id, { name: row.name, phone });
+      return { id, status: acc.status, created };
     });
     if (out === 'invalid') fail('account.unauthorized');
     if (out === 'pending') fail('account.pass_pending');
@@ -726,13 +875,13 @@ export class AccountService {
    */
   async setPromo(q: Sql, id: string, until: number): Promise<boolean> {
     const s = await q.one<{ status: string; renew_at: number | null; last_paid_at: number | null; billing_key_sealed: Buffer | null }>(`SELECT status, renew_at, last_paid_at, billing_key_sealed FROM subscriptions WHERE account_id = $1${q.forUpdate}`, [id]);
-    const a = (await q.one<{ created_at: number; promo_until: number | null }>('SELECT created_at, promo_until FROM accounts WHERE id = $1', [id]))!;
+    const a = (await q.one<{ created_at: number; promo_until: number | null; trial_until: number | null }>('SELECT created_at, promo_until, trial_until FROM accounts WHERE id = $1', [id]))!;
     await q.run('UPDATE accounts SET promo_until = $2 WHERE id = $1', [id, until]);
     if (await this.chargeOpen(q, id)) return false;
     if (s && s.renew_at !== null && (s.status === 'active' || s.status === 'past_due' || (s.status === 'pending' && s.billing_key_sealed))) {
       const renew = Number(s.renew_at);
       const pushed = a.promo_until !== null && renew === Number(a.promo_until) + 1;
-      const owed = pushed ? Math.max(trialEnd(Number(a.created_at)), s.last_paid_at === null ? 0 : addMonthKst(Number(s.last_paid_at))) : renew;
+      const owed = pushed ? Math.max(trialOf(a), s.last_paid_at === null ? 0 : addMonthKst(Number(s.last_paid_at))) : renew;
       await q.run("UPDATE subscriptions SET status = 'active', renew_at = $2, charge_attempts = 0, next_charge_at = NULL WHERE account_id = $1", [id, Math.max(owed, until + 1)]);
     }
     return true;
@@ -865,7 +1014,7 @@ export class AccountService {
 
   async entitlement(accountId: string): Promise<{ state: 'trial' | 'paid' | 'none'; until: number | null }> {
     const now = this.now();
-    const a = await this.db.one<{ created_at: number; promo_until: number | null }>('SELECT created_at, promo_until FROM accounts WHERE id = $1', [accountId]);
+    const a = await this.db.one<{ created_at: number; promo_until: number | null; trial_until: number | null }>('SELECT created_at, promo_until, trial_until FROM accounts WHERE id = $1', [accountId]);
     const sub = await this.db.one<{ status: string; renew_at: number | null }>('SELECT status, renew_at FROM subscriptions WHERE account_id = $1', [accountId]);
     const free = a ? freeUntil(a) : 0;
     const renew = sub?.renew_at === null || sub?.renew_at === undefined ? null : Number(sub.renew_at);
@@ -1231,12 +1380,26 @@ export class AccountService {
       await this.db.run("INSERT INTO device_events (account_id, role, kind, day) VALUES ($1, $2, 'remove', $3)", [d.account_id, d.role, kstDay(now)]);
       await this.stopped(d.device_id);
     }
+    const blocked = await this.db.all<{ id: string }>(
+      `SELECT a.id FROM accounts a WHERE a.status = 'frozen' AND (EXISTS (SELECT 1 FROM member_info i WHERE i.account_id = a.id) OR EXISTS (SELECT 1 FROM member_businesses b WHERE b.account_id = a.id))
+        AND NOT EXISTS (SELECT 1 FROM admin_log l WHERE l.account_id = a.id AND l.act = 'delete' AND l.at > $1)`,
+      [now - MEMBER.blockedKeepMs],
+    );
+    if (this.collectsMemberInfo) for (const a of blocked) await this.db.tx((q) => this.forgetMember(q, a.id));
+    await this.db.run('DELETE FROM payer_archive WHERE until <= $1', [now]);
+    await this.db.run('DELETE FROM left_phones WHERE until <= $1', [now]);
     const gone = await this.db.all<{ id: string }>('SELECT id FROM accounts WHERE delete_after IS NOT NULL AND delete_after <= $1', [now]);
     for (const a of gone) {
       const devs = await this.db.all<{ device_id: string }>("SELECT device_id FROM devices WHERE account_id = $1 AND state <> 'revoked'", [a.id]);
       for (const d of devs) await this.stopped(d.device_id);
-      await this.db.run('DELETE FROM accounts WHERE id = $1 AND delete_after IS NOT NULL AND delete_after <= $2', [a.id, now]);
-      this.d.onEvent?.('account.deleted');
+      await this.db.tx(async (q) => {
+        const row = await q.one<{ pass_ci_hmac: string | null; created_at: number }>(`SELECT pass_ci_hmac, created_at FROM accounts WHERE id = $1 AND delete_after IS NOT NULL AND delete_after <= $2${q.forUpdate}`, [a.id, now]);
+        if (!row) return;
+        await this.forgetMember(q, a.id);
+        await this.leavePhone(q, row);
+        await q.run('DELETE FROM accounts WHERE id = $1', [a.id]);
+        this.d.onEvent?.('account.deleted');
+      });
     }
     return { revoked: due.map((d) => d.device_id) };
   }
@@ -1265,7 +1428,18 @@ export function trialEnd(createdAt: number): number {
 }
 
 /** 돈을 내지 않아도 다 쓰는 끝 시각: 가입 체험과 프로모션 가운데 늦은 쪽(ADR-102) */
-export const freeUntil = (a: { created_at: number; promo_until: number | null }): number => Math.max(trialEnd(Number(a.created_at)), Number(a.promo_until ?? 0));
+export const freeUntil = (a: { created_at: number; promo_until: number | null; trial_until: number | null }): number => Math.max(trialOf(a), Number(a.promo_until ?? 0));
+
+/** 이 계정의 체험 끝. 다시 가입한 번호는 따로 적힌 시각이 있다(ADR-108) */
+const trialOf = (a: { created_at: number; trial_until: number | null }): number => (a.trial_until === null ? trialEnd(Number(a.created_at)) : Number(a.trial_until));
+
+/** trialOf와 같은 값을 내는 SQL 식(`a`는 accounts). 말일 보정도 addMonthKst와 같다 */
+export const trialSql = (dialect: Sql['dialect']): string => {
+  const month = dialect === 'pg'
+    ? `CAST(EXTRACT(EPOCH FROM (to_timestamp(a.created_at / 1000) AT TIME ZONE 'Asia/Seoul' + INTERVAL '${BILLING.trialMonths} month') AT TIME ZONE 'Asia/Seoul') AS BIGINT)`
+    : `unixepoch(a.created_at / 1000, 'unixepoch', '+9 hours', '+${BILLING.trialMonths} month', 'floor', '-9 hours')`;
+  return `COALESCE(a.trial_until, ${month} * 1000 + a.created_at % 1000)`;
+};
 
 /** 한 달 뒤(KST 달력, 말일 보정: 1/31 → 2/28). 시각은 그대로 */
 export function addMonthKst(ms: number): number {
