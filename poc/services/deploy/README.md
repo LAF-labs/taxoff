@@ -324,7 +324,7 @@ cd poc && node --conditions=development services/deploy/check-vercel-output.ts <
 | 순서 | 할 일 |
 |---|---|
 | 준비 | 서명 신원이 있는 Mac: `bash poc/scripts/release-mac.sh <판> <커밋>`. Windows: `gh workflow run ci.yml -R LAF-labs/taxoff --ref main -f windows_installer=true -f version=<판>`. 실행의 커밋이 `<커밋>`인지 확인하고 `gh run download`로 받는다 |
-| DB | 새 마이그레이션이 있으면 [4절](#4-마이그레이션-적용-절차)대로 넣는다. "새 계정 코드를 배포한 뒤에"라고 적힌 단계만 서버 다음에 넣는다 |
+| DB | [4절](#4-마이그레이션-적용-절차)에서 이 판에 새로 생긴 파일만 넣는다. 운영에는 `supabase db push`를 돌리지 않는다. 직접 넣은 파일은 Supabase 기록에 없어 다시 실행될 수 있다. "새 계정 코드를 배포한 뒤에"라고 적힌 단계만 서버 다음에 넣는다 |
 | 서버 | `git archive <커밋>`으로 푼 깨끗한 사본에 `.vercel/project.json`(`publish-update.sh`의 `VERCEL_PROJECT`)을 두고 4절의 함수 묶음 점검을 한 뒤 `vercel deploy --prod --yes`. 이전 배포 주소를 먼저 적어 둔다. [5절](#5-배포-뒤-스모크사용자-또는-팀장)이 틀리면 `vercel rollback <이전 배포>` |
 | 앱 | `bash poc/scripts/publish-update.sh <release-mac.sh 결과 out> --win <Windows 폴더>`. 서버가 새 앱의 대화 판을 모르면 스스로 멈춘다 |
 | 홈택스·정부24 패키지 | 실제 통과가 기록된 것만 [PUBLISH-H01.md](../registry/PUBLISH-H01.md)대로 올린다. 이번 앱부터 되는 패키지는 `--min-app-version <판>`을 붙인다 |
