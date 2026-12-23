@@ -482,7 +482,6 @@ export function replyOptions(opts, attrs = {}) {
   return box;
 }
 
-const CERT_REFUSED_TEXT = '홈택스에서 발급할 수 없대요.';
 const CERT_MISSING_TEXT = '증명서를 받지 못했어요.';
 export const NO_FILE_TEXT = '세금계산서 PDF는 홈택스 발급목록에서 확인할 수 있어요.';
 export const CERT_NO_FILE_TEXT = '원본 PDF를 받지 못했어요.';
@@ -818,7 +817,7 @@ export function taskCard(run, act) {
     card.dataset.certEnd = end.kind;
     fold(card, run, act, null);
     card.append(
-      end.kind === 'refused' ? todoLine(CERT_REFUSED_TEXT, end.reason) : todoLine(CERT_MISSING_TEXT),
+      end.kind === 'refused' ? todoLine(`${PORTAL_NAME[run.cert.portal]}에서 발급할 수 없대요.`, end.reason) : todoLine(CERT_MISSING_TEXT),
       end.again ? h('div', { class: 'sx-actions' }, btn('다시 발급', () => act.redraft(run.id), 'sx-btn-primary', { 'data-act': 'cert-again' })) : null,
     );
   } else if (settling(run)) {

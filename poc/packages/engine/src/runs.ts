@@ -15,7 +15,7 @@ import { SIGNAL_DICT, type SignalDict } from './signals.ts';
 import { amendBlockKey, amendPlan, isAmendWhat, issueDateRule, type AmendOriginal, type AmendValues, type AmendWhat } from '@sax/chat-core';
 import { kstDay, policyFor, RateGuard, RunPolicy, runPortalConfig, type Clock, type PolicyStatus, type RatePolicy } from './policy.ts';
 import { IrRun, WARM_DONE, type GateHistory, type IrPackage, type IrRunInput, type IrRunResult, type IrSourceResult, type StoppedAt } from './run/service-ir.ts';
-import { type AddressTurn, CERT_CARDS, type CertAddress, certBusinessKey, certByHandKey, certInputs, type CertStartParams, gov24Address } from './cert.ts';
+import { type AddressTurn, CERT_CARDS, type CertAddress, certBusinessKey, certByHandKey, certInputs, type CertStartParams, GOV24_CERTS, gov24Address } from './cert.ts';
 import { certByYear, readCertPaper, type CertPaperPort, type FiledBy } from './run/cert-paper.ts';
 import type { HumanPort } from './run/controller.ts';
 import type { SimpleAuthIdentity } from '@sax/platform';
@@ -1160,7 +1160,7 @@ export class RunService extends EventEmitter {
 
   /**
    * 신청 목록에서 앞서 낸 같은 신청을 고른다(certStanding). 결과 모름 신청의 원장도 정리한다: 목록에서 찾으면 committed,
-   * 다 읽은 목록에 LOST_LOOKUPS번 잇달아 없으면 not_committed.
+   * 다 읽은 목록에 LOST_LOOKUPS번 잇달아 없으면 not_committed. 정부24 목록은 읽지 못한 때도 0건이나 일부만 보여, 없다고 적지 않고 그날은 다시 신청하지 않는다.
    */
   private certPrior(a: ActiveRun, profile: Profile): NonNullable<IrRunInput['prior']> {
     const cert = a.cert!;
@@ -1191,7 +1191,7 @@ export class RunService extends EventEmitter {
         const filed: FiledBy = mine ? (mine.row.reason === 'reverify' ? 'unsure' : 'app') : st.tied.some((x) => x.ref === st.row.ref) ? 'unsure' : 'hand';
         return { ...st.row, filed };
       }
-      if (st.t === 'unseen') return { code: 'cert.earlier_unconfirmed' };
+      if (st.t === 'unseen' || (st.lost.length && GOV24_CERTS.some((d) => d.id === a.playbookId))) return { code: 'cert.earlier_unconfirmed' };
       if (st.lost.length && ++reads < LOST_LOOKUPS) return { again: true };
       for (const x of byHand) this.closeByHand(x);
       for (const x of st.lost) if (!byHand.includes(x.row)) this.settle(x.row, { state: 'not_committed', reason: 'verify' });
@@ -1483,6 +1483,7 @@ export class RunService extends EventEmitter {
     const a = this.active;
     if (!search || a?.runId !== runId || !a.ir) return null;
     this.journal.append(runId, 'run.address_find_requested', {});
+    this.d.log.event('run.address_find_requested', { runId });
     return a.ir.findAddress(search);
   }
 
@@ -1491,6 +1492,7 @@ export class RunService extends EventEmitter {
     if (a?.runId !== runId || !a.ir) return { ok: false, code: 'not_handed_off' };
     const r = a.ir.pickAddress(road, detail.normalize('NFC').replace(/\s+/g, ' ').trim());
     this.journal.append(runId, 'run.address_picked', { ok: r.ok });
+    this.d.log.event('run.address_picked', { runId, ok: r.ok });
     return r;
   }
 

@@ -23,22 +23,6 @@
    "frame": "main",
    "lastVerified": "2026-11-30"
   },
-  "gov24.history.searchKey": {
-   "candidates": [
-    {
-     "kind": "role",
-     "role": "textbox",
-     "name": "민원 사무명 입력"
-    }
-   ],
-   "role": "textbox",
-   "namePattern": "^민원 사무명 입력$",
-   "landmark": "gov24.history.root",
-   "commits": false,
-   "inputType": "text",
-   "frame": "main",
-   "lastVerified": "2026-11-30"
-  },
   "gov24.history.searchButton": {
    "candidates": [
     {

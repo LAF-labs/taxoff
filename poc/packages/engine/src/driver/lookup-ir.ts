@@ -31,6 +31,7 @@ const CELL_ID = 'lookup.table.cellIdPattern';
 const COMPLETE = 'lookup.table.complete';
 const PAGE_SIZE = 'lookup.table.pageSize';
 const LIST_REQUEST = 'lookup.table.request';
+const EMPTY_TEXT = 'lookup.table.emptyText';
 
 const RECEIVED_AT = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
 export const RECEIVED_AT_COLUMN = 'receivedAt';
@@ -342,6 +343,11 @@ export class IrLookupPort implements LookupPort {
       const receivedAt = head.indexOf(norm(files.strings[`${LOOKUP_COLUMN_PREFIX}${RECEIVED_AT_COLUMN}`] ?? ''));
       const complete = newest ? newestComplete(files.strings, count, table.body.map((r) => norm(r[receivedAt] ?? ''))) : lookupComplete(ir.steps, files.strings, count, table.body.length);
       if (table.bad || !complete || (!table.body.length && (unanswered || !sent))) return tableFail('lookup.incomplete');
+      const emptyText = files.strings[EMPTY_TEXT];
+      if (emptyText && table.body.length === 0) {
+        const shown = (await popup.locator('body').innerText({ timeout })).split('\n').some((x) => norm(x) === norm(emptyText));
+        return halted() ?? (shown ? { ok: true, rows: [] } : tableFail('lookup.incomplete'));
+      }
       if ((labelled || byId) && table.body.length === 0) return halted() ?? { ok: true, rows: [] };
       const col = new Map<string, number>();
       for (const [k, v] of Object.entries(files.strings)) {

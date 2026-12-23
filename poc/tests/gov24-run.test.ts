@@ -39,7 +39,7 @@ $('#open').onclick = () => { $('#layer').innerHTML = '<div class="form-address">
   $('#go').onclick = () => { $('.address-search-list').innerHTML = $('#q').value !== '신탄진로 12' ? '' : ['${ADDRESS}(신탄진동,가나빌딩)', '${ADDRESS}3(석봉동)'].map((a) => '<li><a href="#" class="btn-address-item"><span class="add-detail-txt">' + a + '</span></a></li>').join('');
     document.querySelectorAll('.btn-address-item').forEach((a) => a.onclick = (e) => { e.preventDefault();
       $('#office').innerHTML = '<table><caption>관할처리기관 목록 게시판은 기관명 정보를 제공합니다.</caption><tbody><tr><td><a href="#">대전광역시 대덕구</a></td></tr></tbody></table>';
-      $('#office a').onclick = (x) => { x.preventDefault(); $('#base').value = a.textContent.split('(')[0]; $('#layer').innerHTML = ''; }; }); }; };
+      $('#office a').onclick = (x) => { x.preventDefault(); $('#base').value = a.textContent; $('#layer').innerHTML = ''; }; }); }; };
 const filled = () => [...document.querySelectorAll('#iw_container input:not([type]):not([data-optional])')].every((x) => x.value);
 </script>`;
 const simpleWindow = `<div id="oacx_form"><label>카카오톡</label><input id="oacx_name"><input id="oacx_birth"><select><option value="010">010</option></select><input id="oacx_phone2">
@@ -75,9 +75,17 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
   let daysLater = 0;
   let listDelay = 0;
   let lists = 0;
+  let rename = '';
+  let listFails = false;
   let listsAtGate = 0;
   let lastNo = 1000;
-  const applied: Array<{ no: string; name: string }> = [];
+  const fakeNow = () => Date.now() + daysLater * 86_400_000;
+  const receipt = (at = fakeNow()) => {
+    const t = new Date(at + 9 * 3_600_000).toISOString().replace(/\D/g, '');
+    return `${t.slice(0, 8)}-${++lastNo} [${t.slice(0, 8)} ${t.slice(8, 10)}:${t.slice(10, 12)}:${t.slice(12, 14)}]`;
+  };
+  const recent = (no: string) => Date.parse(no.replace(/^(\d{4})(\d\d)(\d\d).*$/, '$1-$2-$3')) > fakeNow() - 4 * 86_400_000;
+  const applied: Array<{ no: string; name: string; status?: string }> = [];
   const events: RunEvent[] = [];
   const gates: GateRequest[] = [];
   const traces: string[] = [];
@@ -109,6 +117,7 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
   before(async () => {
     server = http.createServer((q, r) => {
       const u = new URL(q.url!, 'http://x');
+      r.setHeader('date', new Date(fakeNow()).toUTCString());
       const send = (body: string) => r.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(`<!doctype html><title>정부24</title><div id="iw_wrap">${signedIn ? '<button>로그아웃</button>' : '<button>로그인</button>'}${LOOKS}<div id="iw_container">${body}</div></div>`);
       if (u.pathname === '/simple/request') {
         const ok = u.searchParams.get('name') === '김가나';
@@ -122,7 +131,7 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
       if (u.pathname === '/nlogin/simple') return void r.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(simpleWindow);
       if (u.pathname === '/nlogin') return void send(`<button onclick="document.body.append(Object.assign(document.createElement('iframe'), { src: '/nlogin/simple', width: 600, height: 400 }))"><span>간편인증</span></button>`);
       if (q.method === 'POST') {
-        applied.unshift({ no: `2026-${++lastNo} [2026.12.22 14:00]`, name: u.searchParams.get('name')! });
+        applied.unshift({ no: receipt(), name: rename || u.searchParams.get('name')! });
         return void r.writeHead(200).end('{}');
       }
       if (u.pathname.startsWith('/mw/')) {
@@ -136,13 +145,14 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
           document.querySelector('#requestBtn').onclick = () => fetch('${commit}?name=' + encodeURIComponent('${name}'), { method: 'POST' });</script>`);
       }
       if (u.pathname.startsWith('/mypage/')) {
-        const rows = (listDelay > 0 ? applied.slice(1) : applied).map((a) => `<tr><td>${a.no}</td><td>${a.name}</td><td>1</td><td>처리완료 <button class="btn xsm" onclick="window.open('/doc')">문서출력</button></td></tr>`).join('');
+        const rows = (listFails ? [] : listDelay > 0 ? applied.slice(1) : applied).filter((a) => recent(a.no)).map((a) => `<tr><td>${a.no}</td><td>${a.name}</td><td>1</td><td>${a.status ?? `처리완료<br><button class="btn xsm" onclick="window.open('/doc')">문서출력</button>`}</td></tr>`).join('');
+        const list = `<table><caption>${HISTORY}</caption><colgroup><col></colgroup>${rows && `<thead><tr><th>접수번호[신청일시]</th><th>민원 사무명</th><th>부수</th><th>처리상태 <div><button><span>툴팁 열기</span></button></div></th></tr></thead><tbody>${rows}</tbody>`}</table>${rows ? '' : '<div class="no-data">민원신청내역이 없습니다.</div>'}`;
         if (u.pathname === '/mypage/search') {
           lists++;
           listDelay--;
-          return void r.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(rows);
+          return void r.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(list);
         }
-        return void send(`<input title="민원 사무명 입력"><button onclick="fetch('/mypage/search').then((r) => r.text()).then((t) => { document.querySelector('tbody').innerHTML = t; })">조회</button><table><caption>${HISTORY}</caption><thead><tr><th>접수번호[신청일시]</th><th>민원 사무명</th><th>부수</th><th>처리상태</th></tr></thead><tbody>${rows}</tbody></table>`);
+        return void send(`<input title="민원 사무명 입력"><button onclick="fetch('/mypage/search').then((r) => r.text()).then((t) => { document.querySelector('#list').innerHTML = t; })">조회</button><div id="list">${list}</div>`);
       }
       return void send('');
     });
@@ -215,6 +225,42 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
     return runId;
   };
 
+  it('G-03: 앱이 신청한 것이 목록에 다른 이름으로 있거나 아직 처리 중이면 다시 신청하지 않는다', async () => {
+    signedIn = true;
+    daysLater = -1;
+    rename = '지방세납세증명';
+    const runId = start('gov24.localtax.cert');
+    assert.deepEqual(runs.answer(approval(await next(() => gates.find((g) => g.runId === runId)))), { ok: true });
+    const first = await find(runId, 'end');
+    rename = '';
+    const again = start('gov24.localtax.cert');
+    const second = await find(again, 'end');
+    assert.deepEqual([first.status, second.code, applied.length], ['in_doubt', 'cert.earlier_unconfirmed', 1], JSON.stringify([first, second, runs.inspect(again)]));
+    Object.assign(applied[0]!, { name: '지방세 납세증명서 발급', status: '처리중' });
+    const third = start('gov24.localtax.cert');
+    assert.deepEqual([(await find(third, 'end')).code, applied.length, gates.length], ['cert.not_ready', 1, 1], JSON.stringify(runs.inspect(third)));
+    applied[0]!.status = '처리완료 [문서생성중]';
+    const fourth = start('gov24.localtax.cert');
+    assert.deepEqual([(await find(fourth, 'end')).code, applied.length, gates.length], ['cert.not_ready', 1, 1], JSON.stringify(runs.inspect(fourth)));
+    applied[0]!.status = '취소';
+    daysLater = 0;
+  });
+
+  it('G-02: 앱이 신청한 뒤 신청내역이 0건으로만 보이면 그날은 다시 신청하지 않는다', async () => {
+    signedIn = listFails = true;
+    daysLater = -1;
+    const before = applied.length;
+    const runId = start('gov24.resident.abstract');
+    assert.deepEqual(runs.answer(approval(await next(() => gates.find((g) => g.runId === runId)))), { ok: true });
+    assert.equal((await find(runId, 'end')).status, 'in_doubt');
+    daysLater += 5 / 1440;
+    const again = start('gov24.resident.abstract');
+    const e = await next(() => events.find((x) => x.runId === again && x.type === 'end') ?? (gates.some((g) => g.runId === again) ? assert.fail('gate') : undefined));
+    assert.deepEqual([(e as { code?: string }).code, applied.length - before], ['cert.earlier_unconfirmed', 1], JSON.stringify(runs.inspect(again)));
+    listFails = false;
+    daysLater = 0;
+  });
+
   it('로그인한 뒤 [신청하기]가 끝내 켜지지 않으면 로그인이 아니라 양식 단계에서 멈추고 신청하지 않는다', async () => {
     signedIn = stuck = true;
     const before = applied.length;
@@ -267,7 +313,9 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
       assert.deepEqual(runs[how](runId), { ok: true });
       const end = await find(runId, 'end');
       assert.deepEqual([end.status, applied.length - before, gates.some((g) => g.runId === runId)], ['success', 1, false], JSON.stringify(runs.inspect(runId)));
-      assert.throws(() => start('gov24.localtax.cert'), /cert\.already_issued_today/);
+      const again = start('gov24.localtax.cert');
+      const second = await find(again, 'end');
+      assert.deepEqual([second.status, applied.length - before, gates.some((g) => g.runId === again)], ['success', 1, false], JSON.stringify(runs.inspect(again)));
       unreadable = false;
     });
   }
@@ -283,7 +331,7 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
       document.querySelector<HTMLInputElement>('[title="상세주소"]')!.value = '101호';
     }, ADDRESS);
     listDelay = 1;
-    applied.unshift({ no: '2026-9999 [2026.12.22 15:00]', name: '지방세 납세증명서 발급' });
+    applied.unshift({ no: receipt(), name: '지방세 납세증명서 발급' });
     assert.deepEqual(runs.resume(runId), { ok: true });
     const req = await next(() => gates.find((g) => g.runId === runId));
     runs.answer(approval(req));
@@ -292,16 +340,18 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
     unreadable = false;
   });
 
-  it('G-03: 이어 받은 뒤 이름을 모르는 새 신청이 보이면 신청하지 않고 결과 모름으로 끝낸다', async () => {
+  it('G-03: 이어 받은 뒤 다른 이름의 새 신청이 보이면 처음부터 다시 확인하고, 승인 없이는 신청하지 않는다', async () => {
     unreadable = true;
     daysLater = 5;
     const before = applied.length;
     const runId = start('gov24.localtax.cert');
     await next(() => events.find((x) => x.runId === runId && x.type === 'handoff'), 40_000);
-    applied.unshift({ no: '2026-9998 [2026.12.22 15:10]', name: '이름이 바뀐 서류' });
+    applied.unshift({ no: receipt(), name: '이름이 바뀐 서류' });
     assert.deepEqual(runs.resume(runId), { ok: true });
-    const end = await find(runId, 'end');
-    assert.deepEqual([end.status, applied.length - before, gates.some((g) => g.runId === runId)], ['in_doubt', 1, false], JSON.stringify(runs.inspect(runId)));
+    await next(() => (events.filter((e) => e.runId === runId && e.type === 'handoff').length === 2 ? true : undefined));
+    runs.stop(runId);
+    await find(runId, 'end');
+    assert.deepEqual([applied.length - before, gates.some((g) => g.runId === runId)], [1, false], JSON.stringify(runs.inspect(runId)));
     unreadable = false;
   });
 
@@ -312,7 +362,7 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
     const runId = start('gov24.localtax.cert');
     const req = await next(() => gates.find((g) => g.runId === runId));
     await next(() => (lists > listsAtGate ? true : undefined));
-    applied.unshift({ no: '2026-9997 [2026.12.22 15:20]', name: '지방세 납세증명서 발급' });
+    applied.unshift({ no: receipt(), name: '지방세 납세증명서 발급' });
     assert.deepEqual(runs.answer(approval(req)), { ok: true });
     const end = await next(() => events.find((e) => e.runId === runId && (e.type === 'end' || e.type === 'handoff')));
     assert.deepEqual([end.type, (end as { status?: string }).status, applied.length - before], ['end', 'success', 1], JSON.stringify([end, runs.inspect(runId)]));
@@ -322,7 +372,7 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
     signedIn = false;
     unreadable = true;
     daysLater = 7;
-    applied.unshift({ no: '2026-0001 [2026.12.01 09:00]', name: '지방세 납세증명서 발급' });
+    applied.unshift({ no: receipt(fakeNow() - 86_400_000), name: '지방세 납세증명서 발급' });
     const before = applied.length;
     const runId = start('gov24.localtax.cert');
     await signIn(runId);
@@ -354,16 +404,16 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
     assert.deepEqual(await runs.findAddress(runId, '없는 길 1'), { search: '없는 길 1', rows: [], road: null, detail: '' });
     assert.deepEqual((await runs.findAddress(runId, ' 신탄진로  12 '))?.rows, [ADDRESS, `${ADDRESS}3`]);
     assert.equal(runs.pickAddress(runId, '없는 주소', '').code, 'address.not_listed');
-    assert.deepEqual(runs.pickAddress(runId, `${ADDRESS}3`, '101호'), { ok: true });
+    assert.deepEqual(runs.pickAddress(runId, `${ADDRESS}3`, ' '), { ok: true });
     const req = await next(() => gates.find((g) => g.runId === runId));
-    assert.deepEqual(await page.evaluate(() => [document.querySelector<HTMLInputElement>('#base')!.value, document.querySelector<HTMLInputElement>('[title="상세주소"]')!.value]), [`${ADDRESS}3`, '101호']);
+    assert.deepEqual(await page.evaluate(() => [document.querySelector<HTMLInputElement>('#base')!.value, document.querySelector<HTMLInputElement>('[title="상세주소"]')!.value]), [`${ADDRESS}3(석봉동)`, '-']);
     assert.deepEqual(runs.answer(approval(req)), { ok: true });
     assert.equal((await find(runId, 'end')).status, 'success');
 
     daysLater = 11;
     const again = start('gov24.localtax.cert');
     await find(again, 'handoff');
-    assert.deepEqual(runs.address(again), { search: '신탄진로 12', rows: [ADDRESS, `${ADDRESS}3`], road: `${ADDRESS}3`, detail: '101호' });
+    assert.deepEqual(runs.address(again), { search: '신탄진로 12', rows: [ADDRESS, `${ADDRESS}3`], road: `${ADDRESS}3`, detail: '' });
     runs.stop(again);
     await find(again, 'end');
     data.profiles.upsert({ ...profile });
@@ -397,7 +447,7 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
   });
 
   for (const [how, byHand] of [['로그인 화면만 열고', false], ['로그인한 창에서 직접 신청하고', true]] as const) {
-    it(`G-03: ${how} [중지]하면 ${byHand ? '신청했을 수 있는 것으로 남기고 그날 다시 신청하지 않는다' : '그냥 멈추고 다시 시작할 수 있다'}`, async () => {
+    it(`G-03: ${how} [중지]하면 ${byHand ? '신청했을 수 있는 것으로 남기고, 다시 시작하면 새로 신청하지 않고 그 서류를 받는다' : '그냥 멈추고 다시 시작할 수 있다'}`, async () => {
       signedIn = false;
       daysLater = byHand ? 9 : 8;
       const runId = start('gov24.localtax.cert');
@@ -406,8 +456,13 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
       if (byHand) await page.evaluate(() => fetch(`/minwon/apply/general/api/iwcas/apply/aplyPrcs?name=${encodeURIComponent('지방세 납세증명서 발급')}`, { method: 'POST' }));
       runs.stop(runId);
       assert.equal((await find(runId, 'end')).code, byHand ? 'run.stopped_after_apply' : 'run.stopped', JSON.stringify(runs.inspect(runId)));
-      if (byHand) return void assert.throws(() => start('gov24.localtax.cert'), /cert\.earlier_unconfirmed/);
+      const before = applied.length;
+      signedIn = byHand;
       const again = start('gov24.localtax.cert');
+      if (byHand) {
+        const e = await find(again, 'end');
+        return void assert.deepEqual([e.status, applied.length - before, gates.some((g) => g.runId === again)], ['success', 0, false], JSON.stringify(runs.inspect(again)));
+      }
       await find(again, 'handoff');
       runs.stop(again);
       await find(again, 'end');

@@ -312,12 +312,12 @@ export function originalPdfTail(docType: string): Step[] {
  * 로그인 뒤 첫 이동(s10 goto) 앞에 신청 목록 확인을 둔다(ADR-104). 앞서 낸 같은 신청이 있으면 새로 신청하지 않고 발급 뒤 구간이 그 행을 받는다.
  * 이동은 s10g가 된다. 이미 있으면 그대로 둔다.
  */
-export function withPriorCheck(steps: Step[]): Step[] {
+export function withPriorCheck(steps: Step[], found = TAIL_START): Step[] {
   const at = steps.findIndex((s) => s.id === 's10');
   if (at < 0) throw new Error('s10이 없다');
   const go = steps[at]!.type === 'goto' ? { ...steps[at]!, id: 's10g' } : null;
   if (!go && steps[at + 1]?.id !== 's10g') throw new Error('s10이 이동이 아니다');
-  const prior = { id: 's10', type: 'prior', of: 's30', match: { certDoc: '$inputs.certDoc' }, on: { found: TAIL_START, none: 's10g' }, onFail: { retry: 0, then: 'abort' } } as Step;
+  const prior = { id: 's10', type: 'prior', of: 's30', match: { certDoc: '$inputs.certDoc' }, on: { found, none: 's10g' }, onFail: { retry: 0, then: 'abort' } } as Step;
   return [...steps.slice(0, at), prior, ...(go ? [go] : []), ...steps.slice(at + 1)];
 }
 

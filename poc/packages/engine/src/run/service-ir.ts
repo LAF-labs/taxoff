@@ -169,7 +169,9 @@ export const WARM_DONE = 'warm.ready';
 export const HANDOFF_CAP_MS = 30 * 60_000;
 /** 실행 전체 수명 상한(대기 포함). 넘으면 사람 대기 중이면 run.handoff_timeout, 서명 차례면 verify(부장 결정 2026-11-11). */
 export const RUN_LIFETIME_MS = 2 * 60 * 60_000;
-const addressVars = (a: CertAddress, settled: boolean) => ({ addressSearch: a.search, addressRoad: settled ? a.road : '', addressDetail: settled ? a.detail : '' });
+/** 정부24는 상세주소가 비면 신청을 받지 않는다. 동/호가 없는 집은 이렇게 적는다(ADR-078). */
+const NO_DETAIL = '-';
+const addressVars = (a: CertAddress, settled: boolean) => ({ addressSearch: a.search, addressRoad: settled ? a.road : '', addressDetail: settled ? a.detail || NO_DETAIL : '' });
 type HandoffCommand = 'resume' | 'manual' | 'stop' | 'cap' | 'halted';
 const LISTED_SINCE = 'verify.listed_since';
 

@@ -1,11 +1,12 @@
 import type { PackageFiles, SelectorEntry, Step } from '@sax/engine/core';
 import { fixJosa } from '../../packages/chat-core/src/fill.ts';
 import { LOCALTAX_PURPOSE } from '../../packages/chat-core/src/cert-docs.ts';
+import { withPriorCheck } from './hometax-certificate.ts';
 import { ADDRESS_ASK, ADDRESS_ROWS, GOV24_CERTS } from '@sax/engine';
 
 export const GOV24_VERSION = '1.0.1';
 export const GOV24_LOOKUP_ID = 'gov24.apply.history';
-export const GOV24_LOOKUP_VERSION = '1.0.0';
+export const GOV24_LOOKUP_VERSION = '1.0.1';
 const VERIFIED = '2026-11-30';
 const ZERO = '0'.repeat(64);
 const SIGS = [
@@ -30,28 +31,24 @@ export interface Gov24Doc {
   cappBizCd: string;
   serviceName: string;
   seq: string;
-  commitPath: string;
   form: ResidentForm | LocalTaxForm;
 }
 
-const JUMIN_COMMIT = '^/minwon/apply/jumin/api/iwcas/apply/aplyPrcs$';
-const FORMS: Readonly<Record<string, Pick<Gov24Doc, 'serviceName' | 'seq' | 'commitPath' | 'form'>>> = {
+const COMMIT_PATH = '^(/minwon/apply/[a-z]+)?/api/iwcas/apply(/v1\\.0)?/(aplyPrcs(Async|Kupload)?|stlmCvlcptAplyPrcs(Kupload)?)$';
+const FORMS: Readonly<Record<string, Pick<Gov24Doc, 'serviceName' | 'seq' | 'form'>>> = {
   'G-01': {
     serviceName: '주민등록표 등본 발급',
     seq: '',
-    commitPath: JUMIN_COMMIT,
     form: { kind: 'resident', address: 'I_35BDE6BE', scope: { css: '#I_404E8A61_0', value: '전체 발급' }, receive: { css: '#I_90424F3E_0', value: '온라인발급(본인출력)' } },
   },
   'G-02': {
     serviceName: '주민등록표 초본 발급',
     seq: '02',
-    commitPath: JUMIN_COMMIT,
     form: { kind: 'resident', address: 'I_4E3C084E', scope: { css: '#I_EE21134B_0', value: '전체 발급' }, receive: { css: '#I_BA67C64A_0', value: '온라인발급(본인출력)' } },
   },
   'G-03': {
     serviceName: '지방세 납세증명서 발급',
     seq: '',
-    commitPath: '^/minwon/apply/general/api/iwcas/apply/aplyPrcs$',
     form: {
       kind: 'localtax', address: 'I_241B88E0', rrn: { css: '#I_462896A3_1', value: '일부표기' }, purpose: { css: '#I_D6AB841A_3', value: '그 밖의 목적' }, purposeText: 'I_1818DB9C',
       receive: { css: '#I_4754238D_0', value: '온라인발급(본인출력)' },
@@ -151,7 +148,7 @@ function formEntries(doc: Gov24Doc): Record<string, Entry> {
 const historyEntries = (): Record<string, Entry> => ({
   [ROWS]: {
     candidates: [role('table', HISTORY_TABLE)], role: 'table', namePattern: lit(HISTORY_TABLE), landmark: ROOT, commits: false,
-    rows: { item: 'tbody > tr', name: 'td:first-child', button: 'button.btn.xsm' }, reviewNote: PRINT_REVIEW,
+    rows: { item: 'tbody > tr', name: 'td:first-child', button: 'button.btn.xsm:not(.secondary)' }, reviewNote: PRINT_REVIEW,
   },
 });
 
@@ -200,7 +197,6 @@ function localTaxFill(f: LocalTaxForm): Step[] {
     { id: 's14g', type: 'wait', for: 'idle', timeoutMs: 15000 },
     { id: 's14i', type: 'branch', on: { exists: ADDR_OFFICE }, cases: { true: 's14j' }, default: 's14m' },
     { id: 's14j', type: 'pick', target: ADDR_OFFICE, timeoutMs: 15000, ifNone: 's14m' },
-    { id: 's14l', type: 'branch', on: { profileHas: 'addressDetail' }, cases: { true: 's14k' }, default: 's14r' },
     { id: 's14k', type: 'fill', target: ADDR_DETAIL, value: '$profile.addressDetail' },
     { id: 's14r', type: 'select', target: RRN, option: f.rrn.value },
     { id: 's15', type: 'select', target: PURPOSE, option: f.purpose.value },
@@ -223,9 +219,22 @@ function localTaxFill(f: LocalTaxForm): Step[] {
   ] as Step[];
 }
 
+const REFUSED = 'cert.result.refused';
+const CANCELLED = 'cert.result.cancelled';
+const PRINT = 'cert.result.print';
+const CLOSED = 'cert.result.closed';
+/** 신청내역 한 행의 상태. 처리상태 칸에는 상태와 단추 글이 같이 적힌다(「처리완료 문서출력」). 접수, 처리중, 신청완료, 결제대기, 단추 없는 처리완료([문서생성중], [발급문서 등록중])는 아직 처리 중이다. */
+const ROW_STATE = {
+  receivedAt: 'approvalNo',
+  refused: { column: 'status', patternRef: REFUSED },
+  spent: { column: 'status', patternRef: CANCELLED },
+  done: { column: 'status', patternRef: PRINT },
+  closed: { column: 'status', patternRef: CLOSED },
+} as const;
+
 function steps(doc: Gov24Doc): Step[] {
   const url = applyUrl(doc.cappBizCd, doc.seq);
-  return [
+  return withPriorCheck([
     { id: 's0', type: 'checkpoint', name: 'session', expect: { exists: ROOT }, url: HOME_URL, sessionRequired: true, reentry: 'reload' },
     { id: 's2', type: 'branch', on: { exists: SIGNED_IN }, cases: { true: 's10' }, default: 's3' },
     { id: 's3', type: 'goto', url },
@@ -243,16 +252,18 @@ function steps(doc: Gov24Doc): Step[] {
       id: 's30', type: 'verify',
       lookup: {
         playbook: GOV24_LOOKUP_ID, match: { certDoc: '$readback.certDoc' },
-        window: 'today', baseline: 'pre_gate_snapshot', notCommittedPolicy: { minElapsedMs: 60000, lookups: 2 }, bind: { approvalNo: 'issueNo' },
+        window: 'today', baseline: 'pre_gate_snapshot', notCommittedPolicy: { minElapsedMs: 60000, lookups: 2 }, bind: { approvalNo: 'issueNo', status: 'issueStatus' }, rowState: ROW_STATE,
       },
-      on: { committed: 's31', not_committed: 's10a', unknown: 'handoff' },
+      on: { committed: 's30a', not_committed: 's10a', unknown: 'handoff' },
     },
+    { id: 's30a', type: 'assert', cond: { not: { varMatches: { name: 'issueStatus', patternRef: REFUSED } } }, code: 'cert.not_issued', onFail: { retry: 0, then: 'abort' } },
+    { id: 's30p', type: 'assert', cond: { varMatches: { name: 'issueStatus', patternRef: PRINT } }, code: 'cert.not_ready', onFail: { retry: 0, then: 'abort' } },
     { id: 's31', type: 'goto', url: HISTORY_URL },
     { id: 's31a', type: 'wait', for: 'selector', value: ROWS, timeoutMs: 30000 },
     { id: 's31b', type: 'pick', target: ROWS, by: '$vars.issueNo', timeoutMs: 30000, onFail: { retry: 0, then: 'abort' } },
     { id: 's32', type: 'save_pdf', strategy: 'original', docType: doc.docType, onFail: { retry: 0, then: 'abort' } },
     { id: 's34', type: 'end', status: 'success' },
-  ] as Step[];
+  ] as Step[], 's30a');
 }
 
 const manifest = (id: string, kind: 'playbook' | 'lookup', title: string, lookupsUsed: unknown[], effects: string[], version: string) => ({
@@ -277,24 +288,26 @@ export function gov24Package(doc: Gov24Doc): PackageFiles {
       postconditions: [{ varSet: 'issueNo' }, { artifact: 'pdf' }],
       pacing: { profile: 'interactive' },
     },
-    selectors: dict({ ...pageEntries(), ...formEntries(doc), ...historyEntries() }, doc.commitPath),
+    selectors: dict({ ...pageEntries(), ...formEntries(doc), ...historyEntries() }, COMMIT_PATH),
     strings: {
       'cert.title': `${doc.name} 발급`,
       'gov24.confirm': `${doc.name}${fixJosa(doc.name, '을 발급할까요?')}`,
       'login.simpleAuth': '간편인증으로 로그인해 주세요.',
+      [REFUSED]: '^처리불가',
+      [CANCELLED]: '^취소',
+      [PRINT]: '^처리완료[\\s\\S]*문서출력',
+      [CLOSED]: '^처리완료[\\s\\S]*(출력완료|기간만료|전자문서지갑)',
       ...(doc.form.kind === 'localtax' ? { 'gov24.address': '주소(영업소)를 넣어 주세요.' } : {}),
     },
   } as unknown as PackageFiles;
 }
 
 const LOOKUP_ROOT = 'gov24.history.root';
-const SEARCH_KEY = 'gov24.history.searchKey';
 const SEARCH = 'gov24.history.searchButton';
 
 export function gov24HistoryPackage(): PackageFiles {
   const entries: Record<string, Entry> = {
     [LOOKUP_ROOT]: { candidates: [css('#iw_container')], role: 'generic', namePattern: '^$', landmark: LOOKUP_ROOT, commits: false },
-    [SEARCH_KEY]: { candidates: [role('textbox', '민원 사무명 입력')], role: 'textbox', namePattern: '^민원 사무명 입력$', landmark: LOOKUP_ROOT, commits: false, inputType: 'text' },
     [SEARCH]: { candidates: [role('button', '조회')], role: 'button', namePattern: '^조회$', landmark: LOOKUP_ROOT, commits: false, navigationOnly: true },
     [ROWS]: { candidates: [role('table', HISTORY_TABLE)], role: 'table', namePattern: lit(HISTORY_TABLE), landmark: LOOKUP_ROOT, commits: false },
   };
@@ -306,7 +319,6 @@ export function gov24HistoryPackage(): PackageFiles {
       steps: [
         { id: 's0', type: 'goto', url: HISTORY_URL },
         { id: 's1', type: 'wait', for: 'selector', value: SEARCH },
-        { id: 's2', type: 'fill', target: SEARCH_KEY, value: '$inputs.certDoc' },
         { id: 's3', type: 'click', target: SEARCH },
         { id: 's4', type: 'wait', for: 'idle', timeoutMs: 15000 },
         { id: 's5', type: 'extract', name: 'rows', from: { a11y: { target: ROWS } } },
@@ -319,6 +331,8 @@ export function gov24HistoryPackage(): PackageFiles {
       'history.title': '서비스 신청 내역',
       'lookup.column.certDoc': '민원 사무명',
       'lookup.column.approvalNo': '접수번호[신청일시]',
+      'lookup.column.status': '처리상태 툴팁 열기',
+      'lookup.table.emptyText': '민원신청내역이 없습니다.',
       'lookup.table.complete': 'idle',
       'lookup.table.pageSize': '10',
     },

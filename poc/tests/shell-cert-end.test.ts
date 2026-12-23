@@ -111,6 +111,9 @@ describe('증명서 실행의 끝(ADR-104)', () => {
       if (btns.length) assert.equal(t.runs.redraft(t.id).cert!.code, 'H-09');
       else assert.throws(() => t.runs.redraft(t.id), /not_redoable/);
     }
+    const g = await started('G-02');
+    g.issuing();
+    assert.deepEqual(card(g.end({ status: 'failed', code: 'cert.not_issued', approvalNo: '1' })).text.slice(-2), ['정부24에서 발급할 수 없대요.', '이유는 정부24가 알려 주지 않았어요.']);
     const t = await started();
     t.issuing();
     const r = t.end({ status: 'success', approvalNo: '1', documentId: 'doc-1' });
@@ -279,14 +282,17 @@ describe('증명서 실행의 끝(ADR-104)', () => {
     assert.deepEqual(t.run().certEnd, { kind: 'missing', again: true });
   });
 
-  it('신청 목록을 먼저 읽지 않는 정부24는 받지 못해도 [다시 발급]이 없고, 결과를 모르면 확인 필요로 남는다', async () => {
-    const a = await started('G-02');
+  it('정부24도 못 받은 서류에 [다시 발급]을 주고, 폰 승인이 필요한 정부24에는 혼자 다시 들어가지 않는다', async (t) => {
+    const a = await started('G-02', { certAlone: async () => 'ready' });
     a.issuing();
-    const r = a.end({ status: 'completed_with_issues', code: 'save_pdf.failed', approvalNo: '1' });
-    assert.deepEqual(r.certEnd, { kind: 'missing', again: false });
-    assert.deepEqual(card(r).buttons, []);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const r = a.end({ status: 'in_doubt', code: 'verify.unknown' });
+    assert.deepEqual([r.certEnd, card(r).buttons], [{ kind: 'missing', again: true }, ['다시 발급']]);
+    t.mock.timers.tick(3_600_000);
+    await tick();
+    assert.equal(a.host.starts.length, 1);
     const b = await started('G-02');
     b.issuing();
-    assert.deepEqual([b.end({ status: 'in_doubt', code: 'verify.unknown' }).inDoubt, b.run().certEnd], [true, undefined]);
+    assert.equal(b.end({ status: 'failed', code: 'cert.not_issued' }).stoppedNote, '정부24에서 발급할 수 없대요.');
   });
 });
