@@ -7,7 +7,7 @@ import { CHAT_ERROR_TEXT } from './chat-reply.ts';
 import { g24DocOf, type BizState, type G24Doc } from './shell-model.ts';
 import type { AgainDraft } from './board.ts';
 import { dayRange } from './report-pdf.ts';
-import { amendSaidMoney, issuedAt, amendStateText, type AmendSaid, type AmendSource, type WebBank } from '@sax/chat-core';
+import { amendSaidMoney, amendStateText, type AmendSaid, type AmendSource, type WebBank } from '@sax/chat-core';
 export type { AmendSaid } from '@sax/chat-core';
 
 export type BankStart = { bank: WebBank | null } & ({ state: 'fetching'; accountId: string } | { state: 'connect'; banks: WebBank[] } | { state: 'unsupported' });
@@ -374,7 +374,6 @@ const STATE_STATUS: Record<BizState, ToolOutput['status']> = { active: 'cp_activ
 const STOPPED: ReadonlySet<BizState> = new Set(['paused', 'closed', 'unregistered']);
 type CpInfo = { status: ToolOutput['status']; rows: AgentCounterparty[] | null; info?: Partial<Record<InfoField, string>> };
 const out = (status: ToolOutput['status'], ref: string | null = null, needs: ToolNeed[] | null = null): ToolOutput => ({ ref, status, fields: null, needs });
-const rowsOf = (cp: AgentCounterparty, rows: IssuedRow[]): IssuedRow[] => rows.filter((x) => x.counterpartyId === cp.id || (x.counterpartyId === null && x.counterparty === cp.name));
 const wholeWon = (n: number) => Number.isSafeInteger(n) && n > 0;
 
 const compareText = (total: number | null, said: number | null): string | null => {
@@ -694,7 +693,6 @@ export class AgentChat {
         const cp = cpOf(call.counterpartyId);
         if (!cp) return out('unknown_counterparty');
         if (this.ports.drafts.setupMissing()) return out('setup_missing');
-        if (call.takesBack && this.issuedFor(rowsOf(cp, await this.ports.issued(cp.id)), call.takesBack.amounts)) return this.amend(s, call.takesBack.amend, created);
         const issued = call.sameMonthOk ? await this.issuedMark(cp.id) : null;
         const allowed = issued !== null && (!call.restored || s.issuedAt.get(cp.id) === issued);
         if (!allowed && this.ports.again && (await this.ports.again(cp.id)) === 'this_month') return out('issued_this_month');
@@ -984,29 +982,10 @@ export class AgentChat {
     if (res && res.kind !== 'history' && res.kind !== 'sales' && res.kind !== 'receivables') return out('not_amendable');
     const history = await this.ports.issued(cp?.id);
     const pool = res ? res.rows : newestFirst(history);
-    const rows = cp ? rowsOf(cp, pool) : pool;
+    const rows = cp ? pool.filter((x) => x.counterpartyId === cp.id || (x.counterpartyId === null && x.counterparty === cp.name)) : pool;
     if (!rows.length) return out('empty');
-    const sources = this.amendSources(rows, history);
-    if (!sources.length && rows.every((r) => r.outside)) return out('issued_outside');
-    const open = sources.filter((x) => !x.cancelled && !x.replaced);
-    if (!open.length) return out('not_amendable');
-    if (open.length === 1 && amendCurrent(open[0]!).total <= 0) return out('nothing_left');
-    const r = this.ports.drafts.amend(open, this.amendSaid(s, call));
-    if ('setup' in r) return out('setup_missing');
-    if (!r.open) created.push(r.runId);
-    return out('amend_card_shown', this.cardRef(s, r.runId));
-  }
-
-  /** 이 금액으로 이미 끊은 계산서가 있는가. 홈택스에서 직접 낸 것도 본다 */
-  private issuedFor(rows: IssuedRow[], amounts: number[]): boolean {
-    return issuedAt(this.amendSources(rows), amounts) || rows.some((x) => x.outside && amounts.some((n) => n === x.supply || n === x.total));
-  }
-
-  /** 고칠 수 있는 원래 계산서들. history는 같은 승인번호의 자세한 줄을 찾을 발급 기록이다 */
-  private amendSources(rows: IssuedRow[], history: IssuedRow[] = rows): AmendSource[] {
-    const book = this.ports.counterparties();
     const issued = new Map(history.filter((x) => x.approvalNo).map((x) => [x.approvalNo!, x]));
-    return rows.flatMap((r): AmendSource[] => {
+    const sources = rows.flatMap((r): AmendSource[] => {
       const x = r.approvalNo ? (issued.get(r.approvalNo) ?? r) : null;
       const c = x?.counterpartyId ? book.find((b) => b.id === x.counterpartyId) : undefined;
       if (!x || !c || x.amendOf || typeof x.supply !== 'number' || typeof x.tax !== 'number') return [];
@@ -1016,6 +995,14 @@ export class AgentChat {
         item: x.item ?? c.item ?? '', supply: x.supply, tax: x.tax, adjusted: a?.adjusted ?? null, cancelled: a?.cancelled ?? false, replaced: a?.replaced ?? false,
       }];
     });
+    if (!sources.length && rows.every((r) => r.outside)) return out('issued_outside');
+    const open = sources.filter((x) => !x.cancelled && !x.replaced);
+    if (!open.length) return out('not_amendable');
+    if (open.length === 1 && amendCurrent(open[0]!).total <= 0) return out('nothing_left');
+    const r = this.ports.drafts.amend(open, this.amendSaid(s, call));
+    if ('setup' in r) return out('setup_missing');
+    if (!r.open) created.push(r.runId);
+    return out('amend_card_shown', this.cardRef(s, r.runId));
   }
 
   /** 이번 달 그 거래처로 발급한 계산서들. 되돌린 카드가 처음 뜬 뒤 하나라도 더 발급됐는지 견준다. */
