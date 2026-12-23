@@ -142,12 +142,12 @@
     }
    ],
    "role": "textbox",
-   "namePattern": "^(날짜 입력)?$",
+   "namePattern": "^(날짜 입력|작성일자)?$",
    "frame": "main",
    "landmark": "hometax.invoice.form.root",
    "commits": false,
    "lastVerified": "2026-11-25",
-   "inputType": "text",
+   "inputType": "date",
    "expect": {
     "visible": true,
     "enabled": true
@@ -270,12 +270,12 @@
     }
    ],
    "role": "textbox",
-   "namePattern": "^(날짜 입력)?$",
+   "namePattern": "^(날짜 입력|작성일자)?$",
    "frame": "main",
    "landmark": "hometax.invoice.form.root",
    "commits": false,
    "lastVerified": "2026-11-25",
-   "inputType": "text",
+   "inputType": "date",
    "expect": {
     "visible": true,
     "enabled": true
