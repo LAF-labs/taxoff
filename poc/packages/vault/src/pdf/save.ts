@@ -86,7 +86,7 @@ export function isOriginalViewer(url: string): boolean {
 
 /**
  * 정부24 문서출력 창(ezPDF 웹뷰어, 2026-11-30 실측). PDF 파일을 주지 않는다. 화면에 보이는 것은 "열람용" 글자가 찍히고 발급번호와 바코드가 없는 사본이라 받지 않고,
- * 그 창의 출력 단추를 눌러 뷰어가 인쇄로 넘긴 서류를 받는다(사람이 인쇄 창에서 PDF로 저장하는 것과 같다, ADR-078).
+ * 그 창에 보이는 출력 단추를 한 번 눌러 뷰어가 인쇄로 넘긴 서류를 받는다(사람이 인쇄 창에서 PDF로 저장하는 것과 같다, ADR-078). 서류를 저장한 뒤에만 출력 한 번으로 적히게 한다.
  */
 export function isPrintedViewer(url: string): boolean {
   try {
@@ -97,27 +97,50 @@ export function isPrintedViewer(url: string): boolean {
   }
 }
 
-/** 인쇄 창을 띄우는 대신, 인쇄하려던 문서를 이 창에 그대로 남긴다. 뒤이은 뷰어의 정리가 그 문서를 지우지 않게 거기서 멈춘다. */
-const HOLD_PRINT = `((w) => { w.print = () => {
-  const to = w.top.document;
-  if (w !== w.top) to.replaceChild(to.adoptNode(w.document.documentElement), to.documentElement);
-  to.documentElement.dataset.saxPaper = '1';
-  throw new Error('print held');
-}; })`;
-const HOLD_PRINT_SCRIPT = `{ const hold = (w) => { ${HOLD_PRINT}(w); for (const f of w.document.querySelectorAll('iframe')) if (f.contentDocument) hold(f.contentWindow); }; hold(window); }`;
-/** 다 그려진 뒤 출력 단추를 누른다. 누르기 전이면 0, 누르면 전체 쪽수다. */
+/**
+ * 출력 단추를 누르고, 뷰어가 브라우저 인쇄를 부르는 순간 인쇄 창 대신 그때 그려 둔 쪽들을 이 창에 옮겨 담는다. 뷰어는 거기서 멈춰 있고 DONE_SCRIPT가 이어 가게 한다.
+ * 뷰어 틀은 실릴 때 잡아 둔 브라우저 인쇄를 print.call(window)로 부르고, 바로 이어 거는 타이머가 끝을 알려 출력 횟수를 정부24에 적는다(공개 스크립트 yex.release.js).
+ * 누를 준비가 안 됐으면 누르지 않고 0, 누르면 전체 쪽수다.
+ */
 const PRESS_PRINT_SCRIPT = `(() => {
-  const frame = document.getElementById('viewerFrame');
-  const total = Number((document.getElementById('tbTotalPages') || {}).value);
-  if (!frame || !frame.contentDocument || !frame.contentDocument.querySelector('canvas') || !Number.isSafeInteger(total) || total < 1) return 0;
-  const name = (e) => (e.innerText || e.value || e.title || e.getAttribute('aria-label') || '').replace(/\\s/g, '');
-  const button = [document, frame.contentDocument].flatMap((d) => [...d.querySelectorAll('button, a, input[type="button"]')]).find((e) => e.getClientRects().length && /^(문서)?(출력|인쇄)(하기)?$/.test(name(e)));
-  if (!button) return 0;
+  const view = document.getElementById('viewerFrame')?.contentWindow;
+  const pages = view?.document.getElementById('printContainer');
+  const button = document.getElementById('btnPrint');
+  const total = Number(document.getElementById('tbTotalPages')?.value);
+  if (!pages || pages.childElementCount || !view.document.querySelector('canvas') || !(total >= 1) || !button?.getClientRects().length) return 0;
+  const { call, toString } = view.Function.prototype;
+  view.Function.prototype.call = function (...args) {
+    if (args[0] !== view || this.name !== 'print' || !Reflect.apply(toString, this, []).includes('[native code]')) return Reflect.apply(call, this, args);
+    view.Function.prototype.call = call;
+    const later = view.setTimeout;
+    const paper = Object.assign(document.createElement('sax-paper'), { total });
+    view.setTimeout = (done) => {
+      view.setTimeout = later;
+      paper.done = done;
+    };
+    const { width, height } = pages.firstElementChild.style;
+    document.head.append(Object.assign(document.createElement('style'), { textContent: '@page { size: ' + width + ' ' + height + '; margin: 0 } @media screen { sax-paper { display: none } } @media print { html { height: auto !important; margin: 0 !important; padding: 0 !important; overflow: visible !important } body { display: none !important } }' }));
+    const sheet = paper.attachShadow({ mode: 'open' });
+    sheet.innerHTML = '<style>:host { display: block } img { display: block } .page { position: relative; break-inside: avoid } .page:not(:last-child) { break-after: page }</style>';
+    for (const page of pages.children) {
+      const copy = document.importNode(page, true);
+      copy.className = 'page';
+      sheet.append(copy);
+    }
+    document.documentElement.append(paper);
+  };
   button.click();
   return total;
 })()`;
-const PAPER_READY_SCRIPT = `document.documentElement.dataset.saxPaper === '1' && document.fonts.status === 'loaded' && [...document.images].every((i) => i.complete && i.naturalWidth > 0)`;
-const A4_INCHES = { paperWidth: 8.27, paperHeight: 11.69 };
+const PAPER_READY_SCRIPT = `(() => {
+  const paper = document.querySelector('sax-paper');
+  const pages = [...(paper?.shadowRoot.querySelectorAll('.page') ?? [])];
+  return pages.length > 0 && pages.length === paper.total && pages.every((p) => p.querySelector('img')) && [...paper.shadowRoot.querySelectorAll('img')].every((i) => i.complete && i.naturalWidth > 0);
+})()`;
+const DONE_SCRIPT = `document.querySelector('sax-paper').done()`;
+/** 뷰어의 insertPrintLog가 정부24에 출력을 적었는지. 적는 중이면 0, 못 적었으면 -1, 적었으면 1이다. */
+const PRINT_COUNTED_SCRIPT = `typeof printCnt !== 'undefined' && Number(printCnt) > 0`;
+const PRINT_COUNT_WAIT_MS = 10_000;
 
 /**
  * 뷰어 창에서 원본 PDF를 받는 고정 스크립트. 뷰어가 인쇄 때 보내는 요청(ClipID=R08, 실측 2026-11-24)과 같은 것을 같은 창에서 보낸다.
@@ -317,22 +340,20 @@ export class PdfSaver {
   private async printViewer(v: TargetState, until: number): Promise<PdfPrintResult> {
     const run = async (expression: string): Promise<unknown> =>
       (await this.o.send<{ result?: { value?: unknown } }>('Runtime.evaluate', { expression, returnByValue: true }, v.vaultSession).catch(() => null))?.result?.value;
-    const wait = async <T>(expression: string): Promise<T | null> => {
+    const wait = async (expression: string, end = until): Promise<unknown> => {
       for (;;) {
         const value = await run(expression);
-        if (value) return value as T;
-        if (Date.now() >= until || this.closed) return null;
+        if (value) return value;
+        if (Date.now() >= end || this.closed) return null;
         await new Promise((done) => setTimeout(done, 250));
       }
     };
-    await this.o.send('Page.addScriptToEvaluateOnNewDocument', { source: `${HOLD_PRINT}(window)` }, v.vaultSession);
-    await run(HOLD_PRINT_SCRIPT);
-    const pages = await wait<number>(PRESS_PRINT_SCRIPT);
+    const pages = Number(await wait(PRESS_PRINT_SCRIPT));
     if (!pages) return this.refuse('viewer_not_ready', 'original');
     if (!await wait(PAPER_READY_SCRIPT)) return this.refuse('viewer_not_printed', 'original');
     let bytes: Uint8Array | 'too_large';
     try {
-      bytes = await this.printStream(v.vaultSession, false, A4_INCHES);
+      bytes = await this.printStream(v.vaultSession, false);
     } catch {
       return this.refuse('viewer_failed', 'original');
     }
@@ -341,15 +362,17 @@ export class PdfSaver {
     if (verdict !== 'ok') return this.refuse(verdict === 'empty' ? 'not_pdf' : verdict, 'original');
     if ((Buffer.from(bytes).toString('latin1').match(/\/Type\s*\/Page\b/g) ?? []).length < pages) return this.refuse('viewer_not_printed', 'original');
     const fileId = await this.writeStaged(bytes);
-    this.o.log.event('vault.pdf_saved', { via: 'viewer_print', bytes: bytes.length });
+    await run(DONE_SCRIPT);
+    const counted = !!await wait(PRINT_COUNTED_SCRIPT, Date.now() + PRINT_COUNT_WAIT_MS);
+    this.o.log.event('vault.pdf_saved', { via: 'viewer_print', bytes: bytes.length, counted });
     this.o.emit('download.completed', { fileId });
     await this.o.send('Target.closeTarget', { targetId: v.targetId }).catch(() => {});
     return { ok: true, fileId };
   }
 
-  private async printStream(sid: string, landscape: boolean, paper?: { paperWidth: number; paperHeight: number }): Promise<Uint8Array | 'too_large'> {
+  private async printStream(sid: string, landscape: boolean): Promise<Uint8Array | 'too_large'> {
     const { stream } = await this.o.send<{ stream?: string }>('Page.printToPDF', {
-      printBackground: true, preferCSSPageSize: !paper, landscape, transferMode: 'ReturnAsStream', ...paper,
+      printBackground: true, preferCSSPageSize: true, landscape, transferMode: 'ReturnAsStream',
     }, sid);
     if (typeof stream !== 'string') throw new Error('no stream');
     const chunks: Buffer[] = [];
