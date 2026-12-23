@@ -2198,7 +2198,7 @@ function cpAskModal() {
   });
 }
 
-/** 무료가 끝나기 7일 전부터와 끝난 뒤에 한 번씩 묻는다. 물었는지는 main이 기억한다(ADR-102) */
+/** 무료가 끝나기 7일 전부터와 끝난 뒤에 한 번씩 묻는다. 물었는지는 main이 기억한다(ADR-109) */
 async function billingAskCheck() {
   if (state.billingAskDay === state.today || state.account?.step !== 'signed_in' || state.lock?.locked || onbActive() || topLayer) return;
   const r = await call('billing.ask', {}).catch(() => null);

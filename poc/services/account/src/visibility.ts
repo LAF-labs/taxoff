@@ -10,7 +10,7 @@ export const ACCOUNT_VISIBILITY: Record<string, Record<string, string>> = {
     pass_ci_hmac: 'ADR-080 결정 1: PASS 본인확인 결과(CI)의 HMAC(서버 비밀 키, CI 원문 없음)',
     pass_at: 'ADR-080 결정 1: PASS로 마지막으로 확인한 시각',
     promo_until: 'ADR-102: 프로모션이 끝나는 시각',
-    free_notice_until: 'ADR-102: 무료가 끝난다고 문자로 알린 끝 시각',
+    free_notice_until: 'ADR-109: 무료가 끝난다고 문자로 알린 끝 시각',
     trial_until: 'ADR-108: 가입 체험이 끝나는 시각(다시 가입한 번호만)',
     admin_name: 'ADR-102: 운영자가 적은 회원 이름(ADR-108부터 member_info로 옮겨 쓰지 않는다)',
   },

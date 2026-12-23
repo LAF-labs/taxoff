@@ -23,7 +23,7 @@ describe('회원 정보(ADR-108)', () => {
       mail: new MockMailSender(),
       payments: new MockPaymentGateway(),
       tokens: new TokenIssuer('k1', edKey().priv),
-      pass: { provider: new SmsPassProvider({ sms: { send: async (_to, text) => void sent.push(text) }, limiter: new MemoryLimiter(clock.now), ciKey, now: clock.now }), ciKey },
+      pass: { provider: new SmsPassProvider({ signupsToday: async () => 0, sms: { send: async (_to, text) => void sent.push(text) }, limiter: new MemoryLimiter(clock.now), ciKey, now: clock.now }), ciKey },
       ...(from === null ? {} : { member: new MemberInfo({ key, from }) }),
       publicOrigin: 'https://account.test.invalid',
       billingReturnUrl: 'https://app.test.invalid/done',

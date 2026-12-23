@@ -77,7 +77,7 @@ export interface AccountDeps {
   pass?: { provider: PassProvider; ciKey: Buffer };
   billingKeySealKey?: Buffer;
   sms?: SmsSender;
-  /** 무료 중에는 카드를 받지 않고 끝나기 7일 전부터 묻는다(ADR-102). 끄면 예전처럼 언제든 받는다 */
+  /** 무료 중에는 카드를 받지 않고 끝나기 7일 전부터 묻는다(ADR-109). 끄면 예전처럼 언제든 받는다 */
   askBeforeFreeEnds?: boolean;
   member?: MemberInfo;
   onEvent?: (name: string) => void;
