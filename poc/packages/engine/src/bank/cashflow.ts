@@ -2,7 +2,7 @@ import { normalizePayerName, payerWords } from '@sax/db';
 import { settledThrough } from './hometax-sync.ts';
 import { addDays } from './match.ts';
 
-type OutCategory = 'payable' | 'own_transfer' | 'tax' | 'card_payment' | 'payroll' | 'other';
+type OutCategory = 'payable' | 'own_transfer' | 'tax' | 'card_payment' | 'payroll' | 'interest' | 'other';
 type InCategory = 'receivable' | 'own_transfer' | 'card_sales' | 'interest' | 'other';
 /** 사람이 고를 수 있는 갈래(bank.categorize). unrelated = 사업과 무관(분석에서 뺀다) */
 export const HUMAN_CATEGORIES = ['own_transfer', 'tax', 'card_payment', 'payroll', 'card_sales', 'interest', 'other', 'unrelated'] as const;
@@ -35,6 +35,7 @@ const isPlatform = nameMatcher(PLATFORMS, REMARKS, '', true);
 export const isReturned = (payer: string | null): boolean => /(?:환급|환불|반환|취소)(?:금|액|금액)?$/.test(payerWords(payer).join(''));
 export const isPayout = (t: Pick<CfTxn, 'direction' | 'payer'>): boolean => t.direction === 'in' && (isRefund(t.payer) || isPlatform(t.payer));
 const isTax = nameMatcher(TAX_WORDS, TAX_REMARKS, '[가-힣]+(?=세무서|지방세)');
+const isLoanInterest = nameMatcher(['이자'], [...REMARKS, '대출금', '대출', '여신', '약정', '연체', '한도', '담보', '마이너스', '통장', '정기', '이자', '원가', '결산', '수입'], '');
 const INTEREST_N = norm(INTEREST_WORDS);
 const BANK_SHORT_N = norm(['국민', '농협', '신한', '우리', '하나', '기업', '토뱅', '카뱅', '케뱅', '새마을', '우체국', '수협', '신협', '씨티', '산업', '부산', '대구', '경남', '광주', '전북', '제주']);
 
@@ -213,7 +214,7 @@ const isInterest = (name: string) => INTEREST_N.some((w) => (w.length >= 4 ? nam
 
 function dictionaryOf(t: CfTxn): 'tax' | 'card_payment' | 'card_sales' | 'interest' | null {
   const says = (is: (raw: string | null | undefined) => boolean) => is(t.payer) || is(t.label);
-  if (t.direction === 'out') return says(isTax) ? 'tax' : says(isCardCompany) ? 'card_payment' : null;
+  if (t.direction === 'out') return says(isTax) ? 'tax' : says(isCardCompany) ? 'card_payment' : says(isLoanInterest) ? 'interest' : null;
   return says(isCardSales) ? 'card_sales' : namesOf(t).some(isInterest) ? 'interest' : null;
 }
 
@@ -222,7 +223,7 @@ export function categorize(t: CfTxn, ownPair: boolean, rules: Map<string, HumanC
   const human = humanOf(t, rules);
   if (human === 'unrelated') return 'unrelated';
   if (human) {
-    if (t.direction === 'out' && ['own_transfer', 'tax', 'card_payment', 'payroll', 'other'].includes(human)) return human as OutCategory;
+    if (t.direction === 'out' && ['own_transfer', 'tax', 'card_payment', 'payroll', 'interest', 'other'].includes(human)) return human as OutCategory;
     if (t.direction === 'in' && ['own_transfer', 'card_sales', 'interest', 'other'].includes(human)) return human as InCategory;
   }
   if (t.counterOwn || ownPair) return 'own_transfer';

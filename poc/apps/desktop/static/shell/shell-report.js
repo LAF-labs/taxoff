@@ -20,6 +20,7 @@ const OUT = [
   ['payroll', '급여'],
   ['card_payment', '카드대금'],
   ['tax', '세금과 4대보험'],
+  ['interest', '이자'],
   ['other', '기타'],
 ];
 const IN = [
@@ -34,6 +35,7 @@ const PICK = {
     ['payroll', '급여'],
     ['card_payment', '카드대금'],
     ['tax', '세금과 4대보험'],
+    ['interest', '이자'],
     ['other', '기타'],
     ['own_transfer', '내 계좌 사이'],
     ['unrelated', '사업과 무관'],
