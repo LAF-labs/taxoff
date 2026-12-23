@@ -392,6 +392,7 @@ export class RunController {
     const n = this.name();
     if (n === 'HandedOff') {
       this.leaveHandoff();
+      this.interp.resumedByPerson();
       const unresolved = this.i.ledgerStates().some((s) => s === 'in_doubt' || s === 'observed_manual') || !!this.i.observedManual?.();
       this.fire({ t: 'handoff_resume', ledgerInDoubt: unresolved }, null, null);
       if (this.name() !== 'Running') return this.result(null, null);

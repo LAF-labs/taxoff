@@ -15,7 +15,7 @@ import { SIGNAL_DICT, type SignalDict } from './signals.ts';
 import { amendBlockKey, amendPlan, isAmendWhat, issueDateRule, type AmendOriginal, type AmendValues, type AmendWhat } from '@sax/chat-core';
 import { kstDay, policyFor, RateGuard, RunPolicy, runPortalConfig, type Clock, type PolicyStatus, type RatePolicy } from './policy.ts';
 import { IrRun, WARM_DONE, type GateHistory, type IrPackage, type IrRunInput, type IrRunResult, type IrSourceResult, type StoppedAt } from './run/service-ir.ts';
-import { CERT_CARDS, certBusinessKey, certByHandKey, certInputs, type CertStartParams } from './cert.ts';
+import { type AddressTurn, CERT_CARDS, type CertAddress, certBusinessKey, certByHandKey, certInputs, type CertStartParams, gov24Address } from './cert.ts';
 import { certByYear, readCertPaper, type CertPaperPort, type FiledBy } from './run/cert-paper.ts';
 import type { HumanPort } from './run/controller.ts';
 import type { SimpleAuthIdentity } from '@sax/platform';
@@ -950,7 +950,8 @@ export class RunService extends EventEmitter {
     const rec = a.rec;
     const run = new IrRun({
       runId: a.runId, intentId: a.intentId, packageDigest: a.packageDigest, page, ...(freshUrl ? { freshUrl } : {}), ir, portal: a.portal, signals: a.signals, rate: a.rate,
-      profile: { id: profile.id, bizNo: profile.bizNo!, signMethod: profile.signMethod ?? null, certName: profile.certName ?? null, address: profile.address ?? null },
+      profile: { id: profile.id, bizNo: profile.bizNo!, signMethod: profile.signMethod ?? null, certName: profile.certName ?? null, address: this.certAddress(profile) },
+      keepAddress: (v) => this.d.data.profiles.setCertAddress(profile.id, v),
       profileWrite: async (field, value) => {
         if (field !== 'certName') return false;
         try {
@@ -1471,6 +1472,33 @@ export class RunService extends EventEmitter {
     const r = await a.ir.simpleAuth(op, d);
     this.journal.append(a.runId, 'run.simple_auth_requested', { op, ok: r.ok });
     return r;
+  }
+
+  address(runId: string): AddressTurn | null {
+    return this.active?.runId === runId ? (this.active.ir?.address ?? null) : null;
+  }
+
+  async findAddress(runId: string, text: string): Promise<AddressTurn | null> {
+    const search = text.normalize('NFC').replace(/\s+/g, ' ').trim();
+    const a = this.active;
+    if (!search || a?.runId !== runId || !a.ir) return null;
+    this.journal.append(runId, 'run.address_find_requested', {});
+    return a.ir.findAddress(search);
+  }
+
+  pickAddress(runId: string, road: string, detail: string): { ok: boolean; code?: string } {
+    const a = this.active;
+    if (a?.runId !== runId || !a.ir) return { ok: false, code: 'not_handed_off' };
+    const r = a.ir.pickAddress(road, detail.normalize('NFC').replace(/\s+/g, ' ').trim());
+    this.journal.append(runId, 'run.address_picked', { ok: r.ok });
+    return r;
+  }
+
+  private certAddress(profile: Profile): (CertAddress & { settled: boolean }) | null {
+    const kept = this.d.data.profiles.certAddress(profile.id);
+    if (kept) return { ...kept, settled: false };
+    const known = gov24Address(profile.address);
+    return known && { ...known, settled: known.detail !== '' };
   }
 
   manualDone(runId: string): { ok: boolean; code?: string } {

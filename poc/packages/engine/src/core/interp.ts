@@ -110,6 +110,10 @@ export class Interpreter {
     return this.ir.steps[0]?.id ?? null;
   }
 
+  resumedByPerson(): void {
+    this.visits.clear();
+  }
+
   private fallTarget(id: string): string | null {
     const i = this.info.get(id)!;
     return i.next ?? i.repeats.at(-1) ?? null;

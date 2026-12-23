@@ -1,6 +1,8 @@
 import { amountInput, bizNoInput, checkFields, dateInput, emailInput, keys, kvField, LIMITS, selectInput, textInput } from './fields.js';
 import { pickList, pickModal } from './shell-ui.js';
 
+export const ADDRESS_ASK = 'gov24.address_card';
+
 export function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -560,10 +562,13 @@ const todoLine = (text, ...meta) => h('div', { class: 'sx-todo' }, h('p', {}, te
 function fold(card, run, act, step, stop = null) {
   const info = run.info && run.info !== step ? [run.info] : [];
   card.stopBtn = stop;
+  const address = act?.addressLine?.(run.id);
+  card.classList.toggle('addr-card', !!address);
   card.replaceChildren(
     ...[
       h('div', { class: 'sx-card-hd sx-run-hd' }, cardTitle(run, run.batch ? `${run.batch.index + 1}. ` : ''), progressChip(run)),
       run.cert ? certLine(run) : null,
+      address ? h('p', { class: 'addr-line', 'data-address': '' }, address) : null,
       step || info.length
         ? h(
             'div',
@@ -633,6 +638,7 @@ export function taskCard(run, act) {
     );
   const st = run.status;
   if (st === 'draft' && run.amend && !run.starting) return amendCard(run, act);
+  if (st === 'turn' && run.handoff?.code === ADDRESS_ASK) return act.addressCard(run, runTitle(run));
   const card = h('section', { class: 'sx-card', 'data-run': run.id, 'data-status': st });
   const domAppend = card.append.bind(card);
   card.append = (...kids) => domAppend(...kids.flat().filter((k) => k != null && k !== false));

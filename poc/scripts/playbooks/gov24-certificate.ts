@@ -1,7 +1,7 @@
 import type { PackageFiles, SelectorEntry, Step } from '@sax/engine/core';
 import { fixJosa } from '../../packages/chat-core/src/fill.ts';
 import { LOCALTAX_PURPOSE } from '../../packages/chat-core/src/cert-docs.ts';
-import { GOV24_CERTS } from '@sax/engine';
+import { ADDRESS_ASK, ADDRESS_ROWS, GOV24_CERTS } from '@sax/engine';
 
 export const GOV24_VERSION = '1.0.1';
 export const GOV24_LOOKUP_ID = 'gov24.apply.history';
@@ -77,7 +77,7 @@ const RECEIVE = 'gov24.form.receiveMethod';
 const ADDR_OPEN = 'gov24.form.addressSearch';
 const ADDR_QUERY = 'gov24.address.query';
 const ADDR_GO = 'gov24.address.searchButton';
-const ADDR_ROWS = 'gov24.address.results';
+const ADDR_ROWS = ADDRESS_ROWS;
 const ADDR_OFFICE = 'gov24.address.office';
 const ADDR_BASE = 'gov24.form.address';
 const ADDR_DETAIL = 'gov24.form.addressDetail';
@@ -184,20 +184,23 @@ function residentFill(f: ResidentForm): Step[] {
 
 function localTaxFill(f: LocalTaxForm): Step[] {
   return [
-    { id: 's13', type: 'branch', on: { all: [{ profileHas: 'addressRoad' }, { profileHas: 'addressDetail' }] }, cases: { true: 's14w' }, default: 's14h' },
-    { id: 's14h', type: 'handoff', reason: 'gov24.address', resumeAt: 's14r' },
-    { id: 's14w', type: 'wait', for: 'idle', timeoutMs: 15000 },
-    { id: 's14x', type: 'branch', on: { exists: ADDR_OPEN }, cases: { true: 's14' }, default: 's14h' },
+    { id: 's13', type: 'wait', for: 'idle', timeoutMs: 15000, loopGuard: { max: 2 } },
+    { id: 's14x', type: 'branch', on: { exists: ADDR_QUERY }, cases: { true: 's14z' }, default: 's14w' },
+    { id: 's14h', type: 'handoff', reason: 'gov24.address', resumeAt: 's13', code: ADDRESS_ASK },
+    { id: 's14m', type: 'handoff', reason: 'gov24.address', resumeAt: 's14r' },
+    { id: 's14w', type: 'branch', on: { exists: ADDR_OPEN }, cases: { true: 's14' }, default: 's14m' },
     { id: 's14', type: 'click', target: ADDR_OPEN },
     { id: 's14a', type: 'wait', for: 'idle', timeoutMs: 15000 },
-    { id: 's14y', type: 'branch', on: { exists: ADDR_QUERY }, cases: { true: 's14b' }, default: 's14h' },
+    { id: 's14y', type: 'branch', on: { exists: ADDR_QUERY }, cases: { true: 's14z' }, default: 's14m' },
+    { id: 's14z', type: 'branch', on: { profileHas: 'addressSearch' }, cases: { true: 's14b' }, default: 's14h' },
     { id: 's14b', type: 'fill', target: ADDR_QUERY, value: '$profile.addressSearch' },
     { id: 's14c', type: 'pick', target: ADDR_GO, timeoutMs: 15000 },
     { id: 's14d', type: 'wait', for: 'idle', timeoutMs: 15000 },
-    { id: 's14f', type: 'pick', target: ADDR_ROWS, by: '$profile.addressRoad', timeoutMs: 15000, ifNone: 's14h' },
+    { id: 's14f', type: 'pick', target: ADDR_ROWS, by: '$profile.addressRoad', timeoutMs: 3000, ifNone: 's14h' },
     { id: 's14g', type: 'wait', for: 'idle', timeoutMs: 15000 },
-    { id: 's14i', type: 'branch', on: { exists: ADDR_OFFICE }, cases: { true: 's14j' }, default: 's14h' },
-    { id: 's14j', type: 'pick', target: ADDR_OFFICE, timeoutMs: 15000, ifNone: 's14h' },
+    { id: 's14i', type: 'branch', on: { exists: ADDR_OFFICE }, cases: { true: 's14j' }, default: 's14m' },
+    { id: 's14j', type: 'pick', target: ADDR_OFFICE, timeoutMs: 15000, ifNone: 's14m' },
+    { id: 's14l', type: 'branch', on: { profileHas: 'addressDetail' }, cases: { true: 's14k' }, default: 's14r' },
     { id: 's14k', type: 'fill', target: ADDR_DETAIL, value: '$profile.addressDetail' },
     { id: 's14r', type: 'select', target: RRN, option: f.rrn.value },
     { id: 's15', type: 'select', target: PURPOSE, option: f.purpose.value },
@@ -205,7 +208,7 @@ function localTaxFill(f: LocalTaxForm): Step[] {
     { id: 's15b', type: 'fill', target: PURPOSE_TEXT, value: '$inputs.purpose' },
     { id: 's16', type: 'select', target: RECEIVE, option: f.receive.value },
     SUBMIT_READY,
-    { id: 's19a', type: 'assert', cond: { fieldsFilled: { fields: ['addressBase', 'addressDetail', 'rrnDisclosure', 'purposeKind', 'purpose', 'receiveMethod'] } }, code: 'assert.fields_missing' },
+    { id: 's19a', type: 'assert', cond: { fieldsFilled: { fields: ['addressBase', 'rrnDisclosure', 'purposeKind', 'purpose', 'receiveMethod'] } }, code: 'assert.fields_missing' },
     { id: 's19b', type: 'readback', fields: ['certDoc', 'addressBase', 'addressDetail', 'rrnDisclosure', 'purposeKind', 'purpose', 'receiveMethod'] },
     {
       id: 's19f', type: 'assert', code: 'assert.input_mismatch', onFail: { retry: 0, then: 'abort' },

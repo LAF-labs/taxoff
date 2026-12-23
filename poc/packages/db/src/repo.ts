@@ -45,6 +45,7 @@ export interface Profile {
 export const PORTAL_PROFILE_MAX = { displayName: 100, repName: 100, bizType: 100, bizItem: 100, address: 200, email: 320 } as const;
 export type PortalProfileKey = keyof typeof PORTAL_PROFILE_MAX;
 const PORTAL_PROFILE_COL: Record<PortalProfileKey, string> = { displayName: 'display_name', repName: 'rep_name', bizType: 'biz_type', bizItem: 'biz_item', address: 'address', email: 'email' };
+const certAddressKey = (profileId: string) => `profile.cert_address.${profileId}`;
 const portalMarksKey = (profileId: string) => `profile.portal_filled.${profileId}`;
 
 /** 상호가 비었거나 사업자번호를 이름으로 저장한 프로필(0.1.6: O-02가 상호 없이 확정되면 displayName = 번호였다). */
@@ -319,6 +320,19 @@ export class ProfileRepo {
     const n = this.db.prepare('UPDATE profiles SET portal_login_id = ?, updated_at = ? WHERE id = ?').run(v, now(), id).changes;
     if (!n) throw new ValidationError('profile_not_found');
     return this.get(id)!;
+  }
+
+  certAddress(id: string): { search: string; road: string; detail: string } | null {
+    const v = this.db.prepare('SELECT value_json FROM settings WHERE key = ?').pluck().get(certAddressKey(id)) as string | undefined;
+    if (!v) return null;
+    const { of, search, road, detail } = JSON.parse(v) as { of: string | null; search: string; road: string; detail: string };
+    return of === (this.get(id)?.address ?? null) ? { search, road, detail } : null;
+  }
+
+  setCertAddress(id: string, a: { search: string; road: string; detail: string }): void {
+    this.db
+      .prepare('INSERT INTO settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json')
+      .run(certAddressKey(id), JSON.stringify({ of: this.get(id)?.address ?? null, ...a }));
   }
 
   setCertName(id: string, name: string | null): Profile {
