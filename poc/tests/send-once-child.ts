@@ -21,6 +21,8 @@ export interface SendOnceRun {
   afterCancel: number;
   /** HTTP/2도 받는 서버와 쓴 HTTP 판 */
   http: string;
+  /** 누리집이 받은 브라우저 이름(화면이 읽는 값과 요청 머리말) */
+  agents: string[];
 }
 
 const [userData, resultFile] = process.argv.slice(-2) as [string, string];
@@ -60,7 +62,9 @@ async function httpUsed(): Promise<string> {
 
 async function press(): Promise<SendOnceRun> {
   let issued = 0;
+  let agent = '';
   const srv = http.createServer((req, res) => {
+    agent = String(req.headers['user-agent']);
     req.resume().on('end', () => {
       res.setHeader('access-control-allow-origin', '*').setHeader('access-control-allow-headers', 'content-type');
       if (req.method === 'POST') {
@@ -93,6 +97,8 @@ async function press(): Promise<SendOnceRun> {
     await h.client.rpc('browser.sendOnce', { on: false });
     return issued;
   };
+  await eng.navigate(sessionId, `http://127.0.0.1:${port}/`);
+  const agents = [String(await inPage('return navigator.userAgent')), agent];
   const free = await pressed('fetch', false);
   const once: Record<string, number> = {};
   for (const how of Object.keys(PRESSES)) once[how] = await pressed(how, true);
@@ -102,9 +108,10 @@ async function press(): Promise<SendOnceRun> {
   await h.vault.shutdown();
   srv.closeAllConnections();
   srv.close();
-  return { guarded, free, once, slow, afterCancel, http: await httpUsed() };
+  return { guarded, free, once, slow, afterCancel, http: await httpUsed(), agents };
 }
 
+app.setName('@sax/desktop');
 app.setPath('userData', userData);
 app.commandLine.appendSwitch('no-proxy-server');
 keepDrawingWhenHidden();

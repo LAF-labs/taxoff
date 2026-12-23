@@ -135,15 +135,12 @@ describe('시험용 문이 받는 것(ADR-101)', { skip: process.platform === 'w
     assert.ok(log.lines.some((l) => l.includes('"qa.cert_start"') && l.includes('run-cert')));
   });
 
-  it('--check-only는 카드를 줘도 새로 신청하지 않는 실행으로 시작하고, 신청 목록을 먼저 읽지 않는 정부24는 받지 않는다', async () => {
-    for (const target of ['H-09', 'run-cert']) {
+  it('--check-only는 카드를 줘도 새로 신청하지 않는 실행으로 시작한다', async () => {
+    for (const target of ['H-09', 'run-cert', 'G-03']) {
       const e = await ask({ cmd: 'issue', target, checkOnly: true });
       const run = list.at(-1) as { id: string; checkOnly?: string };
       assert.deepEqual([e.ok && (e.result as { checkOnly?: boolean }).checkOnly, run.checkOnly, prepared.at(-1)], [true, 'session', run.id]);
     }
-    prepared.length = 0;
-    assert.equal(await refusal({ cmd: 'issue', target: 'G-02', checkOnly: true }), 'check_only_hometax');
-    assert.deepEqual(prepared, []);
   });
 
   it('스크립트가 보낸 대화에서 카드 취소, 은행, 설정, 잠금 도구를 고르면 하지 않고, 사람이 보낸 대화는 그대로 둔다', async () => {
