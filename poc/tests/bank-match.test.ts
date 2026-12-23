@@ -1073,6 +1073,48 @@ describe('은행 누리집 하루 한 번 받기(ADR-095 결정 7·10): 은행�
     assert.equal(visits.length, visited + 1);
   });
 
+  const reopen = () => {
+    svc.dispose();
+    db.close();
+    db = openDatabase(path.join(dir, 'db.sqlite'), key);
+    svc = open();
+  };
+
+  it('자동 받기가 다른 일에 막히고(source.bank_busy) 10분 전에 앱을 꺼도 그날 다시 켜면 받는다. 받고 나면 껐다 켜도 그날은 다시 가지 않는다', async () => {
+    later(21 * 60 * 60_000);
+    const visited = visits.length;
+    for (const block of ['lease', 'vault'] as const) {
+      fake.lease = block !== 'lease';
+      fake.fail = block === 'vault' ? 'source.bank_busy' : null;
+      const checked = (await call<Array<{ id: string; linkCheckedAt: string | null }>>('db.query.bank.accounts')).find((x) => x.id === acct)!.linkCheckedAt;
+      assert.deepEqual(await daily(), { started: 1 }, block);
+      for (let i = 0; i < 200 && (await call<RefreshJob>('db.query.bank.refreshStatus', { accountId: acct })).state !== 'failed'; i++) await new Promise((r) => setTimeout(r, 5));
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal((await call<Array<{ id: string; linkCheckedAt: string | null }>>('db.query.bank.accounts')).find((x) => x.id === acct)!.linkCheckedAt, checked, block);
+      later(3 * 60_000);
+      reopen();
+    }
+    fake.lease = true;
+    fake.fail = null;
+    assert.deepEqual(await daily(), { started: 1 });
+    assert.equal((await settle()).state, 'done');
+    assert.equal(visits.length, visited + 2);
+    later(3 * 60_000);
+    reopen();
+    assert.deepEqual(await daily(), { started: 0 });
+  });
+
+  it('새벽에 받았으면 20시간이 지나도 한국 날짜가 바뀔 때까지 다시 가지 않는다', async () => {
+    now = new Date(Math.ceil((now.getTime() + 24 * 60 * 60_000) / 86_400_000) * 86_400_000 + 15 * 60 * 60_000 + 5 * 60_000);
+    assert.deepEqual(await daily(), { started: 1 });
+    await settle();
+    later(21 * 60 * 60_000);
+    assert.deepEqual(await daily(), { started: 0 });
+    later(3 * 60 * 60_000);
+    assert.deepEqual(await daily(), { started: 1 });
+    await settle();
+  });
+
   it('계좌 비밀번호가 틀리면 자동 받기는 다시 가지 않는다. 앱을 다시 켜도, 며칠이 지나도', async () => {
     later(21 * 60 * 60_000);
     fake.fail = 'source.pw_wrong';

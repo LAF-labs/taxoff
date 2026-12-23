@@ -2934,17 +2934,10 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     .catch((e: Error) => log.event('main.doc_refresh_load_failed', { error: e.message.slice(0, 80) }));
   const refreshTimer = setInterval(() => void refreshTick('timer'), DOC_REFRESH_EVERY_MS);
   refreshTimer.unref();
-  const bankDailyFile = path.join(appPaths(root ?? defaultAppRoot()).userData, 'bank-daily.json');
-  let bankDailyDay: string | null = null;
   const bankDaily = async () => {
-    const today = kstToday(Date.now());
-    bankDailyDay ??= await fs.readFile(bankDailyFile, 'utf8').then((t) => String((JSON.parse(t) as { day?: unknown }).day ?? ''), () => '');
-    if (!businessId || bankDailyDay === today) return;
+    if (!businessId) return;
     const r = await bank.call<{ started: number }>('bank.autoRefresh', { firstOpen: false, locked: lockHost.locked });
     log.event('main.bank_daily', { started: r.started });
-    if (r.started === 0) return;
-    bankDailyDay = today;
-    await fs.writeFile(bankDailyFile, JSON.stringify({ day: today }));
   };
   const bankDailyTick = () => void bankDaily().catch((e: Error) => log.event('main.bank_daily', { error: e.message.slice(0, 40) }));
   void host.ready.then(() => setTimeout(bankDailyTick, 60_000).unref());
