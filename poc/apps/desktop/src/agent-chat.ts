@@ -59,7 +59,7 @@ export const AGENT_SLOT_MISSING_TEXT = '정확한 값은 아래 표에 있어요
 
 export const AGENT_UNAVAILABLE_TEXT = '답을 받지 못했어요. 잠시 뒤 [다시 시도]를 눌러 주세요.';
 
-export const AGENT_ERROR_TEXT: Record<string, { text: string; retry: boolean }> = {
+export const AGENT_ERROR_TEXT: Record<string, { text: string; retry: boolean; relogin?: true }> = {
   ...CHAT_ERROR_TEXT,
   'chat.unavailable': { text: AGENT_UNAVAILABLE_TEXT, retry: true },
   'chat.bad_response': { text: AGENT_UNAVAILABLE_TEXT, retry: true },
@@ -290,7 +290,7 @@ type ChatCardShow =
 type AgentShow = { type: 'card'; runId: string } | ChatCardShow | { type: 'g24'; doc: G24Doc } | ({ type: 'screen' } & ScreenGo) | ({ type: 'bank' } & Exclude<BankStart, { state: 'unsupported' }>) | { type: 'table'; table: ResultKind; title: string; rows: TableRow[]; sources?: TableSource[]; month?: string; asOf?: string | null };
 export type AgentTurnResult =
   | { kind: 'agent'; text: string; show: AgentShow[]; ask: null | { kind: AgentAsk; chips: Array<{ label: string; text: string }> }; filtered: AgentReply['filtered']; setup?: true; unknown?: { name: string } }
-  | { kind: 'unavailable'; code: string; text: string; retry: boolean; cause?: string }
+  | { kind: 'unavailable'; code: string; text: string; retry: boolean; relogin?: true; cause?: string }
   | { kind: 'reaction'; reaction: ReactionId };
 
 interface Result {

@@ -16,12 +16,13 @@ export interface GatewayAuth {
 
 /**
  * 게이트웨이 오류 코드. 게이트웨이 본문 `{"error": code}`의 코드를 그대로 쓰고(services/gateway/API.md),
- * 다른 계열(account.scope_denied·policy.rate_limited·request.too_large)은 gateway.* 이름으로 접는다. 끝 셋은 전송 계층.
+ * 다른 계열(account.scope_denied·policy.rate_limited·request.too_large)은 gateway.* 이름으로 접는다. 끝 셋은 전송 계층이고, signed_out은 서버 답이 아니라 이 PC가 기기 토큰을 받지 못해 보내지 않은 것이다.
  */
 export type GatewayErrorCode =
   | 'gateway.unauthorized'
   | 'gateway.scope_denied'
   | 'gateway.device_suspended'
+  | 'gateway.signed_out'
   | 'gateway.param_rejected'
   | 'gateway.too_large'
   | 'gateway.pii_tripwire'
