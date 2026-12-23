@@ -1,6 +1,9 @@
 import { btn, GESTURE_TEXT, h, kv, setGroup, setHead, won } from './shell-views.js';
 
+const SIGNED_OUT = '이 PC의 로그인이 풀렸어요. 다시 로그인해 주세요.';
+const RELOGIN = new Set(['account.device_key_replaced', 'account.cert_invalid', 'account.device_suspended']);
 const ERR = {
+  ...Object.fromEntries([...RELOGIN].map((c) => [c, SIGNED_OUT])),
   account_required: '로그인하면 구독 상태를 볼 수 있어요.',
   'account.subscription_required': '무료 체험이 끝났어요. 구독하면 AI 기능을 다시 쓸 수 있어요.',
   'account.refund_unavailable': '환불 기간(결제 후 7일)이 지났거나 환불할 결제가 없어요.',
@@ -23,7 +26,9 @@ export const resetDay = (ms) => {
 };
 
 export function createBilling(ctx) {
-  const s = { loading: false, view: null, usage: null, err: null, msg: null, confirm: null, busy: false, paying: false };
+  const EMPTY = { loading: false, view: null, usage: null, err: null, msg: null, confirm: null, busy: false, paying: false };
+  const s = { ...EMPTY };
+  let gen = 0;
   const set = (p) => {
     Object.assign(s, p);
     ctx.rerender();
@@ -31,19 +36,25 @@ export function createBilling(ctx) {
   const code = (e) => ctx.errText(e);
 
   async function load() {
+    const g = ++gen;
+    const put = (p) => g === gen && set(p);
     set({ loading: true, err: null });
     void ctx.call('chat.usage', {}).then(
-      (u) => set({ usage: u && typeof u.percent === 'number' ? u : null }),
-      () => set({ usage: null }),
+      (u) => put({ usage: u && typeof u.percent === 'number' ? u : null }),
+      () => put({ usage: null }),
     );
     try {
       const v = await ctx.call('billing.view', {});
       const live = v.subscription?.status === 'active';
-      set({ view: v, loading: false, ...(s.paying && live ? { paying: false, msg: null } : {}) });
+      put({ view: v, loading: false, ...(s.paying && live ? { paying: false, msg: null } : {}) });
     } catch (e) {
-      set({ loading: false, err: code(e) });
+      put({ loading: false, err: code(e) });
     }
   }
+  const reset = () => {
+    gen++;
+    Object.assign(s, EMPTY);
+  };
   async function act(method, done) {
     if (s.busy) return;
     set({ busy: true, err: null, msg: null });
@@ -109,7 +120,7 @@ export function createBilling(ctx) {
   function view() {
     const v = s.view;
     const body = !v
-      ? setGroup(setHead('구독'), h('article', { class: 'sx-card', 'data-billing': s.loading ? 'loading' : 'empty' }, h('p', { class: 'sx-body-sm is-muted' }, s.loading ? '불러오는 중이에요' : '구독 상태를 불러오지 못했어요.'), s.loading ? null : h('div', { class: 'sx-actions' }, btn('다시 시도', () => void load(), ''))))
+      ? setGroup(setHead('구독'), h('article', { class: 'sx-card', 'data-billing': s.loading ? 'loading' : 'empty' }, h('p', { class: 'sx-body-sm is-muted' }, s.loading ? '불러오는 중이에요' : '구독 상태를 불러오지 못했어요.'), s.loading ? null : h('div', { class: 'sx-actions' }, RELOGIN.has(s.err) ? btn('다시 로그인', ctx.relogin, 'sx-btn-primary', { 'data-act': 'billing-relogin' }) : btn('다시 시도', () => void load(), ''))))
       : setGroup(setHead('구독'), h('article', { class: 'sx-card', 'data-billing': 'card' }, status(v), actions(v)));
     return [
       body,
@@ -118,5 +129,5 @@ export function createBilling(ctx) {
       s.err ? h('p', { class: 'sx-note is-attention', role: 'alert', 'data-billing-err': s.err }, billingErrText(s.err)) : null,
     ];
   }
-  return { load, view };
+  return { load, reset, view };
 }
