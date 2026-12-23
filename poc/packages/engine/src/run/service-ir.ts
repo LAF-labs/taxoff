@@ -978,7 +978,7 @@ export class IrRun {
           handOver();
         }
         const left = Math.min(capMs, lifeLeft());
-        const phase = phaseOf[out.at ?? ''] ?? 'login';
+        const turnPhase = phaseOf[out.at ?? ''] ?? (loginSteps.has(out.at ?? '') ? 'login' : phase ?? 'login');
         this.waitingState = out.state;
         this.waitingCode = out.code ?? null;
         const at = stoppedAtOf(ir, out.at ?? null);
@@ -1014,7 +1014,7 @@ export class IrRun {
           if (kind !== 'cert' && !formRow && !ledgerStates().some((x) => x !== 'not_committed')) formRow = commit.handedOver(sole!, { blind, at: handed.at });
         }
         if (kind !== 'report' && !atLogin) await sendOnce(true);
-        i.handoff?.({ phase, ...(out.code ? { code: out.code } : {}), stepId: out.at, ...(guarded && !atLogin ? { formOpen: true } : {}) });
+        i.handoff?.({ phase: turnPhase, ...(out.code ? { code: out.code } : {}), stepId: out.at, ...(guarded && !atLogin ? { formOpen: true } : {}) });
         enforcer.pauseClock();
         const onRequest = (r: Request) => {
           if (atLogin && soleGate && commitPaths.classify({ url: r.url(), method: r.method() }).kind === 'commit') usedAtLogin = true;
