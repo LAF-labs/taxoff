@@ -145,13 +145,12 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};
 function continuePageHtml(o: { amountKrw: number; nonce: string }, start: CardStart, data: string): string {
   const won = `${o.amountKrw.toLocaleString('ko-KR')}원`;
   const first = start.firstChargeAt === null ? null : kstDate(start.firstChargeAt);
-  const day = new Date(start.billedFrom + 9 * 3600_000).getUTCDate();
   return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>계속 쓰기</title><style nonce="${esc(o.nonce)}">${CONTINUE_CSS}</style></head><body><main>
 <h1>${first ? `${first.slice(6)}부터<br>` : ''}월 ${won}</h1>
 <dl>
 <div><dt>첫 결제</dt><dd>${first ?? '오늘'}</dd></div>
-<div><dt>그다음</dt><dd>매월 ${day}일${day > 28 ? '(없으면 말일)' : ''} ${won}</dd></div>
+<div><dt>그다음</dt><dd>매월 ${start.billDay}일${start.billDay > 28 ? '(없으면 말일)' : ''} ${won}</dd></div>
 <div><dt>해지</dt><dd>앱 설정 &gt; 계정에서 언제든</dd></div>
 <div><dt>환불</dt><dd>결제하고 7일 안에</dd></div>
 </dl>

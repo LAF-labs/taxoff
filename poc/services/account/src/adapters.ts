@@ -19,7 +19,7 @@ export type LookupResult = { state: 'paid'; paymentKey: string } | { state: 'non
 /** [계속 쓰기] 카드 창에 적는 날. 첫 결제 시각(null이면 오늘)과 매월 결제일을 세는 시각 */
 export interface CardStart {
   firstChargeAt: number | null;
-  billedFrom: number;
+  billDay: number;
 }
 
 export interface BillingKeyGateway {

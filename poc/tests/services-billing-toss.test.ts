@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import type { Server } from 'node:http';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import { Logger, TokenIssuer, TokenVerifier, createServer, ed25519RawPublic, listen, migrate, openSqlite, type Sql } from '../services/shared/src/index.ts';
+import { InternalClient, Logger, TokenIssuer, TokenVerifier, createServer, ed25519RawPublic, listen, migrate, openSqlite, type Sql } from '../services/shared/src/index.ts';
 import { AccountService, type AccountDeps, BILLING, MIGRATIONS_DIR, MockBillingGateway, MockMailSender, TossPaymentGateway, accountRouter, addMonthKst, buildAccount, tossEndpointAllowed } from '../services/account/src/index.ts';
 import { Clock, D, H, client, edKey, internalAuth } from './services-kit.ts';
 import { MockPassProvider, type PassProvider } from '../services/account/src/pass.ts';
 import { SmsPassProvider } from '../services/account/src/pass-sms.ts';
+import { SolapiSms } from '../services/account/src/sms-solapi.ts';
 import { MemberInfo } from '../services/account/src/member-info.ts';
 import { MemoryLimiter } from '../services/shared/src/limits.ts';
 import { passChecked } from './services-stack.ts';
@@ -535,6 +536,51 @@ describe('무료가 끝나기 7일 전부터 묻는다(ADR-109)', () => {
     assert.equal(sms.length, 2);
     assert.equal(sms.at(-1), '01012345678 [택스오프] 카드 결제가 안 돼서 구독이 끝났어요. PC 앱에서 [계속 쓰기]를 누르면 다시 써요.');
     assert.ok(!e.mail.outbox.some((m) => m.kind === 'payment_failed' || m.kind === 'subscription_ended'));
+  });
+
+  it('솔라피가 받았는지 모르는 문자는 다시 보내지 않고, 거절된 문자만 다시 보낸다', async () => {
+    let calls = 0;
+    let answer: () => Response = () => { throw new TypeError('timeout'); };
+    const relay = new InternalClient({ base: 'https://relay.test', key: randomBytes(32), fetchFn: async () => (calls++, answer()) });
+    const solapi = new SolapiSms({ apiKey: 'A'.repeat(16), apiSecret: 'b'.repeat(32), sender: '0212345678', relay });
+    e.server.close();
+    e = await start({ deps: { member, askBeforeFreeEnds: true, sms: solapi } });
+    const { id } = await join('lost@example.com');
+    const queue = async () => {
+      calls = 0;
+      await e.db.run('UPDATE accounts SET free_notice_until = NULL WHERE id = $1', [id]);
+      for (let i = 0; i < 6; i++) {
+        await tick();
+        e.clock.t += 10 * 60_000;
+      }
+      return calls;
+    };
+    e.clock.t = addMonthKst(e.clock.now()) - 6 * D;
+    assert.equal(await queue(), 1);
+    answer = () => Response.json({ status: 200, body: { failedMessageList: [{}] } });
+    assert.ok((await queue()) > 1);
+  });
+
+  it('31일에 시작하면 2월은 말일, 3월은 다시 31일에 결제하고 카드 창도 31일로 받는다', async () => {
+    await join('last@example.com');
+    const at = (m: number, d: number) => Date.UTC(2027, m - 1, d, 1) - 9 * H;
+    await e.db.run('UPDATE accounts SET created_at = created_at - $1', [40 * D]);
+    e.clock.t = at(1, 31);
+    const { ref } = await subscribe(e, await again('last@example.com'));
+    for (const next of [at(2, 28), at(3, 31), at(4, 30), at(5, 31)]) {
+      assert.deepEqual(await st(e, ref), { status: 'active', renewAt: next });
+      e.clock.t = next;
+      if (next === at(4, 30)) {
+        e.pg.next.push({ ok: false, uncertain: false, code: 'REJECT_CARD_COMPANY' });
+        await tick();
+        let day: number | undefined;
+        e.pg.billing.cardPage = (o) => ((day = o.start?.billDay), '');
+        await e.req('GET', `/v1/billing/card?ref=${ref}`);
+        assert.equal(day, 31);
+        e.clock.t = next + D;
+      }
+      await tick();
+    }
   });
 });
 

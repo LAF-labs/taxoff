@@ -727,28 +727,24 @@ export class AccountService {
     return { status: 200, html: this.resultPage(`${kstDateLabel(until)}까지 무료예요`, `카드는 ${kstDateLabel(until - BILLING.askBeforeMs)}부터 등록할 수 있어요.`, nonce) };
   }
 
-  private get subscribeButton(): string {
-    return this.d.askBeforeFreeEnds ? '[계속 쓰기]를' : '구독하기를';
-  }
-
   async billingCardPage(ref: string, nonce: string): Promise<{ status: number; html: string }> {
     const b = this.billingOrFail();
     const sub = REF_RE.test(ref) ? await this.cardSub(ref) : undefined;
     if (!sub || (sub.status !== 'pending' && sub.status !== 'past_due'))
-      return { status: 404, html: this.resultPage('결제 창이 만료됐어요', `앱에서 ${this.subscribeButton} 다시 눌러 주세요.`, nonce) };
+      return { status: 404, html: this.resultPage('결제 창이 만료됐어요', `앱에서 [계속 쓰기]를 다시 눌러 주세요.`, nonce) };
     if (!(await this.settleCharges(sub.account_id))) return this.chargeOpenPage(nonce);
     if ((await this.cardSub(ref))?.status === 'active') return this.subscribedPage(nonce);
     const base = `${this.d.publicOrigin}/v1/billing/card`;
     const ent = sub.status === 'pending' ? await this.entitlement(sub.account_id) : null;
     if (ent && !this.cardOpen(ent)) return this.tooEarlyPage(ent.until!, nonce);
-    const start = this.d.askBeforeFreeEnds ? { firstChargeAt: ent?.until ?? null, billedFrom: ent ? (ent.until ?? this.now()) : Number(sub.renew_at) } : undefined;
+    const start = this.d.askBeforeFreeEnds ? { firstChargeAt: ent?.until ?? null, billDay: ent ? kstDate(ent.until ?? this.now()) : Number(sub.bill_day ?? kstDate(Number(sub.renew_at))) } : undefined;
     const trialEndsAt = ent?.state === 'trial' && ent.until !== null ? ent.until : undefined;
     return { status: 200, html: b.cardPage({ customerKey: ref, successUrl: `${base}/success`, failUrl: `${base}/fail`, amountKrw: PLAN.amountKrw, nonce, ...(trialEndsAt ? { trialEndsAt } : {}), ...(start ? { start } : {}) }) };
   }
 
   async billingCardSuccess(customerKey: string, authKey: string, nonce: string): Promise<{ status: number; html: string }> {
     const b = this.billingOrFail();
-    const bad = () => ({ status: 400, html: this.resultPage('카드를 등록하지 못했어요', `앱에서 ${this.subscribeButton} 다시 눌러 주세요.`, nonce) });
+    const bad = () => ({ status: 400, html: this.resultPage('카드를 등록하지 못했어요', `앱에서 [계속 쓰기]를 다시 눌러 주세요.`, nonce) });
     if (!REF_RE.test(customerKey) || !/^[A-Za-z0-9_=.-]{1,300}$/.test(authKey)) return bad();
     const before = await this.cardSub(customerKey);
     if (!before || before.status === 'canceled') return bad();
@@ -766,11 +762,12 @@ export class AccountService {
       const s = await q.one<{ status: string }>(`SELECT status FROM subscriptions WHERE pg_customer_ref = $1${q.forUpdate}`, [customerKey]);
       if (s?.status !== sub.status) return 'changed' as const;
       if (await this.chargeOpen(q, sub.account_id)) return 'open' as const;
-      await q.run("UPDATE subscriptions SET billing_key_sealed = $2, charge_attempts = 0, next_charge_at = NULL, renew_at = CASE WHEN status = 'pending' THEN $3 ELSE renew_at END, status = $4 WHERE pg_customer_ref = $1", [
+      await q.run("UPDATE subscriptions SET billing_key_sealed = $2, charge_attempts = 0, next_charge_at = NULL, renew_at = CASE WHEN status = 'pending' THEN $3 ELSE renew_at END, bill_day = CASE WHEN status = 'pending' THEN $5 ELSE bill_day END, status = $4 WHERE pg_customer_ref = $1", [
         customerKey,
         sealAead(this.d.billingKeySealKey!, bkAad(customerKey), Buffer.from(key.billingKey, 'utf8')),
         until ?? now,
         until === null ? s.status : 'active',
+        kstDate(until ?? now),
       ]);
       return 'saved' as const;
     });
@@ -790,8 +787,8 @@ export class AccountService {
     return this.chargeOpenPage(nonce);
   }
 
-  private async cardSub(ref: string): Promise<{ status: string; account_id: string; renew_at: number | null } | undefined> {
-    return this.db.one<{ status: string; account_id: string; renew_at: number | null }>('SELECT status, account_id, renew_at FROM subscriptions WHERE pg_customer_ref = $1', [ref]);
+  private async cardSub(ref: string): Promise<{ status: string; account_id: string; renew_at: number | null; bill_day: number | null } | undefined> {
+    return this.db.one<{ status: string; account_id: string; renew_at: number | null; bill_day: number | null }>('SELECT status, account_id, renew_at, bill_day FROM subscriptions WHERE pg_customer_ref = $1', [ref]);
   }
 
   private subscribedPage(nonce: string): { status: number; html: string } {
@@ -806,7 +803,7 @@ export class AccountService {
     this.billingOrFail();
     const canceled = code === 'PAY_PROCESS_CANCELED' || code === 'USER_CANCEL';
     this.d.onEvent?.(`account.billing_card_fail.${/^[A-Z_]{1,64}$/.test(code) ? code : 'unknown'}`);
-    return { status: 200, html: this.resultPage(canceled ? '카드 등록을 취소했어요' : '카드를 등록하지 못했어요', `앱에서 ${this.subscribeButton} 다시 눌러 주세요.`, nonce) };
+    return { status: 200, html: this.resultPage(canceled ? '카드 등록을 취소했어요' : '카드를 등록하지 못했어요', `앱에서 [계속 쓰기]를 다시 눌러 주세요.`, nonce) };
   }
 
   /** 갱신일이 된 구독을 청구하고 답을 못 받은 청구를 끝낸다. `until`이 지나면 새로 시작하지 않고 다음 실행에 남긴다. */
@@ -895,10 +892,13 @@ export class AccountService {
     const period = parseInt(start!, 36);
     await this.db.tx(async (q) => {
       const a = await q.one<{ promo_until: number | null }>('SELECT promo_until FROM accounts WHERE id = $1', [accountId]);
+      const s = await q.one<{ bill_day: number | null }>('SELECT bill_day FROM subscriptions WHERE account_id = $1', [accountId]);
+      const next = addMonthKst(period, s?.bill_day ?? undefined);
+      const free = Number(a?.promo_until ?? -1) + 1;
       await this.recordPayment(q, orderId, accountId, b.mode, key, 'paid', at);
       await q.run(
-        "UPDATE subscriptions SET status = CASE WHEN status = 'canceled' OR pg_customer_ref <> $1 THEN status ELSE 'active' END, renew_at = $2, charge_attempts = 0, next_charge_at = NULL, last_payment_key = $4, last_paid_at = $5, last_paid_amount = $6 WHERE account_id = $7 AND ((pg_customer_ref = $1 AND renew_at = $3) OR (pg_customer_ref <> $1 AND billing_key_sealed IS NULL))",
-        [`cus_${ref!}`, Math.max(addMonthKst(period), Number(a?.promo_until ?? -1) + 1), period, key, at, PLAN.amountKrw, accountId],
+        "UPDATE subscriptions SET status = CASE WHEN status = 'canceled' OR pg_customer_ref <> $1 THEN status ELSE 'active' END, renew_at = $2, charge_attempts = 0, next_charge_at = NULL, last_payment_key = $4, last_paid_at = $5, last_paid_amount = $6, bill_day = $8 WHERE account_id = $7 AND ((pg_customer_ref = $1 AND renew_at = $3) OR (pg_customer_ref <> $1 AND billing_key_sealed IS NULL))",
+        [`cus_${ref!}`, Math.max(next, free), period, key, at, PLAN.amountKrw, accountId, free > next ? kstDate(free) : (s?.bill_day ?? kstDate(period))],
       );
     });
     this.d.onEvent?.(`account.billing_charged.${b.mode}`);
@@ -948,7 +948,8 @@ export class AccountService {
       const renew = Number(s.renew_at);
       const pushed = a.promo_until !== null && renew === Number(a.promo_until) + 1;
       const owed = pushed ? Math.max(trialOf(a), s.last_paid_at === null ? 0 : addMonthKst(Number(s.last_paid_at))) : renew;
-      await q.run("UPDATE subscriptions SET status = 'active', renew_at = $2, charge_attempts = 0, next_charge_at = NULL WHERE account_id = $1", [id, Math.max(owed, until + 1)]);
+      const next = Math.max(owed, until + 1);
+      await q.run("UPDATE subscriptions SET status = 'active', renew_at = $2, bill_day = CASE WHEN renew_at = $2 THEN bill_day ELSE $3 END, charge_attempts = 0, next_charge_at = NULL WHERE account_id = $1", [id, next, kstDate(next)]);
     }
     return true;
   }
@@ -1006,7 +1007,7 @@ export class AccountService {
     const until = paidAt + BILLING.refundWindowMs;
     if (now >= until) return null;
     const paid = Number(sub.last_paid_amount);
-    const periodDays = Math.max(1, Math.round((Math.min(Number(sub.renew_at), addMonthKst(paidAt)) - paidAt) / MS.D));
+    const periodDays = Math.max(1, Math.round(Math.min(Number(sub.renew_at) - paidAt, 31 * MS.D) / MS.D));
     const usedDays = Math.floor((now - paidAt) / MS.D);
     return { refundableUntil: until, amountKrw: Math.max(0, paid - Math.ceil((paid * usedDays) / periodDays)) };
   }
@@ -1528,12 +1529,14 @@ export const trialSql = (dialect: Sql['dialect']): string => {
   return `COALESCE(a.trial_until, ${month} * 1000 + a.created_at % 1000)`;
 };
 
-/** 한 달 뒤(KST 달력, 말일 보정: 1/31 → 2/28). 시각은 그대로 */
-export function addMonthKst(ms: number): number {
+const kstDate = (ms: number): number => new Date(ms + 9 * 3600_000).getUTCDate();
+
+/** 한 달 뒤(KST 달력, 그달에 `day`일이 없으면 말일: 1/31 → 2/28). 시각은 그대로 */
+export function addMonthKst(ms: number, day = kstDate(ms)): number {
   const k = new Date(ms + 9 * 3600_000);
   const y = k.getUTCFullYear();
   const m = k.getUTCMonth() + 1;
   const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
-  const t = Date.UTC(y, m, Math.min(k.getUTCDate(), last), k.getUTCHours(), k.getUTCMinutes(), k.getUTCSeconds(), k.getUTCMilliseconds());
+  const t = Date.UTC(y, m, Math.min(day, last), k.getUTCHours(), k.getUTCMinutes(), k.getUTCSeconds(), k.getUTCMilliseconds());
   return t - 9 * 3600_000;
 }
