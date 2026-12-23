@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { attestSelfCheck, gateSelfCheck, type AttestRequest, type GateRequest } from '@sax/engine/gate';
-import { actionText, ISSUED_OR_UNKNOWN, kstToday, summarize } from './approval-gate.ts';
+import { actionText, ISSUED_OR_UNKNOWN, kstToday, summarize, type BatchLine } from './approval-gate.ts';
 import type { AttestAnswerResult, AttestWithdrawn, EngineHost, GateAnswerResult } from './engine-host.ts';
 import { certChoices, certDocByCode, PORTAL_NAME, type CertCode, type CertPickKey, type CertPortal } from '@sax/chat-core';
 import { AMEND_TEXT, cleanItem, issueDateRule, splitVat, type Vat } from '@sax/chat-core';
@@ -444,7 +444,7 @@ export const BATCH_CHANGED_NOTE = '승인 카드를 띄운 뒤 묶음 값이 바
 interface BatchOffer {
   batchId: string;
   count: number;
-  lines: Array<{ name: string; total: number }>;
+  lines: BatchLine[];
   keys: Map<string, string>;
 }
 interface Batch {
@@ -1004,7 +1004,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     if (!b || b.approval || b.halted) return null;
     const rest = this.batchQueued(b, runId);
     if (!rest.length) return null;
-    return { batchId: b.id, count: rest.length + 1, lines: rest.map((x) => ({ name: x.counterparty.name, total: x.total })), keys: new Map(rest.map((x) => [x.id, draftKey(x)])) };
+    return { batchId: b.id, count: rest.length + 1, lines: rest.map((x) => ({ name: x.counterparty.name, supply: x.supply, tax: x.tax, total: x.total })), keys: new Map(rest.map((x) => [x.id, draftKey(x)])) };
   }
 
   batchApproved(runId: string, offer: BatchOffer): boolean {
