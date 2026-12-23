@@ -71,6 +71,12 @@ export async function evalCond(c: Cond, env: CondEnv): Promise<CondResult> {
     return bool(v !== undefined && (typeof want === 'string' || typeof want === 'number' || typeof want === 'boolean') && v === String(want));
   }
   if ('varSet' in c) return bool(env.scope.vars.has(c.varSet));
+  if ('varMatches' in c) {
+    const re = stringPattern(env.strings, c.varMatches.patternRef);
+    if (!re) return { ok: false, code: 'step.cond_unsupported' };
+    const v = env.scope.vars.get(c.varMatches.name);
+    return bool(v !== undefined && re.test(v.normalize('NFKC').replace(/\s+/g, '')));
+  }
   if ('inputPresent' in c) return bool(!isAbsent(readRef(env.scope, `$inputs.${c.inputPresent}`)));
   if ('inputEquals' in c) return bool(readRef(env.scope, `$inputs.${c.inputEquals.name}`) === c.inputEquals.value);
   if ('signMethodIs' in c) return bool(env.scope.profile.signMethod === c.signMethodIs);

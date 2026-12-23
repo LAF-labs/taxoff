@@ -42,11 +42,11 @@ describe('세금계산서 알림', () => {
   it('지난달 발급은 거래처별 매출 장부에서 온다: 지금 거래처 목록에 있는 곳만, 0원 이하·수정세금계산서로 다 취소된 건·세액 0원(영세율, 앱은 10%로만 발급)은 빼고, 누르면 쓰는 건은 알림에 보인 그 건', () => {
     const issued = issuedFromSales(
       [
-        { counterpartyId: 'cpA', recent: [{ day: '2026-10-28', total: 1_100_000, supply: 1_000_000, tax: 100_000, credited: 0, item: '포장재' }, { day: '2026-10-04', total: 3_630_000, supply: null, tax: null, credited: 0, item: null }] },
-        { counterpartyId: 'cpB', recent: [{ day: '2026-10-11', total: 0, supply: 0, tax: 0, credited: 0, item: null }] },
-        { counterpartyId: 'cpC', recent: [{ day: '2026-10-25', total: -2_200_000, supply: -2_000_000, tax: -200_000, credited: 2_200_000, item: '납품' }, { day: '2026-10-10', total: 2_200_000, supply: 2_000_000, tax: 200_000, credited: 2_200_000, item: '납품' }] },
-        { counterpartyId: 'cpZ', recent: [{ day: '2026-10-12', total: 5_000_000, supply: 5_000_000, tax: 0, credited: 0, item: '수출' }] },
-        { counterpartyId: 'cpGone', recent: [{ day: '2026-10-20', total: 605_000, supply: 550_000, tax: 55_000, credited: 0, item: null }] },
+        { counterpartyId: 'cpA', recent: [{ day: '2026-10-28', total: 1_100_000, left: { total: 1_100_000, supply: 1_000_000 }, tax: 100_000, credited: 0, item: '포장재' }, { day: '2026-10-04', total: 3_630_000, left: { total: 3_630_000, supply: null }, tax: null, credited: 0, item: null }] },
+        { counterpartyId: 'cpB', recent: [{ day: '2026-10-11', total: 0, left: { total: 0, supply: 0 }, tax: 0, credited: 0, item: null }] },
+        { counterpartyId: 'cpC', recent: [{ day: '2026-10-25', total: -2_200_000, left: { total: -2_200_000, supply: -2_000_000 }, tax: -200_000, credited: 2_200_000, item: '납품' }, { day: '2026-10-10', total: 2_200_000, left: { total: 2_200_000, supply: 2_000_000 }, tax: 200_000, credited: 2_200_000, item: '납품' }] },
+        { counterpartyId: 'cpZ', recent: [{ day: '2026-10-12', total: 5_000_000, left: { total: 5_000_000, supply: 5_000_000 }, tax: 0, credited: 0, item: '수출' }] },
+        { counterpartyId: 'cpGone', recent: [{ day: '2026-10-20', total: 605_000, left: { total: 605_000, supply: 550_000 }, tax: 55_000, credited: 0, item: null }] },
       ],
       [{ id: 'cpA', name: 'A상사' }, { id: 'cpB', name: 'B상사' }, { id: 'cpC', name: 'C테크' }, { id: 'cpZ', name: '수출상사' }],
     );
@@ -103,7 +103,7 @@ describe('서류 알림', () => {
 
 describe('알림함 시각과 지우기', () => {
   const inv = (detail = 'A상사에 지난달처럼 110만원 발급할까요?'): BoardItem => ({ id: 'cp:2026-11:A상사', kind: 'invoice', label: '세금계산서', detail, tone: null, target: { to: 'again', counterpartyId: 'a', draft: { amount: 1_100_000, vat: 'included', item: null } } });
-  const dep = (n: number): BoardItem => ({ id: 'bank-review', kind: 'deposit', label: '입금 확인', detail: `누가 보냈는지 모르는 입금이 ${n}건 있어요.`, tone: null, target: { to: 'view', view: 'bank', filter: 'review' } });
+  const dep = (n: number, about = Array.from({ length: n }, (_, i) => `t${i}`)): BoardItem => ({ id: 'bank-review', kind: 'deposit', label: '입금 확인', detail: `누가 보냈는지 모르는 입금이 ${n}건 있어요.`, tone: null, target: { to: 'view', view: 'bank', filter: 'review' }, about });
   const board = (...items: BoardItem[]): Board => ({ month: '2026-11', items, setup: [] });
   const T1 = '2026-11-05T01:00:00.000Z';
   const T2 = '2026-11-05T03:00:00.000Z';
@@ -124,6 +124,16 @@ describe('알림함 시각과 지우기', () => {
     assert.deepEqual(stampSeen(board(inv(), dep(3)), gone, 'business', T2).board.items.map((i) => [i.id, i.at]), [['cp:2026-11:A상사', T1], ['bank-review', T2]]);
     const away = stampSeen(board(inv()), gone, 'business', T2);
     assert.deepEqual(stampSeen(board(inv(), dep(1)), away.seen, 'business', T3).board.items.map((i) => [i.id, i.at]), [['cp:2026-11:A상사', T1], ['bank-review', T3]]);
+  });
+
+  it('지운 입금 알림은 건수가 줄면 그대로 안 보이고, 건수가 같아도 새 입금이 끼면 다시 보인다', () => {
+    const one = stampSeen(board(dep(2, ['a', 'b'])), {}, 'business', T1);
+    assert.ok(!('about' in one.board.items[0]!), '화면에는 어느 입금인지 보내지 않는다');
+    const gone = dismissSeen(one.seen, 'business', one.board.items, ['bank-review']);
+    const fewer = stampSeen(board(dep(1, ['b'])), gone, 'business', T2);
+    assert.deepEqual(fewer.board.items, []);
+    assert.deepEqual(stampSeen(board(dep(2, ['b', 'c'])), fewer.seen, 'business', T3).board.items.map((i) => i.at), [T3]);
+    assert.deepEqual(stampSeen(board(dep(2, ['b', 'c'])), gone, 'business', T3).board.items.map((i) => i.at), [T3]);
   });
 
   it('모두 지우기는 보인 것만 지우고, 그 뒤에 생긴 알림은 보인다. 개인·사업자 기록은 섞이지 않는다', () => {
@@ -189,7 +199,7 @@ describe('M4-2 3부: InDoubt·핸드오프 화면(08 §11, D03 HandedOff)', () =
 
   it('InDoubt 카드·확인 중 카드에는 다시 발급하는 길이 없다(준비·지난번과 같게·다시 발급·승인 없음)', () => {
     const src = views();
-    for (const body of [branch(src, "} else if (st === 'attention' && run.inDoubt) {", '} else if'), branch(src, '} else if (verifying(run)) {', '} else if'), branch(src, 'function checkListGuide(run, act) {', '\n}\n')]) {
+    for (const body of [branch(src, "} else if (st === 'attention' && run.inDoubt) {", '} else if'), branch(src, '} else if (fetching(run) || verifying(run)) {', '} else if'), branch(src, 'function checkListGuide(run, act) {', '\n}\n')]) {
       for (const bad of ['act.prepare', 'act.again', 'act.reissue', 'sx-btn-approve', '승인하고 발급', "'request.send'"]) assert.ok(!body.includes(bad), bad);
     }
   });

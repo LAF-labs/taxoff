@@ -204,7 +204,7 @@ function expandEntries(entries) {
   return out;
 }
 
-export function checkMarkers(entries = DEFAULT_ENTRIES) {
+export function checkMarkers(entries = DEFAULT_ENTRIES, marked = hasMarker) {
   const pkgs = workspacePackages();
   const roots = expandEntries(entries);
   const parent = new Map();
@@ -236,7 +236,7 @@ export function checkMarkers(entries = DEFAULT_ENTRIES) {
     while (parent.has(c[0])) c.unshift(parent.get(c[0]));
     return c.map((x) => relPosix(POC, x));
   };
-  const reached = [...seen].filter(hasMarker).map((f) => ({ file: relPosix(POC, f), chain: chain(f) }));
+  const reached = [...seen].filter((f) => marked(f)).map((f) => ({ file: relPosix(POC, f), chain: chain(f) }));
   return { entries: roots.map((r) => relPosix(POC, r)), files: seen.size, reached };
 }
 

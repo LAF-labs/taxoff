@@ -287,6 +287,17 @@ describe('PC 폰 수신(phone-link)', () => {
     assert.deepEqual(did.filter((d) => !d.startsWith('send:')), ['gate.attach', 'copy', 'docs.open', 'gate.answer']);
   });
 
+  it('폰이 알린 report 판만 사본에 청한다: report.v6 폰에는 v7 칸을 청하지 않는다', async () => {
+    const wants: Array<{ reportV6?: boolean; reportV7?: boolean }> = [];
+    const sess = phoneSession({
+      issue: { attach: () => {}, detach: () => {} } as never,
+      copy: async (_pairId, want) => (wants.push(want), { asOf: Date.now(), counterparties: [] }),
+      allows: () => true,
+    });
+    for (const caps of [[CAP.copy, CAP.report, CAP.reportV6], [CAP.copy, CAP.report, CAP.reportV6, CAP.reportV7]]) await sess.open(ulid(), { closed: false, send: () => 'id' } as never, caps);
+    assert.deepEqual(wants.map((w) => [w.reportV6, w.reportV7]), [[true, false], [true, true]]);
+  });
+
   it('우편함 지우기가 실패하면 기록은 지우고, 지울 일을 남겨 다음에 켤 때 다시 지운다(폰 자리도 같이, 2026-11-19)', async () => {
     const x = await world();
     const calls: Array<{ id: string; peer?: string }> = [];

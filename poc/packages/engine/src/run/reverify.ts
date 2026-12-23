@@ -9,7 +9,9 @@ import { resolveTarget } from '../core/resolve.ts';
 import { newScope } from '../core/scope.ts';
 import type { SelectorDict, StepOf, Strings } from '../core/types.ts';
 import { judgeReverify, resolveMatch, verifyOfIrreversible } from '../core/verify.ts';
+import { openLookupPopup } from '../driver/lookup.ts';
 import { IrLookupPort } from '../driver/lookup-ir.ts';
+import { PortalClock } from '../driver/portal-clock.ts';
 import { PlaywrightPageReader } from '../driver/reader.ts';
 import { RunEnforcer } from '../enforcer.ts';
 import { kstDay, type RateGuard } from '../policy.ts';
@@ -20,6 +22,8 @@ import type { IrPackage } from './service-ir.ts';
 
 const REVERIFY_MAX_ROWS = 5;
 const REVERIFY_BUDGET_MS = 60_000;
+const FORM_WAIT_MS = 30_000;
+const UNLISTED_AFTER_MS = 60 * 60_000;
 const SESSION_USER = 'hometax.header.userInfo';
 const LOGIN_LINK = 'hometax.header.loginLink';
 const LOGGED_OUT = 'login.loggedOut';
@@ -27,12 +31,12 @@ const LOGGED_OUT = 'login.loggedOut';
 const SKIPS = ['package', 'no_baseline', 'sibling', 'inputs', 'later'] as const;
 type Skip = (typeof SKIPS)[number];
 
-/** checked: 이번에 조회한 행, unknown = checked − committed, skipped: 후보였지만 조회하지 않은 행. */
-export type ReverifyCounts = { checked: number; committed: number; unknown: number; skipped: number };
+/** checked: 이번에 조회한 행, unknown = checked − committed − notCommitted, skipped: 후보였지만 조회하지 않은 행. */
+export type ReverifyCounts = { checked: number; committed: number; notCommitted: number; unknown: number; skipped: number };
 export type ReverifyResult = ({ ok: true } & ReverifyCounts) | ({ ok: false; code: string } & ReverifyCounts);
 
 /** 실행이 끝난 뒤 in_doubt 행을 정리한 결과. settle은 원장에 적고 저널·실행 알림까지 남긴 뒤 true, 이미 정리된 행이면 false다. */
-export type Settlement = { state: 'committed'; reason: CommittedReason; ref: string } | { state: 'not_committed'; reason: 'sale_list' };
+export type Settlement = { state: 'committed'; reason: CommittedReason; ref: string } | { state: 'not_committed'; reason: 'sale_list' | 'verify' | 'window' };
 export type Settle = (row: LedgerRow, s: Settlement) => boolean;
 
 interface ReverifyInput {
@@ -44,8 +48,11 @@ interface ReverifyInput {
   rate: RateGuard;
   signals: SignalDict;
   profileId: string;
+  bizNo: string;
   log: EventLog;
   now: number;
+  again: boolean;
+  endedAt(runId: string): string | null;
   inputsOf(runId: string): (RunInputsSummary & { startedAt: string }) | null;
   bizNoOf(runId: string, inp: RunInputsSummary): string | null;
   bizNoHmac(bizNo: string): string;
@@ -100,30 +107,64 @@ export async function pageLogin(page: Page, dict: SelectorDict, strings: Strings
   }
 }
 
+/** 지금 홈택스에 로그인된 사업자 번호: 발급 화면을 새 창으로 열어, 홈택스가 공급자 칸에 채운 번호를 읽고 창을 닫는다. 쓰던 화면은 떠나지 않는다. 읽지 못하면 null. */
+export async function loggedInBizNo(page: Page, ir: IrPackage, policy: RunEnforcer): Promise<string | null> {
+  const { playbook, selectors } = ir.pkg.files;
+  const form = playbook.steps.find((s): s is StepOf<'checkpoint'> => s.type === 'checkpoint' && s.name === 'form');
+  const key = form && 'textMatches' in form.expect ? form.expect.textMatches.target : '';
+  const entry = selectors.entries[key];
+  if (!form?.url || !entry || !(await policy.beforeAction('navigate')).ok) return null;
+  const popup = await openLookupPopup(page, form.url, 10_000).catch(() => null);
+  if (!popup) return null;
+  const reader = new PlaywrightPageReader(popup);
+  try {
+    for (const until = systemClock.now() + FORM_WAIT_MS; systemClock.now() < until; await systemClock.sleep(500)) {
+      const r = await resolveTarget(reader, selectors, key);
+      const shown = r.ok ? digitsOf(await domValue(reader, entry, r.t.el)) : '';
+      if (shown.length === 10) return shown;
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    await reader.dispose().catch(() => {});
+    await popup.close().catch(() => {});
+  }
+}
+
+/** 앱은 누르지 않았고 홈택스 창만 맡긴 줄. 기준선이 없으면 맡기기 전에 목록을 읽지 못한 것이라, 목록에 있는 건이 이 줄의 건인지 알 수 없다. */
+const onlyWindow = (row: LedgerRow): boolean => row.reason === 'window';
+
 function skipOf(i: ReverifyInput, ir: IrPackage, row: LedgerRow, since: string): Skip | null {
   if (row.packageDigest !== ir.pkg.manifestDigest) return 'package';
-  if (!row.baselineRefs) return 'no_baseline';
+  if (!row.baselineRefs && !onlyWindow(row)) return 'no_baseline';
   if (i.ledger.unboundSibling(row, since)) return 'sibling';
   return null;
+}
+
+/** 맡긴 창이 닫힌 지 얼마나 됐나. 실행이 끝난 때를 모르면 아직 열려 있는 것으로 본다. */
+function closedFor(i: ReverifyInput, row: LedgerRow): number {
+  const ended = Date.parse(i.endedAt(row.runId) ?? '');
+  return Number.isFinite(ended) ? i.now - Math.max(ended, Date.parse(row.armedAt)) : -1;
 }
 
 export async function reverifyInDoubt(i: ReverifyInput): Promise<ReverifyResult> {
   const today = kstDay(i.now);
   const since = new Date(Date.parse(`${today}T00:00:00+09:00`)).toISOString();
   const skipped = Object.fromEntries(SKIPS.map((k) => [k, 0])) as Record<Skip, number>;
-  const batch: Array<{ row: LedgerRow; want: Want; b0: ReadonlySet<string>; ir: IrPackage }> = [];
+  const batch: Array<{ row: LedgerRow; want: Want; b0: ReadonlySet<string> | null; ir: IrPackage }> = [];
   for (const ir of i.irs) {
-    for (const row of i.ledger.inDoubt(ir.pkg.files.manifest.id, since, today)) {
+    for (const row of i.ledger.inDoubt(ir.pkg.files.manifest.id, since, today, i.again)) {
       const why = skipOf(i, ir, row, since);
       const want = why ? null : wantOf(i, ir, row);
       if (why || !want) skipped[why ?? 'inputs']++;
       else if (batch.length >= REVERIFY_MAX_ROWS) skipped.later++;
-      else batch.push({ row, want, b0: new Set(row.baselineRefs), ir });
+      else batch.push({ row, want, b0: row.baselineRefs && new Set(row.baselineRefs), ir });
     }
   }
-  const n: ReverifyCounts = { checked: 0, committed: 0, unknown: 0, skipped: Object.values(skipped).reduce((a, b) => a + b, 0) };
+  const n: ReverifyCounts = { checked: 0, committed: 0, notCommitted: 0, unknown: 0, skipped: Object.values(skipped).reduce((a, b) => a + b, 0) };
   const done = (code?: string, extra: Record<string, string> = {}): ReverifyResult => {
-    n.unknown = n.checked - n.committed;
+    n.unknown = n.checked - n.committed - n.notCommitted;
     const why = Object.fromEntries(SKIPS.filter((k) => skipped[k]).map((k) => [`skip_${k}`, skipped[k]]));
     if (n.checked || n.skipped || code) i.log.event('run.reverify', { ...n, ...why, ...(code ? { stop: code } : {}), ...extra });
     return code ? { ok: false, code, ...n } : { ok: true, ...n };
@@ -150,19 +191,35 @@ export async function reverifyInDoubt(i: ReverifyInput): Promise<ReverifyResult>
     }),
     clock: systemClock, dict: ir.pkg.files.selectors, strings: ir.pkg.files.strings, lookups: i.portal.verify.lookups, intervalMs: i.portal.verify.intervalMs, deadline,
   });
+  const portalClock = new PortalClock(i.page.context(), files.manifest.domains, systemClock);
+  /** 목록은 지금 로그인된 사업자가 오늘(포털 날짜) 발급한 것만 보여 준다. 그날 맡긴 이 사업자의 줄이 아니면 목록에 없는 것이 근거가 아니다. */
+  let mine: Promise<boolean> | null = null;
+  const listCovers = async (row: LedgerRow): Promise<boolean> =>
+    kstDay(Date.parse(row.portalAt ?? row.armedAt)) === kstDay(portalClock.now() ?? systemClock.now()) &&
+    (await (mine ??= loggedInBizNo(i.page, i.irs[0]!, enforcer).then((no) => {
+      if (no !== i.bizNo) i.log.event('run.reverify_login', { result: no === null ? 'unreadable' : 'other_business' });
+      return no === i.bizNo;
+    })));
   const deps = new Map([...new Set(batch.map((b) => b.ir))].map((ir) => [ir, depsOf(ir)]));
   const taken = i.ledger.committedRefs();
-  for (const { row, want, b0, ir } of batch) {
-    if (systemClock.now() >= deadline) return done('reverify.time_cap');
-    n.checked++;
-    const j = await judgeReverify(deps.get(ir)!, want.step, want.match, new Set([...b0, ...taken]));
-    if (j.result === 'failed') return done(enforcer.halted ?? 'reverify.lookup_failed', { lookup: j.code });
-    i.ledger.markReverified(row, today);
-    if (j.result === 'unknown' || !i.settle(row, { state: 'committed', reason: 'reverify', ref: j.ref })) continue;
-    taken.add(j.ref);
-    n.committed++;
+  try {
+    for (const { row, want, b0, ir } of batch) {
+      if (systemClock.now() >= deadline) return done('reverify.time_cap');
+      n.checked++;
+      const j = await judgeReverify(deps.get(ir)!, want.step, want.match, new Set([...(b0 ?? []), ...taken]));
+      if (j.result === 'failed') return done(enforcer.halted ?? 'reverify.lookup_failed', { lookup: j.code });
+      i.ledger.markReverified(row, today);
+      if (j.result === 'absent' && onlyWindow(row) && closedFor(i, row) >= want.step.lookup.notCommittedPolicy.minElapsedMs && (await listCovers(row))) {
+        if (i.settle(row, { state: 'not_committed', reason: 'window' })) n.notCommitted++;
+      } else if (j.result === 'committed' && b0 && i.settle(row, { state: 'committed', reason: 'reverify', ref: j.ref })) {
+        taken.add(j.ref);
+        n.committed++;
+      }
+    }
+    return done();
+  } finally {
+    portalClock.dispose();
   }
-  return done();
 }
 
 export interface SaleListRow {
@@ -184,7 +241,8 @@ interface SaleListPorts {
 interface SaleListSettleInput extends SaleListPorts {
   settle: Settle;
   log: EventLog;
-  list: { from: string; to: string; rows: readonly SaleListRow[] };
+  /** mine: 이 사업자의 목록인 것을 확인했다. 아니면 목록에 없는 것이 발급 안 됨의 근거가 아니다. */
+  list: { from: string; to: string; rows: readonly SaleListRow[]; mine: boolean };
 }
 
 const digitsOf = (s: string) => s.replace(/\D/g, '');
@@ -192,12 +250,17 @@ const refOf = (s: string) => s.replace(/[^0-9A-Za-z]/g, '');
 
 type SaleListVerdict = { state: 'committed'; ref: string } | { state: 'not_committed' } | null;
 
-function saleListVerdict(rows: readonly SaleListRow[], want: { bizNo: string; writtenOn: string; supply: number; tax: number }, b0: ReadonlySet<string>, taken: ReadonlySet<string>, settled: boolean): SaleListVerdict {
-  const sameDay = rows.filter((r) => r.buyerBizNo === want.bizNo && r.writtenOn === want.writtenOn && !b0.has(r.approvalNo));
-  const sameAmount = sameDay.filter((r) => r.supply === want.supply && r.tax === want.tax);
-  const fresh = sameAmount.filter((r) => !taken.has(r.approvalNo));
+function saleListVerdict(rows: readonly SaleListRow[], want: Pick<SaleListCandidate, 'bizNo' | 'writtenOn' | 'issuedOn' | 'supply' | 'tax' | 'b0' | 'onlyWindow'>, taken: ReadonlySet<string>, settled: boolean): SaleListVerdict {
+  const unseen = rows.filter((r) => !want.b0.has(r.approvalNo));
+  const buyer = (r: SaleListRow) => r.buyerBizNo === want.bizNo;
+  const day = (r: SaleListRow) => r.writtenOn === want.writtenOn;
+  const amount = (r: SaleListRow) => r.supply === want.supply && r.tax === want.tax;
+  const same = unseen.filter((r) => buyer(r) && day(r) && amount(r));
+  const fresh = same.filter((r) => !taken.has(r.approvalNo));
   if (fresh.length === 1) return { state: 'committed', ref: fresh[0]!.approvalNo };
-  if (settled && !sameAmount.length && sameDay.every((r) => taken.has(r.approvalNo))) return { state: 'not_committed' };
+  const onDay = (r: SaleListRow) => r.approvalNo.startsWith(digitsOf(want.issuedOn));
+  const near = unseen.filter((r) => (want.onlyWindow ? [buyer(r), day(r), amount(r)].filter((x) => !x).length <= 1 || (buyer(r) && onDay(r)) : buyer(r) && day(r)));
+  if (settled && !same.length && near.every((r) => taken.has(r.approvalNo))) return { state: 'not_committed' };
   return null;
 }
 
@@ -206,27 +269,32 @@ interface SaleListCandidate {
   bizNo: string;
   writtenOn: string;
   issuedOn: string;
+  sentAt: number;
   supply: number;
   tax: number;
   b0: ReadonlySet<string>;
+  /** 맡기기 전 목록이 없어, 목록에 있는 건을 이 줄의 건으로 적을 수 없다. */
+  blind: boolean;
+  onlyWindow: boolean;
 }
 
 function saleListCandidates(i: SaleListPorts): SaleListCandidate[] {
   return i.ledger.openInDoubt().flatMap((row): SaleListCandidate[] => {
     const inp = i.inputsOf(row.runId);
-    const bizNo = inp && row.baselineRefs ? i.bizNoOf(row.runId, inp) : null;
+    const blind = !row.baselineRefs;
+    const bizNo = inp && (!blind || onlyWindow(row)) ? i.bizNoOf(row.runId, inp) : null;
     const started = inp ? Date.parse(inp.startedAt) : NaN;
-    if (!inp || !row.baselineRefs || !bizNo || i.bizNoHmac(bizNo) !== row.cpBizNoHmac || !Number.isFinite(started)) return [];
+    if (!inp || !bizNo || i.bizNoHmac(bizNo) !== row.cpBizNoHmac || !Number.isFinite(started)) return [];
+    const sentAt = Date.parse(row.dispatchedAt ?? row.armedAt);
     return [{
-      row, bizNo: digitsOf(bizNo), writtenOn: inp.issueDate ?? kstDay(started), issuedOn: kstDay(Date.parse(row.dispatchedAt ?? row.armedAt)), supply: inp.supply, tax: inp.tax,
-      b0: new Set([...row.baselineRefs, ...(inp.amendOf ? [inp.amendOf] : [])].map(refOf)),
+      row, bizNo: digitsOf(bizNo), writtenOn: inp.issueDate ?? kstDay(started), issuedOn: kstDay(sentAt), sentAt, supply: inp.supply, tax: inp.tax,
+      blind, onlyWindow: onlyWindow(row), b0: new Set([...(row.baselineRefs ?? []), ...(inp.amendOf ? [inp.amendOf] : [])].map(refOf)),
     }];
   });
 }
 
 export function saleListNeeds(i: SaleListPorts): Array<{ writtenOn: string; issuedOn: string }> {
-  const today = kstDay(i.now);
-  return saleListCandidates(i).filter((c) => c.issuedOn < today).map(({ writtenOn, issuedOn }) => ({ writtenOn, issuedOn }));
+  return saleListCandidates(i).map(({ writtenOn, issuedOn }) => ({ writtenOn, issuedOn }));
 }
 
 export function settleInDoubtFromSaleList(i: SaleListSettleInput): { checked: number; committed: number; notCommitted: number } {
@@ -235,10 +303,10 @@ export function settleInDoubtFromSaleList(i: SaleListSettleInput): { checked: nu
   const taken = new Set([...i.ledger.committedRefs()].map(refOf));
   const covers = (d: string) => i.list.from <= d && d <= i.list.to;
   for (const c of saleListCandidates(i)) {
-    const settled = c.issuedOn < today && covers(c.issuedOn) && covers(c.writtenOn);
-    const v = saleListVerdict(i.list.rows, c, c.b0, taken, settled);
+    const settled = i.list.mine && c.issuedOn < today && i.now - c.sentAt >= UNLISTED_AFTER_MS && covers(c.issuedOn) && covers(c.writtenOn);
+    const v = saleListVerdict(i.list.rows, c, taken, settled);
     n.checked++;
-    if (!v || !i.settle(c.row, v.state === 'committed' ? { state: 'committed', reason: 'sale_list', ref: v.ref } : { state: 'not_committed', reason: 'sale_list' })) continue;
+    if (!v || (c.blind && v.state === 'committed') || !i.settle(c.row, v.state === 'committed' ? { state: 'committed', reason: 'sale_list', ref: v.ref } : { state: 'not_committed', reason: 'sale_list' })) continue;
     if (v.state === 'committed') {
       taken.add(v.ref);
       n.committed++;

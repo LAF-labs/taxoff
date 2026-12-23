@@ -1,10 +1,10 @@
 import { normalizePayerName } from '@sax/db';
 
 export type Strength = 3 | 2 | 1;
-export type NameSignal = 'cp_account' | 'alias' | 'holder' | 'assigned' | 'name' | 'rep' | 'prefix';
-export type AmountFit = 'exact' | 'fee' | 'sum' | 'partial' | 'over';
+export type NameSignal = 'cp_account' | 'alias' | 'holder' | 'assigned' | 'name' | 'rep' | 'prefix' | 'longer';
+export type AmountFit = 'exact' | 'fee' | 'sum' | 'lump' | 'partial' | 'over';
 
-const STRENGTH: Record<NameSignal, Strength> = { cp_account: 3, alias: 3, holder: 3, assigned: 3, name: 2, rep: 2, prefix: 1 };
+const STRENGTH: Record<NameSignal, Strength> = { cp_account: 3, alias: 3, holder: 3, assigned: 3, name: 2, rep: 2, prefix: 1, longer: 1 };
 
 export interface MatchCounterparty {
   key: string;
@@ -24,6 +24,7 @@ export interface MatchReceivable {
   remaining: number;
   /** 이 건에 붙은 돈 중 가장 늦은 거래일(또는 받은 날). 이보다 앞선 입금은 지금 남은 돈과 견주어 자동으로 붙이지 않는다 */
   paidThrough?: string | null;
+  receiptOn?: string | null;
 }
 
 export interface MatchTxn {
@@ -36,6 +37,10 @@ export interface MatchTxn {
   assignedCpKey: string | null;
   /** 리포트 갈래가 기타다(내 계좌 사이, 이자, 카드, 세금, 급여, 사업과 무관이 아니다). 이런 줄만 이름 없이 금액으로 닫는다 */
   unclassified: boolean;
+  released?: boolean;
+  askOnly?: boolean;
+  listedAs?: readonly string[];
+  leansTo?: readonly string[];
 }
 
 export interface Candidate {
@@ -75,11 +80,13 @@ export interface MatchResult {
 }
 
 export interface SplitSuggestion {
+  named: boolean;
   receivableId: string;
   txnIds: string[];
 }
 
 export const FEE_TOLERANCE = 1000;
+const FEE_MIN_RATIO = 10;
 const SUM_MAX_RECEIVABLES = 10;
 const SUMS_MAX = 10_000;
 
@@ -88,12 +95,15 @@ export const addDays = (iso: string, d: number) => new Date(Date.parse(`${iso}T0
 const NEAR_DAYS = 90;
 const NAMED_DAYS = 400;
 const ADVANCE_DAYS = 7;
+const RECEIPT_NEAR_DAYS = 5;
 
 function inWindow(day: string, back = NEAR_DAYS): (r: MatchReceivable) => boolean {
   const lo = addDays(day, -back);
   const hi = addDays(day, 30);
-  return (r) => r.writtenOn <= hi && (r.dueOn ?? r.writtenOn) >= lo;
+  return (r) => r.writtenOn <= hi && (r.dueOn ?? r.writtenOn) >= lo && nearReceipt(r.receiptOn, day);
 }
+
+export const nearReceipt = (receiptOn: string | null | undefined, day: string): boolean => !receiptOn || (day >= addDays(receiptOn, -RECEIPT_NEAR_DAYS) && day <= addDays(receiptOn, RECEIPT_NEAR_DAYS));
 
 const KRW = new Intl.NumberFormat('ko-KR');
 const won = (n: number) => `${KRW.format(n)}원`;
@@ -108,6 +118,7 @@ const SIGNAL_TEXT_OUT: Record<NameSignal, string> = {
   name: '받는 분 이름이 상호와 같아요',
   rep: '받는 분 이름이 대표자 이름과 같아요',
   prefix: '받는 분 이름이 상호 앞부분과 같아요(잘린 이름일 수 있어요)',
+  longer: '받는 분 이름이 상호 앞부분과 같아요(잘린 이름일 수 있어요)',
 };
 
 const SIGNAL_TEXT: Record<NameSignal, string> = {
@@ -118,6 +129,7 @@ const SIGNAL_TEXT: Record<NameSignal, string> = {
   name: '입금자 이름이 상호와 같아요',
   rep: '입금자 이름이 대표자 이름과 같아요',
   prefix: '입금자 이름이 상호 앞부분과 같아요(잘린 이름일 수 있어요)',
+  longer: '입금자 이름이 상호 앞부분과 같아요(잘린 이름일 수 있어요)',
 };
 
 interface CpIndex {
@@ -158,6 +170,10 @@ function payerVariants(raw: string | null): string[] {
   return [...new Set([...names, ...cut])];
 }
 
+const TAIL_WORDS = ['년분?', '월분?', '차', '회분?', '대표자?', '사장님?', '경리부?', '본사', '본점', '님', '드림', '주식?', '대금', '요금', '결제', '입금', '송금', '이체', '정산', '외상', '거래', '잔금', '잔액', '선금', '선급금', '중도금', '계약금', '착수금', '기성금', '미수금', '보증금', '수수료', '월세', '식대', '세금', '부가세', 'vat', '포함', '세금계산서', '계산서', '감사', '감사합니다', '입니다'];
+const TAIL_COSTS = ['물품', '공사', '납품', '거래', '외상', '자재', '용역', '운송', '운반', '배송', '물류', '택배', '인쇄', '광고', '컨설팅', '관리', '임대', '임차', '수리', '제작', '설치', '디자인', '전기', '통신', '수도', '가스', '이용', '사용', '서비스'];
+const NAME_TAIL = new RegExp(`^(?:\\d+|${TAIL_WORDS.join('|')}|(?:${TAIL_COSTS.join('|')})(?:대금|대|비용|비|요금|료))+$`);
+
 export function nameSignals(txn: MatchTxn, cps: Map<string, CpIndex>): Map<string, NameSignal> {
   const names = payerVariants(txn.payer)
     .filter((p) => p.length >= 2)
@@ -179,14 +195,27 @@ export function nameSignals(txn: MatchTxn, cps: Map<string, CpIndex>): Map<strin
         const prefixOf = (x: string) => x.length > p.length && x.startsWith(p);
         if (prefixOf(c.nameNorm) || [...c.aliasSet].some(prefixOf) || [...c.holderSet].some(prefixOf)) put(key, 'prefix');
       }
-      if (c.nameRead.length >= 3 && pr.length > c.nameRead.length && pr.startsWith(c.nameRead)) put(key, 'prefix');
+      const tail = c.nameRead.length >= 2 && pr.length > c.nameRead.length && pr.startsWith(c.nameRead) ? pr.slice(c.nameRead.length) : '';
+      if (tail && (NAME_TAIL.test(tail) || [c.repNorm, ...c.holderSet, ...c.aliasSet].some((x) => readLatin(x).startsWith(tail.replace(/^대표자?/, '') || tail)))) put(key, 'prefix');
+      else if (tail && c.nameRead.length >= 3) put(key, 'longer');
     }
   }
   return out;
 }
 
 function sumRuns(list: MatchReceivable[], amount: number): MatchReceivable[][] {
-  if (list.length < 2 || list.length > SUM_MAX_RECEIVABLES) return [];
+  if (list.length < 2) return [];
+  return list.length > SUM_MAX_RECEIVABLES ? lumpOf(list, amount) : runsOf(list, amount);
+}
+
+function lumpOf(list: MatchReceivable[], amount: number): MatchReceivable[][] {
+  const months = [...new Set(list.map((r) => r.writtenOn.slice(0, 7)))].map((m) => list.filter((r) => r.writtenOn.startsWith(m))).filter((m) => m.length > 1 && m.reduce((n, r) => n + r.remaining, 0) === amount);
+  if (months.length) return months.length === 1 ? months : [];
+  const runs = runsOf(list, amount);
+  return runs.length === 1 ? runs : [];
+}
+
+function runsOf(list: MatchReceivable[], amount: number): MatchReceivable[][] {
   const out: MatchReceivable[][] = [];
   for (let i = 0; i < list.length; i++) {
     let s = 0;
@@ -230,12 +259,21 @@ function smallSet(list: readonly MatchReceivable[], amount: number): boolean {
   return has(0, amount) || parts.some((v, i) => has(i + 1, amount - v));
 }
 
+const knownAs = (txn: MatchTxn, sig: ReadonlyMap<string, NameSignal>): Set<string> => new Set([...(txn.listedAs ?? []), ...[...sig].filter(([, s]) => STRENGTH[s] >= 2).map(([k]) => k)]);
+const guessed = (txn: MatchTxn, sig: ReadonlyMap<string, NameSignal>, cpKey: string): boolean => {
+  const s = sig.get(cpKey);
+  if (s === 'longer') return true;
+  const known = knownAs(txn, sig);
+  return s === 'prefix' && known.size > 0 && !known.has(cpKey);
+};
+const paysOther = (txn: MatchTxn, cpKey: string) => [txn.listedAs, txn.leansTo].some((ks) => !!ks?.length && !ks.includes(cpKey));
+
 function openFor(txn: MatchTxn, receivables: readonly MatchReceivable[], rejected: ReadonlySet<string>, back = NEAR_DAYS): MatchReceivable[] {
   const fits = inWindow(txn.day, back);
   return receivables.filter((r) => r.remaining > 0 && fits(r) && !rejected.has(r.id));
 }
 
-const FIT_RANK: Record<AmountFit, number> = { exact: 5, fee: 4, sum: 3, partial: 2, over: 1 };
+const FIT_RANK: Record<AmountFit, number> = { exact: 6, fee: 5, sum: 4, lump: 3, partial: 2, over: 1 };
 
 /** 줄 하나의 후보(사람이 뗀 짝 제외). 앞이 가장 그럴듯함 */
 function candidatesFor(txn: MatchTxn, receivables: MatchReceivable[], sig: Map<string, NameSignal>, rejected: ReadonlySet<string>, tol = FEE_TOLERANCE, side: Side = 'in'): Candidate[] {
@@ -250,26 +288,29 @@ function candidatesFor(txn: MatchTxn, receivables: MatchReceivable[], sig: Map<s
   for (const r of open) byCp.set(r.cpKey, [...(byCp.get(r.cpKey) ?? []), r]);
   const out: Candidate[] = [];
   const exactAll = open.filter((r) => r.remaining === amt);
+  const known = knownAs(txn, sig);
   for (const [key, list] of byCp) {
     const s = sig.get(key) ?? null;
     const st: Strength | 0 = s ? STRENGTH[s] : 0;
     const exact = list.filter((r) => r.remaining === amt);
     const why = s ? texts[s] : null;
     for (const r of exact) {
+      if (!s && (!txn.unclassified || (known.size && !known.has(key)))) continue;
       if (st >= 1) out.push({ receivableIds: [r.id], cpKey: key, fit: 'exact', signal: s, strength: st, amounts: [amt], feeGap: 0, reason: `금액이 같고 ${why}` });
       else if (exactAll.length === 1) out.push({ receivableIds: [r.id], cpKey: key, fit: 'exact', signal: null, strength: 0, amounts: [amt], feeGap: 0, reason: txn.payer ? `금액은 같고 ${who} '${txn.payer}'는 처음 보는 이름이에요` : `금액은 같고 ${who} 이름이 없어요` });
       else out.push({ receivableIds: [r.id], cpKey: key, fit: 'exact', signal: null, strength: 0, amounts: [amt], feeGap: 0, reason: '금액이 같은 건이 여러 개예요. 작성일이 이른 건부터 보여 드려요' });
     }
     if (st < 1) continue;
+    const runs = sumRuns([...list].sort((a, b) => (a.writtenOn < b.writtenOn ? -1 : a.writtenOn > b.writtenOn ? 1 : 0)), amt);
     if (!exact.length)
       for (const r of list) {
         const gap = r.remaining - amt;
-        if (gap > 0 && gap <= tol) out.push({ receivableIds: [r.id], cpKey: key, fit: 'fee', signal: s, strength: st, amounts: [amt], feeGap: gap, reason: `수수료 ${won(gap)}을 빼고 받은 것 같아요. ${why}` });
-        else if (gap > tol) out.push({ receivableIds: [r.id], cpKey: key, fit: 'partial', signal: s, strength: st, amounts: [amt], feeGap: 0, reason: `일부 ${isOut ? '냄' : '받음'} ${won(amt)}, 남은 ${won(gap)}, ${why}` });
-        else if (gap < 0) out.push({ receivableIds: [r.id], cpKey: key, fit: 'over', signal: s, strength: st, amounts: [r.remaining], feeGap: 0, reason: `남은 돈보다 ${won(-gap)} 많아요(${isOut ? '여러 건을 한 번에 냈거나 미리 낸 돈일 수 있어요' : '여러 건을 한 번에 보냈거나 먼저 보낸 돈일 수 있어요'}), ${why}` });
+        if (gap > 0 && gap <= tol && r.remaining >= gap * FEE_MIN_RATIO) out.push({ receivableIds: [r.id], cpKey: key, fit: 'fee', signal: s, strength: st, amounts: [amt], feeGap: gap, reason: `수수료 ${won(gap)}을 빼고 받은 것 같아요. ${why}` });
+        else if (gap > 0) out.push({ receivableIds: [r.id], cpKey: key, fit: 'partial', signal: s, strength: st, amounts: [amt], feeGap: 0, reason: `일부 ${isOut ? '냄' : '받음'} ${won(amt)}, 남은 ${won(gap)}, ${why}` });
+        else if (gap < 0 && !runs.length) out.push({ receivableIds: [r.id], cpKey: key, fit: 'over', signal: s, strength: st, amounts: [r.remaining], feeGap: 0, reason: `남은 돈보다 ${won(-gap)} 많아요(${isOut ? '여러 건을 한 번에 냈거나 미리 낸 돈일 수 있어요' : '여러 건을 한 번에 보냈거나 먼저 보낸 돈일 수 있어요'}), ${why}` });
       }
-    for (const run of sumRuns([...list].sort((a, b) => (a.writtenOn < b.writtenOn ? -1 : a.writtenOn > b.writtenOn ? 1 : 0)), amt))
-      out.push({ receivableIds: run.map((r) => r.id), cpKey: key, fit: 'sum', signal: s, strength: st, amounts: run.map((r) => r.remaining), feeGap: 0, reason: `${run.length}건을 한 번에 ${isOut ? '낸' : '보낸'} 것 같아요. ${why}` });
+    for (const run of runs)
+      out.push({ receivableIds: run.map((r) => r.id), cpKey: key, fit: list.length > SUM_MAX_RECEIVABLES ? 'lump' : 'sum', signal: s, strength: st, amounts: run.map((r) => r.remaining), feeGap: 0, reason: `${run.length}건을 한 번에 ${isOut ? '낸' : '보낸'} 것 같아요. ${why}` });
   }
   const byId = new Map(open.map((r) => [r.id, r]));
   const first = (c: Candidate) => byId.get(c.receivableIds[0]!)!.writtenOn;
@@ -283,7 +324,7 @@ function candidatesFor(txn: MatchTxn, receivables: MatchReceivable[], sig: Map<s
  * 이름이 다른 거래처를 가리키거나, 합이 같은 묶음이 있거나, 뒤 입금으로 줄어든 남은 돈이면 닫지 않는다.
  */
 function autoOf(txn: MatchTxn, all: Candidate[], named: Map<string, NameSignal>, cps: Map<string, CpIndex>, recv: readonly MatchReceivable[], rejected: ReadonlySet<string>): { receivableId: string; signal: NameSignal | 'amount' } | null {
-  if (all.some((c) => c.fit === 'sum')) return null;
+  if (all.some((c) => c.fit === 'sum' || c.fit === 'lump')) return null;
   const settle = (id: string, signal: NameSignal | 'amount') => {
     const paidThrough = recv.find((r) => r.id === id)?.paidThrough;
     return paidThrough && paidThrough > txn.day ? null : { receivableId: id, signal };
@@ -301,6 +342,8 @@ function autoOf(txn: MatchTxn, all: Candidate[], named: Map<string, NameSignal>,
   const keys = new Set(pool.map((r) => r.cpKey));
   if (keys.size !== 1 || [...named.keys()].some((k) => !keys.has(k))) return null;
   const cp = pool[0]!.cpKey;
+  if (txn.askOnly || guessed(txn, named, cp)) return null;
+  if (!named.has(cp) && paysOther(txn, cp)) return null;
   const nameless = !payerVariants(txn.payer).some((p) => p.length >= 2);
   if (!named.has(cp) && (pool.length !== 1 || (!nameless && txn.unallocated % 10_000 === 0))) return null;
   const nearest = pool.reduce((a, b) => (dueGap(b, txn.day) < dueGap(a, txn.day) || (dueGap(b, txn.day) === dueGap(a, txn.day) && b.writtenOn < a.writtenOn) ? b : a));
@@ -421,7 +464,7 @@ export function runMatch(input: MatchInput): MatchResult {
   do {
     before = auto.length;
     for (const t of txns) {
-      if (t.unallocated <= 0) continue;
+      if (t.unallocated <= 0 || t.released) continue;
       const pool = poolOf(t);
       const cands = candidatesFor(t, pool, sigOf(t), rejectedOf(t), tol, side);
       const a = autoOf(t, cands, sigOf(t), cps, pool, rejectedOf(t));
@@ -449,7 +492,7 @@ export function runMatch(input: MatchInput): MatchResult {
     }
     for (const r of byWritten) {
       if (r.remaining <= 0) continue;
-      const parts = partsFor(r);
+      const parts = partsFor(r).filter((t) => !t.released);
       const hits = parts.length > SPLIT_POOL ? [] : splitsOf(parts, r.remaining);
       if (hits.length !== 1 || hits[0]!.some((t) => setsOf(t, r.cpKey) > 0)) continue;
       const elsewhere = recvByCp.get(r.cpKey)!.some((o) => {
@@ -468,8 +511,11 @@ export function runMatch(input: MatchInput): MatchResult {
     const cands = candidatesFor(t, poolOf(t), sigOf(t), rejectedOf(t), tol, side);
     candidates.set(t.id, cands.slice(0, 3));
     if (side !== 'in') continue;
-    const c = (arrived.size ? candidatesFor(t, poolOf(t, arrived), sigOf(t), rejectedOf(t), tol, side) : cands)[0];
-    if (!c?.signal || !ARRIVAL_FITS.has(c.fit)) continue;
+    const cs = arrived.size ? candidatesFor(t, poolOf(t, arrived), sigOf(t), rejectedOf(t), tol, side) : cands;
+    const c = cs[0];
+    if (!c?.signal || t.askOnly || guessed(t, sigOf(t), c.cpKey) || !ARRIVAL_FITS.has(c.fit)) continue;
+    if (c.receivableIds.some((id) => byId.get(id)!.writtenOn > addDays(t.day, ADVANCE_DAYS))) continue;
+    if (cs.some((x) => x.cpKey !== c.cpKey && x.fit === c.fit && x.strength === c.strength)) continue;
     if (c.fit === 'exact' ? !oneFits(t, byId.get(c.receivableIds[0]!)!) : setsOf(t, c.cpKey) !== (c.fit === 'sum' ? 1 : 0)) continue;
     for (const id of c.receivableIds) arrived.set(id, { txnId: t.id, candidate: c });
   }
@@ -482,7 +528,7 @@ export function runMatch(input: MatchInput): MatchResult {
       if (r.remaining <= 0 || arrived.has(r.id)) continue;
       const lo = addDays(r.writtenOn, -SPLIT_AHEAD_DAYS);
       const hi = addDays(r.dueOn ?? r.writtenOn, NEAR_DAYS);
-      const ok = (t: MatchTxn) => t.unallocated > 0 && t.unallocated < r.remaining && t.day >= lo && fits.get(t.id)!(r) && fresh(r, t.day) && !taken.has(t.id) && !rejectedOf(t).has(r.id) && !candidates.get(t.id)?.some((c) => c.fit === 'exact');
+      const ok = (t: MatchTxn) => t.unallocated > 0 && t.unallocated < r.remaining && t.day >= lo && fits.get(t.id)!(r) && fresh(r, t.day) && !paysOther(t, r.cpKey) && !taken.has(t.id) && !rejectedOf(t).has(r.id) && !candidates.get(t.id)?.some((c) => c.fit === 'exact');
       const named = soleCp.get(r.cpKey) ?? [];
       const parts: MatchTxn[] = [];
       for (let i = 0, j = namelessFrom(lo); parts.length < SPLIT_POOL && (i < named.length || (j < nameless.length && nameless[j]!.day <= hi)); ) {
@@ -496,7 +542,7 @@ export function runMatch(input: MatchInput): MatchResult {
     for (const hits of found.values()) for (const t of new Set(hits.flat())) claims.set(t.id, (claims.get(t.id) ?? 0) + 1);
     for (const [r, hits] of found) {
       if (hits.length !== 1 || hits[0]!.some((t) => claims.get(t.id) !== 1)) continue;
-      splits.push({ receivableId: r.id, txnIds: hits[0]!.map((t) => t.id) });
+      splits.push({ named: hits[0]!.every((t) => sigOf(t).has(r.cpKey)), receivableId: r.id, txnIds: hits[0]!.map((t) => t.id) });
     }
   }
   return { auto, candidates, arrived, splits };

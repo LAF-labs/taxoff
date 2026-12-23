@@ -1,9 +1,9 @@
 import type { PackageFiles, SelectorEntry, Step } from '@sax/engine/core';
 import { fixJosa } from '../../packages/chat-core/src/fill.ts';
 import { LOCALTAX_PURPOSE } from '../../packages/chat-core/src/cert-docs.ts';
-import { GOV24_CERTS } from '@sax/engine';
+import { ADDRESS_ASK, ADDRESS_ROWS, GOV24_CERTS } from '@sax/engine';
 
-export const GOV24_VERSION = '1.0.0';
+export const GOV24_VERSION = '1.0.1';
 export const GOV24_LOOKUP_ID = 'gov24.apply.history';
 export const GOV24_LOOKUP_VERSION = '1.0.0';
 const VERIFIED = '2026-11-30';
@@ -20,7 +20,7 @@ const applyUrl = (cappBizCd: string, seq: string) => `https://www.gov.kr/mw/AA04
 
 type Radio = { css: string; value: string };
 interface ResidentForm { kind: 'resident'; address: string; scope: Radio; receive: Radio }
-interface LocalTaxForm { kind: 'localtax'; address: string; purpose: Radio; purposeText: string; receive: Radio }
+interface LocalTaxForm { kind: 'localtax'; address: string; rrn: Radio; purpose: Radio; purposeText: string; receive: Radio }
 
 export interface Gov24Doc {
   code: string;
@@ -53,7 +53,7 @@ const FORMS: Readonly<Record<string, Pick<Gov24Doc, 'serviceName' | 'seq' | 'com
     seq: '',
     commitPath: '^/minwon/apply/general/api/iwcas/apply/aplyPrcs$',
     form: {
-      kind: 'localtax', address: 'I_241B88E0', purpose: { css: '#I_D6AB841A_3', value: '그 밖의 목적' }, purposeText: 'I_1818DB9C',
+      kind: 'localtax', address: 'I_241B88E0', rrn: { css: '#I_462896A3_1', value: '일부표기' }, purpose: { css: '#I_D6AB841A_3', value: '그 밖의 목적' }, purposeText: 'I_1818DB9C',
       receive: { css: '#I_4754238D_0', value: '온라인발급(본인출력)' },
     },
   },
@@ -74,14 +74,14 @@ const SIDO = 'gov24.form.sido';
 const SIGUNGU = 'gov24.form.sigungu';
 const SCOPE = 'gov24.form.scope';
 const RECEIVE = 'gov24.form.receiveMethod';
-const ADDR_BOX = 'gov24.form.addressBox';
 const ADDR_OPEN = 'gov24.form.addressSearch';
 const ADDR_QUERY = 'gov24.address.query';
 const ADDR_GO = 'gov24.address.searchButton';
-const ADDR_ROWS = 'gov24.address.results';
+const ADDR_ROWS = ADDRESS_ROWS;
 const ADDR_OFFICE = 'gov24.address.office';
 const ADDR_BASE = 'gov24.form.address';
 const ADDR_DETAIL = 'gov24.form.addressDetail';
+const RRN = 'gov24.form.rrnDisclosure';
 const PURPOSE = 'gov24.form.purpose';
 const PURPOSE_TEXT = 'gov24.form.purposeText';
 const SUBMIT = 'gov24.form.submit';
@@ -99,14 +99,14 @@ const pageEntries = (): Record<string, Entry> => ({
 });
 
 const fixed = (c: string, fieldKey: string, value: string): Entry => ({
-  candidates: [css(c)], role: 'radio', namePattern: lit(value), landmark: FORM, commits: false, fieldKey, inputType: 'radio', allowedConstants: [value],
+  candidates: [css(c), role('radio', value)], role: 'radio', namePattern: lit(value), landmark: FORM, commits: false, fieldKey, inputType: 'radio', allowedConstants: [value],
 });
 /** 정부24 주소 검색 창에는 id·name·aria가 없다(2026-12-21 실화면). */
 const rowsIn = (item: string, name: string, button: string, nameBefore?: string): Entry => ({
-  candidates: [css('#iw_container')], role: 'generic', namePattern: '^$', landmark: FORM, commits: false,
+  candidates: [css('#iw_container')], role: 'generic', namePattern: '^$', landmark: ROOT, commits: false,
   rows: { item, name, button, ...(nameBefore ? { nameBefore } : {}) },
 });
-const text = (c: string, name: string, fieldKey: string): Entry => ({ candidates: [css(c)], role: 'textbox', namePattern: lit(name), landmark: FORM, commits: false, fieldKey, inputType: 'text' });
+const text = (c: string, name: string, fieldKey: string): Entry => ({ candidates: [css(c), role('textbox', name)], role: 'textbox', namePattern: lit(name), landmark: FORM, commits: false, fieldKey, inputType: 'text' });
 
 function formEntries(doc: Gov24Doc): Record<string, Entry> {
   const f = doc.form;
@@ -132,8 +132,7 @@ function formEntries(doc: Gov24Doc): Record<string, Entry> {
   return {
     ...common,
     [SERVICE]: { candidates: [role('heading', doc.serviceName)], role: 'heading', namePattern: lit(doc.serviceName), landmark: FORM, commits: false, fieldKey: 'certDoc' },
-    [ADDR_BOX]: { candidates: [css(`[data-id="${f.address}"]`)], role: 'generic', namePattern: '^$', landmark: FORM, commits: false },
-    [ADDR_OPEN]: { candidates: [role('button', '검색')], role: 'button', namePattern: '^검색$', landmark: ADDR_BOX, commits: false, navigationOnly: true },
+    [ADDR_OPEN]: { candidates: [{ ...role('button', '검색'), after: '기본주소' }], role: 'button', namePattern: '^검색$', landmark: FORM, commits: false, navigationOnly: true },
     [ADDR_QUERY]: { candidates: [role('textbox', ADDR_HINT)], role: 'textbox', namePattern: lit(ADDR_HINT), landmark: FORM, commits: false, fieldKey: '_ignore', reviewNote: SEARCH_ONLY, inputType: 'text' },
     [ADDR_GO]: rowsIn('.form-address .form-row', 'button', 'button'),
     [ADDR_ROWS]: rowsIn('ul.address-search-list > li', '.add-detail-txt', 'a.btn-address-item', '('),
@@ -143,6 +142,7 @@ function formEntries(doc: Gov24Doc): Record<string, Entry> {
     },
     [ADDR_BASE]: text(`[name="${f.address}_address1"]`, '기본주소', 'addressBase'),
     [ADDR_DETAIL]: text(`[name="${f.address}_address2"]`, '상세주소', 'addressDetail'),
+    [RRN]: fixed(f.rrn.css, 'rrnDisclosure', f.rrn.value),
     [PURPOSE]: fixed(f.purpose.css, 'purposeKind', f.purpose.value),
     [PURPOSE_TEXT]: text(`[name="${f.purposeText}"]`, '목적', 'purpose'),
   };
@@ -162,10 +162,13 @@ const dict = (entries: Record<string, Entry>, commit: string | null) => ({
   entries: Object.fromEntries(Object.entries(entries).map(([k, v]) => [k, { ...v, frame: 'main', lastVerified: VERIFIED }])),
 });
 
+const SUBMIT_READY = { id: 's19', type: 'wait', for: 'selector', value: SUBMIT, timeoutMs: 15000, onFail: { retry: 0, then: 'handoff' } } as Step;
+
 function residentFill(f: ResidentForm): Step[] {
   return [
     { id: 's12', type: 'select', target: SCOPE, option: f.scope.value },
     { id: 's13', type: 'select', target: RECEIVE, option: f.receive.value },
+    SUBMIT_READY,
     { id: 's19a', type: 'assert', cond: { fieldsFilled: { fields: ['addressSido', 'addressSigungu', 'certScope', 'receiveMethod'] } }, code: 'assert.fields_missing' },
     { id: 's19b', type: 'readback', fields: ['certDoc', 'addressSido', 'addressSigungu', 'certScope', 'receiveMethod'] },
     {
@@ -181,28 +184,37 @@ function residentFill(f: ResidentForm): Step[] {
 
 function localTaxFill(f: LocalTaxForm): Step[] {
   return [
-    { id: 's13', type: 'branch', on: { all: [{ profileHas: 'addressRoad' }, { profileHas: 'addressDetail' }] }, cases: { true: 's14' }, default: 's14h' },
-    { id: 's14h', type: 'handoff', reason: 'gov24.address', resumeAt: 's15' },
+    { id: 's13', type: 'wait', for: 'idle', timeoutMs: 15000, loopGuard: { max: 2 } },
+    { id: 's14x', type: 'branch', on: { exists: ADDR_QUERY }, cases: { true: 's14z' }, default: 's14w' },
+    { id: 's14h', type: 'handoff', reason: 'gov24.address', resumeAt: 's13', code: ADDRESS_ASK },
+    { id: 's14m', type: 'handoff', reason: 'gov24.address', resumeAt: 's14r' },
+    { id: 's14w', type: 'branch', on: { exists: ADDR_OPEN }, cases: { true: 's14' }, default: 's14m' },
     { id: 's14', type: 'click', target: ADDR_OPEN },
-    { id: 's14a', type: 'wait', for: 'selector', value: ADDR_QUERY, timeoutMs: 15000 },
+    { id: 's14a', type: 'wait', for: 'idle', timeoutMs: 15000 },
+    { id: 's14y', type: 'branch', on: { exists: ADDR_QUERY }, cases: { true: 's14z' }, default: 's14m' },
+    { id: 's14z', type: 'branch', on: { profileHas: 'addressSearch' }, cases: { true: 's14b' }, default: 's14h' },
     { id: 's14b', type: 'fill', target: ADDR_QUERY, value: '$profile.addressSearch' },
     { id: 's14c', type: 'pick', target: ADDR_GO, timeoutMs: 15000 },
     { id: 's14d', type: 'wait', for: 'idle', timeoutMs: 15000 },
-    { id: 's14f', type: 'pick', target: ADDR_ROWS, by: '$profile.addressRoad', timeoutMs: 15000, ifNone: 's14h' },
+    { id: 's14f', type: 'pick', target: ADDR_ROWS, by: '$profile.addressRoad', timeoutMs: 3000, ifNone: 's14h' },
     { id: 's14g', type: 'wait', for: 'idle', timeoutMs: 15000 },
-    { id: 's14i', type: 'branch', on: { exists: ADDR_OFFICE }, cases: { true: 's14j' }, default: 's14h' },
-    { id: 's14j', type: 'pick', target: ADDR_OFFICE, timeoutMs: 15000, ifNone: 's14h' },
+    { id: 's14i', type: 'branch', on: { exists: ADDR_OFFICE }, cases: { true: 's14j' }, default: 's14m' },
+    { id: 's14j', type: 'pick', target: ADDR_OFFICE, timeoutMs: 15000, ifNone: 's14m' },
+    { id: 's14l', type: 'branch', on: { profileHas: 'addressDetail' }, cases: { true: 's14k' }, default: 's14r' },
     { id: 's14k', type: 'fill', target: ADDR_DETAIL, value: '$profile.addressDetail' },
+    { id: 's14r', type: 'select', target: RRN, option: f.rrn.value },
     { id: 's15', type: 'select', target: PURPOSE, option: f.purpose.value },
     { id: 's15a', type: 'wait', for: 'selector', value: PURPOSE_TEXT, timeoutMs: 15000 },
     { id: 's15b', type: 'fill', target: PURPOSE_TEXT, value: '$inputs.purpose' },
     { id: 's16', type: 'select', target: RECEIVE, option: f.receive.value },
-    { id: 's19a', type: 'assert', cond: { fieldsFilled: { fields: ['addressBase', 'addressDetail', 'purposeKind', 'purpose', 'receiveMethod'] } }, code: 'assert.fields_missing' },
-    { id: 's19b', type: 'readback', fields: ['certDoc', 'addressBase', 'addressDetail', 'purposeKind', 'purpose', 'receiveMethod'] },
+    SUBMIT_READY,
+    { id: 's19a', type: 'assert', cond: { fieldsFilled: { fields: ['addressBase', 'rrnDisclosure', 'purposeKind', 'purpose', 'receiveMethod'] } }, code: 'assert.fields_missing' },
+    { id: 's19b', type: 'readback', fields: ['certDoc', 'addressBase', 'addressDetail', 'rrnDisclosure', 'purposeKind', 'purpose', 'receiveMethod'] },
     {
       id: 's19f', type: 'assert', code: 'assert.input_mismatch', onFail: { retry: 0, then: 'abort' },
       cond: { all: [
         { readbackEquals: { fieldKey: 'certDoc', ref: '$inputs.certDoc' } },
+        { readbackEquals: { fieldKey: 'rrnDisclosure', ref: '$inputs.rrnDisclosure' } },
         { readbackEquals: { fieldKey: 'purposeKind', ref: '$inputs.purposeKind' } },
         { readbackEquals: { fieldKey: 'purpose', ref: '$inputs.purpose' } },
         { readbackEquals: { fieldKey: 'receiveMethod', ref: '$inputs.receiveMethod' } },
@@ -218,12 +230,11 @@ function steps(doc: Gov24Doc): Step[] {
     { id: 's2', type: 'branch', on: { exists: SIGNED_IN }, cases: { true: 's10' }, default: 's3' },
     { id: 's3', type: 'goto', url },
     { id: 's4', type: 'handoff', reason: 'login.simpleAuth', resumeAt: 's5', code: 'login.simple_auth' },
-    { id: 's5', type: 'wait', for: 'selector', value: SUBMIT, timeoutMs: 60000, pace: 'slow', onFail: { retry: 0, then: 'handoff' } },
-    { id: 's6', type: 'branch', on: { exists: SUBMIT }, cases: { true: 's11' }, default: 'handoff' },
+    { id: 's5', type: 'wait', for: 'selector', value: SIGNED_IN, timeoutMs: 60000, pace: 'slow', onFail: { retry: 0, then: 'handoff' } },
     { id: 's10', type: 'goto', url },
-    { id: 's10w', type: 'wait', for: 'selector', value: SUBMIT, timeoutMs: 30000 },
-    { id: 's10a', type: 'checkpoint', name: 'form', expect: { exists: SUBMIT }, url, sessionRequired: true, reentry: 'reload' },
-    { id: 's11', type: 'wait', for: 'selector', value: SUBMIT },
+    { id: 's10w', type: 'wait', for: 'selector', value: SERVICE, timeoutMs: 30000 },
+    { id: 's10a', type: 'checkpoint', name: 'form', expect: { exists: SERVICE }, url, sessionRequired: true, reentry: 'reload' },
+    { id: 's11', type: 'wait', for: 'selector', value: SERVICE },
     { id: 's11t', type: 'assert', cond: { exists: SERVICE }, code: 'assert.input_mismatch', onFail: { retry: 0, then: 'handoff' } },
     ...(doc.form.kind === 'resident' ? residentFill(doc.form) : localTaxFill(doc.form)),
     { id: 's20', type: 'gate', card: 'gov24.confirm', authorizes: ['s21'], waitMs: 600000 },
@@ -258,7 +269,7 @@ export function gov24Package(doc: Gov24Doc): PackageFiles {
         certDoc: { type: 'enum', values: [doc.serviceName], default: doc.serviceName },
         ...(doc.form.kind === 'resident'
           ? { scope: { type: 'enum', values: [doc.form.scope.value], default: doc.form.scope.value } }
-          : { purposeKind: { type: 'enum', values: [doc.form.purpose.value], default: doc.form.purpose.value }, purpose: { type: 'string', default: LOCALTAX_PURPOSE } }),
+          : { rrnDisclosure: { type: 'enum', values: [doc.form.rrn.value], default: doc.form.rrn.value }, purposeKind: { type: 'enum', values: [doc.form.purpose.value], default: doc.form.purpose.value }, purpose: { type: 'string', default: LOCALTAX_PURPOSE } }),
         receiveMethod: { type: 'enum', values: [doc.form.receive.value], default: doc.form.receive.value },
       },
       preconditions: [{ profileHas: 'bizNo' }],

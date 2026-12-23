@@ -1,11 +1,11 @@
 import { maskScreenText } from './constants.ts';
 import { candidateText } from './locate.ts';
-import type { ElementShape, PageReader } from './page.ts';
+import type { ElementRef, ElementShape, PageReader } from './page.ts';
 import { identityProblem, resolveTarget } from './resolve.ts';
 import type { SelectorDict } from './types.ts';
 
 const HITS_PER_CANDIDATE = 5;
-const REGION_MAX = 60;
+const REGION_MAX = 100;
 
 
 type Shape = Omit<ElementShape, 'secret'>;
@@ -43,6 +43,7 @@ export async function targetDiagnosis(page: PageReader, dict: SelectorDict, key:
     landmark = { key: entry.landmark, ok: lm.ok, code: lm.ok ? null : lm.code };
     within = lm.ok ? lm.t.el : null;
   }
+  let near: ElementRef | null = null;
   const landmarkChain: TargetDiagnosis['landmarkChain'] = [];
   for (let k = entry.landmark, seen = new Set<string>([key]); !seen.has(k) && landmarkChain.length < 6; ) {
     seen.add(k);
@@ -52,6 +53,7 @@ export async function targetDiagnosis(page: PageReader, dict: SelectorDict, key:
       break;
     }
     const r = await resolveTarget(page, dict, k);
+    if (r.ok) near ??= r.t.el;
     const shape = r.ok ? await page.describe(r.t.el) : null;
     const info = r.ok ? await page.info(r.t.el) : null;
     landmarkChain.push({
@@ -74,7 +76,7 @@ export async function targetDiagnosis(page: PageReader, dict: SelectorDict, key:
     const outsideLandmark = within && !els.length ? (await page.query(c, entry.frame, null)).length : null;
     candidates.push({ candidate: candidateText(c), hits, outsideLandmark });
   }
-  const all = await page.describeRegion(entry.frame, within, REGION_MAX);
+  const all = await page.describeRegion(entry.frame, within ?? near, REGION_MAX);
   return {
     key, frame: entry.frame, role: entry.role, namePattern: entry.namePattern,
     expect: Object.entries(entry.expect ?? {}).filter(([, v]) => v).map(([k]) => k).join(','),

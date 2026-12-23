@@ -17,26 +17,38 @@ import {
   type AmendValues,
   type AmendWhat,
 } from './amend.ts';
-import { won } from './fill.ts';
+import type { AmendAmountSaid } from './amend-said.ts';
+import { splitVat, won } from './fill.ts';
+import type { Vat } from './tables.ts';
 
 /**
  * 수정세금계산서 카드(ADR-058 결정 5)의 상태와 계산. PC(shell)와 폰이 같은 카드 상태를 쓴다. 카드 모양은 승인된 캔버스 "수정세금계산서 화면" PC 1~3이다.
  * 계산은 전부 chat-core amend.ts를 쓴다(엔진 startAmend와 같은 식). 이 모듈은 고른 계산서, 고른 사유, 고친 값을 들고 있다가 화면에 보일 값을 낸다.
  */
 
-/** 말에서 읽은 수정 값. delta면 금액은 줄인 만큼(깎아 줌, 반품)이고, 아니면 고친 뒤의 값이다. */
+/** 말에서 읽은 수정 값. delta면 금액은 줄이거나 늘린 만큼이고, 아니면 고친 뒤의 값이다. unclear면 금액을 말했는데 무슨 뜻인지 몰라 채우지 않는다. */
 export interface AmendSaid {
   issueDate?: string;
   supply?: number;
   tax?: number;
   item?: string;
-  delta?: boolean;
+  delta?: 'less' | 'more';
+  /** 부가세 말 없이 말한 금액 그대로 */
+  bare?: number;
+  unclear?: true;
+  /** 앞서 한 말의 금액을 다시 넘긴 것(새로 한 말이 아니다) */
+  repeated?: true;
+  /** 고를 계산서의 작성일 끝자리("-11-05", "-05") */
+  issued?: string;
 }
 
-/** 줄인 만큼을 말한 것(깎아 줌, 반품). "300만원으로 깎아 줬어"처럼 바뀐 뒤 값을 말하면 아니다. PC와 폰 대화가 같이 쓴다. */
-const AMEND_DELTA_SAID = /깎|할인|덜\s*받|빼\s*줬|반품|돌려\s*받|환불/u;
-const AMEND_AFTER_SAID = /(?:으로|로)\s*(?:깎|할인|줄|내리|낮추|바꾸|바뀌|바뀜|고쳐|정정|수정)/u;
-export const amendSaidDelta = (text: string): boolean => AMEND_DELTA_SAID.test(text) && !AMEND_AFTER_SAID.test(text);
+/** 말한 금액과 그 뜻을 카드에 넘길 값으로 바꾼다. fallback은 말에 없을 때 쓰는 부가세 별도/포함 설정이다. 모델이 준 부가세 값은 사장님이 하지 않은 말일 수 있어 받지 않는다. */
+export function amendSaidMoney(amount: number, read: AmendAmountSaid, fallback: Vat): AmendSaid {
+  const repeated = read.now ? {} : { repeated: true as const };
+  if (read.means === 'unclear') return { unclear: true, ...repeated };
+  const v = splitVat(amount, read.vat ?? fallback);
+  return { supply: v.supply, tax: v.tax, ...(read.means === 'new' ? {} : { delta: read.means }), ...(read.vat ? {} : { bare: amount }), ...repeated };
+}
 
 export interface AmendSource extends AmendOriginal {
   counterpartyId: string;
@@ -140,26 +152,37 @@ function viewOf(card: Omit<AmendCard, 'view'>): AmendView {
   };
 }
 
+/** 말한 날짜에 끊은 계산서가 하나뿐이면 그 자리 */
+function pickIssued(os: readonly AmendSource[], issued: string | undefined): number | null {
+  const at = issued ? os.flatMap((o, i) => (o.issueDate.endsWith(issued) ? [i] : [])) : [];
+  return at.length === 1 ? at[0]! : null;
+}
+
 const withView = (c: Omit<AmendCard, 'view'>): AmendCard => ({ ...c, view: viewOf(c) });
 
 /** 대화에서 찾은 당초분(최신이 앞)으로 카드를 만든다. 사유는 비워 둔다(결정 2: 사장님이 카드에서 고른다). */
 export function amendCardNew(originals: readonly AmendSource[], said: AmendSaid, today: string): AmendCard {
   const os = originals.slice(0, MAX_ORIGINALS);
   if (!os.length) throw new Error('amend.not_amendable');
-  return withView({ originals: os, pick: os.length === 1 ? 0 : null, what: null, values: null, said, today });
+  return withView({ originals: os, pick: os.length === 1 ? 0 : pickIssued(os, said.issued), what: null, values: null, said, today });
 }
 
 /**
- * 말에서 읽은 값을 고른 사유에 맞춘다. 줄인 만큼을 말했으면(깎아 줌, 반품) 금액 바뀜과 반품은 지금 남은 값에서 빼 "고친 뒤" 값으로 바꾸고,
- * 다른 사유는 금액을 미리 채우지 않는다(줄인 만큼은 고친 뒤 값이 아니다).
+ * 말에서 읽은 값을 고른 사유에 맞춘다. 줄이거나 늘린 만큼을 말했으면 금액 바뀜과 반품은 지금 남은 값에 더하고 빼 "고친 뒤" 값으로 바꾸고,
+ * 다른 사유는 금액을 미리 채우지 않는다. 부가세가 없는 계산서(영세율, 면세)는 10%를 붙이지 않게 채우지 않는다.
+ * 부가세 말 없이 말한 금액이 이 계산서의 공급가액과 합계 사이면 부가세를 넣은 값인지 뺀 값인지 알 수 없어 채우지 않는다.
  */
 function saidFor(o: AmendSource, what: AmendWhat, said: AmendSaid): Partial<AmendValues> {
-  const { delta, ...v } = said;
-  if (!delta || v.supply === undefined) return v;
-  const { supply, tax, ...rest } = v;
-  if (what !== 'amount_changed' && what !== 'returned') return rest;
+  const { delta, supply, tax, issueDate, item, bare } = said;
+  const rest = { ...(issueDate ? { issueDate } : {}), ...(item ? { item } : {}) };
   const cur = amendCurrent(o);
-  const after = { supply: cur.supply - supply, tax: cur.tax - (tax ?? Math.floor(supply / 10)) };
+  if (supply === undefined || (o.tax === 0 && o.supply >= 10)) return rest;
+  if (bare !== undefined && bare >= Math.min(o.supply, cur.supply) && bare <= Math.max(o.supply + o.tax, cur.supply + cur.tax)) return rest;
+  const vat = tax ?? Math.floor(supply / 10);
+  if (!delta) return { ...rest, supply, tax: vat };
+  if (what !== 'amount_changed' && !(what === 'returned' && delta === 'less')) return rest;
+  const sign = delta === 'more' ? 1 : -1;
+  const after = { supply: cur.supply + sign * supply, tax: cur.tax + sign * vat };
   return after.supply >= 0 && after.tax >= 0 ? { ...rest, ...after } : rest;
 }
 
@@ -194,16 +217,38 @@ export function amendCardToday(card: AmendCard, today: string): AmendCard {
   return withView({ originals: card.originals, pick: card.pick, what: card.what, values: card.values, said: card.said, today });
 }
 
-/** 이미 띄운 카드에 새로 말한 값을 더한다("금액만 120만"). 고른 계산서와 사유, 카드에서 고친 다른 값은 그대로다. */
-export function amendCardSay(card: AmendCard, said: AmendSaid, today: string = card.today): AmendCard {
+/** 같은 계산서를 고치는 카드인가를 가르는 값(당초분 승인번호들) */
+export const amendKey = (card: AmendCard): string => card.originals.map((x) => x.approvalNo).join();
+
+const tellsMoney = (said: AmendSaid): boolean => said.supply !== undefined || !!said.unclear;
+const sameMoney = (a: AmendSaid, b: AmendSaid): boolean => a.supply === b.supply && a.tax === b.tax && a.delta === b.delta && a.unclear === b.unclear;
+
+/** 카드의 금액이 이미 말이나 손으로 바뀌었는가. 그러면 "10만원 깎아 줘"가 처음 금액에서인지 바뀐 금액에서인지 알 수 없다. */
+function moneyMoved(card: AmendCard, today: string): boolean {
+  if (card.said.supply !== undefined) return true;
+  const o = amendCardOriginal(card);
+  if (!o || !card.what || !card.values) return false;
+  const start = amendStart(o, card.what, today);
+  return card.values.supply !== start.supply || card.values.tax !== start.tax;
+}
+
+/**
+ * 이미 띄운 카드에 새로 말한 값을 더한다("금액만 120만"). 고른 계산서와 사유, 카드에서 고친 다른 값은 그대로다.
+ * 금액을 말했는데 채울 수 없으면 앞서 채운 금액을 남기지 않고 지금 금액으로 되돌려 사장님이 넣게 한다.
+ */
+export function amendCardSay(was: AmendCard, heard: AmendSaid, today: string = was.today): AmendCard {
+  const pick = pickIssued(was.originals, heard.issued);
+  const card = pick === null || pick === was.pick ? was : amendCardUpdate(was, { pick }, today);
+  const others: AmendSaid = { ...(heard.issueDate ? { issueDate: heard.issueDate } : {}), ...(heard.item ? { item: heard.item } : {}) };
+  const said: AmendSaid = heard.repeated && sameMoney(card.said, heard) ? others : !heard.repeated && heard.delta && moneyMoved(card, today) ? { ...others, unclear: true } : heard;
   const { issueDate, item } = card.said;
-  const told: AmendSaid = said.supply === undefined ? { ...card.said, ...said } : { ...(issueDate ? { issueDate } : {}), ...(item ? { item } : {}), ...said };
+  const told: AmendSaid = !tellsMoney(said) ? { ...card.said, ...said } : { ...(issueDate ? { issueDate } : {}), ...(item ? { item } : {}), ...said };
   const next = { originals: card.originals, pick: card.pick, what: card.what, values: card.values, said: told, today };
   const o = amendCardOriginal(card);
   if (!o || !card.what || !card.values) return withView(next);
   const v = saidFor(o, card.what, said);
   const put = amendStart(o, card.what, today, v);
-  const money = v.supply === undefined ? {} : { supply: put.supply, tax: put.tax };
+  const money = tellsMoney(said) ? { supply: put.supply, tax: put.tax } : {};
   return withView({ ...next, values: { ...card.values, ...money, ...(v.issueDate ? { issueDate: put.issueDate } : {}), ...(v.item ? { item: put.item } : {}) } });
 }
 

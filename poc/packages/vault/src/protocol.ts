@@ -15,7 +15,7 @@ export type OutboundMessage =
 /** 포트별 RPC 허용 목록. 목록 밖 메서드는 vault.rpc_denied로 거부한다. */
 export const RPC_BY_PORT: Record<PortKind, readonly string[]> = {
   engine: [
-    'browser.launch', 'browser.shutdown',
+    'browser.launch', 'browser.shutdown', 'browser.sendOnce',
     'typist.fill', 'typist.authFailed', 'typist.authOk',
     'popups.configure',
     'secretWindow.openForHuman', 'secretWindow.requestClose',

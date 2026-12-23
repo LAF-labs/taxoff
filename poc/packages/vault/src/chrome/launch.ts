@@ -19,7 +19,7 @@ export interface LaunchSpec {
 }
 
 export function buildChromeArgs(profileDir: string, testArgs: string[] = [], headless = false): string[] {
-  const fixed = ['--remote-debugging-pipe', `--user-data-dir=${profileDir}`, '--no-first-run', '--disable-breakpad', '--disable-default-apps', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', `--app=${CHROME_APP_START_URL}`, '--no-default-browser-check'];
+  const fixed = ['--remote-debugging-pipe', `--user-data-dir=${profileDir}`, '--no-first-run', '--disable-breakpad', '--disable-default-apps', '--disable-features=PageContentCache', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', `--app=${CHROME_APP_START_URL}`, '--no-default-browser-check'];
   const flag = (a: string) => a.split('=')[0];
   if (!testArgs.some((t) => flag(t) === '--disable-blink-features')) fixed.push('--disable-blink-features=AutomationControlled');
   if (headless) fixed.push(...CHROME_HEADLESS_ARGS.filter((h) => !testArgs.some((a) => flag(a) === flag(h))));

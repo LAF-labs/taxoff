@@ -64,25 +64,36 @@ describe('앱이 꺼졌다 켜진 뒤 이어하기', () => {
     assert.deepEqual([back.status, back.total, back.amend], ['draft', 330_000, amend.amend]);
   });
 
+  it('수정 발급은 여러 건을 한 번에 승인하는 묶음에 들어가지 않는다', () => {
+    const runs = make();
+    const src = { approvalNo: '20261221-10000001-00000001', issueDate: dayOffset(-1), issuedOn: dayOffset(-1), counterpartyId: CP.id, counterpartBizNo: CP.bizNo, counterpartName: CP.name, item: CP.item, supply: 100_000, tax: 10_000 };
+    const amend = runs.createAmendFrom(src, 'wrong_entry', { issueDate: dayOffset(-1), supply: 300_000, tax: 30_000, item: CP.item, counterpartBizNo: CP.bizNo });
+    const made = [runs.createDraft(CP, 100_000, 'separate', null), amend, runs.createDraft(CP, 200_000, 'separate', null)];
+    assert.equal(runs.makeBatch([made[0]!.id, amend.id]), null);
+    const batch = runs.makeBatch(made.map((r) => r.id))!;
+    assert.deepEqual(runs.batchRuns(batch).map((r) => r.supply), [100_000, 200_000]);
+    assert.equal(amend.batch, undefined);
+  });
+
   it('승인한 건은 장부에 보낸 적이 없을 때만 새 승인을 받게 되살리고, 보냈을 수 있으면 다시 만들지 않는다', async () => {
     const runs = make();
     const run = at(runs.createDraft(CP, 400_000, 'separate', null), 'issuing');
     const work = await reopened([run]);
     const plan = (kind?: 'issued' | 'unsure' | 'not_issued' | 'stopped_before_gate') => {
-      const p = resumePlan(work, kind ? [{ runId: run.id, kind }] : []);
-      return [p.items.map((it) => it.from), p.unsure.map((a) => a.from)];
+      const p = resumePlan(work, kind ? [{ runId: run.id, kind, approvalNo: kind === 'issued' ? '20261222-10000001-00000001' : null }] : []);
+      return [p.items.map((it) => it.from), p.unsure.map((a) => a.state)];
     };
     assert.deepEqual(plan('stopped_before_gate'), [[run.id], []]);
     assert.deepEqual(plan('not_issued'), [[run.id], []]);
-    assert.deepEqual(plan('unsure'), [[], [run.id]]);
-    assert.deepEqual(plan('issued'), [[], []]);
-    assert.deepEqual(plan(), [[], [run.id]]);
+    assert.deepEqual(plan('unsure'), [[], ['unsure']]);
+    assert.deepEqual(plan('issued'), [[], ['committed']]);
+    assert.deepEqual(plan(), [[], ['unsure']]);
   });
 
   it('승인 대기로 적혔어도 장부에 보낸 자국이 있으면 되살리지 않는다', async () => {
     const run = at(make().createDraft(CP, 400_000, 'separate', null), 'waiting');
     const work = await reopened([run]);
-    for (const kind of ['issued', 'unsure'] as const) assert.deepEqual(resumePlan(work, [{ runId: run.id, kind }]).items, []);
+    for (const kind of ['issued', 'unsure'] as const) assert.deepEqual(resumePlan(work, [{ runId: run.id, kind, approvalNo: null }]).items, []);
     assert.equal(resumePlan(work, []).items.length, 1);
   });
 
@@ -91,21 +102,32 @@ describe('앱이 꺼졌다 켜진 뒤 이어하기', () => {
     const runs = make(host);
     const run = at(runs.createDraft(CP, 400_000, 'separate', null), 'issuing');
     const plan = async (kind: 'stopped_before_gate' | 'not_issued') => {
-      const p = resumePlan(await reopened([run]), [{ runId: run.id, kind }]);
+      const p = resumePlan(await reopened([run]), [{ runId: run.id, kind, approvalNo: null }]);
       return [p.items.map((it) => it.from), p.unsure.map((a) => a.from)];
     };
     host.emit('run', { runId: run.id, type: 'handoff', phase: 'sign', code: 'issue.lock_lost' });
     assert.deepEqual([run.handoff?.kind, run.turn?.text], ['login', '다른 PC와 겹치는지 다시 확인해야 해요']);
     assert.deepEqual(await plan('stopped_before_gate'), [[], [run.id]]);
     assert.deepEqual(await plan('not_issued'), [[], [run.id]]);
+    assert.deepEqual(resumePlan(await reopened([run]), [{ runId: run.id, kind: 'not_issued', approvalNo: null, closed: true }]).items.map((it) => it.from), [run.id], '원장이 발급 안 됨으로 닫았으면 새 승인을 받게 되살린다');
 
     await runs.resume(run.id);
     run.status = 'waiting';
     assert.deepEqual(await plan('stopped_before_gate'), [[], [run.id]]);
     assert.equal(runs.replaceable(run.id), false);
-    host.emit('run', { runId: run.id, type: 'end', status: 'failed', code: 'step.timeout' });
-    assert.deepEqual([run.status, run.redo], ['attention', false]);
-    assert.deepEqual(await reopened([run]), { items: [], approved: [] });
+    host.emit('run', { runId: run.id, type: 'end', status: 'in_doubt', code: 'step.timeout' });
+    assert.deepEqual([run.status, run.redo, run.inDoubt], ['attention', false, true]);
+  });
+
+  it('승인 전에 로그인한 홈택스 창을 넘긴 건은 발급목록을 보고 끝났을 때만 다시 만들 수 있다', () => {
+    for (const [end, redo] of [['failed', true], ['in_doubt', false]] as const) {
+      const host = new FakeHost();
+      const run = at(make(host).createDraft(CP, 400_000, 'separate', null), 'preparing');
+      host.emit('run', { runId: run.id, type: 'handoff', phase: 'form', code: 'step.fallback', formOpen: true });
+      assert.equal(run.handUnchecked, true);
+      host.emit('run', { runId: run.id, type: 'end', status: end, code: 'step.timeout' });
+      assert.deepEqual([run.status, run.redo, run.inDoubt], ['attention', redo, !redo], end);
+    }
   });
 
   it('넘긴 뒤 홈택스 발급목록에서 발급되지 않은 것을 확인한 건은 다시 새 승인을 받게 되살린다', async () => {
@@ -115,11 +137,29 @@ describe('앱이 꺼졌다 켜진 뒤 이어하기', () => {
     host.emit('run', { runId: run.id, type: 'phase', phase: 'verify', state: 'now' });
     host.emit('run', { runId: run.id, type: 'phase', phase: 'verify', state: 'done' });
     at(run, 'waiting').handoff = null;
-    assert.deepEqual(resumePlan(await reopened([run]), [{ runId: run.id, kind: 'not_issued' }]).items.map((it) => it.from), [run.id]);
+    assert.deepEqual(resumePlan(await reopened([run]), [{ runId: run.id, kind: 'not_issued', approvalNo: null }]).items.map((it) => it.from), [run.id]);
+  });
+
+  it('발급됐는지 모르는 건이 남아 있으면 이어 하던 다른 건은 스스로 시작하지 않고 카드로만 돌아온다', async () => {
+    const runs = make();
+    const sent = at(runs.createDraft(CP, 400_000, 'separate', null), 'issuing');
+    const next = at(runs.createDraft(CP, 500_000, 'separate', null), 'preparing');
+    const work = await reopened([sent, next]);
+    const drafts = (kind: 'issued' | 'unsure') => resumePlan(work, [{ runId: sent.id, kind, approvalNo: kind === 'issued' ? '20261222-10000001-00000001' : null }]).items.map((it) => [it.from, it.draft === true]);
+    assert.deepEqual(drafts('unsure'), [[next.id, true]]);
+    assert.deepEqual(drafts('issued'), [[next.id, false]]);
   });
 
   it('증명서는 세금계산서 안내에 섞지 않는다', async () => {
     const cert = at(make().createCertDraft('H-03', {}), 'issuing');
-    assert.deepEqual(await reopened([cert]), { items: [], approved: [] });
+    const { items, approved, certs } = await reopened([cert]);
+    assert.deepEqual([items, approved, certs], [[], [], [{ from: cert.id, code: 'H-03', inputs: {} }]]);
+  });
+
+  it('받지 못한 증명서는 사흘까지 이어 받는다', async () => {
+    const hour = 3_600_000;
+    const list = [at(make().createCertDraft('H-03', {}), 'issuing')];
+    const kept = async (h: number) => (await reopened(list, h * hour)).certs.length;
+    assert.deepEqual([await kept(7), await kept(71), await kept(73)], [1, 1, 0]);
   });
 });

@@ -2,6 +2,7 @@ import { effectiveOnFail, flatten, IRREVERSIBLE_TYPES, type StepInfo } from './c
 import { evalCond } from './conds.ts';
 import type { ActResult } from './page.ts';
 import type { Handler, Handlers, Outcome, StepEnv } from './steps.ts';
+import { untilStop } from './stop.ts';
 import type { EndStep, OnFailThen, PlaybookIR, Policy, Step } from './types.ts';
 
 export type RunStop =
@@ -109,6 +110,10 @@ export class Interpreter {
     return this.ir.steps[0]?.id ?? null;
   }
 
+  resumedByPerson(): void {
+    this.visits.clear();
+  }
+
   private fallTarget(id: string): string | null {
     const i = this.info.get(id)!;
     return i.next ?? i.repeats.at(-1) ?? null;
@@ -155,7 +160,7 @@ export class Interpreter {
       let out: Outcome;
       try {
         const run = h(s as never, this.env);
-        out = this.opts.stop && STOPPABLE.has(s.type) && !this.env.irreversible.has(s.id) ? await this.untilStop(run, { t: 'fail', code: 'run.stopped' }) : await run;
+        out = this.opts.stop && STOPPABLE.has(s.type) && !this.env.irreversible.has(s.id) ? await untilStop(run, this.opts.stop, { t: 'fail', code: 'run.stopped' }) : await run;
       } catch {
         out = { t: 'fail', code: 'step.port_error' };
       }
@@ -167,34 +172,13 @@ export class Interpreter {
       if (attempt < retries && !(of.then === 'handoff' && this.opts.fastEscalate?.(s, out.code, attempt) && this.opts.escalate?.(s, out.code))) {
         const delay = retryDelayMs(attempt + 1, this.opts.retries, this.opts.retryFloorMs, (this.opts.random ?? Math.random)());
         this.hooks.event?.('step.retry', { stepId: s.id, type: s.type, attempt: attempt + 1, ...this.codes(s, out.code) });
-        await this.untilStop(this.env.clock.sleep(delay), undefined);
+        await untilStop(this.env.clock.sleep(delay), this.opts.stop, undefined);
         continue;
       }
       const c = this.codes(s, out.code);
       if (of.then === 'handoff' && this.opts.escalate?.(s, out.code)) return { t: 'recover', at: s.id, code: c.code, cause: out.code };
       return this.onFail(s, of.then, c.code);
     }
-  }
-
-  private untilStop<T>(p: Promise<T>, stopped: T): Promise<T> {
-    const sig = this.opts.stop;
-    if (!sig) return p;
-    const drop = () => void p.catch(() => {});
-    if (sig.aborted) {
-      drop();
-      return Promise.resolve(stopped);
-    }
-    return new Promise<T>((resolve, reject) => {
-      const on = () => {
-        drop();
-        resolve(stopped);
-      };
-      sig.addEventListener('abort', on, { once: true });
-      p.then(
-        (v) => (sig.removeEventListener('abort', on), resolve(v)),
-        (e: unknown) => (sig.removeEventListener('abort', on), reject(e)),
-      );
-    });
   }
 
   private forced(code: string): 'handoff' | 'abort' | undefined {

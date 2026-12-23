@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { AMEND_GROUPS, AMEND_LABEL, amendEditAmount, amendNotice, amendPlan, amendStart, amendTitle, type AmendOriginal } from '@sax/chat-core';
+import { AMEND_GROUPS, AMEND_LABEL, amendAmountSaid, amendEditAmount, amendNotice, amendPlan, amendStart, amendTitle, type AmendOriginal } from '@sax/chat-core';
 
 const TODAY = '2026-11-24';
 const ORIG: AmendOriginal = {
@@ -144,6 +144,13 @@ describe('수정세금계산서 계산(ADR-058)', () => {
     assert.deepEqual(amendPlan({ ...ORIG, replaced: true }, 'wrong_entry', amendEditAmount(amendStart(ORIG, 'wrong_entry', TODAY), 'supply', 1), TODAY).blocks, ['already_replaced']);
   });
 
+  it('앞서 낸 수정이 발급됐는지 모르면 어떤 사유로도 또 내지 않는다. 취소했다고 말하지 않는다', () => {
+    for (const what of ['wrong_entry', 'duplicate', 'amount_changed', 'deal_cancelled', 'returned'] as const) {
+      const p = amendPlan({ ...ORIG, unconfirmed: true }, what, amendEditAmount(amendStart(ORIG, what, TODAY), 'supply', 1), TODAY);
+      assert.deepEqual([p.blocks, amendNotice(p)], [['unconfirmed'], '같은 건이 발급됐는지 아직 확인하지 못했어요. 홈택스 발급목록을 먼저 확인해 주세요.'], what);
+    }
+  });
+
   it('경계값: 빈 품목, 틀린 거래처 번호, 같은 날 거래 취소', () => {
     const w = amendStart(ORIG, 'wrong_entry', TODAY);
     assert.deepEqual(amendPlan(ORIG, 'wrong_entry', { ...w, item: '   ' }, TODAY).blocks, ['bad_item']);
@@ -152,5 +159,15 @@ describe('수정세금계산서 계산(ADR-058)', () => {
     assert.deepEqual(amendStart(ORIG, 'amount_changed', TODAY, { supply: -5 }).supply, 3_300_000, '음수로 말한 금액은 채우지 않는다');
     assert.deepEqual([amendEditAmount(w, 'total', 1).supply, amendEditAmount(w, 'total', 1).tax], [1, 0]);
     assert.equal(amendEditAmount(w, 'supply', 1.5), w, '원 아래는 받지 않는다');
+  });
+
+  it('긴 줄을 붙여 넣어도 말한 금액 읽기가 멈추지 않는다', () => {
+    for (const unit of ['6월 3일 ', '[NAME_1] 6월 3일 계산서 ', '[NAME_1] 이 계산서 ']) for (const long of [180, 5_000]) {
+      const line = `${unit.repeat(Math.floor(long / unit.length))}[AMT_1] 배송비`;
+      const from = performance.now();
+      assert.equal(amendAmountSaid([line], '[AMT_1]').means, 'unclear');
+      assert.equal(amendAmountSaid([line, '[AMT_2]으로 고쳐줘'], '[AMT_2]').means, 'unclear');
+      assert.ok(performance.now() - from < 1_000, `${unit}${long}`);
+    }
   });
 });

@@ -7,6 +7,8 @@ import { AMEND_FULL_CANCEL, amendTitle } from '@sax/chat-core';
 import {
   ACTION_TEXT,
   batchActionText,
+  batchAllowed,
+  batchSummary,
   actionText,
   attestRefusalText,
   attestRows,
@@ -36,6 +38,7 @@ import {
   type AttestRequest,
   type BarMode,
   type BarPalette,
+  type BatchLine,
   type CardTargets,
   type CardText,
   type GateRequest,
@@ -85,7 +88,7 @@ type Placer = (contentWidth: number, contentHeight: number, wide: boolean, heigh
 type BarOutcome = { decision: 'approve'; approval: LocalApproval; batch: number } | { decision: 'closed'; reason: string };
 interface BarBatch {
   count: number;
-  lines: ReadonlyArray<{ name: string; total: number }>;
+  lines: readonly BatchLine[];
 }
 type AttestOutcome = { decision: 'attest'; attestation: LocalAttestation } | { decision: 'closed'; reason: string };
 
@@ -265,9 +268,11 @@ export class ApprovalBar extends EventEmitter {
     this.lines = Array.isArray(summary) ? summary : [];
     const f = Array.isArray(summary) ? new Map(req.fields.map((x) => [x.fieldKey, x.value])) : null;
     const action = bad ? ACTION_TEXT : actionText(req);
-    const many = !!batch && batch.count > 1 && batch.lines.length === batch.count - 1 && action === ACTION_TEXT && !!f;
+    const [w, h] = this.win.getContentSize() as [number, number];
+    const fits = (n: number) => this.place(w, h, false, cardHeight(CARD_ROWS['H-01'] + n - 1)).y >= 0;
+    const many = !!batch && batch.count > 1 && batch.lines.length === batch.count - 1 && !!f && batchAllowed(req) && fits(batch.count);
     this.batchShown = many ? batch.count : 0;
-    if (many) this.lines.push(...batch.lines.map((l, i) => ({ label: `${i + 2}번째`, pieces: [{ text: l.name, shrink: true }, { text: `, ${Number(l.total).toLocaleString('en-US')}원` }] })));
+    if (many) this.lines = batchSummary(this.lines, req, batch.lines);
     const amend = amendOf(req);
     this.text = amend && f ? { ...gateText(action, undefined, !!f.get('counterpartEmail'), auth), icon: AMEND_FULL_CANCEL.has(amend.what) ? 'cancel' : 'amend', title: amendTitle(f.get('counterpartName') ?? '', amend.what).trim() } : gateText(many ? batchActionText(batch.count) : action, many ? `${f.get('counterpartName') ?? ''} 외 ${batch.count - 1}건` : f?.get('counterpartName'), !!f?.get('counterpartEmail'), auth);
     this.height = cardHeight(CARD_ROWS['H-01'] + (many ? batch.count - 1 : 0), !this.text.noAmount);

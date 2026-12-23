@@ -49,6 +49,12 @@ describe('지난 실행 판정 표(원장 먼저)', () => {
     assert.match(p.note!, /아무것도 발급되지 않았어요/);
   });
 
+  it('창만 맡겼고 발급되지 않은 것을 확인한 건 → 원장이 없을 때처럼 멈춘 까닭을 보이고, 더 확인할 것이 없다', () => {
+    const p = pastRun(row({ ledger: 'not_committed', onlyWindow: true, status: 'interrupted', gated: false, approvalNo: null, documentId: null }));
+    assert.deepEqual([p.kind, p.note, p.closed], ['not_issued', '앱이 꺼져 멈췄어요. 아무것도 발급하지 않았어요.', true]);
+    assert.equal(pastRun(row({ ledger: null, status: 'interrupted', gated: false })).closed, undefined);
+  });
+
   it('원장 없음 + interrupted + 승인 카드까지 감 → 승인 전에 멈춤', () => {
     const p = pastRun(row({ ledger: null, status: 'interrupted', gated: true, approvalNo: null, documentId: null }));
     assert.deepEqual({ kind: p.kind, note: p.note }, { kind: 'stopped_before_gate', note: BEFORE_GATE });

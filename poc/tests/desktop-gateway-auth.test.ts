@@ -259,7 +259,7 @@ describe('엔진 auth 포트 배선(소스)', () => {
   it('엔진 init 포트 순서는 [중계, 게이트, auth]. 답하는 쪽이 붙기 전에는 account.signed_out', () => {
     assert.ok(host.includes('this.engine.postMessage(init, [relay.port2, gate.port1, auth.port1]);'));
     assert.ok(/r = h \? await h\(m\) : id === null \? null : \{ t: 'gw\.auth\.result', id, code: 'account\.signed_out' \}/.test(gw));
-    assert.ok(host.includes('const onAuth = authPortResponder(') && host.includes("this.authPort.on('message', (e) => (isIssueLockMessage(e.data) ? onLock(e.data) : void onAuth(e.data)));"));
+    assert.ok(host.includes('const onAuth = authPortResponder(') && host.includes("this.authPort.on('message', (e) => (isIssueLockMessage(e.data) ? onLock(e.data) : isPdfTextMessage(e.data) ? onPdfText(e.data) : void onAuth(e.data)));"));
     assert.ok(!host.includes('private async onAuth('));
   });
 

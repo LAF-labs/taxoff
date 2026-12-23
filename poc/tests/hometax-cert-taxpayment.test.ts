@@ -165,8 +165,9 @@ function h04Run(o: { screen?: Partial<Record<string, string>>; stuck?: string[];
     saved.push(s.docType);
     return { t: 'next' };
   };
+  const prior: Handler<'prior'> = async (s) => ({ t: 'jump', to: s.on.none });
   const events: string[] = [];
-  const it = new Interpreter(pkg.playbook, { ...BASIC_HANDLERS, checkpoint, decide, gate, save_pdf: savePdf }, env, { retries: { stepMax: 2, backoff: 'equal_jitter', baseMs: 1000, capMs: 8000 }, retryFloorMs: 800, random: () => 0.5 }, {
+  const it = new Interpreter(pkg.playbook, { ...BASIC_HANDLERS, prior, checkpoint, decide, gate, save_pdf: savePdf }, env, { retries: { stepMax: 2, backoff: 'equal_jitter', baseMs: 1000, capMs: 8000 }, retryFloorMs: 800, random: () => 0.5 }, {
     event: (n, d) => n === 'step.finished' && events.push(`${d.stepId}${d.code ? `:${d.code}` : ''}`),
   });
   return { page, act, it, events, card: () => card, saved };
@@ -176,7 +177,7 @@ describe('H-04 리플레이(가짜 화면): 양식 → readback → 대조 → �
   it('용도·제출처를 고르고 주민번호 비공개로 두면 게이트에 닿고, 카드는 되읽은 7칸이다(요약 4칸 certDoc·certPurpose·certSubmitTo·rrnDisclosure 포함)', async () => {
     const r = h04Run();
     assert.deepEqual(await r.it.run('s10'), { t: 'abort', at: 's20', code: null });
-    assert.deepEqual(r.events, ['s10', 's11', 's11a', 's11b', 's11t', 's12', 's13', 's14', 's19a', 's19b', 's19c', 's19d', 's19f', 's20']);
+    assert.deepEqual(r.events, ['s10', 's10g', 's11', 's11a', 's11b', 's11t', 's12', 's13', 's14', 's19a', 's19b', 's19c', 's19d', 's19f', 's20']);
     assert.deepEqual(r.card(), { supplierBizNo: '1068114550', applicantName: '주식회사 보내는곳', certDoc: '납세증명서(국세완납증명)', certPurpose: '대금수령', certSubmitTo: '금융기관', rrnDisclosure: '공개안함', copies: '1' });
     assert.ok(!r.act.log.some((l) => l.startsWith('click hometax.cert.taxpayment.form.applyButton')), '게이트 전에 신청하기를 누르지 않는다');
   });
@@ -212,7 +213,7 @@ describe('H-04 리플레이: 로그인 유형(캡처 2026-11-10)', () => {
   it('개인사업자(사업자 인증서) 로그인이면 메뉴 차단 알림에서 portal.personal_login_required로 멈추고(H-03·08·09와 같은 코드) 양식에 들어가지 않는다', async () => {
     const r = h04Run({ alert: '레이어 팝업 레이어팝업시작 알림 해당 화면은 개인사업자는 이용할 수 없습니다. 레이어팝업끝' });
     assert.deepEqual(await r.it.run('s10'), { t: 'abort', at: 's11a', code: 'portal.personal_login_required' });
-    assert.deepEqual(r.events, ['s10', 's11', 's11a:portal.personal_login_required']);
+    assert.deepEqual(r.events, ['s10', 's10g', 's11', 's11a:portal.personal_login_required']);
     assert.ok(!r.act.log.some((l) => l.startsWith('select ')), '양식 칸을 건드리지 않는다');
     assert.equal(r.card(), 'none');
   });
@@ -228,7 +229,7 @@ describe('H-04 리플레이: 로그인 유형(캡처 2026-11-10)', () => {
   });
 
   it('메뉴 주소는 홈택스 민원증명 직접 주소(납세증명서 4315010300, 처리결과 4315050000은 상위 4315000000, 실화면 2026-11-24)다', () => {
-    assert.match((step(h04(), 's10') as { url: string }).url, /tm3lIdx=4315010300$/);
+    assert.match((step(h04(), 's10g') as { url: string }).url, /tm3lIdx=4315010300$/);
     assert.match((step(lookup(), 's0') as { url: string }).url, /tm2lIdx=4315000000&tm3lIdx=4315050000$/);
     assert.match((step(h04(), 's31') as { url: string }).url, /tm2lIdx=4315000000&tm3lIdx=4315050000$/);
   });

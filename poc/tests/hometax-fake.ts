@@ -42,6 +42,10 @@ export interface FakeKnobs extends FakeReportKnobs {
   tamperPreview: boolean;
   hangC05: boolean;
   listLagMs: number;
+  /** 발급목록 조회 요청이 실패한다(500). 화면 표는 비어 보인다. */
+  listDown: boolean;
+  /** 발급목록 조회 요청에 답하기 직전마다 부른다. 조회하는 사이 다른 곳에서 발급한 것을 흉내 낸다. */
+  onList: (() => void) | null;
   mail: 'done' | 'sending';
   syncConfirmAlert: boolean;
   fieldLabels: boolean;
@@ -55,10 +59,14 @@ export interface FakeKnobs extends FakeReportKnobs {
   /** 인증서 창 [하드디스크/이동식] 드라이브 메뉴. 첫 항목에 인증서가 있다. 맥은 HardDisk, 한국어 Windows는 "로컬 디스크 (C:)"(1214b 실기기). */
   drives: string[];
   maintenance: boolean;
+  /** 건별발급 화면에서 다른 메뉴를 누르면 떠날지 묻는다(취소하면 그대로 있다). 실화면이 묻는지는 모른다. */
+  leaveAsk: boolean;
   /** 일괄발급: 이 줄(1부터)의 공급받는자가 폐업이라 [일괄발급] 때 줄 확인창이 뜬다(취소하면 그 줄이 빠진다). */
   bulkClosedRow: number;
   /** 일괄발급: 변환할 때 이 줄(1부터)의 공급가액을 1원 바꾼다(변환 목록 대조가 잡아야 한다). */
   bulkTamperRow: number;
+  /** 화면과 목록과 답의 시각이 쓰는 오늘(KST). null이면 요청이 온 날 */
+  today: string | null;
 }
 
 export interface HometaxFake {
@@ -84,6 +92,8 @@ export interface HometaxFake {
     /** 월 리포트 조회 화면 자료(hometax-fake-report.ts) */
     report: FakeReportData;
   };
+  /** 지금 로그인된 사업자. */
+  supplier: typeof SUPPLIER;
   login(): void;
   cert(action: 'confirm' | 'cancel'): void;
   requests(): FakeRequest[];
@@ -180,9 +190,9 @@ const CLIENT = String.raw`
       '<li id="mf_wfHeader_nonMemUserInfo" style="display:none"><p><span id="mf_wfHeader_nonMemUserTxt"></span><span>:비회원으로 로그인 되었습니다.</span></p></li>' +
       '<li><a id="mf_wfHeader_group1502" href="#"' + (checked ? '' : ' style="display:none"') + '>회원정보조회</a></li> ' +
       '<li><a id="mf_wfHeader_group1503" href="javascript:void(0);" title="' + t + '">' + (checked === null ? '<span class="w2textbox ">로그아웃</span>' : t) + '</a></li></ul>' +
-      ' <nav><a id="menuAtag_4601010100" href="' + menuUrl('&tmIdx=46&tm2lIdx=4601010000&tm3lIdx=4601010100') + '">전자(세금)계산서 건별발급</a>' +
-      ' <a id="menuAtag_4601010400" href="' + menuUrl('&tmIdx=46&tm2lIdx=4601010000&tm3lIdx=4601010400') + '">전자(세금)계산서 수정발급</a>' +
-      ' <a id="menuAtag_4601010500" href="' + menuUrl('&tmIdx=46&tm2lIdx=4601010000&tm3lIdx=4601010500') + '">전자(세금)계산서 일괄발급</a>' +
+      ' <nav style="display:none"' + (C.leaveAsk && C.screen === 'issue' ? ' onclick="return confirm(this.title)" title="작성 중인 내용이 없어집니다. 이동하시겠습니까?"' : '') + '><a id="menuAtag_4601010100" href="' + menuUrl('&tmIdx=46&tm2lIdx=4601000000&tm3lIdx=4601010100') + '">전자(세금)계산서 건별발급</a>' +
+      ' <a id="menuAtag_4601010400" href="' + menuUrl('&tmIdx=46&tm2lIdx=4601000000&tm3lIdx=4601010400') + '">전자(세금)계산서 수정발급</a>' +
+      ' <a id="menuAtag_4601010500" href="' + menuUrl('&tmIdx=46&tm2lIdx=4601000000&tm3lIdx=4601010500') + '">전자(세금)계산서 일괄발급</a>' +
       ' <a id="menuAtag_4609050100" href="' + menuUrl('&tmIdx=46&tm2lIdx=4609000000&tm3lIdx=4609050100') + '">발급 목록조회</a>' +
       ' <a id="menuAtag_4606010100" href="' + menuUrl('&tmIdx=46&tm2lIdx=4606000000&tm3lIdx=4606010100') + '">현금영수증 매출내역 조회</a>' +
       ' <a id="menuAtag_4605010100" href="' + menuUrl('&tmIdx=46&tm2lIdx=4605000000&tm3lIdx=4605010100') + '">현금영수증 매입내역(지출증빙) 조회</a>' +
@@ -441,8 +451,16 @@ ${REPORT_CLIENT}
         openCert();
       };
       // 보안카드 인증 항목은 실화면에 있지만 앱은 고르지 않는다(대표 결정 2026-11-19 지원 안 함). 가짜는 누를 곳만 둔다.
-      // 사업자 간편인증 갈래는 캡처 전이다(가정): C04 뒤 아무 창도 띄우지 않는다.
-      $(Q + 'group111').querySelector('button').onclick = async () => { w.remove(); await act('ATEETBAA002C04', 'UTEETBAA01', {}); };
+      // 사업자 간편인증 갈래는 캡처 전이다(가정): C04 뒤 아무 창도 띄우지 않고, 폰에서 승인하면(시험: fx.cert('confirm')) 발급한다.
+      $(Q + 'group111').querySelector('button').onclick = async () => {
+        w.remove();
+        await act('ATEETBAA002C04', 'UTEETBAA01', {});
+        const t = setInterval(async () => {
+          if ((await fetch('/_fx/cert').then((r) => r.json())).action !== 'confirm') return;
+          clearInterval(t);
+          await finishSigned('FAKE-SIMPLE');
+        }, 150);
+      };
     }
 
     function openCert() {
@@ -632,6 +650,7 @@ ${REPORT_CLIENT}
     v('edtDmnrBsnoTop').after(disp);
     v('edtDmnrTnmNmTop').value = orig.tnmNm; v('edtDmnrRprsFnmTop').value = orig.rprsFnm; v('edtDmnrPfbAdrTop').value = '부산광역시 가짜구 1';
     const at = orig.dmnrEmail.lastIndexOf('@');
+    if (what !== 'wrong_entry') for (const id of ['edtDmnrMchrgEmlIdTop', 'edtDmnrMchrgEmlDmanTop']) v(id).readOnly = false;
     if (at > 0) { v('edtDmnrMchrgEmlIdTop').value = orig.dmnrEmail.slice(0, at); v('edtDmnrMchrgEmlDmanTop').value = orig.dmnrEmail.slice(at + 1); }
     v('calWrtDtTop_input').value = sameDate ? orig.wrtDt : C.today;
     if (sameDate) lock('calWrtDtTop_input');
@@ -739,7 +758,7 @@ ${REPORT_CLIENT}
       const links = [];
       for (let i = first; i <= lastLink; i++) links.push('<a href="#" id="' + P + 'pglNavi_page_' + i + '"' + (i === cur ? ' class="active"' : '') + '>' + i + '</a>');
       pg.innerHTML = pages ? '<button type="button" id="' + P + 'pglNavi_prevPage_btn">이전</button> ' + links.join(' ') + ' <button type="button" id="' + P + 'pglNavi_nextPage_btn">다음</button>' : '';
-      const go = (i) => async (e) => { e.preventDefault(); if (i < 1 || i > pages) return; await request(); if (!C.reportPagerStuck) cur = i; show(); };
+      const go = (i) => async (e) => { e.preventDefault(); if (i < 1 || i > pages) return; const r = await request(); if (!C.reportPagerStuck) { all = r.rows || []; cur = i; } show(); };
       for (let i = first; i <= lastLink; i++) $(P + 'pglNavi_page_' + i).onclick = go(i);
       if (pages) { $(P + 'pglNavi_prevPage_btn').onclick = go(first - 10); $(P + 'pglNavi_nextPage_btn').onclick = go(first + 10); }
     };
@@ -864,9 +883,9 @@ const t = setInterval(() => fetch(MAIN + '/_fx/cert').then((r) => r.json()).then
 
 export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: boolean; supplier?: Partial<typeof SUPPLIER>; invoices?: FakeInvoice[]; report?: Partial<FakeReportData> } = {}): Promise<HometaxFake> {
   const knobs: FakeKnobs = {
-    renderDelayMs: 1500, xhrDelayMs: 120, registry: { '2148651233': '정상적인 사업자번호입니다.' }, lookup: { '2148651233': { repName: '이대표', address: '부산광역시 가짜구 1' } }, tamperPreview: false, hangC05: false, listLagMs: 0, mail: 'done', fieldLabels: false, syncConfirmAlert: false,
-    certPassword: 'fake-cert-pw-0000', certs: [{ cn: '가나다컴퍼니()0001234567891', policy: '사업자범용' }], certNoticePopup: true, mainNotice: false, realLoginNav: false, drives: ['HardDisk', 'Macintosh HD (0)'], maintenance: false, certPwType: 'password', bulkClosedRow: 0, bulkTamperRow: 0,
-    reportEmptyAlert: false, reportAlert: null, reportPagerStuck: false, reportLateInit: false, reportSumOff: 0,
+    renderDelayMs: 1500, xhrDelayMs: 120, registry: { '2148651233': '정상적인 사업자번호입니다.' }, lookup: { '2148651233': { repName: '이대표', address: '부산광역시 가짜구 1' } }, tamperPreview: false, hangC05: false, listLagMs: 0, listDown: false, onList: null, mail: 'done', fieldLabels: false, syncConfirmAlert: false,
+    certPassword: 'fake-cert-pw-0000', certs: [{ cn: '가나다컴퍼니()0001234567891', policy: '사업자범용' }], certNoticePopup: true, mainNotice: false, realLoginNav: false, drives: ['HardDisk', 'Macintosh HD (0)'], maintenance: false, leaveAsk: false, certPwType: 'password', bulkClosedRow: 0, bulkTamperRow: 0,
+    today: null, reportEmptyAlert: false, reportAlert: null, reportPagerStuck: false, reportLateInit: false, reportSumOff: 0,
     ...o,
   };
   const supplier = { ...SUPPLIER, ...o.supplier };
@@ -885,7 +904,8 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
     return `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
   };
   const send = (res: http.ServerResponse, code: number, type: string, body: string, extra: Record<string, string> = {}) => {
-    res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store', ...extra });
+    const days = knobs.today ? Date.parse(knobs.today) - Date.parse(kstToday()) : 0;
+    res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store', date: new Date(Date.now() + days).toUTCString(), ...extra });
     res.end(body);
   };
   const json = (res: http.ServerResponse, v: unknown) => send(res, 200, 'application/json; charset=utf-8', JSON.stringify(v), { 'access-control-allow-origin': '*' });
@@ -913,12 +933,13 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
       return send(res, 200, 'text/html; charset=utf-8', '<!doctype html><html lang="ko"><head><meta charset="utf-8"></head><body><div class="info"><h1>홈택스 시스템 점검 안내</h1><p>홈택스 시스템 점검 작업으로 인하여 아래와 같이 서비스가 중지되오니 시스템 이용에 참고하시기 바랍니다.</p><p>중단일시 : 2026.11.14(토) 00:00 ~ 06:00</p><p>이용에 불편을 드려서 죄송합니다.</p></div></body></html>');
     }
     if (u.pathname === W2 && req.method === 'GET') {
+      if (u.searchParams.get('tm2lIdx') === '4601010000') state.loggedIn = false;
       const screen = screenOf(u.searchParams, state.loggedIn, knobs.realLoginNav);
       state.ssoPending = false;
       state.lastScreen = { screen, at: Date.now() };
-      const today = kstToday();
+      const today = knobs.today ?? kstToday();
       if (screen === 'issue') state.issueDay = today;
-      return send(res, 200, 'text/html; charset=utf-8', page({ screen, teet: teetOrigin, uuid: 100 + Math.floor(Math.random() * 900), notice: knobs.certNoticePopup, mainNotice: knobs.mainNotice, renderDelayMs: knobs.renderDelayMs, formInitMs: Math.min(800, knobs.renderDelayMs), today, loggedIn: state.loggedIn, tamperPreview: knobs.tamperPreview, fieldLabels: knobs.fieldLabels, syncConfirmAlert: knobs.syncConfirmAlert, bulkClosedRow: knobs.bulkClosedRow, reportEmptyAlert: knobs.reportEmptyAlert, reportAlert: knobs.reportAlert, reportPagerStuck: knobs.reportPagerStuck, reportLateInit: knobs.reportLateInit, reportSumOff: knobs.reportSumOff }));
+      return send(res, 200, 'text/html; charset=utf-8', page({ screen, teet: teetOrigin, uuid: 100 + Math.floor(Math.random() * 900), notice: knobs.certNoticePopup, mainNotice: knobs.mainNotice, renderDelayMs: knobs.renderDelayMs, formInitMs: Math.min(800, knobs.renderDelayMs), today, loggedIn: state.loggedIn, tamperPreview: knobs.tamperPreview, fieldLabels: knobs.fieldLabels, syncConfirmAlert: knobs.syncConfirmAlert, bulkClosedRow: knobs.bulkClosedRow, reportEmptyAlert: knobs.reportEmptyAlert, reportAlert: knobs.reportAlert, reportPagerStuck: knobs.reportPagerStuck, reportLateInit: knobs.reportLateInit, reportSumOff: knobs.reportSumOff, leaveAsk: knobs.leaveAsk }));
     }
     if (u.pathname === '/MagicLine4XML/ML4Web/Child.html') return send(res, 200, 'text/html; charset=utf-8', CHILD(origin, knobs.certs, knobs.realLoginNav, knobs.certPwType, knobs.drives));
     if (u.pathname === '/_fx/certpw') {
@@ -979,7 +1000,7 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
   });
 
   const act = async (actionId: string, body: Record<string, unknown>): Promise<unknown> => {
-    const today = kstToday();
+    const today = knobs.today ?? kstToday();
     switch (actionId) {
       case 'ATEETBAA002R03':
         return { supplier };
@@ -1043,6 +1064,8 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
         return { etans };
       }
       case 'ATEETBDA001R01': {
+        if (knobs.listDown) return DOWN;
+        knobs.onList?.();
         const from = String(body.from ?? today);
         const to = String(body.to ?? today);
         const now = Date.now();
@@ -1070,6 +1093,7 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
     }
   };
   const HANG = Symbol('hang');
+  const DOWN = Symbol('down');
 
   teetOrigin = await listen(async (req, res) => {
     const u = new URL(req.url ?? '/', 'http://x');
@@ -1095,13 +1119,14 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
         hung.add(res);
         return;
       }
+      if (out === DOWN) return send(res, 500, 'text/plain', 'error', { 'access-control-allow-origin': '*' });
       return json(res, out);
     }
     send(res, 404, 'text/plain', 'not found', { 'access-control-allow-origin': '*' });
   });
 
   return {
-    origin, teetOrigin, knobs, state,
+    origin, teetOrigin, knobs, state, supplier,
     login: () => void (state.loggedIn = true),
     cert: (a) => {
       if (state.stage === 'cert') certAction = a;

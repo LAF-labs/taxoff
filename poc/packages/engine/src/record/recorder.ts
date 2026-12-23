@@ -4,7 +4,7 @@ import { KEYPAD_MARK, keypadKeyOf } from '@sax/vault/keypad';
 import type { BrowserContext, Dialog, Page, Request, Response } from 'playwright-core';
 import { expand, NodePool, parseRecording, recordingText, RECORDING_VERSION, type Anchor, type DomChild, type DomNode, type PooledNode, type RecEvent, type Recording } from './format.ts';
 import { drainExpr, pageRecorder, STOP_EXPR } from './page-script.ts';
-import { privacyFindings, RECORD_COUNTERPART, RECORD_PLACEHOLDER, scrubPrivacy } from './scan.ts';
+import { dashedBiz, privacyFindings, RECORD_COUNTERPART, RECORD_PLACEHOLDER, scrubPrivacy } from './scan.ts';
 
 type Placeholder = { readonly [K in keyof typeof RECORD_PLACEHOLDER]: string };
 
@@ -56,11 +56,36 @@ function mapDom(n: DomNode, text: (s: string) => string, attr: (k: string, v: st
   return [tag, a, flags, ...kids.map((c): DomChild => (typeof c === 'string' ? text(c) : Array.isArray(c) ? mapDom(c, text, attr) : { d: mapDom(c.d, text, attr) }))];
 }
 
+const BIZ_NO = /(?<!\d)\d{3}-\d{2}-\d{5}(?!\d)/g;
+const MASKED_ATTRS = new Set(['title', 'value', 'aria-label', 'alt']);
+const nodeKids = (n: DomNode): DomNode[] => (n.slice(3) as DomChild[]).flatMap((c) => (typeof c === 'string' ? [] : [Array.isArray(c) ? c : c.d]));
+const within = (n: DomNode, test: (x: DomNode) => boolean): boolean => nodeKids(n).some((k) => test(k) || within(k, test));
+const ownText = (n: DomNode): string => [...(n.slice(3) as DomChild[]).filter((c): c is string => typeof c === 'string'), ...Object.values(n[1] || {})].join(' ');
+const maskText = (s: string): string => s.split(/(\d{3}-\d{2}-\d{5})/).map((x, i) => (i % 2 ? x : x.replace(/[가-힣]/g, '가').replace(/[A-Za-z]/g, 'a').replace(/\d/g, '0'))).join('');
+
+/** 다른 사업자의 번호가 있는 표 줄(가장 안쪽 tr). 상호·대표자·금액은 모양으로 알아볼 수 없어서 줄째로 가린다. */
+const othersRow = (n: DomNode, known: (bizNo: string) => boolean): boolean => {
+  const other = (x: DomNode) => [...ownText(x).matchAll(BIZ_NO)].some((m) => !known(m[0]));
+  return n[0] === 'tr' && !within(n, (x) => x[0] === 'tr') && within(n, other);
+};
+
+/** 다른 사업자 줄의 글자를 자리만 남긴다(한글은 '가', 영문은 'a', 숫자는 '0'). 사업자번호는 뒤이은 지우기가 자리값으로 바꾼다. */
+function maskOthers(n: DomNode, known: (bizNo: string) => boolean): DomNode {
+  if (othersRow(n, known)) return mapDom(n, maskText, (k, v) => (MASKED_ATTRS.has(k) ? maskText(v) : v));
+  const [tag, attrs, flags, ...kids] = n;
+  return [tag, attrs, flags, ...kids.map((c): DomChild => (typeof c === 'string' ? c : Array.isArray(c) ? maskOthers(c, known) : { d: maskOthers(c.d, known) }))];
+}
+
+const scrubDom = (n: DomNode, known: (bizNo: string) => boolean): DomNode => mapDom(maskOthers(n, known), scrubPrivacy, (_, v) => scrubPrivacy(v));
+
+/** 증명 실행에는 거래처가 없으므로 자리값으로 바뀐 거래처 번호도 다른 사업자의 것이다. */
+const knownInRecording = (flow: string) => (bizNo: string) => bizNo === dashedBiz(RECORD_PLACEHOLDER.bizNo) || (!flow.startsWith('hometax.cert.') && bizNo === dashedBiz(RECORD_COUNTERPART.bizNo));
+
 const scrubStrings = (v: unknown): unknown =>
   typeof v === 'string' ? scrubPrivacy(v) : Array.isArray(v) ? v.map(scrubStrings) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, scrubStrings(x)])) : v;
 
 const scrubEvent = (e: RecEvent): RecEvent =>
-  e.k === 'node' ? e : e.k === 'snap' ? { ...(scrubStrings(e) as typeof e), root: e.root } : e.k === 'head' ? { ...(scrubStrings(e) as typeof e), parts: e.parts } : (scrubStrings(e) as RecEvent);
+  e.k === 'node' ? e : e.k === 'net' ? { ...(scrubStrings(e) as typeof e), keys: [...new Set(e.keys.flatMap((k) => (KEY_NAME.test(k) ? [k] : k.includes('{') ? bodyKeys(k).keys : [])))] } : e.k === 'snap' ? { ...(scrubStrings(e) as typeof e), root: e.root } : e.k === 'head' ? { ...(scrubStrings(e) as typeof e), parts: e.parts } : (scrubStrings(e) as RecEvent);
 
 const QUERY_KEEP = new Set(['w2xPath', 'tmIdx', 'tm2lIdx', 'tm3lIdx', 'actionId', 'screenId', 'popupYn', 'realScreenId', 'menuCd', 'ClipID']);
 const ACTION_RE = /["']?actionId["']?\s*[:=]\s*["']?([A-Za-z0-9_]{4,40})/;
@@ -80,25 +105,39 @@ export function scrubUrl(u: string): string {
   return `${url.origin === REL ? '' : url.origin}${url.pathname}${q.length ? `?${q.join('&')}` : ''}${u.startsWith('#') ? '#' : ''}`;
 }
 
+/** 요청 칸 이름으로 남겨도 되는 모양. 이 모양이 아니면 값이 섞인 것이라 남기지 않는다. */
+const KEY_NAME = /^[A-Za-z_$][\w$[\]-]{0,39}(?:\.[\w$[\]-]{1,40}){0,3}$/;
+/** 홈택스는 요청 본문의 JSON 뒤에 이 표시와 확인 글을 붙여 보낸다. */
+const BODY_TAIL = '<nts<nts>nts>';
+
+function jsonBody(body: string): unknown {
+  const tail = body.lastIndexOf(BODY_TAIL);
+  try {
+    return JSON.parse(tail < 0 ? body : body.slice(0, tail)) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+/** 요청 본문에서 칸 이름만 뽑는다. 읽을 수 없는 본문은 아무것도 남기지 않는다. */
 function bodyKeys(body: string | null): { keys: string[]; action: string | null } {
   if (!body) return { keys: [], action: null };
   const action = ACTION_RE.exec(body)?.[1] ?? null;
-  try {
-    const j = JSON.parse(body) as unknown;
-    const keys = new Set<string>();
-    const walk = (x: unknown, prefix: string, depth: number) => {
-      if (!x || typeof x !== 'object' || depth > 2) return;
-      for (const [k, v] of Object.entries(x)) {
-        keys.add(prefix + k);
-        walk(v, `${prefix}${k}.`, depth + 1);
-      }
-    };
-    walk(j, '', 0);
-    return { keys: [...keys].slice(0, 80), action };
-  } catch {
-    return { keys: [...new URLSearchParams(body).keys()].slice(0, 80), action };
-  }
+  const keys = new Set<string>();
+  const walk = (x: unknown, prefix: string, depth: number) => {
+    if (!x || typeof x !== 'object' || depth > 2) return;
+    for (const [k, v] of Object.entries(x)) {
+      keys.add(prefix + k);
+      walk(v, `${prefix}${k}.`, depth + 1);
+    }
+  };
+  const json = jsonBody(body);
+  if (json !== undefined) walk(json, '', 0);
+  else for (const k of new URLSearchParams(body).keys()) keys.add(k);
+  return { keys: [...keys].filter((k) => KEY_NAME.test(k)).slice(0, 80), action };
 }
+
+const bodiesLeft = (e: RecEvent): boolean => e.k === 'net' && e.keys.some((k) => !KEY_NAME.test(k));
 
 export interface RunRecorderInput {
   dir: string;
@@ -138,6 +177,7 @@ export class RunRecorder {
   private readonly lastRoot = new Map<string, string>();
   private readonly cleanups: Array<() => Promise<void> | void> = [];
   private readonly opening = new Set<Promise<void>>();
+  private readonly placed = new Set<string>();
   private readonly secretSpans: Array<[number, number]> = [];
   private secretSince: number | null = null;
   private closed = false;
@@ -191,6 +231,7 @@ export class RunRecorder {
     if (this.closed) return;
     await Promise.all([...this.pages.keys()].map((p) => this.flush(p)));
     await Promise.all(this.opening);
+    for (const [page, id] of this.pages) if (!page.isClosed()) this.place(page, id);
     this.closed = true;
     await Promise.all([...this.pages.keys()].filter((p) => !p.isClosed()).map((p) => p.evaluate(STOP_EXPR).catch(() => {})));
     this.write({ k: 'end', t: this.t(), status, code });
@@ -209,7 +250,7 @@ export class RunRecorder {
     const onNav = (f: ReturnType<Page['mainFrame']>) => {
       if (f === page.mainFrame()) this.write({ k: 'nav', t: this.t(), p: id, url: scrubUrl(f.url()) });
     };
-    const onLoad = () => void this.poll(page);
+    const onLoad = () => void (this.polling.get(page) ?? Promise.resolve()).then(() => this.poll(page));
     const onReq = (r: Request) => {
       if (r.resourceType() !== 'document' && r.resourceType() !== 'xhr' && r.resourceType() !== 'fetch') return;
       void r.response().then((res: Response | null) => {
@@ -219,7 +260,10 @@ export class RunRecorder {
       }, () => {});
     };
     const onDialog = (d: Dialog) => this.write({ k: 'dialog', t: this.t(), p: id, type: d.type(), msg: this.scrub(d.message()) });
-    const onClose = () => this.write({ k: 'close', t: this.t(), p: id });
+    const onClose = () => {
+      this.place(page, id);
+      this.write({ k: 'close', t: this.t(), p: id });
+    };
     page.on('framenavigated', onNav);
     page.on('domcontentloaded', onLoad);
     page.on('request', onReq);
@@ -247,7 +291,7 @@ export class RunRecorder {
   private poll(page: Page): Promise<void> {
     const running = this.polling.get(page);
     if (running) return running;
-    if (page.isClosed()) return Promise.resolve();
+    if (this.closed || page.isClosed()) return Promise.resolve();
     const p = this.drainPage(page).finally(() => this.polling.delete(page));
     this.polling.set(page, p);
     return p;
@@ -275,6 +319,11 @@ export class RunRecorder {
     }
   }
 
+  /** 화면도 이동도 남기지 못한 창(열리고 곧 닫힌 원본 뷰어)의 주소를 남긴다. 주소가 없으면 재생이 그 창을 열 수 없다. */
+  private place(page: Page, id: string): void {
+    if (!this.placed.has(id) && /^https?:/.test(page.url())) this.write({ k: 'nav', t: this.t(), p: id, url: scrubUrl(page.url()) });
+  }
+
   private inSecret(at: number): boolean {
     return (this.secretSince !== null && at >= this.secretSince) || this.secretSpans.some(([from, to]) => at >= from && at <= to);
   }
@@ -293,7 +342,7 @@ export class RunRecorder {
   }
 
   private scrubNode(n: DomNode): DomNode {
-    return mapDom(n, (s) => this.scrub(s), (k, v) => (URL_ATTRS.has(k) ? scrubPrivacy(scrubUrl(v)) : this.scrub(v)));
+    return mapDom(maskOthers(n, (b) => b === dashedBiz(RECORD_PLACEHOLDER.bizNo) || this.swaps.some(([from]) => from === b)), (s) => this.scrub(s), (k, v) => (URL_ATTRS.has(k) ? scrubPrivacy(scrubUrl(v)) : this.scrub(v)));
   }
 
   private t(): number {
@@ -302,6 +351,7 @@ export class RunRecorder {
 
   private write(e: RecEvent): void {
     if (this.closed && e.k !== 'end') return;
+    if (e.k === 'snap' || e.k === 'nav') this.placed.add(e.p);
     fs.writeSync(this.fd, `${JSON.stringify(scrubEvent(e))}\n`);
   }
 }
@@ -322,9 +372,22 @@ const withoutHashes = (line: string): string => {
 /**
  * 녹화 파일에 남은 개인·사업자 값(privacyFindings). 노드 해시(node.h, 자식 #, snap.root)와 패키지 부분 다이제스트(head.parts)는
  * 화면 글이 아니라 내용 주소라 지우기가 바꾸지 않으므로 보지 않는다. 16자리 hex 안의 숫자가 휴대폰 번호 모양일 수 있다.
+ * 칸 이름 자리에 남은 요청 본문과, 가리지 않은 다른 사업자의 표 줄도 찾는다.
  */
 export function recordingPrivacyFindings(text: string): string[] {
-  return [...privacyFindings(text.split('\n').map(withoutHashes).join('\n')), ...secretActFindings(text)];
+  const r = parseRecording(text);
+  const known = knownInRecording(r.head.flow);
+  const others = [...r.pool].some(([h, n]) => {
+    if (n[0] !== 'tr') return false;
+    const row = expand(r.pool, h);
+    return othersRow(row, known) && JSON.stringify(scrubDom(row, known)) !== JSON.stringify(row);
+  });
+  return [
+    ...privacyFindings(text.split('\n').map(withoutHashes).join('\n')),
+    ...(r.events.some(bodiesLeft) ? ['요청 본문'] : []),
+    ...(others ? ['다른 사업자의 줄'] : []),
+    ...secretActFindings(text),
+  ];
 }
 
 
@@ -390,7 +453,7 @@ export function rescrubRecording(text: string): string {
   const root = (h: string): string => {
     const known = roots.get(h);
     if (known) return known;
-    const next = nodes.intern(mapDom(expand(r.pool, h), scrubPrivacy, (_, v) => scrubPrivacy(v)), (k, n) => void pool.set(k, n));
+    const next = nodes.intern(scrubDom(expand(r.pool, h), knownInRecording(r.head.flow)), (k, n) => void pool.set(k, n));
     roots.set(h, next);
     return next;
   };

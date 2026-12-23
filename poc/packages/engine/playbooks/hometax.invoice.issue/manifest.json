@@ -1,6 +1,6 @@
 {
  "id": "hometax.invoice.issue",
- "version": "2.6.1",
+ "version": "2.6.2",
  "kind": "playbook",
  "portal": "hometax",
  "title": "invoice.title",
@@ -20,7 +20,7 @@
  "lookupsUsed": [
   {
    "id": "hometax.invoice.lookup",
-   "version": "1.3.0",
+   "version": "1.4.0",
    "digest": "0000000000000000000000000000000000000000000000000000000000000000"
   }
  ],

@@ -505,11 +505,12 @@ export class AccountService {
   async checkout(s: BillingCaller): Promise<{ checkoutUrl: string }> {
     const ref = await this.db.tx(async (q) => {
       await q.one(`SELECT id FROM accounts WHERE id = $1${q.forUpdate}`, [s.accountId]);
-      const sub = await q.one<{ status: string; pg_customer_ref: string }>(`SELECT status, pg_customer_ref FROM subscriptions WHERE account_id = $1${q.forUpdate}`, [s.accountId]);
+      const sub = await q.one<{ status: string; pg_customer_ref: string; renew_at: number | null; last_payment_key: string | null }>(`SELECT status, pg_customer_ref, renew_at, last_payment_key FROM subscriptions WHERE account_id = $1${q.forUpdate}`, [s.accountId]);
       if (sub?.status === 'active') fail('request.param_rejected');
       if (sub && sub.status !== 'canceled') return sub.pg_customer_ref;
       const next = `cus_${randomToken(18)}`;
-      if (sub) await q.run("UPDATE subscriptions SET status = 'pending', renew_at = NULL, pg_event_at = NULL, pg_customer_ref = $1 WHERE account_id = $2", [next, s.accountId]);
+      const paidUntil = sub?.last_payment_key && Number(sub.renew_at ?? 0) > this.now() ? Number(sub.renew_at) : null;
+      if (sub) await q.run("UPDATE subscriptions SET status = 'pending', renew_at = $3, pg_event_at = NULL, pg_customer_ref = $1 WHERE account_id = $2", [next, s.accountId, paidUntil]);
       else await q.run("INSERT INTO subscriptions (account_id, plan, status, period, renew_at, pg_customer_ref) VALUES ($1, 'standard', 'pending', 'month', NULL, $2)", [s.accountId, next]);
       return next;
     });
@@ -529,9 +530,11 @@ export class AccountService {
 
   async billingCardPage(ref: string, nonce: string): Promise<{ status: number; html: string }> {
     const b = this.billingOrFail();
-    const sub = REF_RE.test(ref) ? await this.db.one<{ status: string; account_id: string }>('SELECT status, account_id FROM subscriptions WHERE pg_customer_ref = $1', [ref]) : undefined;
+    const sub = REF_RE.test(ref) ? await this.cardSub(ref) : undefined;
     if (!sub || (sub.status !== 'pending' && sub.status !== 'past_due'))
       return { status: 404, html: this.resultPage('결제 창이 만료됐어요', '앱에서 구독하기를 다시 눌러 주세요.', nonce) };
+    if (!(await this.settleCharges(sub.account_id))) return this.chargeOpenPage(nonce);
+    if ((await this.cardSub(ref))?.status === 'active') return this.subscribedPage(nonce);
     const base = `${this.d.publicOrigin}/v1/billing/card`;
     const ent = sub.status === 'pending' ? await this.entitlement(sub.account_id) : null;
     const trialEndsAt = ent?.state === 'trial' && ent.until !== null ? ent.until : undefined;
@@ -542,33 +545,54 @@ export class AccountService {
     const b = this.billingOrFail();
     const bad = () => ({ status: 400, html: this.resultPage('카드를 등록하지 못했어요', '앱에서 구독하기를 다시 눌러 주세요.', nonce) });
     if (!REF_RE.test(customerKey) || !/^[A-Za-z0-9_=.-]{1,300}$/.test(authKey)) return bad();
-    const sub = await this.db.one<{ status: string; account_id: string }>('SELECT status, account_id FROM subscriptions WHERE pg_customer_ref = $1', [customerKey]);
+    const before = await this.cardSub(customerKey);
+    if (!before || before.status === 'canceled') return bad();
+    if (!(await this.settleCharges(before.account_id))) return this.chargeOpenPage(nonce);
+    const sub = await this.cardSub(customerKey);
     if (!sub || sub.status === 'canceled') return bad();
-    if (sub.status === 'active') return { status: 200, html: this.resultPage('구독 중이에요', '이미 등록이 끝났어요. 앱으로 돌아가세요.', nonce) };
+    if (sub.status === 'active') return this.subscribedPage(nonce);
     const key = await b.issueBillingKey({ authKey, customerKey });
     if (!key) return bad();
     const now = this.now();
     const ent = sub.status === 'pending' ? await this.entitlement(sub.account_id) : null;
-    if (ent?.state === 'trial' && ent.until !== null && ent.until > now) {
-      const n = await this.db.run(
-        "UPDATE subscriptions SET billing_key_sealed = $2, charge_attempts = 0, next_charge_at = NULL, renew_at = $3, status = 'active' WHERE pg_customer_ref = $1 AND status = 'pending'",
-        [customerKey, sealAead(this.d.billingKeySealKey!, bkAad(customerKey), Buffer.from(key.billingKey, 'utf8')), ent.until],
-      );
-      if (n !== 1) return bad();
+    const until = ent?.until ?? null;
+    const saved = await this.db.tx(async (q) => {
+      const s = await q.one<{ status: string }>(`SELECT status FROM subscriptions WHERE pg_customer_ref = $1${q.forUpdate}`, [customerKey]);
+      if (s?.status !== sub.status) return 'changed' as const;
+      if (await this.chargeOpen(q, sub.account_id)) return 'open' as const;
+      await q.run("UPDATE subscriptions SET billing_key_sealed = $2, charge_attempts = 0, next_charge_at = NULL, renew_at = CASE WHEN status = 'pending' THEN $3 ELSE renew_at END, status = $4 WHERE pg_customer_ref = $1", [
+        customerKey,
+        sealAead(this.d.billingKeySealKey!, bkAad(customerKey), Buffer.from(key.billingKey, 'utf8')),
+        until ?? now,
+        until === null ? s.status : 'active',
+      ]);
+      return 'saved' as const;
+    });
+    if (saved === 'open') return this.chargeOpenPage(nonce);
+    if (saved === 'changed') return bad();
+    if (until !== null) {
       await this.db.run('INSERT INTO consents (account_id, version, at) VALUES ($1, $2, $3) ON CONFLICT (account_id, version) DO NOTHING', [sub.account_id, TERMS_VERSION, now]);
       this.d.onEvent?.(`account.billing_key_issued_trial.${b.mode}`);
-      return { status: 200, html: this.resultPage('카드를 등록했어요', `무료 체험은 그대로 이어져요. ${kstDateLabel(ent.until)}부터 매월 ${PLAN.amountKrw.toLocaleString('ko-KR')}원이 자동 결제돼요. 그 전에 해지하면 결제되지 않아요.`, nonce) };
+      if (ent!.state === 'paid') return this.subscribedPage(nonce);
+      return { status: 200, html: this.resultPage('카드를 등록했어요', `무료 체험은 그대로 이어져요. ${kstDateLabel(until)}부터 매월 ${PLAN.amountKrw.toLocaleString('ko-KR')}원이 자동 결제돼요. 그 전에 해지하면 결제되지 않아요.`, nonce) };
     }
-    const n = await this.db.run(
-      "UPDATE subscriptions SET billing_key_sealed = $2, charge_attempts = 0, next_charge_at = NULL, renew_at = CASE WHEN status = 'pending' THEN $3 ELSE renew_at END WHERE pg_customer_ref = $1 AND status IN ('pending', 'past_due')",
-      [customerKey, sealAead(this.d.billingKeySealKey!, bkAad(customerKey), Buffer.from(key.billingKey, 'utf8')), now],
-    );
-    if (n !== 1) return bad();
     await this.db.run('INSERT INTO consents (account_id, version, at) SELECT account_id, $2, $3 FROM subscriptions WHERE pg_customer_ref = $1 ON CONFLICT (account_id, version) DO NOTHING', [customerKey, TERMS_VERSION, now]);
     this.d.onEvent?.(`account.billing_key_issued.${b.mode}`);
     const r = await this.chargeRef(customerKey);
     if (r === 'paid') return { status: 200, html: this.resultPage('구독을 시작했어요', `${PLAN.amountKrw.toLocaleString('ko-KR')}원이 결제됐어요. 다음 달 같은 날짜에 자동으로 결제돼요.`, nonce) };
     if (r === 'declined') return { status: 402, html: this.resultPage('결제가 승인되지 않았어요', '카드 한도나 상태를 확인하고 다른 카드로 다시 시도해 주세요.', nonce) };
+    return this.chargeOpenPage(nonce);
+  }
+
+  private async cardSub(ref: string): Promise<{ status: string; account_id: string } | undefined> {
+    return this.db.one<{ status: string; account_id: string }>('SELECT status, account_id FROM subscriptions WHERE pg_customer_ref = $1', [ref]);
+  }
+
+  private subscribedPage(nonce: string): { status: number; html: string } {
+    return { status: 200, html: this.resultPage('구독 중이에요', '이미 등록이 끝났어요. 앱으로 돌아가세요.', nonce) };
+  }
+
+  private chargeOpenPage(nonce: string): { status: number; html: string } {
     return { status: 202, html: this.resultPage('결제를 확인하고 있어요', '잠시 뒤 앱에서 구독 상태를 확인해 주세요. 두 번 결제되지는 않아요.', nonce) };
   }
 
@@ -650,7 +674,7 @@ export class AccountService {
     return 'declined';
   }
 
-  /** 됐다고 확인한 청구를 적고 구독을 한 달 늘린다. 프로모션이 더 길면 다음 결제는 그 뒤다. */
+  /** 됐다고 확인한 청구를 적고 구독을 한 달 늘린다. 프로모션이 더 길면 다음 결제는 그 뒤다. 그 사이 다시 구독하러 온 계정이면 낸 기간만 옮겨 적는다. */
   private async settlePaid(orderId: string, accountId: string, key: string | null, at: number): Promise<void> {
     const b = this.billingOrFail();
     const [, ref, start] = CHARGE_ORDER.exec(orderId)!;
@@ -659,8 +683,8 @@ export class AccountService {
       const a = await q.one<{ promo_until: number | null }>('SELECT promo_until FROM accounts WHERE id = $1', [accountId]);
       await this.recordPayment(q, orderId, accountId, b.mode, key, 'paid', at);
       await q.run(
-        "UPDATE subscriptions SET status = CASE WHEN status = 'canceled' THEN status ELSE 'active' END, renew_at = $2, charge_attempts = 0, next_charge_at = NULL, last_payment_key = $4, last_paid_at = $5, last_paid_amount = $6 WHERE pg_customer_ref = $1 AND renew_at = $3",
-        [`cus_${ref!}`, Math.max(addMonthKst(period), Number(a?.promo_until ?? -1) + 1), period, key, at, PLAN.amountKrw],
+        "UPDATE subscriptions SET status = CASE WHEN status = 'canceled' OR pg_customer_ref <> $1 THEN status ELSE 'active' END, renew_at = $2, charge_attempts = 0, next_charge_at = NULL, last_payment_key = $4, last_paid_at = $5, last_paid_amount = $6 WHERE account_id = $7 AND ((pg_customer_ref = $1 AND renew_at = $3) OR (pg_customer_ref <> $1 AND billing_key_sealed IS NULL))",
+        [`cus_${ref!}`, Math.max(addMonthKst(period), Number(a?.promo_until ?? -1) + 1), period, key, at, PLAN.amountKrw, accountId],
       );
     });
     this.d.onEvent?.(`account.billing_charged.${b.mode}`);
@@ -691,6 +715,11 @@ export class AccountService {
     return known;
   }
 
+  /** 답을 못 받은 청구가 있는지. settleCharges가 물을 수 있는 지금 모드(시험·실결제) 것만 본다. */
+  private async chargeOpen(q: Sql, accountId: string): Promise<boolean> {
+    return !!(await q.one("SELECT 1 FROM payments WHERE account_id = $1 AND status = 'charging' AND mode = $2", [accountId, this.d.payments.billing?.mode ?? '']));
+  }
+
   /**
    * 프로모션 끝을 정하고 다음 결제를 그 뒤로 미룬다. 이미 낸 기간은 줄이지 않는다.
    * 답을 못 받은 청구가 있으면 결제일은 그대로 두고 false(그 청구가 됐으면 settlePaid가 미룬다).
@@ -699,7 +728,7 @@ export class AccountService {
     const s = await q.one<{ status: string; renew_at: number | null; last_paid_at: number | null; billing_key_sealed: Buffer | null }>(`SELECT status, renew_at, last_paid_at, billing_key_sealed FROM subscriptions WHERE account_id = $1${q.forUpdate}`, [id]);
     const a = (await q.one<{ created_at: number; promo_until: number | null }>('SELECT created_at, promo_until FROM accounts WHERE id = $1', [id]))!;
     await q.run('UPDATE accounts SET promo_until = $2 WHERE id = $1', [id, until]);
-    if (await q.one("SELECT 1 FROM payments WHERE account_id = $1 AND status = 'charging'", [id])) return false;
+    if (await this.chargeOpen(q, id)) return false;
     if (s && s.renew_at !== null && (s.status === 'active' || s.status === 'past_due' || (s.status === 'pending' && s.billing_key_sealed))) {
       const renew = Number(s.renew_at);
       const pushed = a.promo_until !== null && renew === Number(a.promo_until) + 1;
@@ -843,7 +872,7 @@ export class AccountService {
     if (sub && renew !== null) {
       if (sub.status === 'active' && renew > now) return { state: 'paid', until: renew };
       if ((sub.status === 'active' || sub.status === 'past_due') && renew + BILLING.pastDueGraceMs > now) return { state: 'paid', until: renew + BILLING.pastDueGraceMs };
-      if (sub.status === 'canceled' && renew > now && renew >= free) return { state: 'paid', until: renew };
+      if ((sub.status === 'canceled' || sub.status === 'pending') && renew > now && renew >= free) return { state: 'paid', until: renew };
     }
     if (free > now) return { state: 'trial', until: free };
     return { state: 'none', until: null };

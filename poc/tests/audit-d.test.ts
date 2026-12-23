@@ -19,13 +19,14 @@ import {
   type SummaryLine,
 } from '../apps/desktop/src/approval-gate.ts';
 import { childEnv } from '../apps/desktop/src/child-env.ts';
-import { GestureClock, isGestureKey, isTypingKey, RateWindow } from '../apps/desktop/src/gesture.ts';
+import { GestureClock, isGestureKey, isTypingKey, RateWindow, WakePress } from '../apps/desktop/src/gesture.ts';
+import { refusedOnWakePress } from '../apps/desktop/src/ipc.ts';
 import { today as fixtureToday } from '../apps/desktop/src/h01-fixture.ts';
 import { DEBUG_SWITCHES, findDebugSwitch } from '../apps/desktop/src/harden.ts';
 import { MAX_TRIES, PICK_TTL_MS, PickStore } from '../apps/desktop/src/pick-store.ts';
 import { parseSecretNeeded, SecretWindowCoordinator } from '../apps/desktop/src/secret-labels.ts';
 import { interpret, type Counterparty } from '../apps/desktop/src/shell-model.ts';
-import { fatalText, NOTE, ShellRuns, vaultNotice } from '../apps/desktop/src/shell-runs.ts';
+import { CERT_LOOKED, CERT_REFUSED, fatalText, NOTE, ShellRuns, vaultNotice } from '../apps/desktop/src/shell-runs.ts';
 import { loadTokens } from '../apps/desktop/src/shell-tokens.ts';
 import { smokeRootPlan } from '../apps/desktop/src/smoke-plan.ts';
 
@@ -154,6 +155,29 @@ describe('audit-d: D4 사용자 동작 결속(N-27)', () => {
     assert.equal(isTypingKey({ type: 'keyDown' }), true);
     assert.equal(isTypingKey({ type: 'keyUp' }), false);
     assert.equal(isTypingKey({ type: 'char' }), false);
+  });
+
+  it('다른 앱에서 돌아온 첫 누름만 표시하고, 다시 누르거나 글쇠를 치면 푼다(ADR-094)', () => {
+    const w = new WakePress();
+    w.press(100);
+    assert.equal(w.on, false);
+    w.woke(1000);
+    w.press(1450);
+    assert.equal(w.on, true);
+    w.press(1480);
+    assert.equal(w.on, false, '두 번째 누름은 막지 않는다');
+    w.woke(2000);
+    w.press(2600);
+    assert.equal(w.on, false, '0.5초가 지났다');
+    w.woke(3000);
+    w.press(3100);
+    w.key();
+    assert.equal(w.on, false);
+    for (const m of ['run.prepare', 'bulk.issue', 'billing.subscribe', 'secret.answer', 'docs.delete', 'counterparty.delete', 'account.delete']) assert.ok(refusedOnWakePress(m, {}), m);
+    for (const m of ['shell.surface', 'counterparties.list', 'request.send', 'bank.overview', 'run.redraft']) assert.ok(!refusedOnWakePress(m, {}), m);
+    assert.ok(!refusedOnWakePress('secret.answer', { reqId: 'r1', cancel: true }), '비밀번호 요청 [취소]');
+    assert.ok(!refusedOnWakePress('account.wipe', { confirm: false }), '지우기 [그만두기]');
+    assert.ok(refusedOnWakePress('account.wipe', { confirm: true }), '지우고 로그인');
   });
 
   it('RateWindow allows 3 per 60s and refuses the 4th', () => {
@@ -361,7 +385,7 @@ describe('audit-d: D13 셸 문구·이벤트 연결', () => {
     assert.equal(NOTE['checkpoint.expect_failed'], NOTE['step.target_not_found']);
   });
 
-  it('제품 플레이북(packages/engine/playbooks)의 스텝 멈춤 코드마다 NOTE 문구가 있다(s19d·s19f 포함, 값 없음)', () => {
+  it('제품 플레이북(packages/engine/playbooks)의 스텝 멈춤 코드마다 NOTE 문구가 있다(s19d·s19f 포함, 값 없음). 신청 목록을 읽고 끝난 증명서는 카드가 따로 말한다', () => {
     const dir = new URL('../packages/engine/playbooks/', import.meta.url);
     const codes = new Set<string>();
     for (const id of fs.readdirSync(dir).filter((n) => fs.existsSync(new URL(`${n}/playbook.json`, dir)))) {
@@ -375,7 +399,7 @@ describe('audit-d: D13 셸 문구·이벤트 연결', () => {
       walk(JSON.parse(fs.readFileSync(new URL(`${id}/playbook.json`, dir), 'utf8')));
     }
     assert.ok(codes.has('assert.input_mismatch') && codes.has('assert.total_mismatch'));
-    for (const c of codes) assert.ok(NOTE[c] && /아무것도 발급하지 않았어요\.$/.test(NOTE[c]!), c);
+    for (const c of codes) if (!CERT_REFUSED[c] && !CERT_LOOKED.has(c)) assert.ok(NOTE[c] && /아무것도 발급하지 않았어요\.$/.test(NOTE[c]!), c);
   });
 
   it('portalNotice is carried as plain text in the run view', async () => {

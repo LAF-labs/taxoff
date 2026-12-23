@@ -11,13 +11,14 @@ import { createBankChat } from './shell-bank-chat.js';
 import { createReportScreen, neverFetched, SYNC_ERR } from './shell-report.js';
 import { simpleDraft, simpleForm, simpleIdentity, SIMPLE_ERR } from './shell-simple.js';
 import { createBulk } from './shell-bulk.js';
+import { createAddressCards } from './shell-address.js';
 import { SCREEN_TARGET } from './shell-screens.js';
 import { createFeedback, FEEDBACK_DONE } from './shell-feedback.js';
 import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
 import { chipRow, cpState, docIssuer, docMark, findBox, findCps, findIn, firstSound, sortMenu } from './shell-lists.js';
 import { lockScreen } from './shell-lock.js';
 import { bizDigits, bizNoInput, checkFields, dateInput, emailInput, field, fieldBox, fieldError, keys, LIMITS, secretInput, selectInput, textInput, vaultSecret } from './fields.js';
-import { dayText, historyCard, DONE_MAIL_TEXT, GESTURE_TEXT, josa, batchCard, btn, cpGroup, setHead, setItem, setLink, setList, CHIP, emptyState, noteGroup, CHROME_GUIDE_TEXT, ISSUE_DATE_HELD_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, ISSUE_AGE_TEXT, issuedLongAgo, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, steps, browserPane, webPane, browserTabs, webNavButtons, webScreen, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, hmText, pageBack, kstDay, kstToday, seenAgo } from './shell-views.js';
+import { dayText, historyCard, setMore, DONE_MAIL_TEXT, GESTURE_TEXT, josa, batchCard, btn, cpGroup, setHead, setItem, setLink, setList, CHIP, emptyState, noteGroup, CHROME_GUIDE_TEXT, ISSUE_DATE_HELD_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, ISSUE_AGE_TEXT, issuedLongAgo, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, settling, steps, browserPane, webPane, browserTabs, webNavButtons, webScreen, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, hmText, pageBack, kstDay, kstToday, seenAgo } from './shell-views.js';
 
 const call = (m, p) => window.sax.call(m, p);
 const $ = (s) => document.querySelector(s);
@@ -63,6 +64,7 @@ const state = {
   actSel: null,
   authAsk: null,
   docChecking: false,
+  issueChecking: 0,
   cpQ: '',
   cpShown: { key: '', n: 0 },
   cpSort: 'recent',
@@ -75,6 +77,9 @@ const state = {
   pop: null,
   docImport: null,
   docLocked: new Set(),
+  docPreview: new Map(),
+  docPreviewing: false,
+  docPreviewFailed: null,
   docRefresh: { rows: [], auto: false },
   docBusy: false,
   docDraft: null,
@@ -300,6 +305,7 @@ const act = {
   openRunDoc: (run, reveal = false) => runDoc(run).then((d) => (d ? (reveal ? act.revealDoc(d.id) : act.openDoc(d.id)) : toast(NO_FILE_TEXT))),
   supplier: () => state.boot.profiles.business.name,
   open: (id) => openPanel({ kind: 'run', id }),
+  runShown: (id) => state.panel?.kind === 'run' && state.panel.id === id,
   webOpen: () => webCall('web.open', {}, true),
   webSelect: (id) => webCall('web.select', { id }),
   webClose: (id) => call('web.close', { id }).catch((e) => toast(human(e))),
@@ -426,6 +432,8 @@ const act = {
       draftError(id, human(e, { bad_amount: '금액을 다시 확인해 주세요. 예: 330만원, 3,300,000' }), 'amount', { amount: String(text) });
     }
   },
+  addressCard: (run, title) => addresses.card(run, title),
+  addressLine: (id) => addresses.line(id),
   resume: (id) => handoffCall('run.resume', id),
   retryCert: (id) => handoffCall('run.retryCert', id),
   simpleDone: (id) => handoffCall('run.simpleDone', id),
@@ -456,6 +464,14 @@ const act = {
     } catch {
       toast('다시 시작하지 못했어요. 같은 요청을 대화에 다시 말해 주세요');
     }
+  },
+  checkIssued: async (id) => {
+    state.issueChecking++;
+    const r = await call('issue.check', { id }).catch(() => null);
+    state.issueChecking--;
+    const result = r?.result ?? 'failed';
+    if (result === 'setup') void reopenSetup(r.setup[0]);
+    else if (SYNC_ERR[result] && state.runs.get(id)?.inDoubt) toast(SYNC_ERR[result]);
   },
   redraft: async (id) => {
     if (state.runs.get(id)?.cert) return act.restart(id);
@@ -911,10 +927,7 @@ function renderOnboarding() {
   if (!onbActive()) {
     old?.remove();
     shade();
-    if (chat.input) {
-      chat.input.disabled = false;
-      chat.input.placeholder = '세금계산서 발급이나 지난 발급, 매출을 말해 주세요';
-    }
+    if (chat.input) chat.input.disabled = false;
     return;
   }
   const at = old?.contains(document.activeElement) ? document.activeElement : null;
@@ -1323,6 +1336,7 @@ async function sendBulk(text) {
   }
 }
 
+const addresses = createAddressCards({ call, putRun, stop: (id) => act.stop(id), toast });
 const bulk = createBulk({
   call,
   importDoc: (o) => importDoc(o),
@@ -1658,8 +1672,8 @@ function renderRun(run) {
   // 승인 카드(별도 화면)가 떠 있는 동안 승인 대기 줄은 숨긴다: 카드 머리와 같은 내용이다(인수 시험 11-28 #10). 렌더러는 카드가 어느 실행 것인지 받지 않으므로 상태로 고른다.
   el.hidden = state.barActive && run.status === 'waiting';
   const old = chat.thread.querySelector(`[data-run="${run.id}"]`);
-  if (old) old.replaceWith(el);
-  else appendThread(el);
+  if (old && old !== el) old.replaceWith(el);
+  else if (!old) appendThread(el);
   if (old && (chat.thread.lastElementChild === el || run.status === 'waiting')) followEnd(wasNear);
   renderHandoff();
 }
@@ -1813,6 +1827,7 @@ function openPanel(p) {
   state.panel = p;
   $('#app').classList.toggle('panel-closed', !p);
   $('#app').classList.toggle('panel-inbox', p?.kind === 'board');
+  for (const b of document.querySelectorAll('[data-more-run]')) setMore(b, act.runShown(b.dataset.moreRun));
   renderPanel();
   renderTitlebar();
 }
@@ -2012,7 +2027,8 @@ function docEntries() {
     .filter((d) => !d.noFile && !taken.has(d.id) && !olderCopy(d))
     .map((d) => {
       const issuer = d.kind === '세금계산서' ? null : docIssuer(d);
-      return { key: d.id, kind: d.kind === '세금계산서' ? 'tax' : issuer ? 'cert' : 'mine', name: d.name, on: d.issuedOn, issuer, doc: d };
+      const kind = d.kind === '세금계산서' ? 'tax' : issuer ? 'cert' : 'mine';
+      return { key: d.id, kind, name: d.name, on: d.issuedOn ?? (kind === 'mine' ? d.addedOn : null) ?? null, issuer, doc: d };
     });
   return [...issued, ...own];
 }
@@ -2024,6 +2040,7 @@ function pickDoc(key) {
   if (state.docDraft?.id !== key) state.docDraft = null;
   if (state.docEdit !== key) state.docEdit = null;
   state.docSel = key;
+  state.docPreviewFailed = null;
 }
 
 const docGroup = (e) => (e.doc?.vault?.needsUser || e.issued?.kind === 'unsure' ? 'check' : e.kind);
@@ -2079,8 +2096,8 @@ function docRow(e, on) {
     mark: docMark(e.kind, e.issuer),
     name: [named ? docNameInput(e.doc) : e.name, e.doc && state.docLocked.has(e.doc.id) ? lockMark() : null, rf?.on ? repeatMark() : null],
     sub: [
-      [e.doc?.vault?.subjectName, e.kind === 'mine' ? '직접 올림' : e.kind === 'tax' ? null : e.issuer, mdKo(e.on), e.doc?.deleted ? '삭제됐어요' : null].filter(Boolean).join(', '),
-      flag ? [e.issued?.kind === 'unsure' ? '확인 중' : '확인 필요', 'attention'] : late ? [rf.failure ? '새로 발급하지 못했어요' : '새로 발급할 때예요', 'attention'] : null,
+      [e.doc?.vault?.subjectName, e.kind === 'mine' && !e.doc?.issuedOn && e.on ? `${mdKo(e.on)} 올림` : [e.kind === 'mine' ? '직접 올림' : e.kind === 'tax' ? null : e.issuer, mdKo(e.on)].filter(Boolean).join(', '), e.doc?.deleted ? '삭제됐어요' : null].filter(Boolean).join(', '),
+      flag ? [checkingNow(e.issued) ? '확인 중' : '확인 필요', 'attention'] : late ? [rf.failure ? '새로 발급하지 못했어요' : '새로 발급할 때예요', 'attention'] : null,
       e.doc?.profile === 'personal' ? '개인' : null,
     ],
     end: e.kind === 'tax' && e.issued?.total != null ? bigWon(e.issued.total) : null,
@@ -2088,21 +2105,24 @@ function docRow(e, on) {
     still: named,
     onclick: () => (pickDoc(e.key), render()),
     attrs: {
-      role: e.kind === 'cert' && e.doc ? null : 'listitem',
+      role: e.kind === 'cert' || (e.kind === 'mine' && canOpen(e.doc)) ? null : 'listitem',
       'data-doc-row': e.doc?.id ?? null,
       'data-issued-row': e.issued?.runId ?? null,
       'data-kind': e.issued?.kind ?? null,
     },
   });
-  if (e.kind !== 'cert' || !e.doc) return row;
+  if (e.kind === 'tax' || !e.doc) return row;
   const d = e.doc;
+  if (e.kind === 'mine' && !canOpen(d)) return row;
   const rowAct = canOpen(d) ? btn('열기', () => act.openDoc(d.id), '', { 'data-act': 'doc-row-open' }) : btn('다시 발급', () => getDoc(d.docName ?? e.name), '', { 'data-act': 'doc-row-again' });
   return h('div', { class: on ? 'doc-crow is-on' : 'doc-crow', role: 'listitem' }, row, rowAct);
 }
 
+const checkingNow = (x) => x?.kind === 'unsure' && (state.docChecking || (state.runs.has(x.runId) && settling(state.runs.get(x.runId))));
+
 function docStatus(e) {
   const x = e.issued;
-  if (e.kind === 'tax' && x?.kind === 'unsure') return { text: state.docChecking ? '홈택스 자료를 받고 있어요' : '발급됐는지 확인하고 있어요', warn: true };
+  if (e.kind === 'tax' && x?.kind === 'unsure') return { text: state.docChecking ? '홈택스 자료를 받고 있어요' : checkingNow(x) ? '발급됐는지 확인하고 있어요' : '발급됐는지 확인하지 못했어요', warn: true };
   if (e.kind === 'tax' && x) return { text: null, warn: false };
   if (e.doc?.vault?.needsUser) return { text: '확인할 칸이 있어요', warn: true };
   const rf = e.kind === 'cert' ? refreshOf(e.doc) : null;
@@ -2145,9 +2165,34 @@ async function deleteDoc(id) {
     return toast(docErr(err));
   }
   if (state.docSel === id) state.docSel = null;
+  state.docPreview.delete(id);
   toast('지웠어요', 'done');
   await loadDocs();
   renderRail();
+}
+
+const closeCpAsk = () => ((state.cpAsk = null), render());
+async function deleteCp(id) {
+  closeCpAsk();
+  try {
+    state.cps = (await call('counterparty.delete', { id })).counterparties;
+  } catch (e) {
+    return toast(human(e));
+  }
+  if (state.cpSel === id) state.cpSel = null;
+  toast('지웠어요', 'done');
+  render();
+}
+function cpAskModal() {
+  const c = state.cpAsk;
+  return modal({
+    id: 'cp-delete',
+    title: `${josa(c.name, '을')} 삭제할까요?`,
+    body: ['지난 계산서와 받을 돈은 남아요.'],
+    acts: actions(btn('삭제', () => deleteCp(c.id), 'sx-btn-primary sx-btn-lg', { 'data-act': 'cp-delete-yes' }), btn('취소', closeCpAsk, 'sx-btn-lg', { 'data-act': 'cp-delete-no' })),
+    onClose: closeCpAsk,
+    attrs: { 'data-cp-delete': c.id },
+  });
 }
 
 function docAskModal() {
@@ -2160,6 +2205,43 @@ function docAskModal() {
     onClose: closeDocAsk,
     attrs: { 'data-doc-delete': ask.id },
   });
+}
+
+const DOC_PREVIEWS_KEPT = 8;
+async function loadPreview(id) {
+  state.docPreviewing = true;
+  const got = await call('docs.preview', { id }).catch((e) => {
+    if (errText(e) === 'file_missing') void loadDocs();
+    return null;
+  });
+  state.docPreviewing = false;
+  if (state.lock?.locked) return;
+  if (got) {
+    if (state.docPreview.size >= DOC_PREVIEWS_KEPT) state.docPreview.delete(state.docPreview.keys().next().value);
+    state.docPreview.set(id, previewPane(id, got));
+  } else state.docPreviewFailed = id;
+  if (state.view === 'docs') render();
+}
+
+const previewPane = (id, { pages, total, password }) =>
+  pages.length
+    ? h(
+        'div',
+        { class: 'doc-pv', 'data-doc-preview': id },
+        h('button', { type: 'button', class: 'doc-pv-pages', 'aria-label': '열기', 'data-act': 'doc-preview-open', onclick: () => act.openDoc(id) }, ...pages.map((src) => h('img', { src, alt: '' }))),
+        total > pages.length ? btn(`전체 ${total}쪽 열기`, () => act.openDoc(id), '', { 'data-act': 'doc-preview-more' }) : null,
+      )
+    : noPreview(id, password ? '암호가 걸린 파일이에요' : '미리보기가 없는 파일이에요');
+
+const noPreview = (id, text) => h('div', { class: 'doc-pv-none', 'data-doc-preview': id }, icon('doc'), text);
+
+function docPreview(d) {
+  if (!canOpen(d)) return null;
+  const pane = state.docPreview.get(d.id);
+  if (pane) return pane;
+  if (state.docPreviewFailed === d.id) return noPreview(d.id, '미리보기를 불러오지 못했어요');
+  if (!state.docPreviewing && !state.lock?.locked) void loadPreview(d.id);
+  return h('div', { class: 'doc-pv-wait', 'data-doc-preview-wait': d.id });
 }
 
 function docDetail(e) {
@@ -2177,6 +2259,7 @@ function docDetail(e) {
         ]
       : [
           ['발급일', d.issuedOn ? `${mdKo(d.issuedOn)}${d.issuedAt ? ` ${hmText(d.issuedAt)}` : ''}` : null],
+          ['올린 날', e.kind === 'mine' && d.addedOn ? mdKo(d.addedOn) : null],
           ['상호', d.vault?.subjectName ?? null],
           ['사업자번호', d.vault?.subjectBizNo ? fmtBiz(d.vault.subjectBizNo) : null, { mono: true }],
           ['용도', d.purpose || null],
@@ -2198,6 +2281,7 @@ function docDetail(e) {
     { class: 'pg-detail', 'data-panel-doc': d?.id ?? null, 'data-issued-card': x?.runId ?? null, 'aria-label': e.name },
     head,
     d?.vault && (d.vault.needsUser || state.docEdit === d.id) ? docReview(d) : [h('div', { class: 'sx-actions' }, ...acts.filter(Boolean)), rf?.on && rf.failure ? note(rf.failure.split(/(?<=[.요])\s/)[0], true) : null, d?.vault?.subjectMismatch ? note(SUBJECT_MISMATCH_TEXT) : null, kv(rows.filter((r) => r && r[1])), e.kind === 'cert' ? docHistory(rf) : null, x?.kind === 'unsure' && x.note ? h('p', { class: 'pg-none' }, x.note) : null, d?.noFile ? h('p', { class: 'pg-none', 'data-doc-nofile': '' }, e.kind === 'tax' ? NO_FILE_TEXT : CERT_NO_FILE_TEXT) : null],
+    docPreview(d),
   );
 }
 
@@ -2400,7 +2484,7 @@ function cpCard(c, due) {
     'section',
     { class: 'pg-detail cp-detail', 'data-panel-cp': c.id, 'aria-label': c.name },
     sales.yearCount ? detailHead(c.name, bigWon(sales.yearTotal), stCls ? st : `올해 발급한 ${sales.yearCount}장 합계`, !!stCls) : detailHead(null, c.name, stCls ? st : null, !!stCls),
-    h('div', { class: 'sx-actions' }, btn('세금계산서 발급', () => sendPrompt(`${c.name}에 세금계산서`), 'sx-btn-primary'), btn('수정', () => openPanel({ kind: 'cp-edit', id: c.id }), 'sx-btn-quiet', { 'data-act': 'cp-edit' })),
+    h('div', { class: 'sx-actions' }, btn('세금계산서 발급', () => sendPrompt(`${c.name}에 세금계산서`), 'sx-btn-primary'), btn('수정', () => openPanel({ kind: 'cp-edit', id: c.id }), 'sx-btn-quiet', { 'data-act': 'cp-edit' }), btn('삭제', () => ((state.cpAsk = c), render()), 'sx-btn-quiet', { 'data-act': 'cp-delete' })),
     kv([
       ['사업자번호', h('button', { type: 'button', class: 'pg-val-btn', title: '눌러서 복사', onclick: () => act.copy(fmtBiz(c.bizNo)) }, fmtBiz(c.bizNo))],
       ['대표자', c.rep],
@@ -3327,6 +3411,7 @@ async function go(v) {
   if (state.view === v && v !== 'docs' && v !== 'settings') return;
   if (v === 'settings' && state.view !== 'settings') await feedback.capture();
   state.view = v;
+  state.docPreviewFailed = null;
   const own = { chat: ['run', 'g24', 'board', 'browser'], cps: ['cp-edit'] }[v] ?? [];
   if (state.panel && !own.includes(state.panel.kind)) openPanel(null);
   if (v === 'docs' || v === 'cps') {
@@ -3574,6 +3659,7 @@ function openSimple() {
 const LAYERS = [
   { id: 'wipe', coversWindow: true, keepsLowerState: true, open: () => !!state.wipe, show: showWipe, dismiss: () => state.wipe.at === 'warn' && WIPE_ACT.keep() },
   { id: 'lock', coversWindow: true, keepsLowerState: true, open: () => !!state.lock?.locked, show: showLock, dismiss: () => state.lock.change && LOCK_ACT.changeCancel() },
+  { id: 'cp-delete', open: () => (state.view === 'cps' && state.cpAsk ? cpAskModal() : null), show: mountLayer('[data-act=cp-delete-no]'), dismiss: () => closeCpAsk() },
   { id: 'doc-delete', open: () => (state.view === 'docs' && state.docAsk ? docAskModal() : null), show: mountLayer('[data-act=doc-delete-no]'), dismiss: () => closeDocAsk() },
   { id: 'doc-password', open: () => state.view === 'docs' && !!state.docImport && !state.docBusy, show: showPassword, dismiss: () => cancelPassword() },
   { id: 'login', coversWindow: true, open: () => !!state.login, show: showLogin, dismiss: () => closeLogin() },
@@ -3606,7 +3692,13 @@ function syncLoginGate() {
 function renderModal() {
   const root = $('#modal');
   const locked = !!state.lock?.locked;
+  const lockTurned = document.body.classList.contains('is-locked') !== locked;
   document.body.classList.toggle('is-locked', locked);
+  if (lockTurned) {
+    state.docPreview.clear();
+    state.docPreviewFailed = null;
+    if (state.view === 'docs') return render();
+  }
   if (!state.wipe && !locked) {
     if (root.firstChild?.classList?.contains('lk-screen')) root.replaceChildren();
     syncLoginGate();
@@ -3815,7 +3907,7 @@ window.sax.onEvent((ev) => {
   if (ev.type === 'report-sync') {
     void cpsSync(ev.sync);
     reportUi.onSync(ev.sync);
-    if (ev.sync?.auth && state.docChecking && state.view === 'docs') void go('report');
+    if (ev.sync?.auth && ((state.docChecking && state.view === 'docs') || (state.issueChecking && state.view === 'chat'))) void go('report');
     return renderRail();
   }
   // 장부가 바뀌면 열려 있는 돈 화면과 거래처 화면만 다시 읽는다(ADR-068 결정 5). 닫힌 화면은 열 때 읽는다
@@ -3919,6 +4011,7 @@ window.sax.onEvent((ev) => {
   if (ev.type === 'run') {
     const prev = state.runs.get(ev.run.id);
     putRun(ev.run);
+    if (state.view === 'docs' && prev && settling(prev) !== settling(ev.run)) render();
     if (prev?.status !== 'waiting' && ev.run.status === 'waiting' && state.view === 'chat') openPanel({ kind: 'run', id: ev.run.id });
   } else if (ev.type === 'bar') {
     state.barActive = ev.active;

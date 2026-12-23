@@ -9,15 +9,8 @@ const POC = path.resolve(import.meta.dirname, '..');
 const SRC = path.join(POC, 'packages/engine/src');
 const ENTRY = 'packages/engine/src/entry.ts';
 
-function withMarker<T>(file: string, f: () => T): T {
-  const orig = fs.readFileSync(file);
-  fs.writeFileSync(file, Buffer.concat([Buffer.from('// PoC 폐기 대상: 시험용 임시 표지\n'), orig]));
-  try {
-    return f();
-  } finally {
-    fs.writeFileSync(file, orig);
-  }
-}
+/** 다른 시험이 같은 때에 읽는 원본 파일은 고치지 않고, 그 파일에 표지가 있다고 치고 점검한다 */
+const checkWithMarker = (file: string) => pc.checkMarkers([ENTRY], (f: string) => f === file || pc.hasMarker(f));
 
 describe('h01 공용 부분 이동(승격 점검 (라))', () => {
   it('h01에는 PoC 실행기·플레이북만 남는다', () => {
@@ -40,15 +33,15 @@ describe('h01 공용 부분 이동(승격 점검 (라))', () => {
 
   it('음성: runner.ts에 표지를 붙이면 점검(라)가 제품 진입점 → runs.ts → runner.ts를 잡는다', () => {
     const runner = path.join(SRC, 'h01/runner.ts');
-    const r = withMarker(runner, () => pc.checkMarkers([ENTRY]));
+    const r = checkWithMarker(runner);
     assert.equal(r.reached.length, 1);
     assert.equal(r.reached[0].file, 'packages/engine/src/h01/runner.ts');
     assert.deepEqual(r.reached[0].chain.slice(0, 2), [ENTRY, 'packages/engine/src/runs.ts']);
-    assert.equal(pc.checkMarkers([ENTRY]).reached.length, 0, '표지를 되돌리면 통과');
+    assert.equal(pc.checkMarkers([ENTRY]).reached.length, 0, '표지가 없으면 통과');
   });
 
   it('음성: 옮긴 공용 모듈(signals·portal·run-end·aria-tree)은 h01을 거치지 않는다: playbook.ts에 표지를 붙여도 체인에 공용 모듈이 없다', () => {
-    const r = withMarker(path.join(SRC, 'h01/playbook.ts'), () => pc.checkMarkers([ENTRY]));
+    const r = checkWithMarker(path.join(SRC, 'h01/playbook.ts'));
     assert.ok(r.reached.length >= 1);
     for (const x of r.reached) {
       assert.ok(x.chain.includes('packages/engine/src/runs.ts'), x.chain.join(' → '));

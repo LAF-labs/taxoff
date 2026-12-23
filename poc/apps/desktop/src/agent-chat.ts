@@ -1,4 +1,4 @@
-import { AMOUNT_MAX, choiceLabel, OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, splitVat, finalOf, fixJosa, koDate, monthOf, newestFirst, periodLabel, periodMonths, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOfRow, tally, VAT_DATE_FIELDS, won, type CashField, type InfoField, type SummaryPeriod, type VatField } from '@sax/chat-core';
+import { AMOUNT_MAX, PHONE_NUMBER_TEXT, choiceLabel, OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, finalOf, fixJosa, koDate, monthOf, newestFirst, periodLabel, periodMonths, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOfRow, tally, VAT_DATE_FIELDS, won, type CashField, type InfoField, type SummaryPeriod, type VatField } from '@sax/chat-core';
 import { calcAnywhere, calcParts, certDocOf, type CpInfoAbout, draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, TurnRecorder, INBOX_KINDS, type BackgroundJob, type BoardDone, type BoardLinks, type BoardRedo, type BoardRun, type BoardTabs, type CertCode, type ChatBoard, type InboxKind, type OpenSite, type SettingKey, type SettingValue } from '@sax/chat-core';
 import { vatNet } from '@sax/engine/report';
 import type { AgentReply, DomainCall, DraftExtra, DraftResultCard, FrameCardState, ReactionId, ReportResult, ReportWindow, RouteStep, ScreenFrame, ShownReply, ChatStartParams, StepParams, StepResult, ToolOutput, TurnEvent, Vat, VatDue } from '@sax/engine';
@@ -7,7 +7,7 @@ import { CHAT_ERROR_TEXT } from './chat-reply.ts';
 import { g24DocOf, type BizState, type G24Doc } from './shell-model.ts';
 import type { AgainDraft } from './board.ts';
 import { dayRange } from './report-pdf.ts';
-import { amendSaidDelta, amendStateText, type AmendSaid, type AmendSource, type WebBank } from '@sax/chat-core';
+import { amendSaidMoney, amendStateText, type AmendSaid, type AmendSource, type WebBank } from '@sax/chat-core';
 export type { AmendSaid } from '@sax/chat-core';
 
 export type BankStart = { bank: WebBank | null } & ({ state: 'fetching'; accountId: string } | { state: 'connect'; banks: WebBank[] } | { state: 'unsupported' });
@@ -96,6 +96,8 @@ export interface AgentDrafts {
   amend?(originals: AmendSource[], said: AmendSaid): { runId: string; open?: true } | { setup: true };
   /** 수정 발급 패키지(hometax.invoice.amend)를 이 PC가 받아 두었는지. 없으면 카드를 띄우지 않는다(발급하기에서야 실패하지 않게). */
   amendReady?(): boolean;
+  /** 말한 금액에 부가세 말이 없을 때 볼 값(설정 > 일반 > 세금계산서 금액) */
+  vatDefault?(): Vat;
   cert?(doc: string, purpose: string | null, said: string): { runId: string } | { setup: true } | { none: true } | { personalLogin: true } | { busy: 'running' | 'unsure' };
 }
 
@@ -103,6 +105,7 @@ export interface AgentDrafts {
 export interface IssuedAmend {
   cancelled: boolean;
   replaced: boolean;
+  unconfirmed?: boolean;
   adjusted: { supply: number; tax: number };
 }
 
@@ -541,7 +544,7 @@ export class AgentChat {
   }
 
   private frame(s: Session): ScreenFrame {
-    return { cards: this.openCards(this.ports.counterparties()).map((d) => ({ ref: this.cardRef(s, d.runId), counterpartyId: d.counterpartyId, amount: d.amount !== null, vat: d.vat, item: !!d.item, state: CARD_STATE[d.status]! })) };
+    return { cards: this.openCards(this.ports.counterparties()).map((d) => ({ ref: this.cardRef(s, d.runId), counterpartyId: d.counterpartyId, amount: d.amount !== null, won: d.amount, vat: d.vat, item: !!d.item, state: CARD_STATE[d.status]! })) };
   }
 
   private async checkedToday(cps: AgentCounterparty[]): Promise<AgentCounterparty[]> {
@@ -625,8 +628,8 @@ export class AgentChat {
         const v = await this.ports.vat();
         const ref = this.ref('r');
         if (v.regime !== 'general') {
-          const title = v.regime === 'exempt' ? '면세사업자는 부가세 신고가 없어요' : v.final ? '간이과세자 부가세 신고' : '간이과세자 상반기분 신고';
-          s.results.set(ref, { kind: 'vat', title, rows: [], vat: { deadline: v.deadline, from: v.from, to: v.through, sale: null, purchase: null, due: null } });
+          const title = v.regime === 'exempt' ? '면세사업자는 부가세 신고가 없어요.' : `간이과세자 ${v.final ? '부가세' : '상반기분'} 신고는 ${koDate(v.deadline, this.ports.today())}까지예요.`;
+          s.results.set(ref, { kind: 'vat', title, rows: [], ...(v.regime === 'exempt' ? {} : { vat: { deadline: v.deadline, from: v.from, to: v.through, sale: null, purchase: null, due: null } }) });
           return { ref, status: v.regime === 'exempt' ? 'exempt_business' : 'simple_taxpayer', fields: null, needs: null };
         }
         const due = vatNet(v);
@@ -990,7 +993,7 @@ export class AgentChat {
       const a = x.amend ?? null;
       return [{
         approvalNo: x.approvalNo!, issueDate: x.issueDate ?? x.date, issuedOn: x.date, counterpartyId: c.id, counterpartName: c.name, counterpartBizNo: c.bizNo ?? '',
-        item: x.item ?? c.item ?? '', supply: x.supply, tax: x.tax, adjusted: a?.adjusted ?? null, cancelled: a?.cancelled ?? false, replaced: a?.replaced ?? false,
+        item: x.item ?? c.item ?? '', supply: x.supply, tax: x.tax, adjusted: a?.adjusted ?? null, cancelled: a?.cancelled ?? false, replaced: a?.replaced ?? false, unconfirmed: a?.unconfirmed ?? false,
       }];
     });
     if (!sources.length && rows.every((r) => r.outside)) return out('issued_outside');
@@ -1015,15 +1018,10 @@ export class AgentChat {
     const d = call.date ? draftDate(today, call.date.monthOffset, call.date.day) : null;
     if (d && d !== 'bad') said.issueDate = d;
     const a = this.amount(s, call.amount);
-    if (a) {
-      const v = splitVat(a.value, a.vat ?? call.vat ?? 'separate');
-      said.supply = v.supply;
-      said.tax = v.tax;
-      const text = s.said ?? '';
-      if (amendSaidDelta(text)) said.delta = true;
-    }
+    if (a) Object.assign(said, amendSaidMoney(a.value, call.heard, this.ports.drafts.vatDefault?.() ?? 'separate'));
     const item = call.item === null ? null : cleanItem(call.item);
     if (item) said.item = item;
+    if (call.issued) said.issued = call.issued;
     return said;
   }
 
@@ -1109,13 +1107,15 @@ export class AgentChat {
   private shown(s: Session, reply: ShownReply, created: string[]): AgentTurnResult {
     const show: AgentShow[] = [];
     const cards = new Set<string>();
+    const bare: string[] = [];
     const slotted = !reply.filtered || reply.filtered === 'repeat' || reply.filtered === 'closed';
     const slotRefs = slotted ? [...[...reply.text.matchAll(calcAnywhere())].flatMap((m) => calcParts(m[1]!)?.parts.map((x) => x.ref) ?? []), ...[...reply.text.matchAll(SLOT_RE)].map((m) => m[1]!)] : [];
     for (const ref of [...new Set([...reply.show, ...slotRefs])]) {
       const res = s.results.get(ref);
       const runId = s.runOfRef.get(ref);
       if (res?.kind === 'contact' || res?.kind === 'info' || res?.kind === 'inbox' || res?.kind === 'promised' || res?.kind === 'card') continue;
-      if (res) show.push({ type: 'table', table: res.kind, title: res.title, rows: res.rows.map(tableRow), ...(res.sources ? { sources: res.sources.list, month: res.sources.month, asOf: res.sources.asOf } : {}) });
+      if (res && !res.rows.length && !res.sources?.list.length) bare.push(res.title);
+      else if (res) show.push({ type: 'table', table: res.kind, title: res.title, rows: res.rows.map(tableRow), ...(res.sources ? { sources: res.sources.list, month: res.sources.month, asOf: res.sources.asOf } : {}) });
       else if (runId && !cards.has(runId)) {
         cards.add(runId);
         show.push({ type: 'card', runId });
@@ -1128,7 +1128,7 @@ export class AgentChat {
     const askName = unknown && reply.ask === 'counterparty' && !show.length ? unknown.name : null;
     return {
       kind: 'agent',
-      text: askName ? `${askName}${finalOf(askName) ? fixJosa(askName, '은 거래처 목록에 없어요.') : '은(는) 거래처 목록에 없어요.'} 사업자번호를 넣으면 바로 만들게요.` : slotted ? this.fill(s, reply) : reply.text,
+      text: askName ? `${askName}${finalOf(askName) ? fixJosa(askName, '은 거래처 목록에 없어요.') : '은(는) 거래처 목록에 없어요.'} 사업자번호를 넣으면 바로 만들게요.` : bare.length && !show.length && reply.text === PHONE_NUMBER_TEXT ? bare.join(' ') : slotted ? this.fill(s, reply) : reply.text,
       show,
       ask: reply.ask && !(reply.ask === 'vat' && created.length > 0) ? { kind: reply.ask, chips: this.chips(reply.ask, reply.choices) } : null,
       filtered: reply.filtered,

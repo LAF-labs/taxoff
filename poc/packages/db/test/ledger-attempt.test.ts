@@ -52,6 +52,29 @@ describe('원장 시도 번호(ADR-042)', () => {
     db.close();
   });
 
+  it('창만 맡긴 줄(window): 앱이 꺼져도 in_doubt로 남고, 결과를 몰라도 표시가 남는다. 사람이 직접 발급했다고 하면 표시를 뗀다. 발급 안 됨으로 닫히면 같은 건의 시도로 치지 않고 다시 무장할 수 있다', () => {
+    const db = openDatabase(tmp(), key());
+    const { l, gateArm, row } = setup(db);
+    const seen = (intentId?: string) => {
+      const h = l.history({ cpBizNoHmac: row.cpBizNoHmac, recipientEmailHmac: null, businessKey: 'bk', ...(intentId ? { intentId } : {}) });
+      return [h.businessKeyStates, h.priorNotCommitted];
+    };
+    l.handedOver({ ...row, baselineRefs: ['a'] });
+    l.handedOver({ ...row, baselineRefs: ['a', 'b'] });
+    l.resolve('intent-1', 's21', 'in_doubt');
+    assert.deepEqual(l.attempts('intent-1', 's21').map((r) => [r.state, r.reason, r.baselineRefs]), [['in_doubt', 'window', ['a']]], '맡기기 전 목록을 그대로 둔다');
+    assert.deepEqual([seen(), seen('intent-1')], [[['in_doubt'], false], [[], false]]);
+    assert.throws(() => gateArm(), code('ledger_in_doubt'));
+    l.resolve('intent-1', 's21', 'not_committed', 'window');
+    assert.deepEqual(seen(), [[], false]);
+    gateArm();
+    assert.deepEqual([l.get('intent-1', 's21')!.attempt, l.get('intent-1', 's21')!.reason], [2, null]);
+    l.handedOver({ ...row, intentId: 'intent-2' });
+    l.attestManual({ ...row, intentId: 'intent-2' });
+    assert.deepEqual([l.get('intent-2', 's21')!.state, l.get('intent-2', 's21')!.reason], ['observed_manual', null]);
+    db.close();
+  });
+
   it('② committed가 있으면 새 시도는 영원히 거부(ledger_committed), 게이트 토큰은 소비하지 않는다', () => {
     const db = openDatabase(tmp(), key());
     const { l, gates, gateArm, row, runId } = setup(db);
@@ -146,7 +169,7 @@ describe('원장 시도 번호(ADR-042)', () => {
     assert.equal(db.pragma('user_version', { simple: true }), MIGRATIONS.length);
     const after = db.prepare('SELECT * FROM irreversible_log ORDER BY intent_id, step_id').all() as Array<Record<string, unknown>>;
     assert.deepEqual(
-      after.map(({ attempt, issue_key, baseline_refs, reverify_day, ...r }) => (assert.equal(attempt, 1), assert.equal(issue_key, null), assert.equal(baseline_refs, null), assert.equal(reverify_day, null), r)),
+      after.map(({ attempt, issue_key, baseline_refs, reverify_day, portal_at, ...r }) => (assert.equal(attempt, 1), assert.deepEqual([issue_key, baseline_refs, reverify_day, portal_at], [null, null, null, null]), r)),
       before,
     );
     const pk = (db.prepare('PRAGMA table_info(irreversible_log)').all() as Array<{ name: string; pk: number }>).filter((c) => c.pk).sort((a, b) => a.pk - b.pk).map((c) => c.name);

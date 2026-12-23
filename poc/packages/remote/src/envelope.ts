@@ -323,8 +323,8 @@ export interface CopyReportMonth {
   month: string;
   sales: { inv: CopyLine; cr: CopyLine; card: CopyLine; cash: CopyLine };
   purchase: { inv: CopyLine; card: CopyLine; cr: CopyLine; rcpt: CopyLine; pay: CopyLine };
-  /** 계좌를 잇지 않았으면 없다. done = 모든 계좌가 그달 전체를 덮음 */
-  bank?: { in: number; out: number; done: boolean; bin: CopyBankCats; bout: CopyBankCats };
+  /** 계좌를 잇지 않았으면 없다. done = 모든 계좌가 그달 전체를 덮음. v1.28 report.v7 폰에만: own = 내 다른 계좌로 보낸 돈에서 받은 돈을 뺀 값(음수면 받은 돈이 많다), 0이면 없다. in과 out에는 들지 않는다 */
+  bank?: { in: number; out: number; own?: number; done: boolean; bin: CopyBankCats; bout: CopyBankCats };
   /** v1.20 report.v3 폰에만: 작년 같은 달 매출(s), 매입(p) 합계 */
   ly?: { s: CopyLine; p: CopyLine };
   /** v1.23 report.v4 폰에만: 그달 카드 매출(cs), 사업용 카드(bc)가 홈택스에 다 들어올 날. 이미 다 들어온 것은 없다 */

@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  failSignalKeys, judgeVerify, matchingIds, rowVerdictOf, newScope, takeBaseline, verifyHandler, verifyOfIrreversible, VerifyBook, VERIFY_FAILS_IN_A_ROW,
-  type LookupRequest, type LookupResult, type LookupRow, type PlaybookIR, type Policy, type StepOf, type VerifyDeps,
+  failSignalKeys, judgeReverify, judgeVerify, matchingIds, nearIds, priorHandler, rowVerdictOf, newScope, takeBaseline, verifyHandler, verifyOfIrreversible, VerifyBook, VERIFY_FAILS_IN_A_ROW,
+  type LookupRequest, type LookupResult, type LookupRow, type PlaybookIR, type Policy, type PriorOptions, type StepOf, type VerifyDeps, type VerifyPass,
 } from '@sax/engine/core';
 import { FakeClock, FakePage, type FEl } from './core-page-fakes.ts';
-import { h01 } from './core-fixtures.ts';
+import { h01, loadPkg } from './core-fixtures.ts';
 
 const GOLDEN = h01();
 const IR: PlaybookIR = GOLDEN.playbook;
@@ -142,6 +142,17 @@ describe('verify 판정(D02 §4.4, D03 §5.6)', () => {
     assert.ok(h.lookup.reqs.filter((r) => r.purpose === 'verify').length >= 2);
   });
 
+  it('읽은 목록이 누른 때를 보여 주지 않으면(covers) 실패 신호가 있고 0건이 이어져도 not_committed가 아니다. 늦게 보인 새 건은 committed다', async () => {
+    for (const [late, result] of [[rows(), { result: 'unknown' }], [rows(row('NEW')), { result: 'committed', ref: 'NEW' }]] as const) {
+      const box = ERR_BOX({ appearAt: Number.MAX_SAFE_INTEGER });
+      const h = mk([rows(), rows(), rows(), rows(), rows(), late], { els: [box] });
+      await takeBaseline(h.d, IR, S20);
+      await h.dispatched();
+      box.appearAt = 0;
+      assert.deepEqual(await judgeVerify(h.d, S30, { covers: () => false }), result);
+    }
+  });
+
   it('실패 신호가 없으면 0건이 이어져도 not_committed가 아니다: maxMs까지 지수 간격(10·20·40·40…초)으로 조회하고 unknown', async () => {
     const h = mk([rows()]);
     await takeBaseline(h.d, IR, S20);
@@ -231,6 +242,46 @@ describe('verify 판정(D02 §4.4, D03 §5.6)', () => {
     h2.page.els.get('err')!.appearAt = 0;
     assert.deepEqual(await judgeVerify(h2.d, s30), { result: 'not_committed' });
     assert.equal(h2.lookup.reqs.filter((r) => r.purpose === 'verify').length, 3);
+  });
+});
+
+describe('verify 행 열 묶기·조회 기록·멈춤(2026-12-22 표준재무제표증명 처리(발급)불가)', () => {
+  it('bind의 다른 열은 committed 행의 그 열 값으로 $vars에 묶인다(행 단추 글, 공백 정리)', async () => {
+    const h = mk([rows(row('A-1')), rows(row('A-1'), { ...row('B-7'), action: '처리(발급)  불가' })]);
+    const s30 = { ...S30, lookup: { ...S30.lookup, bind: { approvalNo: 'issueNo', action: 'issueAction' } } };
+    await takeBaseline(h.d, IR, S20);
+    await h.dispatched();
+    assert.deepEqual(await judgeVerify(h.d, s30), { result: 'committed', ref: 'B-7' });
+    assert.deepEqual([h.scope.vars.get('issueNo'), h.scope.vars.get('issueAction')], ['B-7', '처리(발급) 불가']);
+  });
+
+  it('조회마다 onPass(차례, 성공, 새 건 수, 경과)를 부르고, signal이 멈추면 다음 조회 없이 unknown', async () => {
+    const h = mk([rows(), rows(), failed()]);
+    await takeBaseline(h.d, IR, S20);
+    await h.dispatched();
+    const stop = new AbortController();
+    const passes: VerifyPass[] = [];
+    const j = await judgeVerify(h.d, S30, { signal: stop.signal, onPass: (p) => (passes.push(p), p.n === 2 ? stop.abort() : undefined) });
+    assert.deepEqual(j, { result: 'unknown' });
+    assert.deepEqual(passes.map((p) => [p.n, p.ok, p.fresh, p.code]), [[1, true, 0, undefined], [2, false, 0, 'verify.lookup_failed']]);
+    assert.ok(passes[1]!.elapsedMs > passes[0]!.elapsedMs);
+    assert.equal(h.lookup.reqs.filter((r) => r.purpose === 'verify').length, 2);
+  });
+
+  it('조회가 도는 중에 signal이 멈추면 그 조회와 창 닫기가 끝나기를 기다리지 않고 바로 끝난다(발급 확인, 기준선)', async () => {
+    const never = () => new Promise<never>(() => {});
+    for (const [want, go] of [
+      [{ result: 'unknown' }, (d: VerifyDeps, signal: AbortSignal) => judgeVerify(d, S30, { signal })],
+      [{ ok: false, code: 'run.stopped' }, (d: VerifyDeps, signal: AbortSignal) => takeBaseline(d, IR, S20, signal)],
+    ] as const) {
+      const h = mk([rows()]);
+      await takeBaseline(h.d, IR, S20);
+      const stop = new AbortController();
+      let released = 0;
+      const lookup = { run: () => (setImmediate(() => stop.abort()), never()), release: () => (released++, never()) };
+      assert.deepEqual(await Promise.race([go({ ...h.d, lookup }, stop.signal), new Promise((ok) => setTimeout(ok, 2_000, '기다리는 중'))]), want);
+      assert.equal(released, 'result' in want ? 1 : 0, '되풀이해 쓰던 창은 닫으라고 한다');
+    }
   });
 });
 
@@ -341,5 +392,126 @@ describe('verify 핸들러(실행 조율기 밖)', () => {
 
   it('matchingIds: match 키가 하나라도 다르면 빠지고, 승인번호 없는 행은 셀 수 없다', () => {
     assert.deepEqual([...matchingIds(DICT, [row('A'), row('B', { taxAmount: '1' }), row('  ')], RB)], ['A']);
+  });
+});
+
+describe('신청 전 목록 확인(prior)과 신청 행 상태(rowState, ADR-104)', () => {
+  const CERT = loadPkg('hometax.cert.financial_statements');
+  const at = <T extends StepOf<'prior'> | StepOf<'verify'> | StepOf<'gate'>>(id: string) => CERT.playbook.steps.find((s) => s.id === id) as T;
+  const PRIOR = at<StepOf<'prior'>>('s10');
+  const NAME = '표준재무제표증명(개인/법인)';
+  const app = (approvalNo: string, o: Partial<LookupRow> = {}): LookupRow => ({ certDoc: '표준재무제표증명(개인,법인)', approvalNo, receivedAt: '2026-12-22 12:00:00', status: '처리완료', action: '출력', issued: '0/1', ...o });
+  const WAITING = { status: '접수', action: '', issued: '' };
+  function certMk(script: LookupResult[]) {
+    const h = mk(script);
+    let released = 0;
+    const lookup = { run: (r: LookupRequest) => h.lookup.run(r), release: async () => void released++ };
+    const scope = newScope({ inputs: { certDoc: NAME }, intentId: 'intent-1' });
+    scope.readback.set('certDoc', NAME);
+    const d: VerifyDeps = { ...h.d, lookup, scope, dict: CERT.selectors, strings: CERT.strings };
+    const go = (choose: PriorOptions['choose'], signal?: AbortSignal) => priorHandler(d, CERT.playbook, { choose, ...(signal ? { signal } : {}) })(PRIOR, null as never);
+    return { ...h, d, scope, go, released: () => released };
+  }
+
+  it('목록의 모든 행을 상태와 함께 준다: 행 단추·발급 수량·처리상태로 가르고, 표시가 다른 같은 서류 이름을 알아본다', async () => {
+    const h = certMk([{ ok: true, more: true, rows: [
+      app('1', WAITING), app('2', { action: '처리(발급)불가', issued: '' }), app('3'), app('4', { issued: '1/1' }), app('5', { action: '', issued: '' }), app('6', { certDoc: '사업자등록증명' }), app('', {}),
+    ] }]);
+    let seen: Parameters<PriorOptions['choose']>[0] | null = null;
+    assert.deepEqual(await h.go((r) => ((seen = r), null)), { t: 'jump', to: 's10g' });
+    assert.deepEqual(seen!.rows.map((r) => [r.ref, r.state, r.named]), [['1', 'processing', true], ['2', 'refused', true], ['3', 'done', true], ['4', 'spent', true], ['5', 'closed', true], ['6', 'done', false]]);
+    assert.equal(seen!.more, true);
+    assert.equal(h.lookup.reqs[0]!.purpose, 'prior');
+    assert.equal(h.released(), 1);
+  });
+
+  it('고른 신청의 접수번호와 행 단추 글을 묶고 found로 간다', async () => {
+    const h = certMk([rows(app('9', { action: '처리(발급)불가', issued: '' }))]);
+    assert.deepEqual(await h.go((r) => r.rows[0]!), { t: 'jump', to: 's30r' });
+    assert.deepEqual([h.scope.vars.get('issueNo'), h.scope.vars.get('issueAction')], ['9', '처리(발급)불가']);
+  });
+
+  it('처리 중이면 발급 확인과 같은 간격으로 지켜보다 끝나면 found로 가고, 상한까지 처리 중이면 그 행 그대로 간다', async () => {
+    const h = certMk([rows(app('9', WAITING)), rows(app('9', WAITING)), rows(app('9'))]);
+    assert.deepEqual(await h.go((r) => r.rows[0]!), { t: 'jump', to: 's30r' });
+    assert.equal(h.lookup.reqs.length, 3);
+    assert.equal(h.scope.vars.get('issueAction'), '출력');
+    const long = certMk([rows(app('9', WAITING))]);
+    const t0 = long.clock.now();
+    assert.deepEqual(await long.go((r) => r.rows[0]!), { t: 'jump', to: 's30r' });
+    assert.ok(long.clock.now() - t0 >= POLICY.maxMs!);
+    assert.equal(long.scope.vars.get('issueAction'), '');
+  });
+
+  it('again을 고르면 발급 확인과 같은 간격을 두고 목록을 다시 읽어 다시 고른다', async () => {
+    const h = certMk([rows(app('9')), rows()]);
+    const t0 = h.clock.now();
+    const seen: number[] = [];
+    assert.deepEqual(await h.go((r) => (seen.push(r.rows.length), seen.length < 2 ? { again: true } : null)), { t: 'jump', to: 's10g' });
+    assert.deepEqual(seen, [1, 0]);
+    assert.ok(h.clock.now() > t0);
+  });
+
+  it('코드를 고르면 그 코드로, 조회가 안 되면 그 실패로 끝난다(신청 화면으로 가지 않는다). 멈추면 run.stopped', async () => {
+    assert.deepEqual(await certMk([rows()]).go(() => ({ code: 'cert.earlier_unconfirmed' })), { t: 'fail', code: 'cert.earlier_unconfirmed' });
+    assert.deepEqual(await certMk([failed('lookup.incomplete')]).go(() => null), { t: 'fail', code: 'lookup.incomplete' });
+    const ac = new AbortController();
+    ac.abort();
+    assert.deepEqual(await certMk([rows()]).go(() => null, ac.signal), { t: 'fail', code: 'run.stopped' });
+  });
+
+  it('승인 카드의 목록은 늘 새로 읽고, 신청 전에 처음 읽은 목록에 없던 신청을 서류 이름과 상관없이 알려 준다', async () => {
+    const h = certMk([rows(app('1')), rows(app('3', { certDoc: '사업자등록증명' }), app('2'), app('1'))]);
+    await h.go(() => null);
+    assert.deepEqual(h.book.listedSince('s30'), []);
+    assert.deepEqual(await takeBaseline(h.d, CERT.playbook, at<StepOf<'gate'>>('s20')), { ok: true });
+    assert.deepEqual([[...h.book.baseline('s30')!], [...h.book.firstListed('s30')!], h.book.listedSince('s30')], [['2', '1'], ['1'], ['3', '2']]);
+  });
+
+  it('발급 확인: 새 신청이 처리 중이면 더 지켜보고, 거절이면 첫 조회에서 끝난다. 상한이나 [중지] 때 처리 중이면 그 행으로 committed(신청은 접수됐다)', async () => {
+    const S = at<StepOf<'verify'>>('s30');
+    const judged = async (script: LookupResult[], signal?: AbortSignal) => {
+      const h = certMk(script);
+      h.book.setBaseline('s30', new Set(['1']));
+      h.book.markDispatched('s30', h.clock.now(), new Set());
+      return { h, j: await judgeVerify(h.d, S, signal ? { signal } : {}) };
+    };
+    const refused = await judged([rows(app('2', { action: '처리(발급)불가', issued: '' }), app('1'))]);
+    assert.deepEqual([refused.j, refused.h.lookup.reqs.length, refused.h.released()], [{ result: 'committed', ref: '2' }, 1, 1]);
+    const slow = await judged([rows(app('2', WAITING), app('1')), rows(app('2'), app('1'))]);
+    assert.deepEqual([slow.j, slow.h.lookup.reqs.length, slow.h.scope.vars.get('issueAction')], [{ result: 'committed', ref: '2' }, 2, '출력']);
+    const cap = await judged([rows(app('2', WAITING), app('1'))]);
+    assert.deepEqual([cap.j, cap.h.scope.vars.get('issueAction')], [{ result: 'committed', ref: '2' }, '']);
+    assert.ok(cap.h.lookup.reqs.length > 3);
+  });
+
+  it('서류 이름: 한쪽에만 끝 괄호가 있으면 같은 서류로 보고, 괄호 안이 다르면 다른 서류다', () => {
+    const ids = (listed: string, want: string) => [...matchingIds(CERT.selectors, [app('1', { certDoc: listed })], { certDoc: want })];
+    assert.deepEqual(ids('납세증명서(국세완납증명)', '납세증명서'), ['1']);
+    assert.deepEqual(ids('표준재무제표증명(개인,법인)', NAME), ['1']);
+    assert.deepEqual(ids('납세증명서(해외이주용)', '납세증명서(국세완납증명)'), []);
+    assert.deepEqual(ids('부가가치세과세표준증명', '부가가치세 과세표준증명'), ['1']);
+  });
+});
+
+describe('고쳐서 발급했을 수 있는 건(nearIds)과 끝난 뒤 다시 읽기(judgeReverify)', () => {
+  const ONE = [row('buyer', { counterpartBizNo: '123-45-67891' }), row('day', { issueDate: '2026.11.05' }), row('amount', { supplyAmount: '1,500,000', taxAmount: '150,000' })];
+  const read = (script: LookupResult[], exclude: string[] = [], deadline = Infinity) => {
+    const h = mk(script);
+    return judgeReverify({ lookup: h.lookup, clock: h.clock, dict: DICT, strings: GOLDEN.strings, lookups: 2, intervalMs: 10, deadline }, S30, RB, new Set(exclude));
+  };
+
+  it('거래처가 같으면 날짜와 금액이 모두 달라도, 거래처만 다르면 날짜와 금액이 같을 때만 가까운 건이다', () => {
+    assert.deepEqual([...nearIds(DICT, [row('same'), ...ONE, row('both', { issueDate: '2026.11.05', supplyAmount: '7' }), row('other', { counterpartBizNo: '123-45-67891', supplyAmount: '7' })], RB)].sort(), ['amount', 'both', 'buyer', 'day', 'same']);
+  });
+
+  it('정한 횟수를 모두 읽고 가까운 새 건도 없으면 absent, 있거나 다 읽지 못하면 unknown, 조회가 실패하면 failed', async () => {
+    assert.deepEqual(await read([rows()]), { result: 'absent' });
+    assert.deepEqual(await read([rows(...ONE)], ['buyer', 'day', 'amount']), { result: 'absent' });
+    for (const r of ONE) assert.deepEqual(await read([rows(r)]), { result: 'unknown' }, r.approvalNo);
+    assert.deepEqual(await read([rows(ONE[0]!), rows()]), { result: 'unknown' }, '한 번이라도 보였으면 없다고 하지 않는다');
+    assert.deepEqual(await read([rows()], [], 0), { result: 'unknown' });
+    assert.deepEqual(await read([rows(), failed()]), { result: 'failed', code: 'verify.lookup_failed' });
+    assert.deepEqual(await read([rows(), rows(row('new'))]), { result: 'committed', ref: 'new' });
   });
 });

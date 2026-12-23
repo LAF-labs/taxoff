@@ -2,10 +2,13 @@
  "lookup.title": "조회",
  "lookup.table.colAttr": "data-col_id",
  "lookup.table.complete": "idle",
- "lookup.table.pageSize": "10",
+ "lookup.table.pageSize": "50",
  "lookup.column.counterpartBizNo": "dmnrTxprDscmNo",
  "lookup.column.issueDate": "wrtDt",
  "lookup.column.supplyAmount": "sumSplCftStr",
  "lookup.column.taxAmount": "sumTxamtStr",
- "lookup.column.approvalNo": "etan"
+ "lookup.column.approvalNo": "etan",
+ "lookup.table.request": "ATEETBDA001R01",
+ "lookup.table.pagePrefix": "hometax.lookup.page.",
+ "lookup.countPattern": "^([0-9,]+)$"
 }

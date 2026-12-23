@@ -79,6 +79,7 @@ CREATE TABLE counterparties (
   verified_at TEXT, verified_status TEXT, source TEXT CHECK(source IN ('manual','ocr','hometax')),
   last_used_at TEXT, use_count INTEGER NOT NULL DEFAULT 0,
   local_approved_at TEXT                             -- 로컬에서 한 번이라도 승인된 거래처(표시용). 처음 거래 판정(D08 §6.1 newCounterpartyRequiresLocal, 승인 바)은 이 열이 아니라 irreversible_log의 committed 행으로 한다(ADR-021)
+  -- v34 deleted_at TEXT: 사장님이 삭제한 때. 목록에서 숨고 줄은 남는다(ADR-103)
 );
 CREATE UNIQUE INDEX ux_cp_bizno ON counterparties(biz_no);
 
@@ -134,6 +135,7 @@ CREATE TABLE irreversible_log (              -- 아이덴포턴시 원장 (D03 �
   recipient_email_hmac TEXT,                 -- 받는 이메일 HMAC(같은 키, 소문자 + 도메인 punycode로 정규화). 처음 보내는 주소 판정(ADR-021)
   attempt INTEGER NOT NULL CHECK(attempt >= 1),  -- 같은 (intent_id, step_id)의 시도 번호(ADR-042). 앞선 시도가 모두 not_committed일 때만 다음 번호(재게이트)
   issue_key TEXT,                            -- 발급 키(D03 §4.2 발급 사다리). 사장님이 초안을 확정할 때 한 번 만든 ULID. 발급 단계 행(H-01 s21, API api.issue)에만, 후속 단계는 NULL
+  -- v35 portal_at TEXT: 무장한 때의 포털 시각(ISO). PC 시계가 틀려도 신청 목록의 접수일시와 짝지을 수 있게 둔다. 포털이 알려 주지 않으면 NULL(ADR-104)
   PRIMARY KEY(intent_id, step_id, attempt)
 );
 CREATE INDEX ix_irr_business ON irreversible_log(business_key, state);

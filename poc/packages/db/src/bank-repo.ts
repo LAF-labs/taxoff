@@ -256,6 +256,19 @@ export function normalizePayTerms(v: unknown): PayTerms | null {
   throw new ValidationError('bad_pay_terms');
 }
 
+export interface SaleAdjust {
+  runId: string;
+  receivableId: string;
+  cpBizNo: string | null;
+  day: string;
+  approvalNo: string | null;
+  supply: number;
+  tax: number;
+  total: number;
+  supplyLeft: number | null;
+  taxLeft: number | null;
+}
+
 export function wroteSaleInvoice(db: Db, profileId: string, from: string, to: string): boolean {
   return db.prepare("SELECT 1 FROM receivables WHERE profile_id = ? AND kind = 'sale' AND written_on BETWEEN ? AND ? LIMIT 1").get(profileId, from, to) !== undefined;
 }
@@ -332,7 +345,7 @@ export class BankRepo {
   }
 
   addCpAccount(input: { counterpartyId: string; bank?: unknown; number: unknown; holder?: unknown; usage?: unknown; memo?: unknown }, at: string): CpBankAccount {
-    if (!this.db.prepare('SELECT 1 FROM counterparties WHERE id = ?').get(input.counterpartyId)) throw new ValidationError('not_found');
+    if (!this.db.prepare('SELECT 1 FROM counterparties WHERE id = ? AND deleted_at IS NULL').get(input.counterpartyId)) throw new ValidationError('not_found');
     const digits = normalizeAccountNumber(input.number);
     const hmac = this.accountHmac(digits);
     if (this.db.prepare('SELECT 1 FROM cp_bank_accounts WHERE counterparty_id = ? AND number_hmac = ?').get(input.counterpartyId, hmac)) throw new ValidationError('duplicate_account');
@@ -370,7 +383,7 @@ export class BankRepo {
     const name = optText(raw, ALIAS_MAX, 'bad_alias');
     const norm = normalizePayerName(name);
     if (!name || norm.length < 2) throw new ValidationError('bad_alias');
-    if (!this.db.prepare('SELECT 1 FROM counterparties WHERE id = ?').get(counterpartyId)) throw new ValidationError('not_found');
+    if (!this.db.prepare('SELECT 1 FROM counterparties WHERE id = ? AND deleted_at IS NULL').get(counterpartyId)) throw new ValidationError('not_found');
     const prev = this.db.prepare('SELECT * FROM cp_payer_aliases WHERE counterparty_id = ? AND name_norm = ?').get(counterpartyId, norm) as Row | undefined;
     if (prev) return toAlias(prev);
     const id = randomUUID();
@@ -567,16 +580,15 @@ export class BankRepo {
         if (prev.kind !== (input.kind ?? 'sale')) throw new ValidationError('kind_mismatch');
         const ledger = input.from === 'ledger';
         const keepLedger = prev.fromLedger && !ledger;
-        const pick = <T>(a: T | null, b: T | null) => (keepLedger ? (a ?? b) : (b ?? a));
         // 홈택스 목록이 당초분을 처음 금액으로 다시 실어 와도, 이미 적용한 수정분(음수)은 다시 더한다(ADR-068 결정 10).
         const adj = keepLedger ? { supply: 0, tax: 0, total: 0 } : this.adjustSum(prev.id);
-        const plus = (v: number | null, d: number) => (v === null ? null : v + d);
+        const amount = (cur: number | null, listed: number | null, d: number) => (keepLedger ? (cur ?? listed) : listed === null ? cur : listed + d);
         this.db
           .prepare(`UPDATE receivables SET approval_no = coalesce(approval_no, ?), run_id = coalesce(run_id, ?), counterparty_id = coalesce(counterparty_id, ?), cp_biz_no = coalesce(cp_biz_no, ?),
             cp_name = coalesce(cp_name, ?), cp_rep = coalesce(cp_rep, ?), item = coalesce(item, ?), written_on = ?, supply = ?, tax = ?, total = ?,
             from_ledger = max(from_ledger, ?), from_hometax = max(from_hometax, ?), receipt = coalesce(?, receipt), updated_at = ? WHERE id = ?`)
           .run(input.approvalNo, input.runId ?? null, input.counterpartyId, input.cpBizNo, input.cpName, input.cpRep, input.item,
-            keepLedger ? prev.writtenOn : input.writtenOn, plus(pick(prev.supply, input.supply), adj.supply), plus(pick(prev.tax, input.tax), adj.tax), keepLedger ? prev.total : input.total < 0 ? input.total : Math.max(0, input.total + adj.total),
+            keepLedger ? prev.writtenOn : input.writtenOn, amount(prev.supply, input.supply, adj.supply), amount(prev.tax, input.tax, adj.tax), keepLedger ? prev.total : input.total < 0 ? input.total : Math.max(0, input.total + adj.total),
             ledger ? 1 : 0, ledger ? 0 : 1, input.receipt ?? null, at, prev.id);
         return { receivable: this.receivable(prev.id)!, created: false };
       }
@@ -590,7 +602,15 @@ export class BankRepo {
     })();
   }
 
-  private adjustSum(receivableId: string): { supply: number; tax: number; total: number } {
+  saleAdjusts(profileId: string): SaleAdjust[] {
+    return this.db
+      .prepare(`SELECT a.run_id AS runId, a.receivable_id AS receivableId, r.cp_biz_no AS cpBizNo, CASE WHEN m.what IN ('wrong_entry','local_lc') THEN r.written_on ELSE a.written_on END AS day,
+          CASE WHEN m.what IN ('wrong_entry','local_lc') THEN NULL ELSE m.approval_no END AS approvalNo, a.supply, a.tax, a.total, r.supply AS supplyLeft, r.tax AS taxLeft
+        FROM receivable_adjusts a JOIN receivables r ON r.id = a.receivable_id LEFT JOIN invoice_amends m ON m.run_id = a.run_id WHERE a.profile_id = ? AND r.kind = 'sale' ORDER BY a.created_at, a.run_id`)
+      .all(profileId) as SaleAdjust[];
+  }
+
+  adjustSum(receivableId: string): { supply: number; tax: number; total: number } {
     const r = this.db.prepare('SELECT coalesce(sum(supply), 0) AS supply, coalesce(sum(tax), 0) AS tax, coalesce(sum(total), 0) AS total FROM receivable_adjusts WHERE receivable_id = ?').get(receivableId) as { supply: number; tax: number; total: number };
     return r;
   }
@@ -669,7 +689,26 @@ export class BankRepo {
     return (this.db.prepare('SELECT * FROM receivable_allocs WHERE receivable_id = ? ORDER BY created_at, rowid').all(receivableId) as Row[]).map(toAlloc);
   }
 
-  removeAlloc(id: string, by: 'user' | 'undo', at: string): Alloc {
+  strandedAllocs(profileId: string): Array<{ alloc: Alloc; replacedBy: string | null }> {
+    const rows = this.db
+      .prepare(`SELECT a.* FROM receivables r JOIN receivable_allocs a ON a.receivable_id = r.id AND a.removed_at IS NULL
+        WHERE r.profile_id = ? AND r.kind = 'sale' AND r.total = 0 ORDER BY a.method = 'fee', a.txn_id IS NOT NULL, a.created_at, a.rowid`)
+      .all(profileId) as Row[];
+    const next = this.db
+      .prepare(`SELECT n.id, n.total, n.excluded_at FROM receivable_adjusts d JOIN invoice_amends m ON m.run_id = d.run_id AND m.what IN ('wrong_entry','local_lc') JOIN receivables n ON n.run_id = d.run_id
+        WHERE d.receivable_id = ? ORDER BY d.created_at DESC, d.rowid DESC LIMIT 1`);
+    const last = (id: string): string | null => {
+      const n = next.get(id) as { id: string; total: number; excluded_at: string | null } | undefined;
+      return !n || n.id === id ? null : n.total === 0 ? last(n.id) : n.excluded_at ? null : n.id;
+    };
+    return rows.map((r) => ({ alloc: toAlloc(r), replacedBy: last(String(r.receivable_id)) }));
+  }
+
+  releasedTxns(profileId: string): Set<string> {
+    return new Set(this.db.prepare(`SELECT DISTINCT a.txn_id FROM receivable_allocs a JOIN receivables r ON r.id = a.receivable_id WHERE a.profile_id = ? AND r.kind = 'sale' AND a.txn_id IS NOT NULL AND a.removed_at IS NOT NULL AND a.removed_by IS NULL`).pluck().all(profileId) as string[]);
+  }
+
+  removeAlloc(id: string, by: 'user' | 'undo' | null, at: string): Alloc {
     if (this.db.prepare('UPDATE receivable_allocs SET removed_at = ?, removed_by = ? WHERE id = ? AND removed_at IS NULL').run(at, by, id).changes === 0) throw new ValidationError('not_found');
     return this.alloc(id)!;
   }

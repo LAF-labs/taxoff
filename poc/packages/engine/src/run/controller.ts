@@ -12,7 +12,7 @@ import type { GateToken, GateTokens, TokenDiscardTrigger } from '../core/token.t
 import type { PlaybookIR, SignMethod, Step, StepOf } from '../core/types.ts';
 import { failSignalKeys, verifyOfIrreversible, type VerifyBook, type VerifyJudgement } from '../core/verify.ts';
 import { readField } from '../core/readback.ts';
-import { savePdf, type PdfPort } from '../core/savepdf.ts';
+import { OTHER_DOCUMENT, savePdf, type PdfPort, type SavePdfDeps } from '../core/savepdf.ts';
 import { fillConfirmPattern } from '../core/bulk.ts';
 import { readRef, scalar } from '../core/scope.ts';
 import { SECURITY_REJECTIONS } from '../core/token.ts';
@@ -94,6 +94,7 @@ export interface SignTurnPort {
   closed(r: { runId: string; stepId: string; why: SignTurnEnd }): void;
 }
 
+export const PORTAL_EXISTING = 'dup.portal_existing';
 export type GateCloseReason = 'approved' | 'denied' | 'edit' | 'expired' | 'aborted' | 'stopped';
 
 export interface GatePort {
@@ -147,6 +148,7 @@ export interface RunControllerInput {
    * 카드를 읽는 동안 조회가 끝나므로 카드가 그만큼 일찍 뜬다. 실패하면 승인을 거두고 그 코드로 끝낸다(발급 요청은 나가지 않았다).
    */
   baseline?: (g: StepOf<'gate'>, signal: AbortSignal) => Promise<ActResult>;
+  baselineAfterApproval?: boolean;
   baselineDiagnosticFailed?: (stepId: string) => void;
   beforeCommit?: (x: string) => Promise<ActResult>;
   wmaxMs: (x: string) => number;
@@ -163,6 +165,9 @@ export interface RunControllerInput {
   verifyStep?: (v: StepOf<'verify'>, o?: { confirmDeclined?: boolean }) => Promise<VerifyJudgement>;
   commit?: CommitPort;
   pdf?: PdfPort;
+  /** [중지]가 PDF를 기다리던 것도 그만두게 한다. */
+  pdfStop?: AbortSignal;
+  pdfCheck?: SavePdfDeps['check'];
   verifyBook?: VerifyBook;
   journal: (type: string, payload?: Record<string, string | number | boolean>) => void;
   onState?: (e: RunStateEvent) => void;
@@ -387,6 +392,7 @@ export class RunController {
     const n = this.name();
     if (n === 'HandedOff') {
       this.leaveHandoff();
+      this.interp.resumedByPerson();
       const unresolved = this.i.ledgerStates().some((s) => s === 'in_doubt' || s === 'observed_manual') || !!this.i.observedManual?.();
       this.fire({ t: 'handoff_resume', ledgerInDoubt: unresolved }, null, null);
       if (this.name() !== 'Running') return this.result(null, null);
@@ -654,7 +660,7 @@ export class RunController {
         this.i.journal('gate.withdrawn', { stepId: g.id, cause: 'baseline', code: w.code });
         this.fire({ t: 'gate_baseline_failed' }, g.id, w.code);
         done('aborted');
-        return fail(w.code);
+        return w.code === PORTAL_EXISTING ? { t: 'jump', to: g.id } : fail(w.code);
       case 'answer': {
         const a = w.a;
         if (a.decision === 'approved' && !this.ctx().allowed) {
@@ -736,8 +742,9 @@ export class RunController {
   };
 
   private readonly savePdfStep: Handler<'save_pdf'> = async (s) => {
-    const r = await savePdf({ pdf: this.i.pdf!, runId: this.i.runId, artifacts: this.i.env.scope.artifacts, journal: (t, p) => this.i.journal(t, p) }, s);
+    const r = await savePdf({ pdf: this.i.pdf!, runId: this.i.runId, artifacts: this.i.env.scope.artifacts, journal: (t, p) => this.i.journal(t, p), ...(this.i.pdfCheck ? { check: this.i.pdfCheck } : {}), ...(this.i.pdfStop ? { stop: this.i.pdfStop } : {}) }, s);
     if (r.ok) return NEXT;
+    if (r.code === 'run.stopped' || r.code === OTHER_DOCUMENT) return fail(r.code);
     if (this.i.ledgerStates().includes('committed')) {
       this.fire({ t: 'post_commit_failed' }, s.id, r.code);
       return fail('run.state_stop');
@@ -1244,7 +1251,11 @@ export class RunController {
         if (w.kind === 'answer' && w.a.decision === 'approved') {
           approval = w;
           this.i.journal('gate.approved', { stepId: g.id, actionHash: w.a.actionHash, by: w.a.by });
-          if (ready) finish(w);
+          if (!ready) return true;
+          if (baseline && this.i.baselineAfterApproval) {
+            ready = false;
+            read();
+          } else finish(w);
         } else {
           if (approval && w.kind === 'abort') this.i.journal('gate.withdrawn', { stepId: g.id, cause: 'deny_priority' });
           finish(w);
@@ -1253,13 +1264,14 @@ export class RunController {
       };
       this.gateWake = wake;
       cancel = this.timers.after(ms, () => finish(approval ? { kind: 'baseline_failed', code: 'verify.baseline_missing' } : { kind: 'timeout' }));
-      if (!baseline) return;
-      void Promise.resolve().then(async () => {
+      const read = (): void => void Promise.resolve().then(async () => {
         if (this.gateWake !== wake) return;
-        const result = await baseline(g, signal);
+        const usable = !this.i.baselineAfterApproval || !!approval;
+        const result = await baseline!(g, signal);
         if (!result.ok) finish({ kind: 'baseline_failed', code: result.code });
-        else if (approval) finish(approval);
-        else ready = true;
+        else if (!approval) ready = true;
+        else if (usable) finish(approval);
+        else read();
       }).catch((e: unknown) => {
         finish({ kind: 'baseline_failed', code: 'verify.baseline_missing' });
         try {
@@ -1272,6 +1284,7 @@ export class RunController {
           }
         }
       });
+      if (baseline) read();
     });
   }
 

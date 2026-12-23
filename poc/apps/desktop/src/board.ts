@@ -17,6 +17,7 @@ export interface BoardItem {
   tone: 'attention' | 'late' | null;
   target: BoardTarget;
   at?: string;
+  about?: string[];
 }
 
 export interface Board {
@@ -47,13 +48,13 @@ export interface AgainDraft {
 export const againDraft = (x: IssuedInvoice): AgainDraft => ({ amount: x.supply ?? x.total, vat: x.supply !== null ? 'separate' : 'included', item: x.item });
 export interface PartnerSale {
   counterpartyId: string;
-  recent: Array<{ day: string; total: number; supply: number | null; tax: number | null; credited: number; item: string | null }>;
+  recent: Array<{ day: string; total: number; left: { total: number; supply: number | null }; tax: number | null; credited: number; item: string | null }>;
 }
 export function issuedFromSales(sales: PartnerSale[], cps: Array<{ id: string; name: string }>): IssuedInvoice[] {
   const names = new Map(cps.map((c) => [c.id, c.name]));
   return sales.flatMap((s) => {
     const who = names.get(s.counterpartyId);
-    return who ? s.recent.filter((r) => r.total > 0 && r.credited < r.total && r.tax !== 0).map((r) => ({ cpId: s.counterpartyId, who, date: r.day, total: r.total, supply: r.supply, item: r.item })) : [];
+    return who ? s.recent.filter((r) => r.total > 0 && r.credited < r.total && r.tax !== 0).map((r) => ({ cpId: s.counterpartyId, who, date: r.day, total: r.left.total, supply: r.left.supply, item: r.item })) : [];
   });
 }
 
@@ -154,15 +155,22 @@ export function groupAgain(items: readonly BoardItem[]): BoardItem[] {
 export const againCps = (items: readonly BoardItem[]): string[] => items.flatMap(({ target: t }) => (t.to === 'again' ? [t.counterpartyId] : []));
 export const boardIds = (items: readonly BoardItem[], id: string): string[] => (id === AGAIN_ALL ? items.filter(isAgain).map((x) => x.id) : [id]);
 
-export type BoardSeen = Record<string, { at: string; gone?: true }>;
-const seenKey = (scope: string, it: Pick<BoardItem, 'id' | 'detail'>) => `${scope}:${it.id}|${it.detail}`;
+type SeenEntry = { at: string; gone?: true; about?: string[] };
+export type BoardSeen = Record<string, SeenEntry>;
+const seenKey = (scope: string, it: Pick<BoardItem, 'id' | 'detail' | 'about'>) => (it.about ? `${scope}:${it.id}` : `${scope}:${it.id}|${it.detail}`);
+function seenNow(was: SeenEntry | undefined, about: string[] | undefined, now: string): SeenEntry {
+  if (!about) return was ?? { at: now };
+  const known = new Set(was?.about);
+  return was && about.every((id) => known.has(id)) ? { ...was, about } : { at: now, about };
+}
 
 export function stampSeen({ drafting = [], ...board }: Board, seen: Readonly<BoardSeen>, scope: string, now: string): { board: Board; seen: BoardSeen } {
   const next: BoardSeen = Object.fromEntries(Object.entries(seen).filter(([k]) => !k.startsWith(`${scope}:`)));
   const items = board.items.flatMap((it) => {
     const key = seenKey(scope, it);
-    const s = (next[key] = seen[key] ?? { at: now });
-    return s.gone ? [] : [{ ...it, at: s.at }];
+    const { about, ...shown } = it;
+    const s = (next[key] = seenNow(seen[key], about, now));
+    return s.gone ? [] : [{ ...shown, at: s.at }];
   });
   for (const it of drafting) {
     const key = seenKey(scope, it);
@@ -174,8 +182,8 @@ export function stampSeen({ drafting = [], ...board }: Board, seen: Readonly<Boa
 export function dismissSeen(seen: Readonly<BoardSeen>, scope: string, shown: ReadonlyArray<Pick<BoardItem, 'id' | 'detail'>>, ids: ReadonlyArray<string>): BoardSeen {
   const next: BoardSeen = { ...seen };
   for (const it of shown.filter((x) => ids.includes(x.id))) {
-    const key = seenKey(scope, it);
-    if (next[key]) next[key] = { ...next[key], gone: true };
+    const key = [`${scope}:${it.id}`, seenKey(scope, it)].find((k) => next[k]);
+    if (key) next[key] = { ...next[key]!, gone: true };
   }
   return next;
 }

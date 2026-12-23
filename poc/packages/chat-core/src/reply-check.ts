@@ -1,4 +1,4 @@
-import { EMAIL_RE, TOKEN_RE, normalizeForRedaction, numericSpans } from '@sax/redaction';
+import { EMAIL_RE, ENTITY_KINDS, TOKEN_RE, normalizeForRedaction, numericSpans } from '@sax/redaction';
 import { ledgerFigures } from './rules.ts';
 import { AGENT_SHOW_MAX, CHAT_REPLY_MAX_CHARS, calcAnywhere, calcParts, slotAnywhere } from './tables.ts';
 
@@ -107,10 +107,12 @@ export interface ReplyCheckCtx<K extends string, A extends string> {
 
 /**
  * 토큰을 중괄호로 쓴 것("{AMT_1}", "{NAME_2}")은 대괄호 토큰과 같은 뜻으로 받는다(chat-eval 2026-11-16: 슬롯 문법에 끌려 금액 인자·문장에
- * 중괄호 토큰을 넣어 턴 전체가 bad_response). 슬롯({r1.first.total})은 소문자 ref라 겹치지 않는다. 문자열이나 평평한 객체(도구 인자)를 받는다.
+ * 중괄호 토큰을 넣어 턴 전체가 bad_response). 괄호를 빠뜨린 것("NAME_1로 끊은")도 토큰이다. 그대로 두면 사장님에게 이름 대신 보인다.
+ * 슬롯({r1.first.total})은 소문자 ref라 겹치지 않는다. 문자열이나 평평한 객체(도구 인자)를 받는다.
  */
+const LOOSE_TOKEN = new RegExp(`(?:[[{]|(?<![A-Za-z0-9_]))((?:${ENTITY_KINDS.join('|')})_\\d+)(?:[\\]}]|(?![A-Za-z0-9_]))`, 'g');
 export function braceTokens<T>(v: T): T {
-  const fix = (x: string) => x.replace(/\{([A-Z]+_\d+)\}/g, '[$1]');
+  const fix = (x: string) => x.replace(LOOSE_TOKEN, '[$1]');
   if (typeof v === 'string') return fix(v) as T;
   if (v && typeof v === 'object' && !Array.isArray(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, typeof x === 'string' ? fix(x) : x])) as T;
   return v;

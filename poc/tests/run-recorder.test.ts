@@ -23,6 +23,7 @@ function slowPage(evalMs: number, snap: DomNode | null = null, openerMs = 0): { 
     on: () => page,
     off: () => page,
     isClosed: () => false,
+    url: () => 'https://hometax.go.kr/serp/clipreport.do',
     evaluate: async () => {
       const q = queue.splice(0);
       await sleep(evalMs);
@@ -50,6 +51,23 @@ describe('녹화기 닫기(ADR-099)', () => {
       const r = parseRecording(await fs.readFile(rec.path, 'utf8'));
       assert.deepEqual(r.events.flatMap((e) => (e.k === 'act' ? [e.label] : [])), ['예']);
       assert.equal(r.events.at(-1)?.k, 'end');
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('화면을 한 번도 읽지 못한 창도 주소는 남는다(곧 닫힌 원본 뷰어)', async () => {
+    const dir = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'sax-rec-url-'));
+    try {
+      const make = async (runId: string, snap: DomNode | null) => {
+        const rec = new RunRecorder({ dir, runId, flow: 'hometax.cert.vat_tax_base', version: '1.0.0', parts: { login: null, own: 'own' }, app: null, inputs: {}, profile: { bizNo: null }, pollMs: 1_000 });
+        await rec.attach(slowPage(5, snap).page);
+        await sleep(20);
+        await rec.close('success', null);
+        return parseRecording(await fs.readFile(rec.path, 'utf8')).events.flatMap((e) => (e.k === 'nav' || e.k === 'snap' ? [`${e.k} ${e.url}`] : []));
+      };
+      assert.deepEqual(await make('run-blind', null), ['nav https://hometax.go.kr/serp/clipreport.do']);
+      assert.deepEqual(await make('run-seen', ['html', 0, '']), ['snap https://hometax.go.kr/'], '화면을 남긴 창에는 더 적지 않는다');
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }
@@ -113,6 +131,36 @@ describe('녹화기 동작 앞 화면(ADR-099)', () => {
       await fs.rm(dir, { recursive: true, force: true });
     }
   });
+
+  it('화면 읽기의 답을 기다리는 중에 새 화면이 열려도 그 화면에서 처음 채운 칸이 남는다', async () => {
+    const browser = await chromium.launch({ headless: true, executablePath: process.env.SAX_CHROMIUM ?? '/opt/pw-browsers/chromium', args: ['--no-sandbox'] }).catch(() => chromium.launch({ channel: 'chrome', headless: true }));
+    const dir = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'sax-rec-load-'));
+    try {
+      const page = await (await browser.newContext()).newPage();
+      const rec = new RunRecorder({ dir, runId: 'run-load', flow: 'hometax.cert.vat_tax_base', version: '1.0.0', parts: { login: null, own: 'own' }, app: null, inputs: {}, profile: { bizNo: null }, pollMs: 600_000 });
+      const url = (body: string) => `data:text/html;charset=utf-8,${encodeURIComponent(pageHtml(body))}`;
+      await page.goto(url('<p>앞 화면</p>'));
+      await rec.attach(page);
+      await rec.flush(page);
+      const evaluate = page.evaluate.bind(page) as (x: string) => Promise<unknown>;
+      let answer = () => {};
+      const held = new Promise<void>((ok) => (answer = ok));
+      Object.assign(page, { evaluate: (x: string) => evaluate(x).finally(() => held) });
+      const reading = rec.flush(page);
+      await page.goto(url('<select id="use" title="사용용도"><option>선택</option><option>기타</option></select>'));
+      answer();
+      await reading;
+      const ready = `!!(window[Symbol.for('sax.rec')] || {}).on`;
+      for (let i = 0; i < 30 && !(await evaluate(ready)); i++) await sleep(100);
+      await page.selectOption('#use', '기타');
+      await rec.close('success', null);
+      const r = parseRecording(await fs.readFile(rec.path, 'utf8'));
+      assert.deepEqual(r.events.flatMap((e) => (e.k === 'act' && e.a === 'change' ? [e.id] : [])), ['use']);
+    } finally {
+      await browser.close();
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 const LEAKY: DomNode = ['body', 0, '', ['div', { title: '담당 010-9876-5432' }, '', '연락처 이메일 dir.owner@gmail.com', ' 대리인 220-81-39938 ', '주민 900101-1234567', ' 문의 help@nts.go.kr']];
@@ -159,6 +207,62 @@ describe('녹화기 개인 값 지우기(ADR-099)', () => {
     const snap = r.events[1]!;
     assert.ok(snap.k === 'snap');
     assert.deepEqual(expand(r.pool, snap.root), ['body', 0, '', `이메일 ${RECORD_PLACEHOLDER.email}`]);
+    assert.equal(rescrubRecording(fresh), fresh);
+  });
+
+  it('요청은 칸 이름만 남는다: 홈택스가 JSON 뒤에 붙이는 글이 있어도, 읽지 못한 본문이어도 값은 남지 않는다', async () => {
+    const browser = await chromium.launch({ headless: true, executablePath: process.env.SAX_CHROMIUM ?? '/opt/pw-browsers/chromium', args: ['--no-sandbox'] }).catch(() => chromium.launch({ channel: 'chrome', headless: true }));
+    const dir = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'sax-rec-body-'));
+    const site = http.createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end(pageHtml('<button id="a">다음</button>'));
+    });
+    try {
+      await new Promise<void>((ok) => site.listen(0, '127.0.0.1', ok));
+      const page = await browser.newPage();
+      const rec = new RunRecorder({ dir, runId: 'run-body', flow: 'hometax.cert.vat_tax_base', version: '1.0.0', parts: { login: null, own: 'own' }, app: null, inputs: {}, profile: { bizNo: null }, pollMs: 600_000 });
+      await rec.attach(page);
+      await page.goto(`http://127.0.0.1:${(site.address() as AddressInfo).port}/`);
+      const json = '{"strtYm":"202501","aplcVO":{"fnm":"홍길순","adr":"가나시 다라로 1","가나다":"x"}}';
+      await page.evaluate(async (bodies) => {
+        for (const body of bodies) await fetch('/wqAction.do?actionId=ATTRNABA086A01', { method: 'POST', body }).then((r) => r.text());
+      }, [`${json}<nts<nts>nts>50Zabc`, `${json}?`, '홍길순=1&userId=x', '9001011234567']);
+      await rec.close('success', null);
+      const text = await fs.readFile(rec.path, 'utf8');
+      assert.ok(!/홍길순|다라로|9001011/.test(text));
+      assert.deepEqual(parseRecording(text).events.flatMap((e) => (e.k === 'net' && e.m === 'POST' ? [e.keys] : [])), [['strtYm', 'aplcVO', 'aplcVO.fnm', 'aplcVO.adr'], [], ['userId'], []]);
+      assert.deepEqual(recordingPrivacyFindings(text), []);
+    } finally {
+      await browser.close();
+      await new Promise<void>((ok) => site.close(() => ok()));
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('요청 본문이나 다른 사업자의 표 줄이 남은 녹화를 찾고, 다시 지우면 칸 이름과 자리만 남는다', () => {
+    const pool = new Map<string, PooledNode>();
+    const row: DomNode = ['tr', 0, '', ['td', 0, '', ['label', 0, '', '234-56-78904 라마상회 홍길순 1,100,000 sales@example.org']], ['td', { title: '라마상회' }, '', '라마상회']];
+    const mine: DomNode = ['tr', 0, '', ['td', 0, '', '123-45-67891'], ['td', 0, '', '가나다컴퍼니 001213-*******'], ['td', 0, '', '서울특별시 가나구 가나로 1 다라마빌딩 3층(바사동)'], ['td', 0, '', '대전광역시 유성구 가나동 12-3 401호']];
+    const root = new NodePool().intern(['table', 0, '', row, mine], (h, n) => void pool.set(h, n));
+    const old = recordingText({
+      head: { k: 'head', v: 1, runId: 'run-body', flow: 'hometax.cert.tax_paid_history', version: '1.0.4', parts: { login: null, own: 'own' }, started: '2026-12-22T00:00:00.000Z', app: null, inputs: {} },
+      pool,
+      events: [
+        { k: 'net', t: 1, p: 'p0', m: 'POST', url: 'https://hometax.go.kr/wqAction.do', rt: 'xhr', s: 200, ct: 'application/json', action: null, keys: ['{"cvaKndCd":"B0005","fnm":"홍길순"}<nts<nts>nts>19abc'] },
+        { k: 'snap', t: 2, p: 'p0', url: 'https://hometax.go.kr/', title: '', root },
+        { k: 'end', t: 3, status: 'success', code: null },
+      ],
+    });
+    assert.deepEqual(recordingPrivacyFindings(old), ['가린 주민번호의 생년월일 001…', '주소 서울특…', '주소 대전광…', '요청 본문', '다른 사업자의 줄']);
+    const fresh = rescrubRecording(old);
+    assert.deepEqual(recordingPrivacyFindings(fresh), []);
+    const r = parseRecording(fresh);
+    assert.deepEqual(r.events.flatMap((e) => (e.k === 'net' ? e.keys : [])), ['cvaKndCd', 'fnm']);
+    const snap = r.events.find((e) => e.k === 'snap')!;
+    assert.ok(snap.k === 'snap');
+    assert.deepEqual(expand(r.pool, snap.root), ['table', 0, '',
+      ['tr', 0, '', ['td', 0, '', ['label', 0, '', `234-56-78904 가가가가 가가가 0,000,000 ${RECORD_PLACEHOLDER.email}`]], ['td', { title: '가가가가' }, '', '가가가가']],
+      ['tr', 0, '', ['td', 0, '', '123-45-67891'], ['td', 0, '', '가나다컴퍼니 000000-*******'], ['td', 0, '', RECORD_PLACEHOLDER.address], ['td', 0, '', RECORD_PLACEHOLDER.address]]]);
     assert.equal(rescrubRecording(fresh), fresh);
   });
 

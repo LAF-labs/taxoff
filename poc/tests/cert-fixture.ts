@@ -9,7 +9,7 @@ export const CERT_MENU = {
   '4315011700': 'H-32',
 } as const;
 type Doc = (typeof CERT_MENU)[keyof typeof CERT_MENU];
-const LOOKUP_MENU = '4315050000';
+export const LOOKUP_MENU = '4315050000';
 
 export const CERT_DOC_NAME: Readonly<Record<Doc, string>> = {
   'H-03': '사업자등록증명',
@@ -18,6 +18,8 @@ export const CERT_DOC_NAME: Readonly<Record<Doc, string>> = {
   'H-09': '표준재무제표증명(개인/법인)',
   'H-32': '폐업사실증명',
 };
+/** 처리결과 조회 목록의 민원 이름(실화면 2026-12-22 녹화): 양식과 다르게 적는 서류가 있다. */
+const LIST_NAME: Readonly<Partial<Record<Doc, string>>> = { 'H-04': '납세증명서(국세완납증명)', 'H-09': '표준재무제표증명(개인,법인)' };
 const FORM_TITLE: Readonly<Record<Doc, string>> = {
   'H-03': '사업자등록증명 발급 신청',
   'H-04': '납세증명서(국세완납증명) 신청',
@@ -30,24 +32,48 @@ export interface CertRecord {
   doc: Doc;
   docName: string;
   receiptNo: string;
+  /** 접수일시(한국 시각 「YYYY-MM-DD HH:mm:ss」). */
+  receivedAt: string;
   values: Record<string, string>;
   /** [출력] → 「예」로 뷰어를 연 횟수(홈택스 발급수량). 두 번째부터는 「이미 발급이 완료되었습니다.」 */
   printed: number;
+  /** 홈택스가 발급하지 않은 신청: 행 단추가 [출력] 대신 「처리(발급)불가」(실화면 2026-12-22 표준재무제표증명). */
+  refused?: boolean;
+  /** 아직 처리 중인 신청: 행 단추가 없다. */
+  processing?: boolean;
 }
 
 export interface CertKnobs {
   personal: boolean;
   failIssue: boolean;
   lookupDown: boolean;
+  /** 다음 신청을 받는 순간부터 처리결과 조회가 안 된다(lookupDown). */
+  lookupDownOnApply: boolean;
   listSpaced: boolean;
+  /** 접수를 받되 처리(발급)불가로 둔다. */
+  refuse: boolean;
+  /** 접수를 받되 처리 중으로 둔다. */
+  hold: boolean;
+  /** 창을 연 쪽이 없는 탭(실행 탭)의 처리결과 조회를 홈택스 스크립트가 곧바로 다른 메뉴(발급 목록조회)로 옮긴다(실화면 2026-12-22 납부내역증명). 조회 팝업은 그대로. */
+  moveResult: boolean;
+  /** 양식 제목이 앱이 아는 것과 다르다. 앱은 채우지 않고 사장님에게 창을 맡긴다. */
+  formChanged: boolean;
+  /** 홈택스 시계가 이 PC 시계보다 이만큼 빠르다(접수일시와 응답의 Date 머리글). */
+  clockMs: number;
   supplier: { bizNo: string; name: string };
 }
 
 export interface CertFixture {
   origin: string;
   records: CertRecord[];
+  /** 처리결과 조회 화면을 연 횟수. */
+  lists: () => number;
+  /** 마지막 신청을 받은 뒤 처리결과 조회 화면을 연 횟수. */
+  listsAfterApply: () => number;
   /** 원본 PDF 요청(ClipAndMarkAny.jsp ClipID=R08) 기록. */
   originals: Array<{ receiptNo: string; uid: string; endNum: number }>;
+  /** [출력] → 「예」로 뷰어를 연 접수번호(연 차례대로). */
+  prints: string[];
   posts: () => number;
   knobs: CertKnobs;
   close(): Promise<void>;
@@ -71,11 +97,11 @@ const page = (body: string, crumb = '') => `<!doctype html><html lang="ko"><head
 
 const openLayer = (name: string, id?: string) => `<button type="button"${id ? ` id="${id}"` : ''} onclick="document.getElementById('mf_txppWframe_UTECAAA0A016').hidden = false">${name}</button>`;
 
-const ALERT = '<div role="dialog" aria-label="알림" class="w2window w2popup_window msg">레이어 팝업 레이어팝업시작 알림 해당 화면은 개인사업자는 이용할 수 없습니다. 레이어팝업끝</div>';
+const ALERT = '<div id="mf_wfHeader_info7" class="w2window w2popup_window"><h2>알림</h2><p id="mf_wfHeader_info7_wframe_tbx_message">해당 화면은 개인사업자는 이용할 수 없습니다.</p></div>';
 
 function certForm(doc: Doc, k: CertKnobs): string {
   if (k.personal) return page(ALERT);
-  const title = FORM_TITLE[doc];
+  const title = k.formChanged ? '민원 신청' : FORM_TITLE[doc];
   const docName = CERT_DOC_NAME[doc];
   const layer = '<div id="mf_txppWframe_UTECAAA0A016" class="w2window w2popup_window" hidden><p>' + esc(CERT_DOC_NAME[doc]) + '작성이 완료되었어요. 신청하시겠습니까?</p>'
     + '<button type="button" id="mf_txppWframe_UTECAAA0A016_wframe_btn_cncl" onclick="this.parentElement.hidden = true">취소</button>'
@@ -123,45 +149,55 @@ function home(): string {
 
 const REPORT_KEY = (no: string) => `rk${no.replace(/[^0-9]/g, '').padStart(35, '0')}`;
 
-/** 민원신청 처리결과 조회(실화면 2026-11-24): 최근 신청이 맨 위, li 행, 행마다 접수번호와 수령방법 단추(출력). 들어오면 바로 목록이 보인다. */
-function lookupPage(records: readonly CertRecord[], spaced: boolean): string {
-  const data = JSON.stringify([...records].reverse().map((r) => ({ n: spaced ? r.docName : r.docName.replace(/\s/g, ''), no: r.receiptNo }))).replace(/</g, '\\u003c');
+/** 한국 시각 「YYYY-MM-DD HH:mm:ss」. */
+export const kstStamp = (ms = Date.now()): string => new Date(ms + 9 * 3_600_000).toISOString().slice(0, 19).replace('T', ' ');
+const PAGE_ROWS = 10;
+
+/**
+ * 민원신청 처리결과 조회(실화면 2026-12-22 녹화 5개): 열자마자 최근 1주일 신청을 최근 것부터 10건 그린다. 그리기 전에 「없음」 상자가 aria-hidden 없이 잠깐 보인다.
+ * 거절된 신청도 처리상태는 처리완료이고 행 단추만 「처리(발급)불가」다. 원본을 받으면 발급 수량이 0/1에서 1/1이 된다. 처리 중인 행의 모양은 녹화가 없어 단추 없는 「접수」로 둔다.
+ */
+function lookupPage(records: readonly CertRecord[], spaced: boolean, move: boolean): string {
+  const data = JSON.stringify([...records].reverse().map((r) => {
+    const name = LIST_NAME[r.doc] ?? r.docName;
+    return { n: spaced ? name : name.replace(/\s/g, ''), no: r.receiptNo, at: r.receivedAt, status: r.processing ? '접수' : '처리완료', action: r.processing ? '' : r.refused ? '처리(발급)불가' : '출력', issued: r.processing || r.refused ? '' : `${r.printed ? 1 : 0}/1` };
+  })).replace(/</g, '\\u003c');
   return page(`<div id="mf_txppWframe"><h2>민원신청 처리결과 조회</h2>
-    <label for="mf_txppWframe_ibx_cvaKndNm">민원명</label> <input type="text" id="mf_txppWframe_ibx_cvaKndNm" title="민원명">
-    <input type="button" id="wq_uuid_835_btn_useWeek1" value="1주일" title="선택됨"><input type="button" id="wq_uuid_835_btn_useMonth1" value="1개월">
-    <input type="button" id="mf_txppWframe_btn_search" value="조회">
     <p><span>총</span> <strong id="mf_txppWframe_tbx_totalCnt">0</strong><span>건</span><span>의 검색 결과가 있습니다.</span></p>
     <ul id="mf_txppWframe_gen_cvaInf"></ul>
+    <div id="mf_txppWframe_grp_noData"><p>조회된 내역이 없습니다.</p></div>
     <div id="mf_txppWframe_UTECAAP0A024" class="w2window w2popup_window" hidden><p>국세증명 위·변조 방지를 위한 경고 안내문 증명서를 발급하시겠습니까?</p>
       <input type="button" id="mf_txppWframe_UTECAAP0A024_wframe_btn_yes" value="예"><input type="button" id="mf_txppWframe_UTECAAP0A024_wframe_btn_no" value="아니요"></div>
     <div id="msg" role="dialog" aria-label="알림" hidden></div></div>
     <script>
     const DATA = ${data};
     let pending = null;
-    const draw = (key) => {
-      const hit = DATA.filter((r) => r.n.includes(key));
+    const draw = () => {
       const gen = document.getElementById('mf_txppWframe_gen_cvaInf');
       gen.innerHTML = '';
-      hit.forEach((r, i) => {
+      DATA.slice(0, ${PAGE_ROWS}).forEach((r, i) => {
         const id = (k) => 'mf_txppWframe_gen_cvaInf_' + i + '_' + k;
         const card = document.createElement('li');
         card.id = 'mf_txppWframe_wq_uuid_' + (1576 + i * 33);
         const cell = (tag, k, v) => { const e = document.createElement(tag); e.id = id(k); e.textContent = v; card.append(e); return e; };
         cell('span', 'spa_rowNum', String(i + 1));
         cell('strong', 'tbx_cvaKndNm', r.n);
-        cell('a', 'tbx_rcatNo', r.no);
-        cell('span', 'btn_cvaTrtStatCdNm', '처리완료');
+        Object.assign(cell('a', 'tbx_rcatNo', r.no), { href: 'javascript:', title: '새창열림' });
+        cell('span', 'btn_cvaTrtStatCdNm', r.status);
         const m = document.createElement('span'); m.textContent = '접수방법 :'; card.append(m);
         cell('span', 'tbx_rcatMthd', '인터넷');
-        cell('span', 'tbx_rcatDtm', '2026-11-11 18:48:25');
-        const b = document.createElement('input'); b.type = 'button'; b.id = id('btn_cvaDcumGranMthdNm'); b.value = '출력';
-        b.addEventListener('click', () => { pending = r.no; document.getElementById('mf_txppWframe_UTECAAP0A024').hidden = false; });
+        cell('span', 'tbx_rcatDtm', r.at);
+        cell('span', 'tbx_cerpIsnQty', r.issued);
+        const b = document.createElement('input'); b.type = 'button'; b.id = id('btn_cvaDcumGranMthdNm'); b.value = r.action;
+        if (r.action === '출력') b.addEventListener('click', () => { pending = r.no; document.getElementById('mf_txppWframe_UTECAAP0A024').hidden = false; });
         card.append(b);
         gen.append(card);
       });
-      document.getElementById('mf_txppWframe_tbx_totalCnt').textContent = String(hit.length);
+      document.getElementById('mf_txppWframe_tbx_totalCnt').textContent = String(DATA.length);
+      const none = document.getElementById('mf_txppWframe_grp_noData');
+      none.hidden = DATA.length > 0;
+      none.setAttribute('aria-hidden', String(DATA.length > 0));
     };
-    document.getElementById('mf_txppWframe_btn_search').addEventListener('click', () => draw(document.getElementById('mf_txppWframe_ibx_cvaKndNm').value.trim()));
     document.getElementById('mf_txppWframe_UTECAAP0A024_wframe_btn_yes').addEventListener('click', async () => {
       document.getElementById('mf_txppWframe_UTECAAP0A024').hidden = true;
       const r = await fetch('/cert/print?no=' + encodeURIComponent(pending), { method: 'POST' });
@@ -172,8 +208,13 @@ function lookupPage(records: readonly CertRecord[], spaced: boolean): string {
       const p = document.createElement('input'); p.type = 'hidden'; p.name = 'no'; p.value = pending; f.append(p);
       document.body.append(f); f.submit(); f.remove();
     });
-    draw('');
-    </script>`);
+    if (${move} && !window.opener) {
+      setTimeout(() => {
+        document.getElementById('mf_wfHeader_spn_third').textContent = '발급 목록조회';
+        document.getElementById('mf_txppWframe').innerHTML = '<h2>발급 목록조회</h2><p>전자세금계산서 발급 목록</p>';
+      }, 200);
+    } else setTimeout(draw, 150);
+    </script>`, '민원신청 처리결과 조회');
 }
 
 /**
@@ -199,14 +240,34 @@ export function certOriginalPdf(no: string, pages: number): Buffer {
   return Buffer.from(`%PDF-1.4\n% MarkAny Secure document (2D Barcode)\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count ${pages}>>endobj\n% 발급번호 ${no}\ntrailer<</Root 1 0 R>>\n%%EOF\n`, 'utf8');
 }
 
+const optionAt = (options: readonly string[], v: string | undefined) => (v ? (options[Number(v) - 1] ?? v) : '');
+/** 원본 서류에 찍히는 글(공식 서식의 칸 이름). 값은 신청 양식 그대로이고 번호는 지어낸 것이다. */
+export function certPaperText(r: CertRecord, supplier: { bizNo: string; name: string }): string {
+  const shown = r.values.rrn === '0' || r.values.rrn === 'Y';
+  const day = (y: string, half: string, end: boolean) => (half === '1기' ? (end ? `${y}년 06월 30일` : `${y}년 01월 01일`) : end ? `${y}년 12월 31일` : `${y}년 07월 01일`);
+  const v = r.values;
+  if (r.doc === 'H-04') {
+    const use = v.purpose ? optionAt(H04_PURPOSES, v.purpose) : '';
+    const boxes = ['대금수령', '해외이주', '기타'].map((x) => `[${x === use || (x === '기타' && !['', '대금수령', '해외이주'].includes(use)) ? '√' : ' '}] ${x}`).join(' ');
+    return `납세증명서 성명(상호) ${supplier.name} 납세자 주민등록번호(사업자등록번호) ${fmtBiz(supplier.bizNo)} 증명서의 사용목적 ${boxes} 유효기간 접수번호 ${r.receiptNo} 가나세무서장`;
+  }
+  const body = r.doc === 'H-09' && v.fiscalYear ? `사업연도 ${v.fiscalYear}년 01월 01일 ~ ${v.fiscalYear}년 12월 31일`
+    : r.doc === 'H-08' && v.startYear ? `과세기간 ${day(optionAt(YEARS, v.startYear), optionAt(['1기', '2기'], v.startHalf), false)} 부터 ${day(optionAt(YEARS, v.endYear), optionAt(['1기', '2기'], v.endHalf), true)} 까지` : '';
+  return `${r.docName} 상호 ${supplier.name} 사업자등록번호 ${fmtBiz(supplier.bizNo)} 주민(법인)등록번호 990101-${shown ? '1234567' : '*******'} ${body} 접수번호 ${r.receiptNo} 국세청장`;
+}
+
 export async function startCertFixture(o: { supplier: { bizNo: string; name: string } }): Promise<CertFixture> {
   const records: CertRecord[] = [];
   const originals: CertFixture['originals'] = [];
+  const prints: string[] = [];
   let posts = 0;
+  let lists = 0;
+  let listsAtApply = 0;
   let seq = 0;
-  const knobs: CertKnobs = { personal: false, failIssue: false, lookupDown: false, listSpaced: false, supplier: o.supplier };
+  const knobs: CertKnobs = { personal: false, failIssue: false, lookupDown: false, lookupDownOnApply: false, listSpaced: false, refuse: false, hold: false, moveResult: false, formChanged: false, clockMs: 0, supplier: o.supplier };
   const server = http.createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    res.setHeader('date', new Date(Date.now() + knobs.clockMs).toUTCString());
     const send = (code: number, html: string) => {
       res.writeHead(code, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
       res.end(html);
@@ -215,7 +276,8 @@ export async function startCertFixture(o: { supplier: { bizNo: string; name: str
     if (req.method === 'GET' && url.pathname === '/websquare/websquare.html') {
       const code = url.searchParams.get('tm3lIdx') ?? '';
       if (!code) return send(200, home());
-      if (code === LOOKUP_MENU) return knobs.lookupDown ? send(503, page('<p>잠시 후 다시 이용해 주세요.</p>')) : send(200, lookupPage(records, knobs.listSpaced));
+      if (code === LOOKUP_MENU) lists++;
+      if (code === LOOKUP_MENU) return knobs.lookupDown ? send(503, page('<p>잠시 후 다시 이용해 주세요.</p>')) : send(200, lookupPage(records, knobs.listSpaced, knobs.moveResult));
       const doc = (CERT_MENU as Record<string, Doc | undefined>)[code];
       return doc ? send(200, certForm(doc, knobs)) : send(404, page('<p>없는 화면</p>'));
     }
@@ -231,6 +293,7 @@ export async function startCertFixture(o: { supplier: { bizNo: string; name: str
       if (!rec) return send(404, '');
       if (rec.printed > 0) return send(409, '');
       rec.printed++;
+      prints.push(rec.receiptNo);
       return send(200, '');
     }
     if (req.method === 'POST' && url.pathname === '/serp/clipreport.do') {
@@ -261,8 +324,10 @@ export async function startCertFixture(o: { supplier: { bizNo: string; name: str
         const doc = f.get('doc') as Doc | null;
         if (!doc || !(doc in CERT_DOC_NAME)) return send(400, page('<p>잘못된 요청</p>'));
         if (knobs.failIssue) return send(200, page('<div id="errorDialog" role="alert">발급에 실패했습니다. 잠시 후 다시 신청해 주세요.</div>'));
+        listsAtApply = lists;
+        if (knobs.lookupDownOnApply) Object.assign(knobs, { lookupDown: true, lookupDownOnApply: false });
         const receiptNo = `2026-${String(++seq).padStart(6, '0')}`;
-        records.push({ doc, docName: CERT_DOC_NAME[doc], receiptNo, values: Object.fromEntries([...f].filter(([k]) => k !== 'doc')), printed: 0 });
+        records.push({ doc, docName: CERT_DOC_NAME[doc], receiptNo, receivedAt: kstStamp(Date.now() + knobs.clockMs), values: Object.fromEntries([...f].filter(([k]) => k !== 'doc')), printed: 0, ...(knobs.refuse ? { refused: true } : {}), ...(knobs.hold ? { processing: true } : {}) });
         if (doc === 'H-04') return send(200, page(`<section aria-label="민원신청 결과"><p>신청이 접수되었습니다.</p><button type="button" onclick="location.href='/cert/doc'">출력</button></section>`));
         return send(200, page('<p>신청이 접수되었습니다.</p>'));
       });
@@ -276,7 +341,10 @@ export async function startCertFixture(o: { supplier: { bizNo: string; name: str
     origin: `http://127.0.0.1:${port}`,
     records,
     originals,
+    prints,
     posts: () => posts,
+    lists: () => lists,
+    listsAfterApply: () => lists - listsAtApply,
     knobs,
     close: () => new Promise<void>((r) => {
       server.close(() => r());

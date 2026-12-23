@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { CHAT_CAPABILITIES, CHAT_REPLY, CHAT_REPLY_KINDS, CHAT_REPLY_MAX_CHARS, CHAT_SUGGEST_MAX, type RedactedText, type RespondRequest, type RespondResult, type RunToken } from '@sax/model';
-import { CHAT_ADVICE_TEXT, chatAdviceMentioned, unsafeText } from '@sax/chat-core';
+import { CHAT_ADVICE_TEXT, braceTokens, chatAdviceMentioned, unsafeText } from '@sax/chat-core';
 import { GatewayError } from '@sax/net';
 import { TOKEN_RE, normalizeForRedaction, utf8Length } from '@sax/redaction';
 
@@ -45,7 +45,7 @@ export interface ChatModel {
 }
 
 function unsafeReply(text: string): boolean {
-  return new RegExp(TOKEN_RE.source).test(normalizeForRedaction(text)) || unsafeText(text);
+  return new RegExp(TOKEN_RE.source).test(braceTokens(normalizeForRedaction(text))) || unsafeText(text);
 }
 
 const CAPABILITY_IDS: ReadonlySet<string> = new Set(CHAT_CAPABILITIES.map((c) => c.id));

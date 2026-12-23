@@ -411,6 +411,8 @@ export class Vault {
         return this.launch();
       case 'browser.shutdown':
         return this.shutdown();
+      case 'browser.sendOnce':
+        return this.sendOnce(p.on === true);
       case 'typist.fill': {
         const pinned = this.runProfiles.get(String(p.runId));
         const sec = p.secret as { kind?: unknown; scope?: unknown } | undefined;
@@ -829,6 +831,12 @@ export class Vault {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  private async sendOnce(on: boolean): Promise<{ ok: true; guarded: boolean }> {
+    if (!this.chrome) throw new Error('browser not launched');
+    if (this.chrome.embedded) await this.chrome.conn.send('Embedded.sendOnce', { on });
+    return { ok: true, guarded: this.chrome.embedded };
   }
 
   private async grantLoopback(conn: CdpConnection): Promise<void> {

@@ -11,18 +11,17 @@ import { H01_LOGIN_STEPS } from './hometax-certificate.ts';
  * 손으로 고치지 말고 이 파일을 고친 뒤 `node --conditions=development scripts/gen-bulk-playbook.ts`로 다시 만든다.
  */
 export const BULK_ID = 'hometax.invoice.bulk';
-export const BULK_VERSION = '1.0.5';
+export const BULK_VERSION = '1.0.8';
 /**
- * 확정 조회 패키지(일괄발급용). 공용 hometax.invoice.lookup은 쪽 크기 10에 총 건수를 읽지 않아 하루 10건을 넘으면 결론을 못 낸다.
- * 이 패키지는 받는 곳 번호로 거르고(selectbox5 사업자등록번호 + txprDscmNoA) 쪽 크기 50으로 조회한 뒤 총 건수(txtTotal)로 다 읽었는지 본다.
+ * 확정 조회 패키지(일괄발급용). 공용 hometax.invoice.lookup과 같은 화면을 받는 곳 번호로 걸러(selectbox5 사업자등록번호 + txprDscmNoA) 읽는다.
+ * 쪽 크기 50, 총 건수(txtTotal), 쪽 넘김 링크는 공용 패키지 것을 그대로 쓴다.
  * 화면 id와 동작은 2026-11-24 맥북 실측(/mnt/project-files/hometax-ref/list-probe.md).
  */
 export const BUYER_LOOKUP_ID = 'hometax.invoice.buyer_lookup';
-export const BUYER_LOOKUP_VERSION = '1.0.0';
-const LIST_URL = 'https://hometax.go.kr/websquare/websquare.html?w2xPath=/ui/pp/index_pp.xml&tmIdx=46&tm2lIdx=4609000000&tm3lIdx=4609050100';
+export const BUYER_LOOKUP_VERSION = '1.2.0';
 const VERIFIED = '2026-11-24';
-/** 일괄발급 화면 주소(실측). 처음에는 메뉴를 눌러 들어가고(직접 주소 이동은 로그아웃을 일으킨다), 이 주소는 다시 열 때만 쓴다. */
-const BULK_URL = 'https://hometax.go.kr/websquare/websquare.html?w2xPath=/ui/pp/index_pp.xml&tmIdx=46&tm2lIdx=4601010000&tm3lIdx=4601010500';
+/** 일괄발급 화면 주소. 상위 메뉴(tm2lIdx)는 건별발급과 같은 4601000000이다. 메뉴 링크는 접힌 메뉴 안에 숨어 있어 누를 수 없다(2026-12-22 실화면). */
+const BULK_URL = 'https://hometax.go.kr/websquare/websquare.html?w2xPath=/ui/pp/index_pp.xml&tmIdx=46&tm2lIdx=4601000000&tm3lIdx=4601010500';
 
 const H01_DIR = path.resolve(import.meta.dirname, '../../packages/engine/playbooks/hometax.invoice.issue');
 const STRINGS = ['login.loggedIn', 'login.loggedOut', 'cert.passwordPrompt', 'cert.pickOne', 'login.certNoticeWindow', 'login.simpleAuth', 'popup.hide', 'popup.hide.idPrefix', 'popup.hide.cookie', 'popup.window.close'];
@@ -37,10 +36,6 @@ const ent = (css: string, role: string, extra: Partial<SelectorEntry> & Record<s
 
 function bulkEntries(): Record<string, SelectorEntry> {
   return {
-    'hometax.menu.bulk': ent('#menuAtag_4601010500', 'link', {
-      landmark: 'hometax.page.root', namePattern: '^(전자\\(세금\\)계산서 일괄발급)?$', inputType: 'button',
-      reviewNote: { by: 'bulk-package', reason: '상단 메뉴 링크(직접 주소 이동은 로그아웃을 일으킨다, 2026-11-24 실측)' },
-    }),
     'hometax.bulk.grid': ent(`${P}grdBndlEtxivIsn`, 'grid', { expect: { visible: true }, reviewNote: { by: 'bulk-package', reason: '변환 목록 표. 값은 금고 bulk.readGrid가 표 API로 읽는다(DOM은 보이는 줄만 그린다)' } }),
     'hometax.bulk.convert': ent(`${P}trigger37`, 'button', {
       namePattern: '^(엑셀 ?파일 ?변환하기)?$', inputType: 'button',
@@ -69,7 +64,7 @@ export function bulkPackage(): PackageFiles {
   const first = '$inputs.rows[0]';
   const steps: Step[] = [
     ...H01_LOGIN_STEPS.map(byId),
-    click('s10', 'hometax.menu.bulk'),
+    { id: 's10', type: 'goto', url: BULK_URL } as Step,
     waitSel('s10a', 'hometax.bulk.grid'),
     { id: 's11', type: 'checkpoint', name: 'bulk', expect: { exists: 'hometax.bulk.grid' }, url: BULK_URL, sessionRequired: true, reentry: 'reload' } as Step,
     idle('s11a'),
@@ -169,38 +164,27 @@ export function bulkPackage(): PackageFiles {
 export function buyerLookupPackage(): PackageFiles {
   const base = (f: string) => JSON.parse(fs.readFileSync(path.resolve(H01_DIR, '../hometax.invoice.lookup', f), 'utf8'));
   const lk = { manifest: base('manifest.json'), selectors: base('selectors.json'), strings: base('strings.ko.json'), playbook: base('playbook.json') };
-  const L = 'hometax.lookup.root';
-  const e = (css: string, role: string, extra: Record<string, unknown> = {}) => ({ candidates: [{ kind: 'css', value: css }], role, namePattern: '^$', frame: 'main', landmark: L, commits: false, lastVerified: VERIFIED, ...extra });
+  const e = (css: string, role: string, extra: Record<string, unknown> = {}) => ({ candidates: [{ kind: 'css', value: css }], role, namePattern: '^$', frame: 'main', landmark: 'hometax.lookup.root', commits: false, lastVerified: VERIFIED, ...extra });
   const entries = {
-    'hometax.page.root': lk.selectors.entries['hometax.page.root'],
-    [L]: e('#mf_txppWframe', 'generic', { landmark: 'hometax.page.root' }),
-    'hometax.lookup.searchButton': { ...lk.selectors.entries['hometax.lookup.searchButton'], landmark: L },
-    'hometax.lookup.rows': lk.selectors.entries['hometax.lookup.rows'],
+    ...lk.selectors.entries,
     'hometax.lookup.buyerKind': e(`${P}selectbox5`, 'combobox', { namePattern: '^.{0,30}$', inputType: 'select', allowedConstants: ['사업자등록번호'] }),
     'hometax.lookup.buyerNo': e(`${P}txprDscmNoA`, 'textbox', { namePattern: '^.{0,30}$', inputType: 'text', expect: { visible: true, enabled: true, editable: true } }),
-    'hometax.lookup.pageSize': e(`${P}selectbox90`, 'combobox', { namePattern: '^(조회건수 선택)?$', inputType: 'select', allowedConstants: ['50'] }),
-    'hometax.lookup.count': e(`${P}txtTotal`, 'generic'),
   };
+  const lookupSteps = lk.playbook.steps as Step[];
+  const search = lookupSteps.findIndex((x) => x.type === 'click');
   const playbook = {
     ...lk.playbook, id: BUYER_LOOKUP_ID, version: BUYER_LOOKUP_VERSION,
     // 받는 곳 번호 없이는 거르지 못해 쪽을 넘칠 수 있다. 필수로 둔다(verify.match가 늘 준다).
     inputs: { ...lk.playbook.inputs, counterpartBizNo: { type: 'string', required: true } },
     steps: [
-      { id: 's0', type: 'goto', url: LIST_URL },
-      { id: 's1', type: 'wait', for: 'selector', value: 'hometax.lookup.searchButton', timeoutMs: 30000 },
+      ...lookupSteps.slice(0, search),
       // 번호 칸은 종류를 「사업자등록번호」로 고른 뒤에 켜진다. 키보드 입력이라 하이픈 없는 10자리가 그대로 들어간다(실측).
-      { id: 's2', type: 'select', target: 'hometax.lookup.buyerKind', option: '사업자등록번호' },
-      { id: 's3', type: 'fill', target: 'hometax.lookup.buyerNo', value: '$inputs.counterpartBizNo', keyEvents: true },
-      // 쪽 크기는 조회 전에 고르면 첫 조회부터 그 크기다(실측).
-      { id: 's4', type: 'select', target: 'hometax.lookup.pageSize', option: '50' },
-      { id: 's5', type: 'click', target: 'hometax.lookup.searchButton' },
-      { id: 's6', type: 'wait', for: 'idle', timeoutMs: 30000 },
-      { id: 's7', type: 'extract', name: 'rows', from: { a11y: { target: 'hometax.lookup.rows' } } },
-      { id: 's8', type: 'extract', name: 'count', from: { regex: { target: 'hometax.lookup.count', patternRef: 'lookup.countPattern' } } },
-      { id: 's9', type: 'end', status: 'success' },
+      { id: 's4a', type: 'select', target: 'hometax.lookup.buyerKind', option: '사업자등록번호' },
+      { id: 's4b', type: 'fill', target: 'hometax.lookup.buyerNo', value: '$inputs.counterpartBizNo', keyEvents: true },
+      ...lookupSteps.slice(search),
     ],
   };
-  const strings: Record<string, string> = { ...lk.strings, 'lookup.title': '발급 목록조회(받는 곳)', 'lookup.table.pageSize': '50', 'lookup.countPattern': '^([0-9,]+)$' };
+  const strings: Record<string, string> = { ...lk.strings, 'lookup.title': '발급 목록조회(받는 곳)' };
   const manifest = { ...lk.manifest, id: BUYER_LOOKUP_ID, version: BUYER_LOOKUP_VERSION, createdAt: `${VERIFIED}T00:00:00+09:00` };
   return { manifest, playbook, strings, selectors: { ...lk.selectors, entries } } as unknown as PackageFiles;
 }

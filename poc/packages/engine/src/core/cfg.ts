@@ -134,6 +134,10 @@ export function buildCfg(ir: PlaybookIR, opts: { irreversible?: ReadonlySet<stri
         jump(id, s.on.not_committed, 'out', 'verify.not_committed');
         jump(id, s.on.unknown, 'out', 'verify.unknown');
         break;
+      case 'prior':
+        jump(id, s.on.found, 'out', 'prior.found');
+        jump(id, s.on.none, 'out', 'prior.none');
+        break;
       case 'pick':
         if (s.ifNone) jump(id, s.ifNone, 'out', 'pick.ifNone');
         if (s.then) jump(id, s.then, 'out', 'pick.then');

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { buildCfg, commitWindow, fixtureUrlProblem, hostAllowed, lookupViolations, nameTemplateProblem, re2Problem, urlProblem, validatePackage, looksLikeUserData, type PackageFiles, type Step } from '@sax/engine/core';
-import { bundleOutcomes, h01, lookups } from './core-fixtures.ts';
+import { bundleOutcomes, h01, loadPkg, lookups } from './core-fixtures.ts';
 
 const bundles = bundleOutcomes();
 const run = (p: PackageFiles) => validatePackage(p, { bundles, lookups: lookups() });
@@ -395,4 +395,26 @@ describe('V-03n 사후 확인 verify(팀장 결정 2026-11-06, 스키마 v1.3.4)
     expectRule('V-01', (_p, s) => ((s('s33') as unknown as L).lookup.maxMs = 5_000));
     expectRule('V-01', (_p, s) => ((s('s33') as unknown as L).lookup.maxMs = 600_000));
   });
+});
+
+describe('V-28 신청 전 목록 확인(prior)', () => {
+  const list = new Map([['hometax.cert.issued_list', loadPkg('hometax.cert.issued_list')]]);
+  const rules = (f: (s: (id: string) => Step & Record<string, unknown>, steps: Step[]) => void) => {
+    const p = loadPkg('hometax.cert.biz_registration');
+    f((id) => p.playbook.steps.find((s) => s.id === id) as Step & Record<string, unknown>, p.playbook.steps);
+    return [...new Set(validatePackage(p, { bundles, lookups: list }).map((x) => x.rule))];
+  };
+  it('원본은 위반 없음', () => assert.deepEqual(rules(() => {}), []));
+  it('of는 rowState가 있는 verify여야 한다', () => {
+    assert.ok(rules((s) => (s('s10').of = 's20')).includes('V-28'));
+    assert.ok(rules((s) => delete (s('s30') as { lookup: Record<string, unknown> }).lookup.rowState).includes('V-28'));
+  });
+  it('found에서 신청에 닿으면 거부', () => assert.ok(rules((s) => (s('s10').on = { found: 's10a', none: 's10g' })).includes('V-28')));
+  it('prior를 지나지 않고 신청에 닿는 길이 있으면 거부', () => assert.ok(rules((s) => Object.assign(s('s7g'), JSON.parse(JSON.stringify(s('s7g')).replaceAll('"s10"', '"s10g"')))).includes('V-28')));
+  it('rowState 문구는 strings에 있어야 한다', () => {
+    const p = loadPkg('hometax.cert.biz_registration');
+    delete p.strings['cert.result.spent'];
+    assert.ok(validatePackage(p, { bundles, lookups: list }).some((x) => x.rule === 'V-01'));
+  });
+  it('found가 묶지 않는 길로 발급 뒤 구간이 $vars를 읽으면 거부(V-15)', () => assert.ok(rules((s) => (s('s10').on = { found: 's30r', none: 's31' })).includes('V-15')));
 });

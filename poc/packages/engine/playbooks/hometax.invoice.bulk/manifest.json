@@ -1,6 +1,6 @@
 {
  "id": "hometax.invoice.bulk",
- "version": "1.0.5",
+ "version": "1.0.8",
  "kind": "playbook",
  "portal": "hometax",
  "title": "bulk.title",
@@ -20,7 +20,7 @@
  "lookupsUsed": [
   {
    "id": "hometax.invoice.buyer_lookup",
-   "version": "1.0.0",
+   "version": "1.2.0",
    "digest": "0000000000000000000000000000000000000000000000000000000000000000"
   }
  ],

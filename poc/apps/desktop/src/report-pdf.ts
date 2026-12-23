@@ -179,7 +179,7 @@ export function reportDoc(r: ReportResult, biz: { name: string; bizNo: string | 
     bizName: biz.name, bizNo: biz.bizNo, period: periodText(r.month, r.months), made: kstText(nowMs), bankTo: biz.bankTo, hometaxTo: biz.hometaxTo,
     sales, salesTotal: { label: '합계', amount: r.sales.total.amount, partial: r.sales.total.partial },
     purchase, purchaseTotal: { label: '합계', amount: r.purchase.total.amount, partial: r.purchase.total.partial },
-    bank: { in: r.bank.in, out: r.bank.out, net: r.bank.net },
+    bank: { in: r.bank.in, out: r.bank.out, net: r.bank.net, ownOut: r.bank.ownOut },
     months: r.series.map((m) => (m.month > r.today.slice(0, 7) ? { label: `${Number(m.month.slice(5, 7))}월`, on: m.inWindow, sales: null, purchase: null, in: 0, out: 0 } : { label: `${Number(m.month.slice(5, 7))}월`, on: m.inWindow, sales: m.sales.total.amount, purchase: m.purchase.total.amount, in: m.bank.in, out: m.bank.out })),
     partnersSale: r.sales.invoices.amount === null ? null : rank(r.partners.sale), partnersPurchase: r.purchase.invoices.amount === null ? null : rank(r.partners.purchase),
     itemsSale: r.sales.invoices.amount === null ? null : r.items.sale.top.map((x) => ({ name: x.name ?? '품목 없음', count: x.count, amount: x.amount, share: x.share })),

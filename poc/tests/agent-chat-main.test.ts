@@ -36,7 +36,7 @@ const ISSUED: IssuedRow[] = [
   { counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-09-03', total: 2_200_000 },
   { counterpartyId: null, counterparty: 'C테크', date: '2026-11-02', total: null },
 ];
-const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId', 'board', 'documents', 'bundle', 'setting', 'promise', 'reportSync', 'lockAfterTurn', 'again', 'retry', 'checkBiz', 'report', 'reportPdf', 'bizStatus', 'myBusiness', 'depositMatch', 'canChangePin', 'authChoices', 'canPair', 'setRemarks'];
+const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'vat', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId', 'board', 'documents', 'bundle', 'setting', 'promise', 'reportSync', 'lockAfterTurn', 'again', 'retry', 'checkBiz', 'report', 'reportPdf', 'bizStatus', 'myBusiness', 'depositMatch', 'canChangePin', 'authChoices', 'canPair', 'setRemarks'];
 const DRAFT_KEYS = ['list', 'setupMissing', 'create', 'update', 'redraft', 'discard', 'amend', 'amendReady'];
 
 type Handler = (p: StepParams) => StepResult;
@@ -135,6 +135,7 @@ let bizNow: Record<string, Partial<AgentCounterparty>>;
 let reportFile: { name: string; pages: number | null } | null;
 let bookTotal: number | null;
 let reportNow: Awaited<ReturnType<NonNullable<AgentChatPorts['report']>>>;
+let vatNow: Partial<Awaited<ReturnType<AgentChatPorts['vat']>>>;
 let bizOf: Record<string, Awaited<ReturnType<NonNullable<AgentChatPorts['bizStatus']>>>>;
 
 function chat(): AgentChat {
@@ -159,6 +160,7 @@ function chat(): AgentChat {
     cashFlow: async (m) => (cashMonths.push(m), cash),
     counterparties: () => BOOK,
     today: () => '2026-11-12',
+    vat: async () => vatNow as Awaited<ReturnType<AgentChatPorts['vat']>>,
     onProgress: (p) => phases.push(p),
     now: () => clock,
     documents: async () => [
@@ -286,7 +288,7 @@ describe('AgentChat 11턴', () => {
       a,
       '아 부가세 별도로',
       (p) => {
-        assert.deepEqual(frame(p).cards, [{ ref: 'd2', counterpartyId: 'cpA', amount: true, vat: null, item: true, state: 'draft' }]);
+        assert.deepEqual(frame(p).cards, [{ ref: 'd2', counterpartyId: 'cpA', amount: true, won: 1_100_000, vat: null, item: true, state: 'draft' }]);
         return tools({ tool: 'draft_edit', draft: frame(p).cards[0]!.ref, amount: null, vat: 'separate', item: null });
       },
       (p) => {
@@ -431,7 +433,7 @@ describe('AgentChat 기간·거래처 매출과 앱 밖 발급', () => {
       { counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-11-05', issueDate: '2026-11-05', total: 1_100_000, supply: 1_000_000, tax: 100_000, item: '컨설팅', approvalNo: '20261105-41000012-00000009', amend: null },
     ];
     const a = chat();
-    const amend = (counterpartyId: string): DomainCall => ({ tool: 'invoice_amend', invoice: null, counterpartyId, amount: null, vat: null, item: null, date: null });
+    const amend = (counterpartyId: string): DomainCall => ({ tool: 'invoice_amend', invoice: null, counterpartyId, amount: null, item: null, date: null });
     let status = '';
     await say(a, 'B상사 계산서 취소해줘', () => tools(amend('cpB')), (p) => ((status = outputs(p)[0]!.status), reply({})));
     assert.equal(status, 'issued_outside');
@@ -983,6 +985,18 @@ describe('AgentChat 화면 결과', () => {
       assert.deepEqual(await ask(info(null, 'phone'), (r) => `{${r}.count}곳, {${r}.info.names}이에요.`), ['phones_missing_listed', '2곳, B상사, C테크예요.']);
     } finally {
       for (const c of BOOK) for (const k of ['state', 'checkedOn', 'email', 'phone'] as const) delete c[k];
+    }
+  });
+
+  it('제목만 있는 표는 그리지 않는다. 아래에 정리했다고만 하는 답이면 그 제목을 말한다', async () => {
+    for (const [regime, title] of [['simple', '간이과세자 부가세 신고는 2027년 1월 25일까지예요.'], ['exempt', '면세사업자는 부가세 신고가 없어요.']] as const) {
+      vatNow = { regime, final: true, deadline: '2027-01-25', from: '2026-01-01', through: '2026-12-31' };
+      const a = chat();
+      const ask = async (r: Partial<ShownReply>) => agent(await say(a, '부가세 얼마야?', () => tools({ tool: 'vat_summary' }), (p) => reply({ ...r, show: [outputs(p)[0]!.ref!] })));
+      const told = await ask({ text: '한 해에 한 번 신고해요.' });
+      assert.deepEqual([told.text, told.show], ['한 해에 한 번 신고해요.', []]);
+      const pointed = await ask({ kind: 'did', text: '찾아서 아래에 정리해 뒀어요.', filtered: 'number' });
+      assert.deepEqual([pointed.text, pointed.show], [title, []]);
     }
   });
 

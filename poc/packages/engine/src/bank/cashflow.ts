@@ -17,16 +17,23 @@ const BANK_PREFIXES = ['kb', 'nh', 'ibk', 'nhn', 'kg', '국민', '농협', '신�
 const REMARKS = ['가맹점', '가맹', '매출', '매입', '판매', '대금', '정산', '승인', '이용', '청구', '할부', '선결제', '결제', '납부', '입금', '출금', '지급', '이체', '대체', '자동', '즉시', '신용', '체크', '법인', '개인', '카드', '포인트', '당행', '타행', '펌', '뱅킹', '인터넷', '모바일', '스마트뱅킹', '폰', '오픈', '전자', '금융', '월분', '년분', '월', 'cms', 'fbs', 'fb'];
 const TAX_REMARKS = [...REMARKS, '국세', '지방세', '청', '공단', '료', '보험', '연금', '국민', '사회', '통합', '부가가치세', '부가세', '법인세', '소득세', '원천', '종합', '지방', '근로', '사업', '고지', '예정', '확정', '중간', '예납', '기한', '신고', '분납', '가산금', '징수', '지역', '직장', '수납', '세금', '서'];
 /** 통장 글에 그 이름이 따로 떨어져 있거나, 붙어 있어도 이름 말고는 은행 적요 낱말뿐인가. 다른 글이 붙은 낱말(우리카드제작, 국세상사)은 이름이 비슷한 거래처다 */
-const nameMatcher = (names: string[], remarks: string[], before: string) => {
+const nameMatcher = (names: string[], remarks: string[], before: string, whole = false) => {
   const alt = names.map((n) => payerWords(n).join('')).join('|');
   const re = new RegExp(`^(?:${remarks.join('|')})*(?:${before})?(?:${alt})(?:${remarks.join('|')})*$`);
   return (raw: string | null | undefined): boolean => {
     const words = payerWords(raw);
+    if (whole) return re.test(words.join(''));
     return words.some((_, i) => [1, 2, 3].some((n) => i + n <= words.length && re.test(words.slice(i, i + n).join(''))));
   };
 };
 const isCardCompany = nameMatcher(CARD_COMPANIES, REMARKS, BANK_PREFIXES.join('|'));
 const isCardSales = nameMatcher([...CARD_COMPANIES, ...PG_COMPANIES], REMARKS, BANK_PREFIXES.join('|'));
+const VAT_LIKE = ['부가세', '종합소득세', '원천세'];
+const isRefund = nameMatcher([...TAX_WORDS.filter((x) => !VAT_LIKE.includes(x)), ...[...VAT_LIKE, '부가가치세', '소득세', '법인세'].map((x) => `${x}환급`)], [...TAX_REMARKS, '환급금', '환급', '과오납', '반환', '금'], '[가-힣]+(?=세무서|지방세)', true);
+const PLATFORMS = ['우아한형제들', '배달의민족', '배민', '위대한상상', '요기요', '쿠팡', '쿠팡이츠', '네이버', '지마켓', '옥션', '11번가', '십일번가', '티몬', '위메프', '인터파크', '카카오모빌리티', '카카오스타일', '야놀자', '여기어때', '에어비앤비', '무신사', '버킷플레이스', '컬리', '크몽'];
+const isPlatform = nameMatcher(PLATFORMS, REMARKS, '', true);
+export const isReturned = (payer: string | null): boolean => /(?:환급|환불|반환|취소)(?:금|액|금액)?$/.test(payerWords(payer).join(''));
+export const isPayout = (t: Pick<CfTxn, 'direction' | 'payer'>): boolean => t.direction === 'in' && (isRefund(t.payer) || isPlatform(t.payer));
 const isTax = nameMatcher(TAX_WORDS, TAX_REMARKS, '[가-힣]+(?=세무서|지방세)');
 const isLoanInterest = nameMatcher(['이자'], [...REMARKS, '대출금', '대출', '여신', '약정', '연체', '한도', '담보', '마이너스', '통장', '정기', '이자', '원가', '결산', '수입'], '');
 const INTEREST_N = norm(INTEREST_WORDS);
@@ -139,7 +146,7 @@ export interface CashFlowMonth {
   complete: boolean;
   missing: Array<{ accountId: string; last4: string; bank: string; coverTo: string | null }>;
   hasAccounts: boolean;
-  cash: { in: Money; out: Money; net: number; excluded: number };
+  cash: { in: Money; out: Money; net: number; excluded: number; ownOut: number };
   accrual: {
     /** 장부에 있는 세금계산서 합(앱 발급과 받은 홈택스 목록). 그 달 홈택스 목록을 덮어 받았는지는 invoicesKnown */
     salesInvoices: number;
@@ -290,72 +297,82 @@ type PaidRow = { day: string; amount: number; bizNo: string | null | undefined }
 type PairInvoice = Pick<CfInvoice, 'id' | 'kind' | 'cpBizNo' | 'total' | 'writtenOn'>;
 const bizDigits = (x: string | null | undefined) => (x ?? '').replace(/\D/g, '');
 
-/** 취소 줄(같은 번호, 같은 금액의 음수)이 지운 승인 줄. 승인과 취소를 잇는 번호가 없어 취소한 날이나 그 앞의 가장 늦은 승인을 지운다 */
-function canceledApprovals(rows: readonly PaidRow[]): Set<number> {
+/** 취소 줄(같은 번호, 같은 금액의 음수)이 지운 승인 줄 → 그 취소 줄. 승인과 취소를 잇는 번호가 없어 취소한 날이나 그 앞의 가장 늦은 승인을 지운다 */
+function canceledApprovals(rows: readonly PaidRow[]): Map<number, number> {
   const approvals = new Map<string, number[]>();
   rows.forEach((r, i) => {
     if (r.amount <= 0) return;
     const k = `${bizDigits(r.bizNo)} ${r.amount}`;
     approvals.set(k, [...(approvals.get(k) ?? []), i]);
   });
-  const gone = new Set<number>();
-  for (const c of rows) {
-    if (c.amount >= 0) continue;
+  const gone = new Map<number, number>();
+  rows.forEach((c, at) => {
+    if (c.amount >= 0) return;
     const hit = (approvals.get(`${bizDigits(c.bizNo)} ${-c.amount}`) ?? []).filter((i) => !gone.has(i) && rows[i]!.day <= c.day).sort((a, b) => rows[b]!.day.localeCompare(rows[a]!.day) || b - a)[0];
-    if (hit !== undefined) gone.add(hit);
-  }
+    if (hit !== undefined) gone.set(hit, at);
+  });
   return gone;
 }
 
 /**
  * 매입 세금계산서와 같은 거래인 줄(ADR-072 결정 5): 상대 번호가 계산서의 공급자 번호와 같고, 금액이 같고, 날짜가 3일 안이다.
- * 계산서 한 장에 한 줄만 붙고, 날짜가 가장 가까운 줄을 고른다. 취소로 지운 승인은 붙이지 않는다(승인과 취소가 서로 지워 계산서만 남는다). taken의 계산서는 이미 다른 줄이 붙었다.
+ * paid는 계산서를 낸 줄이다. 계산서 한 장에 한 줄만 붙고, 날짜가 가장 가까운 줄을 고른다. taken의 계산서는 이미 다른 줄이 붙었다.
+ * voided는 같은 거래로 긁었다가 취소한 승인과 그 취소 줄이다. 계산서를 낸 것이 아니고, 달이 갈려도 계산서만 세도록 둘 다 뺀다.
  */
-function invoicePairs(rows: readonly PaidRow[], invoices: readonly PairInvoice[], taken: ReadonlySet<string> = new Set()): Map<number, string> {
+function invoicePairs(rows: readonly PaidRow[], invoices: readonly PairInvoice[], taken: ReadonlySet<string> = new Set()): { paid: Map<number, string>; voided: Set<number> } {
   const gone = canceledApprovals(rows);
-  const free = new Map<string, number[]>();
+  const byKey = new Map<string, number[]>();
   rows.forEach((r, i) => {
     const biz = bizDigits(r.bizNo);
-    if (!biz || r.amount <= 0 || gone.has(i)) return;
+    if (!biz || r.amount <= 0) return;
     const k = `${biz} ${r.amount}`;
-    free.set(k, [...(free.get(k) ?? []), i]);
+    byKey.set(k, [...(byKey.get(k) ?? []), i]);
   });
-  const matched = new Map<number, string>();
-  const purchases = invoices.filter((v) => v.kind === 'purchase' && bizDigits(v.cpBizNo) && !taken.has(v.id)).sort((a, b) => a.writtenOn.localeCompare(b.writtenOn) || a.id.localeCompare(b.id));
+  const paid = new Map<number, string>();
+  const voided = new Set<number>();
+  const purchases = invoices.filter((v) => v.kind === 'purchase' && bizDigits(v.cpBizNo)).sort((a, b) => a.writtenOn.localeCompare(b.writtenOn) || a.id.localeCompare(b.id));
   for (const v of purchases) {
-    const pool = free.get(`${bizDigits(v.cpBizNo)} ${v.total}`);
-    if (!pool) continue;
     const gap = (i: number) => Math.abs(daysBetween(rows[i]!.day, v.writtenOn));
-    const near = pool.filter((i) => !matched.has(i) && gap(i) <= CARD_INVOICE_DAYS).sort((a, b) => gap(a) - gap(b) || rows[a]!.day.localeCompare(rows[b]!.day) || a - b)[0];
-    if (near !== undefined) matched.set(near, v.id);
+    const near = (byKey.get(`${bizDigits(v.cpBizNo)} ${v.total}`) ?? []).filter((i) => gap(i) <= CARD_INVOICE_DAYS);
+    for (const i of near) if (gone.has(i)) voided.add(i).add(gone.get(i)!);
+    if (taken.has(v.id)) continue;
+    const hit = near.filter((i) => !gone.has(i) && !paid.has(i)).sort((a, b) => gap(a) - gap(b) || rows[a]!.day.localeCompare(rows[b]!.day) || a - b)[0];
+    if (hit !== undefined) paid.set(hit, v.id);
   }
-  return matched;
+  return { paid, voided };
 }
 
-/** 사업용 카드 줄 번호 → 같은 거래의 매입 세금계산서 id. 낼 돈은 카드로 낸 계산서를 낸 것으로 본다 */
-export function cardInvoicePairs(cards: readonly Pick<CfCardTxn, 'day' | 'amount' | 'merchantBizNo'>[], invoices: readonly PairInvoice[]): Map<number, string> {
-  return invoicePairs(cards.map((c) => ({ day: c.day, amount: c.amount, bizNo: c.merchantBizNo })), invoices);
-}
+type CashReceipts = NonNullable<CfInput['cashReceipts']>;
 
-/**
- * 매입 세금계산서와 같은 거래인 사업용 카드 줄과 현금영수증(지출증빙) 줄에 onInvoice를 단다. 매입 합계와 부가세 어림은 세금계산서만 센다.
- * 카드가 먼저 붙고, 현금영수증은 카드가 붙지 않은 계산서에만 붙는다.
- */
-export function onInvoices(cards: readonly CfCardTxn[], cashReceipts: NonNullable<CfInput['cashReceipts']>, invoices: readonly PairInvoice[]): { cardTxns: CfCardTxn[]; cashReceipts: NonNullable<CfInput['cashReceipts']> } {
-  const byCard = cardInvoicePairs(cards, invoices);
+/** 줄 번호 → 그 줄로 낸 매입 세금계산서 id. 카드가 먼저 붙고, 현금영수증(지출증빙)은 카드가 붙지 않은 계산서에만 붙는다 */
+export function paidPairs(cards: readonly Pick<CfCardTxn, 'day' | 'amount' | 'merchantBizNo'>[], cashReceipts: CashReceipts, invoices: readonly PairInvoice[]) {
+  const card = invoicePairs(cards.map((c) => ({ day: c.day, amount: c.amount, bizNo: c.merchantBizNo })), invoices);
   const out = cashReceipts.flatMap((c, i) => (c.side === 'out' ? [i] : []));
-  const byReceipt = invoicePairs(out.map((i) => ({ day: cashReceipts[i]!.day, amount: cashReceipts[i]!.amount, bizNo: cashReceipts[i]!.cpBizNo })), invoices, new Set(byCard.values()));
-  const receiptOnInvoice = new Set([...byReceipt.keys()].map((k) => out[k]!));
+  const receipt = invoicePairs(out.map((i) => ({ day: cashReceipts[i]!.day, amount: cashReceipts[i]!.amount, bizNo: cashReceipts[i]!.cpBizNo })), invoices, new Set(card.paid.values()));
   return {
-    cardTxns: cards.map((c, i) => (byCard.has(i) ? { ...c, onInvoice: true } : c)),
-    cashReceipts: cashReceipts.map((c, i) => (receiptOnInvoice.has(i) ? { ...c, onInvoice: true } : c)),
+    byCard: card.paid,
+    byReceipt: new Map([...receipt.paid].map(([k, id]) => [out[k]!, id])),
+    voidedCards: card.voided,
+    voidedReceipts: new Set([...receipt.voided].map((k) => out[k]!)),
   };
 }
 
-export function weightedDays(xs: Array<Pick<CfInvoice, 'total' | 'writtenOn' | 'settledOn'>>): number | null {
+/** 매입 세금계산서와 같은 거래인 사업용 카드 줄과 현금영수증(지출증빙) 줄에 onInvoice를 단다. 매입 합계와 부가세 어림은 세금계산서만 센다. */
+export function onInvoices(cards: readonly CfCardTxn[], cashReceipts: CashReceipts, invoices: readonly PairInvoice[]): { cardTxns: CfCardTxn[]; cashReceipts: CashReceipts } {
+  const p = paidPairs(cards, cashReceipts, invoices);
+  return {
+    cardTxns: cards.map((c, i) => (p.byCard.has(i) || p.voidedCards.has(i) ? { ...c, onInvoice: true } : c)),
+    cashReceipts: cashReceipts.map((c, i) => (p.byReceipt.has(i) || p.voidedReceipts.has(i) ? { ...c, onInvoice: true } : c)),
+  };
+}
+
+/** 붙인 음수분은 받은 돈이 아니다. 당초분은 붙인 만큼, 음수 줄은 붙인 만큼(음수)을 받은 돈에서 뺀다(둘을 더하면 0) */
+export const creditOf = (v: Pick<CfInvoice, 'total' | 'credited'>) => (v.total < 0 ? -(v.credited ?? 0) : (v.credited ?? 0));
+
+export function weightedDays(xs: Array<Pick<CfInvoice, 'total' | 'credited' | 'writtenOn' | 'settledOn'>>): number | null {
   const paid = xs.filter((v) => v.total > 0);
-  const w = paid.reduce((s, v) => s + v.total, 0);
-  return w ? Math.round(paid.reduce((s, v) => s + v.total * Math.max(0, daysBetween(v.writtenOn, v.settledOn!)), 0) / w) : null;
+  const w = paid.reduce((s, v) => s + v.total - creditOf(v), 0);
+  return w ? Math.round(paid.reduce((s, v) => s + (v.total - creditOf(v)) * Math.max(0, daysBetween(v.writtenOn, v.settledOn!)), 0) / w) : null;
 }
 
 /** [from, to] 안에서 from부터 빈틈없이 덮인 마지막 날. from도 덮이지 않았으면 null */
@@ -391,14 +408,25 @@ function receiptsNotCounted(input: Omit<CfInput, 'month'>): CfInput['receipts'] 
     const used = new Set<number>();
     return (r: CfInput['receipts'][number]) => {
       const i = byAmount.get(r.amount)?.find((k) => !used.has(k) && Math.abs(daysBetween(rows[k]!.day, r.day)) <= 1 && (!r.merchantBizNo || !bizNo(rows[k]!) || r.merchantBizNo === bizNo(rows[k]!)));
-      if (i === undefined) return false;
-      used.add(i);
-      return true;
+      if (i !== undefined) used.add(i);
+      return i;
     };
   };
   const inCards = absorber(input.cardTxns, (c) => c.merchantBizNo);
-  const inCashReceipts = absorber((input.cashReceipts ?? []).filter((c) => c.side === 'out'), (c) => c.cpBizNo);
-  return input.receipts.filter((r) => !inCards(r) && !inCashReceipts(r));
+  const cashReceipts = input.cashReceipts ?? [];
+  const out = cashReceipts.flatMap((c, i) => (c.side === 'out' ? [i] : []));
+  const inCashReceipts = absorber(out.map((i) => cashReceipts[i]!), (c) => c.cpBizNo);
+  const pairs = paidPairs(input.cardTxns, cashReceipts, input.invoices);
+  const taken = new Set<string>();
+  const left = input.receipts.filter((r) => {
+    const card = inCards(r);
+    const cash = card === undefined ? inCashReceipts(r) : undefined;
+    const invoice = card !== undefined ? pairs.byCard.get(card) : cash !== undefined ? pairs.byReceipt.get(out[cash]!) : undefined;
+    if (invoice) taken.add(invoice);
+    return card === undefined && cash === undefined;
+  });
+  const onInvoice = invoicePairs(left.map((r) => ({ day: r.day, amount: r.amount, bizNo: r.merchantBizNo })), input.invoices, taken).paid;
+  return left.filter((_, i) => !onInvoice.has(i));
 }
 
 export function cashFlowMonths(input: Omit<CfInput, 'month'>, upTo?: string): (month: string) => CashFlowMonth {
@@ -427,6 +455,7 @@ function cashFlowMonth(input: Omit<CfInput, 'month'>, ym: string, rules: Map<str
   const cin: Money = { total: 0, by: {}, n: {} };
   const cout: Money = { total: 0, by: {}, n: {} };
   let excluded = 0;
+  let ownOut = 0;
   const unknownRows: CfTxn[] = [];
   const unknown = { inTotal: 0, outTotal: 0, inCount: 0, outCount: 0, topIds: [] as string[] };
   for (const t of input.txns) {
@@ -443,6 +472,7 @@ function cashFlowMonth(input: Omit<CfInput, 'month'>, ym: string, rules: Map<str
     }
     if (c === 'own_transfer') {
       excluded += rest;
+      ownOut += t.direction === 'out' ? rest : -rest;
       continue;
     }
     add(m, c, rest);
@@ -488,12 +518,12 @@ function cashFlowMonth(input: Omit<CfInput, 'month'>, ym: string, rules: Map<str
   const needTo = addDays(monthEnd, 60) < today ? addDays(monthEnd, 60) : today;
   const recvCovered = accounts.length > 0 && accounts.every((a) => covers(a, from, needTo, today));
   const issued = live.filter((v) => v.kind === 'sale' && inMonth(v.writtenOn));
-  const issuedTotal = issued.reduce((s, v) => s + v.total, 0);
-  const collectionRate = recvCovered && issuedTotal > 0 ? Math.round(Math.min(1, issued.filter((v) => v.total > 0).reduce((s, v) => s + (v.total - v.remaining - (v.credited ?? 0)), 0) / issuedTotal) * 1000) / 1000 : null;
+  const issuedTotal = issued.reduce((s, v) => s + v.total - creditOf(v), 0);
+  const collectionRate = recvCovered && issuedTotal > 0 ? Math.round(Math.min(1, issued.filter((v) => v.total > 0).reduce((s, v) => s + (v.total - v.remaining - creditOf(v)), 0) / issuedTotal) * 1000) / 1000 : null;
 
   return {
     month: ym, from, to, complete: accounts.length > 0 && missing.length === 0, missing, hasAccounts: accounts.length > 0,
-    cash: { in: cin, out: cout, net: cin.total - cout.total, excluded },
+    cash: { in: cin, out: cout, net: cin.total - cout.total, excluded, ownOut },
     accrual: {
       salesInvoices, cashSales: cs.length ? cs.reduce((s, c) => s + c.amount, 0) : null, purchaseInvoices,
       invoicesKnown: { sale: htKnown('sale_invoice'), purchase: htKnown('purchase_invoice') },

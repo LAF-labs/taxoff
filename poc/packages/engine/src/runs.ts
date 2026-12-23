@@ -14,15 +14,17 @@ import type { IssueLockPort } from './issue-lock.ts';
 import { SIGNAL_DICT, type SignalDict } from './signals.ts';
 import { amendBlockKey, amendPlan, isAmendWhat, issueDateRule, type AmendOriginal, type AmendValues, type AmendWhat } from '@sax/chat-core';
 import { kstDay, policyFor, RateGuard, RunPolicy, runPortalConfig, type Clock, type PolicyStatus, type RatePolicy } from './policy.ts';
-import { IrRun, WARM_DONE, type GateHistory, type IrPackage, type IrSourceResult, type StoppedAt } from './run/service-ir.ts';
-import { CERT_CARDS, certBusinessKey, certInputs, type CertStartParams } from './cert.ts';
+import { IrRun, WARM_DONE, type GateHistory, type IrPackage, type IrRunInput, type IrRunResult, type IrSourceResult, type StoppedAt } from './run/service-ir.ts';
+import { type AddressTurn, CERT_CARDS, type CertAddress, certBusinessKey, certByHandKey, certInputs, type CertStartParams, gov24Address } from './cert.ts';
+import { certByYear, readCertPaper, type CertPaperPort, type FiledBy } from './run/cert-paper.ts';
 import type { HumanPort } from './run/controller.ts';
 import type { SimpleAuthIdentity } from '@sax/platform';
-import { ratePolicyFrom, runSignalDict } from './enforcer.ts';
+import { ratePolicyFrom, runSignalDict, type RunEnforcer } from './enforcer.ts';
 import type { SecretTurnEvent } from './driver/cert-secret.ts';
 import { waitForLookupPopupCleanup } from './driver/lookup.ts';
 import { primaryCommitSteps } from './core/cfg.ts';
 import type { RunPermit } from './core/permit.ts';
+import { certStanding, LOST_LOOKUPS, SAME_DAY_GRACE_MS } from './run/cert-standing.ts';
 import { packageParts } from './core/package-parts.ts';
 import type { PackageFiles, Policy } from './core/types.ts';
 import { parseIssueKey, type IssueKey } from './issue/types.ts';
@@ -30,7 +32,7 @@ import { RunTiming } from './run-timing.ts';
 import { RunRecorder, type RecordProfile } from './record/recorder.ts';
 import { REHEARSAL_DONE, REHEARSAL_HANDOFF, rehearsalSnap, RehearsalReport, watchDialogs } from './rehearsal.ts';
 import { inDoubtPlan, type SyncStep } from './bank/hometax-sync.ts';
-import { pageLogin, reverifyInDoubt, saleListNeeds, settleInDoubtFromSaleList, type ReverifyResult, type SaleListRow, type Settlement } from './run/reverify.ts';
+import { loggedInBizNo, pageLogin, reverifyInDoubt, saleListNeeds, settleInDoubtFromSaleList, type ReverifyResult, type SaleListRow, type Settlement } from './run/reverify.ts';
 import type { RunInputsSummary } from './run-history.ts';
 import { BULK_PLAYBOOK_ID, bulkPlan, type BulkPlan, type BulkStartParams } from './bulk-run.ts';
 import { isReportPlan, type ReportPlanItem, type ReportSink, type ReportSinkItem } from './core/report-steps.ts';
@@ -97,12 +99,14 @@ export type RunEvent =
   | ({ runId: string; type: 'secret' } & SecretTurnEvent)
   | { runId: string; type: 'notice'; stepId: string; key: string; text: string; ok: boolean }
   | { runId: string; type: 'end'; status: RunStatus; code?: string; approvalNo?: string; approvalNos?: string[]; mailConfirmed?: boolean; portalNotice?: string; stoppedAt?: StoppedAt; maintenanceUntil?: string; documentId?: string }
-  | { runId: string; type: 'handoff'; phase: Phase; code?: string }
+  | { runId: string; type: 'handoff'; phase: Phase; code?: string; formOpen?: boolean }
   /** 발급이 확정됐다(승인번호 있음). PDF 저장·메일 발송 확인은 이어서 하고, 그 결과는 end로 온다. */
   | { runId: string; type: 'issued'; approvalNo: string }
   /** 끝난 실행의 확인 못 한 발급(in_doubt)을 앱이 발급목록이나 매출 목록으로 정리했다. */
   | { runId: string; type: 'settled'; state: 'committed'; approvalNo: string }
   | { runId: string; type: 'settled'; state: 'not_committed' }
+  /** 부탁한 것과 다른 증명서를 문서함에 따로 넣었다. 실행은 이어진다. */
+  | { runId: string; type: 'kept' }
   | { runId: string; type: 'progress'; done: number; ok: boolean }
   | { runId: string; type: 'found'; biz: FoundBiz | null };
 
@@ -128,6 +132,11 @@ interface PendingGate {
   reject: (e: RunEnd) => void;
   history: { cpBizNoHmac: string; recipientEmailHmac: string | null; businessKey: string };
 }
+
+/** 처리결과 조회가 보여 주는 기간(1주일)보다 하루 넉넉하게 우리 신청을 찾는다. */
+const CERT_LIST_MS = 8 * 24 * 3_600_000;
+/** 한 실행이 신청 목록부터 다시 보는 횟수의 상한. */
+const CERT_PASSES = 5;
 
 interface ActiveRun {
   runId: string;
@@ -159,7 +168,8 @@ interface ActiveRun {
   rec: RunRecorder | null;
   page: Page | null;
   kind: 'invoice' | 'cert' | 'report';
-  cert: { inputs: Record<string, string>; businessKey: string } | null;
+  /** byHandKey: 직접 낸 신청의 업무 키(신청 목록을 먼저 읽는 패키지만). others: 이 실행이 원본을 열어 보니 부탁한 것과 달랐던 접수번호. */
+  cert: { inputs: Record<string, string>; businessKey: string; byHandKey: string | null; byYear: boolean; checkOnly: boolean; others: Set<string> } | null;
   /** 월 리포트 홈택스 자동 받기(ADR-068 결정 6): 받기 계획 입력. */
   report?: { inputs: { plan: ReportPlanItem[] }; read: number } | null;
   find?: { biz: FoundBiz | null } | null;
@@ -195,6 +205,8 @@ export interface RunServiceDeps {
   record?: { dir: string; app: string | null };
   certSource?: (playbookId: string) => IrSourceResult;
   certRehearsalSource?: (playbookId: string) => IrSourceResult | null;
+  /** 이 앱이 신청하지 않은 증명서의 원본을 읽고 따로 보관하는 포트. */
+  certPaper?: CertPaperPort;
   amendSource?: () => IrSourceResult;
   amendRehearsalSource?: () => IrSourceResult | null;
   bulkSource?: () => IrSourceResult;
@@ -377,6 +389,8 @@ export class RunService extends EventEmitter {
       throw new RunEnd('failed', 'selector_placeholder');
     }
     if (files.manifest.id !== p.playbookId || !files.playbook.steps.some((s) => s.type === 'gate' && CERT_CARDS.has(s.card))) throw new RunEnd('failed', 'package.not_loaded');
+    const listed = files.playbook.steps.some((s) => s.type === 'prior');
+    if (p.checkOnly === true && !listed) throw new RunEnd('failed', 'package.not_loaded');
     const checked = certInputs(files.playbook.inputs, p.inputs);
     if (!checked.ok) {
       this.d.log.event('run.cert_input_refused', { playbook: p.playbookId, code: checked.code, field: checked.field });
@@ -386,17 +400,14 @@ export class RunService extends EventEmitter {
     const intentId = ulid();
     const inputsHash = sha256hex(jcs({ playbookId: p.playbookId, inputs }));
     const businessKey = certBusinessKey({ playbookId: p.playbookId, bizNo: profile.bizNo, day: kstDay(this.rate.clock().now), inputs });
-    if (site.portal.kind === 'gov24') {
-      const states = this.ledger.history({ cpBizNoHmac: this.hmac('cert', profile.bizNo.replace(/\D/g, '')), recipientEmailHmac: null, businessKey }).businessKeyStates;
-      const code = states.includes('committed') ? 'cert.already_issued_today' : states.some((x) => x !== 'not_committed') ? 'cert.earlier_unconfirmed' : null;
-      if (code) {
-        this.d.log.event('run.cert_not_repeated', { playbook: p.playbookId, code });
-        throw new RunEnd('failed', code);
-      }
+    const earlier = this.earlierCert({ playbookId: p.playbookId, inputsHash, businessKey, profile, listed });
+    if (earlier) {
+      this.d.log.event('run.cert_not_repeated', { playbook: p.playbookId, code: earlier });
+      throw new RunEnd('failed', earlier);
     }
     const a = this.launch({
       runId: p.runId, intentId, inputsHash, irPkg, playbookId: files.manifest.id, playbookVersion: files.manifest.version, digest: irPkg.pkg.manifestDigest, profile,
-      issueKey: null, rehearsal, kind: 'cert', cert: { inputs, businessKey },
+      issueKey: null, rehearsal, kind: 'cert', cert: { inputs, businessKey, byHandKey: listed ? certByHandKey({ playbookId: p.playbookId, bizNo: profile.bizNo }) : null, byYear: files.playbook.steps.some((s) => s.type === 'save_pdf' && certByYear(s.docType)), checkOnly: p.checkOnly === true, others: new Set() },
     });
     void this.execute(a, null, profile);
     return { runId: p.runId, intentId };
@@ -417,10 +428,11 @@ export class RunService extends EventEmitter {
     if (!cp) throw new RunEnd('failed', 'counterparty_missing');
     const repo = new AmendRepo(this.d.db);
     const prior = repo.forOriginal(o.approvalNo);
-    const adj = prior.filter((r) => r.what === 'amount_changed' || r.what === 'returned').reduce((a, r) => ({ supply: a.supply + r.supply, tax: a.tax + r.tax }), { supply: 0, tax: 0 });
+    const issued = prior.filter((r) => r.state === 'committed');
+    const adj = issued.filter((r) => r.what === 'amount_changed' || r.what === 'returned').reduce((a, r) => ({ supply: a.supply + r.supply, tax: a.tax + r.tax }), { supply: 0, tax: 0 });
     const original: AmendOriginal = {
       approvalNo: o.approvalNo, issueDate: o.issueDate, issuedOn: o.issuedOn ?? null, counterpartBizNo: cp.bizNo, counterpartName: cp.name, item: String(o.item ?? ''),
-      supply: o.supply, tax: o.tax, adjusted: adj, cancelled: prior.some((r) => r.blockKey === 'full_cancel'), replaced: prior.some((r) => r.blockKey === 'replace'),
+      supply: o.supply, tax: o.tax, adjusted: adj, cancelled: issued.some((r) => r.blockKey === 'full_cancel'), replaced: issued.some((r) => r.blockKey === 'replace'), unconfirmed: issued.length < prior.length,
     };
     const v = p.values;
     const values: AmendValues = { issueDate: String(v?.issueDate ?? ''), supply: Number(v?.supply), tax: Number(v?.tax), item: String(v?.item ?? '').trim().slice(0, 100), counterpartBizNo: String(v?.counterpartBizNo ?? '').replace(/\D/g, '') };
@@ -813,7 +825,8 @@ export class RunService extends EventEmitter {
     if (latched) this.d.log.event('run.signal', { runId: a.runId, code: latched.code });
     const rows = a.commitSteps.flatMap((x) => {
       const r = this.ledger.get(a.intentId, x);
-      return r ? [r] : [];
+      const byHand = !!r && a.cert?.byHandKey === r.businessKey;
+      return !r || (byHand && (r.state === 'committed' || r.state === 'not_committed')) ? [] : [r];
     });
     const unresolved = rows.filter((r) => r.state === 'armed' || r.state === 'dispatched' || r.state === 'observed_manual');
     for (const r of unresolved) this.ledger.resolve(a.intentId, r.stepId, 'in_doubt');
@@ -824,6 +837,7 @@ export class RunService extends EventEmitter {
       const code = latched?.status === 'failed' ? 'portal.blocked_after_commit' : 'post_commit.error';
       result = { ...result, status: 'completed_with_issues', code, approvalNo: committed.verifyRef ?? result.approvalNo };
     }
+    if (a.cert && a.stop && (rows.length || result.documentId)) result = result.documentId ? { ...result, status: 'success', code: undefined } : { ...result, status: 'stopped', code: 'run.stopped_after_apply' };
     if (a.warm && result.code === WARM_DONE) {
       result = { status: 'stopped', code: WARM_DONE };
       const cp = a.pkg?.pkg.files.playbook.steps.find((x) => x.type === 'checkpoint' && x.name === WARM_CHECKPOINT);
@@ -853,6 +867,7 @@ export class RunService extends EventEmitter {
         const done = result.status === 'success' || result.status === 'completed_with_issues';
         new AmendRepo(this.d.db).finish(a.runId, done ? 'committed' : result.status === 'in_doubt' ? 'in_doubt' : 'failed', done ? (result.approvalNo ?? null) : null);
       }
+      if (!a.amend && !a.rehearsal && ['success', 'completed_with_issues', 'in_doubt'].includes(result.status)) this.d.data.counterparties.restore(a.bulk ? a.bulk.plan.rows.map((r) => r.buyer.bizNo) : inputs ? [inputs.counterpart.bizNo] : []);
       if (inputs && (result.status === 'success' || result.status === 'completed_with_issues')) {
         this.d.data.counterparties.markUsed(inputs.counterpart.id);
         if (a.kind === 'invoice' && !a.amend && !a.bulk && !a.rehearsal) this.d.data.counterparties.setRemark([inputs.counterpart.id], inputs.remark ?? null);
@@ -901,11 +916,30 @@ export class RunService extends EventEmitter {
     throw new RunEnd('failed', 'package.load_failed');
   }
 
-  private async executeIr(a: ActiveRun, page: Page, inputs: RunInputs | null, profile: Profile, freshUrl: { url: string; landed: string } | null): Promise<{ status: RunStatus; code?: string; approvalNo?: string; approvalNos?: string[]; mailConfirmed?: boolean; stoppedAt?: StoppedAt; maintenanceUntil?: string; documentId?: string }> {
+  /**
+   * 사장님이 직접 낸 신청은 어느 연도로, 번호를 가려 냈는지 목록에 없다. 원본이 부탁한 것과 다르면 따로 보관하고, 목록을 다시 읽는 데서부터
+   * 부탁한 증명서를 이어서 찾는다. 목록에 없으면 새 승인 카드를 받고 신청한다(ADR-104).
+   */
+  private async executeIr(a: ActiveRun, first: Page, inputs: RunInputs | null, profile: Profile, freshUrl: { url: string; landed: string } | null): Promise<IrRunResult> {
+    let r = await this.irPass(a, first, inputs, profile, freshUrl);
+    for (let n = 1; r.again && !a.stop && !a.halt && !a.ir!.halted && !a.page!.isClosed() && n < CERT_PASSES; n++) {
+      if (r.again.ref) a.cert!.others.add(r.again.ref);
+      this.journal.append(a.runId, 'cert.pass_again', { n, other: r.again.ref !== null });
+      a.ir = null;
+      a.intentId = ulid();
+      a.page = (await this.startupPage(a)).page;
+      r = await this.irPass(a, a.page, inputs, profile, null);
+    }
+    a.armed = a.ir!.armed;
+    return r.again && a.stop ? { ...r, status: 'stopped', code: 'run.stopped' } : r;
+  }
+
+  private async irPass(a: ActiveRun, page: Page, inputs: RunInputs | null, profile: Profile, freshUrl: { url: string; landed: string } | null): Promise<IrRunResult> {
     const ir = a.pkg!;
     const playbookId = ir.pkg.files.manifest.id;
+    const cert = a.cert;
     const runInputs = inputs ? { ...irInputs(inputs), ...(a.amend?.extra ?? {}) } : a.bulk ? a.bulk.inputs : a.report ? a.report.inputs : { ...a.cert?.inputs };
-    if (this.d.record && !a.warm && a.portal.kind !== 'gov24') {
+    if (this.d.record && !a.rec && !a.warm && a.portal.kind !== 'gov24') {
       a.rec = new RunRecorder({
         dir: this.d.record.dir, runId: a.runId, flow: playbookId, version: ir.pkg.files.manifest.version, parts: packageParts(ir.pkg.files), app: this.d.record.app, inputs: runInputs,
         profile: { bizNo: profile.bizNo, corpNo: profile.corpNo, displayName: profile.displayName, repName: profile.repName, address: profile.address, email: profile.email, certName: profile.certName },
@@ -916,7 +950,8 @@ export class RunService extends EventEmitter {
     const rec = a.rec;
     const run = new IrRun({
       runId: a.runId, intentId: a.intentId, packageDigest: a.packageDigest, page, ...(freshUrl ? { freshUrl } : {}), ir, portal: a.portal, signals: a.signals, rate: a.rate,
-      profile: { id: profile.id, bizNo: profile.bizNo!, signMethod: profile.signMethod ?? null, certName: profile.certName ?? null, address: profile.address ?? null },
+      profile: { id: profile.id, bizNo: profile.bizNo!, signMethod: profile.signMethod ?? null, certName: profile.certName ?? null, address: this.certAddress(profile) },
+      keepAddress: (v) => this.d.data.profiles.setCertAddress(profile.id, v),
       profileWrite: async (field, value) => {
         if (field !== 'certName') return false;
         try {
@@ -928,11 +963,29 @@ export class RunService extends EventEmitter {
       },
       ...(this.d.permit ? { permit: () => this.d.permit!(playbookId) } : {}),
       kind: a.kind,
+      ...(a.rehearsal ? { rehearsal: true } : {}),
       inputs: runInputs,
-      ...(a.find ? { reportSink: this.findSink(a.find) } : a.report && this.d.reportSink ? { reportSink: this.settlingSink(this.d.reportSink) } : {}),
+      ...(cert && !a.rehearsal ? { prior: this.certPrior(a, profile) } : {}),
+      ...(cert?.byHandKey && !a.rehearsal ? {
+        paper: {
+          read: async (f) => readCertPaper(await this.d.certPaper?.text(f.fileId).catch(() => null) ?? null, { docType: f.docType, inputs: cert.inputs, bizNo: profile.bizNo!, corpNo: profile.corpNo }),
+          keep: async (fileId, o) => {
+            const kept = (await this.d.certPaper?.keep(fileId, o)) ?? false;
+            if (kept) this.ev({ runId: a.runId, type: 'kept' });
+            return kept;
+          },
+        },
+      } : {}),
+      ...(a.find ? { reportSink: this.findSink(a.find) } : a.report && this.d.reportSink ? { reportSink: this.settlingSink(this.d.reportSink), loggedInBizNo: (p, policy) => this.readLogin(p, policy) } : {}),
       ...(a.warm ? { stopAfterCheckpoint: WARM_CHECKPOINT } : {}),
       db: this.d.db, ledger: this.ledger, gates: this.gates,
-      history: (rb, card) => {
+      ...(inputs && !a.bulk ? {
+        issuedElsewhere: (listed: ReadonlySet<string>) => {
+          const known = new Set([...this.ledger.committedRefs(), ...(a.amend ? [a.amend.originalApprovalNo] : [])].map(portalApprovalNo));
+          return [...listed].filter((n) => !known.has(portalApprovalNo(n)));
+        },
+      } : {}),
+      history: (rb, card, listed) => {
         if (a.kind === 'cert') return CERT_CARDS.has(card) ? this.certHistory(a, profile, playbookId) : null;
         if (a.bulk || card === BULK_CARD) return a.bulk && card === BULK_CARD ? this.bulkHistory(a, playbookId) : null;
         if ((card !== 'invoice.confirm' && card !== AMEND_CARD) || (card === AMEND_CARD) !== !!a.amend || !inputs) return null;
@@ -942,10 +995,11 @@ export class RunService extends EventEmitter {
           recipientEmailHmac: h01.counterpartEmail ? this.hmac('email', canonicalEmail(h01.counterpartEmail)) : null,
           businessKey: businessKey(h01),
         };
-        const h = this.ledger.history(history);
+        const h = this.ledger.history({ ...history, intentId: a.intentId });
         const reserved: GateField[] = [{ fieldKey: '$first.bizNo', value: String(h.firstBizNo) }, { fieldKey: '$first.email', value: String(h.firstEmail) }];
         // 일괄발급 줄(ADR-063)도 같은 사업 키로 본다. 일괄 줄의 running은 결과를 아직 모르는 것이라 in_doubt로 보인다.
         const dupStates = [...h.businessKeyStates, ...new BulkRepo(this.d.db).states(history.businessKey).map((st) => (st === 'running' ? 'in_doubt' : st))];
+        if (listed) dupStates.push('committed');
         if (dupStates.length) reserved.push({ fieldKey: '$dup.businessKey', value: [...new Set(dupStates)].sort().join(',') });
         if (h.priorNotCommitted) reserved.push({ fieldKey: '$dup.priorNotCommitted', value: 'true' });
         if (a.amend) reserved.push({ fieldKey: '$amend.what', value: a.amend.what }, { fieldKey: '$amend.original', value: a.amend.originalApprovalNo });
@@ -958,7 +1012,12 @@ export class RunService extends EventEmitter {
           }),
         };
       },
-      manualRow: (stepId) => !inputs || a.bulk ? null : this.draftRow(profile, inputs, { intentId: a.intentId, runId: a.runId, stepId, playbookId, inputsHash: a.inputsHash, packageDigest: a.packageDigest, issueKey: a.commitSteps.includes(stepId) ? a.issueKey : null }),
+      manualRow: (stepId) => {
+        const x = { stepId, reqId: '', actionHash: sha256hex(jcs({ playbookId, stepId, inputsHash: a.inputsHash })) };
+        if (cert) return { ...this.certHistory(a, profile, playbookId).row(x), ...(cert.byHandKey ? { businessKey: cert.byHandKey } : {}) };
+        if (a.bulk) return this.bulkHistory(a, playbookId).row(x);
+        return inputs ? this.draftRow(profile, inputs, { intentId: a.intentId, runId: a.runId, stepId, playbookId, inputsHash: a.inputsHash, packageDigest: a.packageDigest, issueKey: a.commitSteps.includes(stepId) ? a.issueKey : null }) : null;
+      },
       journal: (type, payload) => {
         this.journal.append(a.runId, type, payload);
         rec?.journal(type);
@@ -1012,7 +1071,7 @@ export class RunService extends EventEmitter {
             },
           }
         : {}),
-      handoff: (h) => this.ev({ runId: a.runId, type: 'handoff', phase: h.phase as Phase, ...(h.code ? { code: h.code } : {}) }),
+      handoff: (h) => this.ev({ runId: a.runId, type: 'handoff', phase: h.phase as Phase, ...(h.code ? { code: h.code } : {}), ...(h.formOpen ? { formOpen: true } : {}) }),
       ...(this.d.human ? { human: this.d.human } : {}),
       ...(this.d.handoffCapMs !== undefined ? { handoffCapMs: this.d.handoffCapMs } : {}),
       ...(this.d.lifetimeMs !== undefined ? { lifetimeMs: this.d.lifetimeMs } : {}),
@@ -1036,8 +1095,12 @@ export class RunService extends EventEmitter {
     });
     a.ir = run;
     const r = await run.run();
-    a.armed = run.armed;
-    return { status: r.status, ...(r.maintenanceUntil ? { maintenanceUntil: r.maintenanceUntil } : {}), ...(r.code ? { code: r.code } : {}), ...(r.approvalNo ? { approvalNo: r.approvalNo } : {}), ...(r.approvalNos ? { approvalNos: r.approvalNos } : {}), ...(r.mailConfirmed !== undefined ? { mailConfirmed: r.mailConfirmed } : {}), ...(r.stoppedAt ? { stoppedAt: r.stoppedAt } : {}), ...(r.documentId ? { documentId: r.documentId } : {}) };
+    return r.filed === 'hand' && r.code === 'cert.not_issued' && cert!.byYear ? { ...r, again: { ref: null } } : r;
+  }
+
+  /** 직접 냈다고 한 신청을 목록에서 찾았거나, 충분히 기다려 다 읽은 목록에 없다. 이 앱이 낸 신청이 아니므로 그 실행의 결과로 알리지 않는다. */
+  private closeByHand(row: LedgerRow): void {
+    this.ledger.resolve(row.intentId, row.stepId, 'not_committed', 'verify');
   }
 
   private recordCounterparts(a: ActiveRun, inputs: RunInputs | null): RecordProfile[] {
@@ -1079,6 +1142,60 @@ export class RunService extends EventEmitter {
         intentId: a.intentId, stepId: x.stepId, runId: a.runId, businessKey: cert.businessKey, playbookId, inputsHash: a.inputsHash,
         packageDigest: a.packageDigest, actionHash: x.actionHash, deviceId: this.deviceId, cpBizNoHmac, recipientEmailHmac: null, issueKey: null,
       }),
+    };
+  }
+
+  /**
+   * 오늘 같은 서류를 같은 입력으로 이미 신청했으면 그 코드(새로 신청하지 않는다). 신청 목록을 먼저 읽는 패키지(listed, prior 스텝)는 앞 신청의 상태를
+   * 목록에서 보므로 원본까지 받은 때만 여기서 막고, 읽지 않는 패키지는 원장만으로 막는다.
+   */
+  private earlierCert(x: { playbookId: string; inputsHash: string; businessKey: string; profile: Profile; listed: boolean }): string | null {
+    if (x.listed) {
+      const midnight = new Date(`${kstDay(this.rate.clock().now)}T00:00:00+09:00`).toISOString();
+      return this.runs.savedDocument({ playbookId: x.playbookId, inputsHash: x.inputsHash, profileId: x.profile.id, sinceIso: midnight }) ? 'cert.already_issued_today' : null;
+    }
+    const states = this.ledger.statesByBusinessKey(x.businessKey);
+    return states.includes('committed') ? 'cert.already_issued_today' : states.some((s) => s !== 'not_committed') ? 'cert.earlier_unconfirmed' : null;
+  }
+
+  /**
+   * 신청 목록에서 앞서 낸 같은 신청을 고른다(certStanding). 결과 모름 신청의 원장도 정리한다: 목록에서 찾으면 committed,
+   * 다 읽은 목록에 LOST_LOOKUPS번 잇달아 없으면 not_committed.
+   */
+  private certPrior(a: ActiveRun, profile: Profile): NonNullable<IrRunInput['prior']> {
+    const cert = a.cert!;
+    const cpBizNoHmac = this.hmac('cert', profile.bizNo!.replace(/\D/g, ''));
+    let reads = 0;
+    return (r) => {
+      const pc = Date.now();
+      const now = r.portalAt ?? pc;
+      const ahead = now - pc;
+      const today = Math.min(Date.parse(`${kstDay(now)}T00:00:00+09:00`), now - SAME_DAY_GRACE_MS);
+      const asked = this.runs.firstStarted({ playbookId: a.playbookId, inputsHash: a.inputsHash, profileId: profile.id, sinceIso: new Date(today - ahead).toISOString() });
+      const sent = this.ledger.sentSince(a.playbookId, new Date(pc - CERT_LIST_MS).toISOString()).filter((x) => x.cpBizNoHmac === cpBizNoHmac);
+      const sentAt = (x: LedgerRow) => (x.portalAt ? Date.parse(x.portalAt) : Date.parse(x.armedAt) + ahead);
+      const byHand = sent.filter((x) => x.businessKey === cert.byHandKey && x.state !== 'committed' && x.inputsHash === a.inputsHash);
+      const own = sent
+        .filter((x) => a.commitSteps.includes(x.stepId) && x.businessKey !== cert.byHandKey)
+        .map((x) => {
+          const armed = Date.parse(x.armedAt);
+          const same = [armed, armed - 24 * 3_600_000].some((t) => certBusinessKey({ playbookId: a.playbookId, bizNo: profile.bizNo!, day: kstDay(t), inputs: cert.inputs }) === x.businessKey);
+          return { ref: x.verifyRef, sentAt: sentAt(x), timed: !!x.portalAt || r.portalAt !== null, baselineRefs: x.baselineRefs, same, row: x };
+        });
+      const said = byHand.map((x) => ({ ref: null, sentAt: sentAt(x), timed: false, baselineRefs: x.baselineRefs, same: true, row: x }));
+      const st = certStanding({ rows: r.rows, more: r.more, own, byHand: said, now, askedAt: asked ? Date.parse(asked) + ahead : now, onlyCheck: cert.checkOnly, others: cert.others, byYear: cert.byYear });
+      for (const x of st.tied) this.settle(x.own.row, { state: 'committed', reason: 'reverify', ref: x.ref });
+      if (st.t === 'found') {
+        for (const x of byHand) if (!x.baselineRefs?.includes(st.row.ref)) this.closeByHand(x);
+        const mine = own.find((x) => x.ref === st.row.ref);
+        const filed: FiledBy = mine ? (mine.row.reason === 'reverify' ? 'unsure' : 'app') : st.tied.some((x) => x.ref === st.row.ref) ? 'unsure' : 'hand';
+        return { ...st.row, filed };
+      }
+      if (st.t === 'unseen') return { code: 'cert.earlier_unconfirmed' };
+      if (st.lost.length && ++reads < LOST_LOOKUPS) return { again: true };
+      for (const x of byHand) this.closeByHand(x);
+      for (const x of st.lost) if (!byHand.includes(x.row)) this.settle(x.row, { state: 'not_committed', reason: 'verify' });
+      return cert.checkOnly ? { code: 'cert.not_applied' } : null;
     };
   }
 
@@ -1313,6 +1430,12 @@ export class RunService extends EventEmitter {
   stop(runId: string): { stopped: boolean } {
     const a = this.active;
     if (!a || a.runId !== runId) return { stopped: false };
+    if (a.cert && a.ir?.armed) {
+      this.journal.append(a.runId, 'run.stop_after_apply', {});
+      a.stop = true;
+      a.ir.stop();
+      return { stopped: true };
+    }
     if (a.ir?.waiting) {
       this.journal.append(a.runId, 'run.stop_in_wait', { armed: a.ir.armed });
       a.stop = !a.ir.armed;
@@ -1349,6 +1472,33 @@ export class RunService extends EventEmitter {
     const r = await a.ir.simpleAuth(op, d);
     this.journal.append(a.runId, 'run.simple_auth_requested', { op, ok: r.ok });
     return r;
+  }
+
+  address(runId: string): AddressTurn | null {
+    return this.active?.runId === runId ? (this.active.ir?.address ?? null) : null;
+  }
+
+  async findAddress(runId: string, text: string): Promise<AddressTurn | null> {
+    const search = text.normalize('NFC').replace(/\s+/g, ' ').trim();
+    const a = this.active;
+    if (!search || a?.runId !== runId || !a.ir) return null;
+    this.journal.append(runId, 'run.address_find_requested', {});
+    return a.ir.findAddress(search);
+  }
+
+  pickAddress(runId: string, road: string, detail: string): { ok: boolean; code?: string } {
+    const a = this.active;
+    if (a?.runId !== runId || !a.ir) return { ok: false, code: 'not_handed_off' };
+    const r = a.ir.pickAddress(road, detail.normalize('NFC').replace(/\s+/g, ' ').trim());
+    this.journal.append(runId, 'run.address_picked', { ok: r.ok });
+    return r;
+  }
+
+  private certAddress(profile: Profile): (CertAddress & { settled: boolean }) | null {
+    const kept = this.d.data.profiles.certAddress(profile.id);
+    if (kept) return { ...kept, settled: false };
+    const known = gov24Address(profile.address);
+    return known && { ...known, settled: known.detail !== '' };
   }
 
   manualDone(runId: string): { ok: boolean; code?: string } {
@@ -1437,17 +1587,18 @@ export class RunService extends EventEmitter {
     };
   }
 
-  async reverify(): Promise<ReverifyResult & { older: SyncStep[] }> {
+  async reverify(again = false): Promise<ReverifyResult & { older: SyncStep[]; open: SyncStep[] }> {
     const ports = this.salePorts();
     const today = kstDay(ports.now);
     const since = new Date(Date.parse(`${today}T00:00:00+09:00`)).toISOString();
-    const older = inDoubtPlan(saleListNeeds(ports), today);
-    const due = this.ledger.openInDoubt().some((r) => r.armedAt >= since && r.reverifyDay !== today);
-    return { ...(due ? await this.reverifyToday() : { ok: true as const, checked: 0, committed: 0, unknown: 0, skipped: 0 }), older };
+    const needs = saleListNeeds(ports);
+    const older = inDoubtPlan(needs.filter((n) => n.issuedOn < today), today);
+    const due = this.ledger.openInDoubt().some((r) => r.armedAt >= since && (again || r.reverifyDay !== today));
+    return { ...(due ? await this.reverifyToday(again) : { ok: true as const, checked: 0, committed: 0, notCommitted: 0, unknown: 0, skipped: 0 }), older, open: inDoubtPlan(needs, today) };
   }
 
-  private async reverifyToday(): Promise<ReverifyResult> {
-    const none = { checked: 0, committed: 0, unknown: 0, skipped: 0 };
+  private async reverifyToday(again: boolean): Promise<ReverifyResult> {
+    const none = { checked: 0, committed: 0, notCommitted: 0, unknown: 0, skipped: 0 };
     if (this.active || this.reverifying) return { ok: false, code: 'busy', ...none };
     if (this.engine !== 'ir') return { ok: false, code: 'reverify.unsupported', ...none };
     const page = this.d.currentPage?.() ?? null;
@@ -1470,7 +1621,8 @@ export class RunService extends EventEmitter {
       }
       return await reverifyInDoubt({
         page, irs: amend ? [ir, amend] : [ir], portal: runPortalConfig(this.d.portal, startPolicy), ledger: this.ledger, settle: (row, s) => this.settle(row, s), rate: this.rate,
-        signals: this.runSignals(this.d.portal.kind, () => false, startPolicy), profileId: profile.id, log: this.d.log, now: this.rate.clock().now,
+        signals: this.runSignals(this.d.portal.kind, () => false, startPolicy), profileId: profile.id, bizNo: profile.bizNo ?? '', log: this.d.log, now: this.rate.clock().now, again,
+        endedAt: (runId) => this.runs.finishedAt(runId),
         inputsOf: (runId) => this.d.runInputs?.(runId) ?? null,
         bizNoOf: (runId, inp) => this.bizNoOf(runId, inp),
         bizNoHmac: (bizNo) => this.hmac('bizno', bizNo),
@@ -1501,27 +1653,40 @@ export class RunService extends EventEmitter {
     return pm && !pm.ok ? null : amend;
   }
 
+  private async readLogin(page: Page, policy: RunEnforcer): Promise<string | null> {
+    const r = this.d.irSource?.();
+    return r?.ok ? loggedInBizNo(page, r.ir, policy) : null;
+  }
+
   private settlingSink(sink: ReportSink): ReportSink {
     return {
       put: async (runId, item) => {
         await sink.put(runId, item);
-        if (item.kind === 'sale_invoice' && item.rows) this.settleFromSaleList(item.from, item.to, item.rows);
+        if (item.kind === 'sale_invoice' && item.rows) this.settleFromSaleList(item.from, item.to, item.rows, !!item.mine);
       },
       ...(sink.done ? { done: (runId: string) => sink.done!(runId) } : {}),
     };
   }
 
-  private settleFromSaleList(from: string, to: string, rows: ReadonlyArray<Record<string, unknown>>): void {
+  private settleFromSaleList(from: string, to: string, rows: ReadonlyArray<Record<string, unknown>>, mine: boolean): void {
+    const me = this.d.data.profiles.byKind('business')?.bizNo;
+    const suppliers = rows.flatMap((r) => (typeof r.supplierBizNo === 'string' && r.supplierBizNo ? [r.supplierBizNo] : []));
+    if (suppliers.some((x) => x !== me)) return;
     const list = rows.flatMap((r): SaleListRow[] =>
       typeof r.approvalNo === 'string' && typeof r.writtenOn === 'string' && typeof r.buyerBizNo === 'string' && Number.isSafeInteger(r.supply) && Number.isSafeInteger(r.tax)
         ? [{ approvalNo: r.approvalNo, writtenOn: r.writtenOn, buyerBizNo: r.buyerBizNo, supply: r.supply as number, tax: r.tax as number }]
         : [],
     );
-    settleInDoubtFromSaleList({ ...this.salePorts(), settle: (row, s) => this.settle(row, s), log: this.d.log, list: { from, to, rows: list } });
+    settleInDoubtFromSaleList({ ...this.salePorts(), settle: (row, s) => this.settle(row, s), log: this.d.log, list: { from, to, rows: list, mine: mine || suppliers.length > 0 } });
   }
 
   get activeRunId(): string | null {
     return this.active?.runId ?? null;
+  }
+
+  /** 앱이 홈택스 창을 쓰는 중인가. 사람에게 맡긴 동안은 아니다. */
+  get driving(): boolean {
+    return this.reverifying || this.prewarming !== null || (this.active !== null && !this.active.ir?.waiting);
   }
 
   /**

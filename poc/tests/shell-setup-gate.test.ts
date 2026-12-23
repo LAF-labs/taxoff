@@ -214,6 +214,12 @@ describe('홈택스 증명서는 거절하지 않는다(대표 지시 2026-11-27
     const sole = new ShellRuns({ control: async () => ({}), on: () => {} } as never, { counterparties: () => [], auth: () => '', soleProprietor: () => true });
     const r = interpret('지방세납부증명서 떼줘', null, 'business', sole, localTax);
     assert.deepEqual([r.kind, r.kind === 'draft' ? r.run.cert?.code : null], ['draft', 'G-03']);
+    const published = new Set(['gov24.resident.copy', 'hometax.cert.biz_registration']);
+    const unpublished = new ShellRuns({ control: async () => ({}), on: () => {} } as never, { counterparties: () => [], auth: () => '', soleProprietor: () => true, playbookReady: (id) => published.has(id) });
+    assert.deepEqual(interpret('지방세납부증명서 떼줘', null, 'business', unpublished, localTax), { kind: 'g24', doc: '지방세 납세증명서' }, '아직 게시하지 않은 서류는 카드 대신 정부24 안내');
+    assert.deepEqual(interpret('주민등록초본 떼줘', null, 'business', unpublished, parseRegex('주민등록초본 떼줘', [])), { kind: 'g24', doc: '주민등록표 초본' });
+    assert.equal(interpret('주민등록등본 떼줘', null, 'business', unpublished, parseRegex('주민등록등본 떼줘', [])).kind, 'draft');
+    assert.throws(() => unpublished.createCertDraft('G-02', {}), /cert\.not_offered/);
     assert.deepEqual(interpret('중소기업 확인서 떼줘', null, 'business', runs, { ...parseRegex('', []), intent: 'cert', cert: null }), { kind: 'say', text: CERT_OTHER_TEXT });
     assert.doesNotMatch(CERT_OTHER_TEXT, /못/);
   });

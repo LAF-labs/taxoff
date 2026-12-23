@@ -161,6 +161,85 @@ describe('카드 정기결제(빌링키 PG)', () => {
     assert.deepEqual(await e.svc.refundPayment(orderId, { reason: '시험' }), { amountKrw: 19900, state: 'refunded' });
   });
 
+  it('첫 결제의 답을 모르는 동안 카드를 다시 등록해도 청구하지 않고, 됐으면 그 결제로 구독을 시작한다', async () => {
+    const s = await login(e, 'twice@example.com');
+    const t0 = e.clock.now();
+    e.pg.next.push({ ok: false, uncertain: true, code: 'network' });
+    const { ref } = await subscribe(e, s);
+    const again = () => e.req('GET', `/v1/billing/card/success?customerKey=${ref}&authKey=auth_2`);
+    e.clock.advance(60_000);
+    assert.deepEqual([(await again()).status, (await e.req('GET', `/v1/billing/card?ref=${ref}`)).status], [202, 202]);
+    e.clock.advance(20 * 60_000);
+    e.pg.nextLookup.push({ state: 'uncertain', code: 'network' }, { state: 'paid', paymentKey: 'pay_first' });
+    assert.equal((await again()).status, 202);
+    assert.ok((await again()).text.includes('구독 중이에요'));
+    assert.deepEqual(await st(e, ref), { status: 'active', renewAt: addMonthKst(t0) });
+    assert.equal(e.pg.charges.length, 1);
+  });
+
+  it('첫 결제가 안 된 것으로 밝혀지면 새 카드로 한 번만 청구한다. 카드를 넣는 사이 다시 청구가 나갔으면 기다린다', async () => {
+    const s = await login(e, 'none@example.com');
+    e.pg.next.push({ ok: false, uncertain: true, code: 'network' });
+    const { ref } = await subscribe(e, s);
+    e.clock.advance(20 * 60_000);
+    const issue = e.pg.billing.issueBillingKey;
+    e.pg.billing.issueBillingKey = async (o) => {
+      e.pg.next.push({ ok: false, uncertain: true, code: 'network' });
+      await e.svc.chargeDue();
+      return issue(o);
+    };
+    const again = () => e.req('GET', `/v1/billing/card/success?customerKey=${ref}&authKey=auth_2`);
+    assert.equal((await again()).status, 202);
+    assert.equal(new Set(e.pg.charges.map((c) => c.orderId)).size, 1);
+    e.pg.billing.issueBillingKey = issue;
+    e.clock.advance(20 * 60_000);
+    assert.ok((await again()).text.includes('구독을 시작했어요'));
+    assert.deepEqual((await e.db.all<{ status: string }>('SELECT status FROM payments ORDER BY status')).map((p) => p.status), ['failed', 'paid']);
+  });
+
+  it('시험 키 때 답을 못 받은 청구는 실결제로 바꾼 뒤의 구독과 프로모션을 막지 않는다', async () => {
+    const s = await login(e, 'mode@example.com');
+    const { accountId } = await e.svc.session(`Bearer ${s}`);
+    e.pg.next.push({ ok: false, uncertain: true, code: 'network' });
+    await subscribe(e, s);
+    await e.svc.cancelSubscription({ accountId });
+    Object.assign(e.pg.billing, { mode: 'live' });
+    assert.equal(await e.db.tx((q) => e.svc.setPromo(q, accountId, e.clock.now() + 1)), true);
+    e.clock.advance(60_000);
+    const { ref, done } = await subscribe(e, s);
+    assert.ok(done.text.includes('구독을 시작했어요'), done.text);
+    assert.equal((await st(e, ref)).status, 'active');
+    assert.deepEqual((await e.db.all<{ mode: string; status: string }>('SELECT mode, status FROM payments ORDER BY mode')).map((p) => [p.mode, p.status]), [['live', 'paid'], ['test', 'charging']]);
+  });
+
+  it('해지하고 다시 구독하면 이미 낸 기간이 끝난 뒤에 청구한다. 답을 못 받은 갱신 결제도 같다', async () => {
+    const s = await login(e, 'back@example.com');
+    const { accountId } = await e.svc.session(`Bearer ${s}`);
+    const { ref } = await subscribe(e, s);
+    const due = (await st(e, ref)).renewAt as number;
+    await e.svc.cancelSubscription({ accountId });
+    const second = await subscribe(e, s);
+    assert.ok(second.done.text.includes('구독 중이에요'));
+    assert.deepEqual(await st(e, second.ref), { status: 'active', renewAt: due });
+    assert.equal(e.pg.charges.length, 1);
+
+    e.clock.t = due + 1;
+    e.pg.next.push({ ok: false, uncertain: true, code: 'network' });
+    assert.equal((await e.svc.chargeDue()).uncertain, 1);
+    await e.svc.cancelSubscription({ accountId });
+    const { checkoutUrl } = await e.svc.checkout({ accountId });
+    const third = new URL(checkoutUrl).searchParams.get('ref')!;
+    const card = () => e.req('GET', `/v1/billing/card/success?customerKey=${third}&authKey=auth_3`);
+    assert.equal((await card()).status, 202);
+    e.clock.advance(20 * 60_000);
+    e.pg.nextLookup.push({ state: 'paid', paymentKey: 'pay_renewal' });
+    assert.ok((await card()).text.includes('구독 중이에요'));
+    assert.deepEqual(await st(e, third), { status: 'active', renewAt: addMonthKst(due) });
+    assert.equal(e.pg.charges.length, 2);
+    e.clock.t = addMonthKst(due) + 1;
+    assert.equal((await e.svc.chargeDue()).paid, 1);
+  });
+
   it('첫 결제 거절: 빌링키를 지우고 자동 재시도하지 않는다. 다른 카드로 다시 등록하면 새 주문번호', async () => {
     const s = await login(e, 'declined@example.com');
     e.pg.next.push({ ok: false, uncertain: false, code: 'REJECT_CARD_COMPANY' });

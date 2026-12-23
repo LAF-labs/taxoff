@@ -9,7 +9,7 @@ import { fixtureOriginGrant, type PdfPort } from '@sax/engine/core';
 import { FileCipher, openDatabase } from '@sax/db';
 import { Egress } from '@sax/net';
 import { FileEventLog } from '@sax/platform';
-import { startHarness } from './harness.ts';
+import { killTabs, startHarness } from './harness.ts';
 import { h01FixtureLookupDefs } from './h01-fixture-package.ts';
 import { loadPublishedDryRun, startLoginFixture, type LoginFixture, type StepPatch } from './h01-published-dryrun.ts';
 
@@ -34,9 +34,13 @@ interface Scenario {
   human?: (fx: LoginFixture) => void;
   approve?: boolean;
   maxMs?: number;
+  verifyMaxMs?: number;
   stopAfterStep?: string;
   onHandoff?: (h: { phase: string; code?: string }, c: { runs: RunService; fx: LoginFixture; n: number }) => void;
   deps?: Record<string, unknown>;
+  /** 참이 되면 실행 탭의 화면 프로세스를 죽인다. */
+  /** 탭이 닫힐 때까지 1초마다 죽인다. 화면을 옮기는 중에는 새 화면 프로세스가 살아남거나, 죽어도 Chrome이 알리지 않을 때가 있다(그때는 frozenMs가 닫는다). */
+  tabDies?: (fx: LoginFixture) => boolean;
 }
 
 interface Outcome {
@@ -52,6 +56,8 @@ interface Outcome {
   modelInputs: string[];
   issued: number;
   ledger: string[];
+  /** 끝난 뒤 같은 발급 키로 다시 시작하면 나는 오류. */
+  again: string | null;
 }
 
 async function dryRun(sc: Scenario): Promise<Outcome> {
@@ -66,6 +72,7 @@ async function dryRun(sc: Scenario): Promise<Outcome> {
   try {
     const { pkg } = loadPublishedDryRun(fx.origin, sc.patches);
     const p = fixturePortal(fx.origin);
+    p.verify.maxMs = sc.verifyMaxMs ?? p.verify.maxMs;
     const judge = {
       decide: async (bundle: string, _obs: unknown, input: string) => {
         modelInputs.push(input);
@@ -73,11 +80,11 @@ async function dryRun(sc: Scenario): Promise<Outcome> {
         return { outcome, confidence: 1, raw: {}, usage: { input_tokens: 0, output_tokens: 0 }, refusals: [], rule: 3, provider: 'openai', model: 'fixture', l0Only: true, injectionHit: false, shadow: [] } as never;
       },
     };
-    const ir: IrPackage = { pkg, lookupDefs: h01FixtureLookupDefs(fx.origin), fixtureGrant: fixtureOriginGrant(pkg), verifyTiming: { minElapsedMs: p.verify.minElapsedMs, lookups: p.verify.lookups, maxMs: p.verify.maxMs }, judge, pdf: PDF };
+    const ir: IrPackage = { pkg, lookupDefs: h01FixtureLookupDefs(fx.origin), fixtureGrant: fixtureOriginGrant(pkg), verifyTiming: p.verify, judge, pdf: PDF };
     const data = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));
     data.profiles.upsert({ kind: 'business', displayName: '가나다컴퍼니', bizNo: '1234567891', corpNo: null, repName: '김', bizType: null, bizItem: null, address: null, email: null, signMethod: sc.signMethod });
     const cp = data.counterparties.create({ bizNo: '2148651233', name: 'A상사', email: 'tax@asangsa.example' }).id;
-    const rb = await connectRunBrowser(h.client);
+    const rb = await connectRunBrowser(h.client, sc.tabDies ? { frozenMs: 10_000 } : {});
     const runs = new RunService({
       db, data, ledgerKey: new Uint8Array(randomBytes(32)), portal: p, log: new FileEventLog(null, 'engine'), page: async () => rb.page,
       postGate: (m) => gm.push(m), engine: 'ir', irSource: () => ({ ok: true, ir }), ...sc.deps,
@@ -87,13 +94,19 @@ async function dryRun(sc: Scenario): Promise<Outcome> {
     } as never);
     runs.on('event', (e: RunEvent) => events.push(e));
     const ended = () => events.find((e) => e.type === 'end');
-    runs.start({ runId: 'r1', counterpartyId: cp, supply: 100000, tax: 10000, itemName: '경영 컨설팅', issueKey: sc.issueKey });
+    const start = (runId: string) => runs.start({ runId, counterpartyId: cp, supply: 100000, tax: 10000, itemName: '경영 컨설팅', issueKey: sc.issueKey });
+    start('r1');
     const t0 = Date.now();
     let approved = false;
     let seen = 0;
+    let killedAt = 0;
     const handoffs = () => events.filter((e): e is Extract<RunEvent, { type: 'handoff' }> => e.type === 'handoff');
     while (!ended() && Date.now() - t0 < (sc.maxMs ?? 40_000)) {
       sc.human?.(fx);
+      if (sc.tabDies?.(fx) && !rb.page.isClosed() && Date.now() - killedAt > 1_000) {
+        killedAt = Date.now();
+        await killTabs(h);
+      }
       for (const e of handoffs().slice(seen)) sc.onHandoff?.(e, { runs, fx, n: seen++ });
       const g = gm.find((m) => m.t === 'gate.request');
       if (g && !approved && sc.approve !== false && g.t === 'gate.request') {
@@ -120,9 +133,17 @@ async function dryRun(sc: Scenario): Promise<Outcome> {
       /* 끝남 */
     }
     for (let i = 0; i < 100 && !ended(); i++) await sleep(100);
+    let again: string | null = null;
+    if (killedAt && sc.issueKey) {
+      try {
+        start('r2');
+      } catch (e) {
+        again = (e as { code?: string }).code ?? String(e);
+      }
+    }
     await rb.browser.close().catch(() => {});
     const ledger = db.prepare(`SELECT step_id || ':' || state || ':' || (issue_key IS NOT NULL) FROM irreversible_log ORDER BY rowid`).pluck().all() as string[];
-    return { end, journal, steps, gate: gm.some((m) => m.t === 'gate.request'), handoffs: handoffs().map((e) => `${e.phase}:${e.code ?? ''}`), turn, posts: fx.inner.posts(), signs: fx.state.signs, fx, modelInputs, issued: events.filter((e) => e.type === 'issued').length, ledger };
+    return { end, journal, steps, gate: gm.some((m) => m.t === 'gate.request'), handoffs: handoffs().map((e) => `${e.phase}:${e.code ?? ''}`), turn, posts: fx.inner.posts(), signs: fx.state.signs, fx, modelInputs, issued: events.filter((e) => e.type === 'issued').length, ledger, again };
   } finally {
     db.close();
     await h.close();
@@ -211,13 +232,21 @@ describe('게시본 H-01 건조 실행: 사람 대기 재개(B3)', () => {
   it('서명 차례 안전: [다 했어요]·[중지]는 버튼을 누르지 않고 verify로만(발급 요청을 엔진이 다시 내보내지 않는다, POST 0번이어도 in_doubt 유지)', async () => {
     for (const how of ['resume', 'stop'] as const) {
       const o = await dryRun({
-        signMethod: 'simple_auth', loggedIn: true, patches: { s21: PUSH_SHORT }, human: (fx) => void (fx.state.signDelayMs = 60_000), maxMs: 60_000,
+        signMethod: 'simple_auth', loggedIn: true, patches: { s21: PUSH_SHORT }, human: (fx) => void (fx.state.signDelayMs = 60_000), maxMs: 60_000, verifyMaxMs: 3_000,
         onHandoff: (_h, c) => (how === 'resume' ? resume(c) : assert.deepEqual(c.runs.stop('r1'), { stopped: false })),
       });
       assert.equal(st(o).status, 'in_doubt', `${how}: ${show(o)}`);
       assert.deepEqual([o.posts, o.signs], [0, 0], how);
       assert.ok(o.journal.includes('sign.turn_closed'), how);
     }
+  });
+  it('발급 요청이 나간 뒤 탭이 죽으면 기다리지 않고 결과 모름으로 끝난다. 발급목록이 정하기 전에는 같은 건을 다시 시작하지 못한다', async () => {
+    const o = await dryRun({ signMethod: 'simple_auth', loggedIn: true, issueKey: '01JFQ2M7Z8K3W5X9Y4B6C1D0EA', tabDies: (fx) => fx.inner.posts() > 0 });
+    assert.deepEqual([st(o).status, o.posts, o.ledger, o.again], ['in_doubt', 1, ['s21:in_doubt:1'], 'ledger.issue_open'], show(o));
+  });
+  it('승인 전에 탭이 죽으면 탭이 닫힌 것과 똑같이 끝나고, 발급 기록을 남기지 않는다', async () => {
+    const o = await dryRun({ signMethod: 'simple_auth', loggedIn: true, approve: false, tabDies: (fx) => fx.state.loggedIn });
+    assert.deepEqual([st(o).status, st(o).code, o.posts, o.ledger], ['failed', 'browser.closed', 0, []], show(o));
   });
 });
 

@@ -3,7 +3,7 @@ import { defaultAppRoot, DEV_APP_DIR_NAME } from '@sax/platform';
 
 export const QA_SOCKET = path.join(defaultAppRoot(process.platform, `${DEV_APP_DIR_NAME}-qa`), 'door.sock');
 
-export type QaRequest = { cmd: 'status' } | { cmd: 'issue'; target: string; dryRun?: boolean } | { cmd: 'chat'; text: string } | { cmd: 'stop'; run: string };
+export type QaRequest = { cmd: 'status' } | { cmd: 'issue'; target: string; dryRun?: boolean; checkOnly?: boolean } | { cmd: 'chat'; text: string } | { cmd: 'stop'; run: string };
 
 export interface QaCert {
   run: string;
@@ -14,6 +14,8 @@ export interface QaCert {
   needsPerson?: string;
   note?: string;
   endCode?: string;
+  certEnd?: 'refused' | 'missing';
+  checkOnly?: true;
   pdf?: boolean;
   inDoubt?: boolean;
 }

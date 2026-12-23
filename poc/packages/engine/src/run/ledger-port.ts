@@ -1,4 +1,5 @@
 import { LedgerError, type ArmRow, type Db, type Ledger, type NotCommittedReason } from '@sax/db';
+import type { FiledBy } from './cert-paper.ts';
 import type { ArmInput } from '../commitguard/guard.ts';
 import { flatten } from '../core/cfg.ts';
 import type { ActResult } from '../core/page.ts';
@@ -18,6 +19,10 @@ export interface LedgerPortInput {
   pageUrl(): string;
   verifyRef(verifyStepId: string): string | null;
   baseline?(verifyStepId: string): ReadonlySet<string> | undefined;
+  /** 그때(epoch ms)의 포털 시각, 모르면 null. */
+  portalAt?(at: number): number | null;
+  /** 찾은 건을 이 앱이 눌러 냈는가. unsure면 원장에 나중에 확인한 건으로 적는다. */
+  filedBy?(): FiledBy;
   journal(type: string, payload?: Record<string, string | number | boolean>): void;
 }
 
@@ -99,7 +104,7 @@ export class LedgerCommitPort implements CommitPort {
         step = this.i.ledger.attestManual(this.withBaseline(row, x0));
         if (step !== x0) this.ledgerStepOf.set(x0, step);
       } else if (kind === 'dispatched') this.i.ledger.dispatched(this.i.intentId, x);
-      else if (kind === 'committed') this.i.ledger.resolve(this.i.intentId, x, 'committed', null, this.i.verifyRef(this.verifyOf.get(x0) ?? x0));
+      else if (kind === 'committed') this.i.ledger.resolve(this.i.intentId, x, 'committed', this.i.filedBy?.() === 'unsure' ? 'reverify' : null, this.i.verifyRef(this.verifyOf.get(x0) ?? x0));
       else if (kind === 'not_committed') this.i.ledger.resolve(this.i.intentId, x, 'not_committed', (arg ?? 'verify') as NotCommittedReason, null);
       else this.i.ledger.resolve(this.i.intentId, x, 'in_doubt');
       this.i.journal(`ledger.${kind}`, { stepId: step, ...(arg && kind === 'not_committed' ? { reason: arg } : {}) });
@@ -109,11 +114,12 @@ export class LedgerCommitPort implements CommitPort {
     return true;
   }
 
-  handedOver(x: string): boolean {
+  /** blind: 맡기기 전에 목록을 읽지 못했다. 그 뒤에 읽은 목록은 기준선이 아니므로 비워 둔다. at: 맡긴 때(epoch ms). 뒤늦게 적어도 발급했을 수 있는 날은 맡긴 날이다. */
+  handedOver(x: string, o: { blind?: boolean; at?: number } = {}): boolean {
     const row = this.i.manualRow(x);
     try {
       if (!row) throw new LedgerError('ledger.row_missing');
-      this.i.ledger.handedOver(this.withBaseline(row, x));
+      this.i.ledger.handedOver({ ...this.withBaseline(row, x, o.at), ...(o.blind ? { baselineRefs: null } : {}) }, o.at);
       this.i.journal('ledger.in_doubt', { stepId: x });
       return true;
     } catch (e) {
@@ -122,10 +128,11 @@ export class LedgerCommitPort implements CommitPort {
     }
   }
 
-  private withBaseline(row: ArmRow, x: string): ArmRow {
+  private withBaseline(row: ArmRow, x: string, since?: number): ArmRow {
     const v = this.verifyOf.get(x);
     const b0 = v ? this.i.baseline?.(v) : undefined;
-    return { ...row, baselineRefs: b0 ? [...b0] : null };
+    const at = this.i.portalAt?.(since ?? Date.now()) ?? null;
+    return { ...row, baselineRefs: b0 ? [...b0] : null, portalAt: at === null ? null : new Date(at).toISOString() };
   }
 
   private closeAmbiguous(xs: string[], kind: string): void {

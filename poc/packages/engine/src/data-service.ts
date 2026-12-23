@@ -50,12 +50,13 @@ function docRefreshList(v: unknown): DocRefresh[] | null {
   return out;
 }
 
-type BoardSeenEntry = { at: string; gone?: true };
+type BoardSeenEntry = { at: string; gone?: true; about?: string[] };
+const isIds = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string' && x.length <= 100);
 function boardSeen(v: unknown): Record<string, BoardSeenEntry> | null {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
-  const e = Object.entries(v as Record<string, { at?: unknown; gone?: unknown } | null>);
-  if (e.length > BOARD_SEEN_MAX || e.some(([k, x]) => k.length > 300 || !x || typeof x.at !== 'string' || !Number.isFinite(Date.parse(x.at)) || (x.gone !== undefined && x.gone !== true))) return null;
-  return Object.fromEntries(e.map(([k, x]) => [k, { at: x!.at as string, ...(x!.gone ? { gone: true as const } : {}) }]));
+  const e = Object.entries(v as Record<string, { at?: unknown; gone?: unknown; about?: unknown } | null>);
+  if (e.length > BOARD_SEEN_MAX || e.some(([k, x]) => k.length > 300 || !x || typeof x.at !== 'string' || !Number.isFinite(Date.parse(x.at)) || (x.gone !== undefined && x.gone !== true) || (x.about !== undefined && !isIds(x.about)))) return null;
+  return Object.fromEntries(e.map(([k, x]) => [k, { at: x!.at as string, ...(x!.gone ? { gone: true as const } : {}), ...(x!.about ? { about: x!.about as string[] } : {}) }]));
 }
 
 export type DataMethod = (typeof READ_QUERIES)[number] | (typeof COMMANDS)[number];
@@ -160,9 +161,9 @@ export class DataService {
       case 'db.query.profiles.list':
         return this.profiles.list();
       case 'db.query.counterparties.list':
-        return this.counterparties.list(typeof p.q === 'string' ? p.q : undefined);
+        return p.deleted === true ? this.counterparties.listAll() : this.counterparties.list(typeof p.q === 'string' ? p.q : undefined);
       case 'db.query.counterparties.get':
-        return this.counterparties.get(String(p.id));
+        return this.counterparties.listed(String(p.id));
       case 'db.query.documents.list':
         return this.documents.list();
       case 'profile.upsert':
@@ -183,7 +184,7 @@ export class DataService {
         return this.counterparties.setItems(cpId(p.id), p.items);
       case 'counterparty.status': {
         if (!Array.isArray(p.ids) || p.ids.length > 5000) throw new DataError('bad_request');
-        const cps = p.ids.map((x) => this.counterparties.get(String(x)) ?? null);
+        const cps = p.ids.map((x) => this.counterparties.listed(String(x)));
         if (cps.some((c) => !c)) throw new DataError('not_found');
         const r = await this.verifier.statusMany(cps.map((c) => c!.bizNo));
         const got = new Map(r.statuses.map((x) => [x.bizNo, x.statusCode]));
@@ -191,7 +192,7 @@ export class DataService {
         return { counterparties: checked, code: r.code };
       }
       case 'counterparty.verify': {
-        const cp = this.counterparties.get(String(p.id));
+        const cp = this.counterparties.listed(String(p.id));
         if (!cp) throw new DataError('not_found');
         if (!cp.repName) throw new DataError('rep_name_required');
         const r = await this.verifier.validate({ bizNo: cp.bizNo, startDate: String(p.startDate ?? ''), repName: cp.repName, name: cp.name });
@@ -211,7 +212,7 @@ export class DataService {
         return { statuses: r.statuses.map((x) => ({ bizNo: x.bizNo, statusCode: x.statusCode, taxKind: x.taxKind, closedAt: x.closedAt })), code: r.code };
       }
       case 'document.import':
-        return this.documents.import(p.bytes, p.extract, { ocr: p.ocr, final: p.final === true });
+        return this.documents.import(p.bytes, p.extract, { ocr: p.ocr, final: p.final === true, name: p.name });
       case 'document.importFile':
         return this.documents.importFile(p.bytes, p.name, p.ocr);
       case 'document.update':

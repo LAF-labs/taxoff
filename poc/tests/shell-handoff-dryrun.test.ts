@@ -61,7 +61,7 @@ interface Rig {
   close(): Promise<void>;
 }
 
-async function rig(o: { loggedIn: boolean; deps?: Record<string, unknown> }): Promise<Rig> {
+async function rig(o: { loggedIn: boolean; deps?: Record<string, unknown>; verifyMaxMs?: number }): Promise<Rig> {
   const fx = await startLoginFixture({ loggedIn: o.loggedIn });
   const h = await startHarness();
   const dir = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'sax-shell-handoff-'));
@@ -69,13 +69,14 @@ async function rig(o: { loggedIn: boolean; deps?: Record<string, unknown> }): Pr
   const host = new EngineHost();
   const { pkg } = loadPublishedDryRun(fx.origin, { s5: S5_SHORT, s21: PUSH_SHORT });
   const p = fixturePortal(fx.origin);
+  p.verify.maxMs = o.verifyMaxMs ?? p.verify.maxMs;
   const judge = {
     decide: async (bundle: string) => {
       const outcome = bundle.startsWith('screen_state') ? (fx.state.loggedIn ? 'logged_in' : fx.state.captcha ? 'captcha' : fx.state.pending ? 'mfa_pending' : 'login_required') : 'no_visible_error';
       return { outcome, confidence: 1, raw: {}, usage: { input_tokens: 0, output_tokens: 0 }, refusals: [], rule: 3, provider: 'openai', model: 'fixture', l0Only: true, injectionHit: false, shadow: [] } as never;
     },
   };
-  const ir: IrPackage = { pkg, lookupDefs: h01FixtureLookupDefs(fx.origin), fixtureGrant: fixtureOriginGrant(pkg), verifyTiming: { minElapsedMs: p.verify.minElapsedMs, lookups: p.verify.lookups, maxMs: p.verify.maxMs }, judge, pdf: PDF };
+  const ir: IrPackage = { pkg, lookupDefs: h01FixtureLookupDefs(fx.origin), fixtureGrant: fixtureOriginGrant(pkg), verifyTiming: p.verify, judge, pdf: PDF };
   const data = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));
   data.profiles.upsert({ kind: 'business', displayName: '가나다컴퍼니', bizNo: '1234567891', corpNo: null, repName: '김', bizType: null, bizItem: null, address: null, email: null, signMethod: 'simple_auth' });
   const cpId = data.counterparties.create({ bizNo: '2148651233', name: 'A상사', email: 'tax@asangsa.example' }).id;
@@ -154,7 +155,7 @@ describe('사람 차례 → 셸 카드(게시본 건조 실행, 실제 엔진)',
   });
 
   it('서명 차례 [중지]: 바로 끝나지 않고 확인 중(발급목록) → 끝. 서명하지 않았고 발급 요청을 다시 보내지 않는다', { timeout: 120_000 }, async () => {
-    const x = await rig({ loggedIn: true });
+    const x = await rig({ loggedIn: true, verifyMaxMs: 3_000 });
     try {
       x.fx.state.signDelayMs = 60_000;
       const d = x.shell.createDraft(x.cp, 100_000, null);
@@ -168,6 +169,26 @@ describe('사람 차례 → 셸 카드(게시본 건조 실행, 실제 엔진)',
       assert.ok(await until(() => ['done', 'attention', 'stopped'].includes(r().status), 60_000), `끝나지 않음: ${r().status}`);
       assert.notEqual(r().status, 'done');
       assert.equal(x.fx.state.signs, 0);
+    } finally {
+      await x.close();
+    }
+  });
+
+  it('서명을 마친 뒤 [중지]: 발급목록 확인을 끝까지 해서 그 승인번호로 발급 완료가 된다', { timeout: 120_000 }, async () => {
+    const x = await rig({ loggedIn: true });
+    try {
+      x.fx.state.signDelayMs = 60_000;
+      const d = x.shell.createDraft(x.cp, 100_000, null);
+      await x.shell.prepare(d.id);
+      const r = () => x.shell.get(d.id)!;
+      assert.ok(await until(() => r().status === 'waiting', 40_000), `승인 대기가 오지 않음: ${r().status}`);
+      approve(x, d.id);
+      assert.ok(await until(() => r().status === 'turn' && r().handoff?.kind === 'sign', 40_000), `서명 차례가 오지 않음: ${r().status}`);
+      const approvalNo = '20261101-41000012-77000010';
+      x.fx.inner.issued.push({ approvalNo, supplierBizNo: '1234567891', counterpartBizNo: x.cp.bizNo, counterpartName: x.cp.name, counterpartEmail: x.cp.email, itemName: x.cp.item, supplyAmount: String(r().supply), taxAmount: String(r().tax), issueDate: r().writeDate });
+      await x.shell.stop(d.id);
+      assert.ok(await until(() => r().status === 'done' && !r().settling, 60_000), `발급 완료가 오지 않음: ${r().status} ${r().stoppedNote ?? ''}`);
+      assert.equal(r().result?.approvalNo, approvalNo);
     } finally {
       await x.close();
     }
@@ -211,6 +232,63 @@ describe('사람 차례 → 셸 카드(게시본 건조 실행, 실제 엔진)',
       await x.shell.stop(d.id);
       assert.ok(await until(() => r().status === 'done' && !r().settling, 60_000), `발급 완료가 오지 않음: ${r().status} ${r().stoppedNote ?? ''}`);
       assert.deepEqual([x.seen[0]?.status, r().result?.approvalNo, x.fx.inner.posts()], ['issuing', approvalNo, 0]);
+    } finally {
+      await x.close();
+    }
+  });
+
+  const dupOf = (x: Rig) => x.gates.flatMap((m) => (m.t === 'gate.request' ? [m.req.fields.find((f) => f.fieldKey === '$dup.businessKey')?.value ?? ''] : []));
+  const elsewhere = (x: Rig, r: RunView, itemName = x.cp.item) =>
+    x.fx.inner.issued.push({ approvalNo: '20261101-41000012-77000009', supplierBizNo: '1234567891', counterpartBizNo: x.cp.bizNo, counterpartName: x.cp.name, counterpartEmail: x.cp.email, itemName, supplyAmount: String(r.supply), taxAmount: String(r.tax), issueDate: r.writeDate });
+
+  it('다른 PC가 발급하는 동안 멈췄다가 [이어서]: 그 사이 같은 건이 발급됐으면 "이미 발급됨"으로 다시 묻고, 앞 카드에 누른 승인은 쓰지 않는다', { timeout: 120_000 }, async () => {
+    let held = true;
+    const issueLock = { acquire: async () => (held ? { ok: false, code: 'issue.locked_elsewhere' } : { ok: true }), renew: async () => ({ ok: true }), release: () => {}, close: () => {} };
+    const x = await rig({ loggedIn: true, deps: { issueLock, issueLockWaitMs: 0 } });
+    try {
+      const d = x.shell.createDraft(x.cp, 100_000, null);
+      await x.shell.prepare(d.id);
+      const r = () => x.shell.get(d.id)!;
+      assert.ok(await until(() => r().status === 'turn', 40_000), `잠금 차례가 오지 않음: ${r().status}`);
+      elsewhere(x, r());
+      held = false;
+      await x.shell.resume(d.id);
+      assert.ok(await until(() => r().status === 'waiting', 40_000), `승인 대기가 오지 않음: ${r().status}`);
+      if (dupOf(x).length === 1) approve(x, d.id);
+      assert.ok(await until(() => dupOf(x).at(-1) === 'committed' && r().status === 'waiting', 40_000), `다시 묻지 않음: ${r().status} ${JSON.stringify(dupOf(x))}`);
+      await sleep(3_000);
+      assert.deepEqual([r().status, r().approvedPending ?? false, x.fx.inner.posts(), dupOf(x)], ['waiting', false, 0, ['', 'committed']]);
+      approve(x, d.id);
+      assert.ok(await until(() => r().status === 'done' && !r().settling, 60_000), `발급 완료가 오지 않음: ${r().status} ${r().stoppedNote ?? ''}`);
+      assert.equal(x.fx.inner.posts(), 1);
+      assert.notEqual(r().result?.approvalNo, '20261101-41000012-77000009');
+      const same = x.shell.createDraft(x.cp, 100_000, null);
+      await x.shell.prepare(same.id);
+      assert.ok(await until(() => x.shell.get(same.id)!.status === 'waiting', 40_000), `두 번째 건의 승인 대기가 오지 않음: ${x.shell.get(same.id)!.status}`);
+      await sleep(3_000);
+      assert.deepEqual([x.shell.get(same.id)!.status, dupOf(x)], ['waiting', ['', 'committed', 'committed']]);
+    } finally {
+      await x.close();
+    }
+  });
+
+  it('승인 카드가 떠 있는 동안 같은 건을 직접 발급하고 승인: 발급하지 않고 "이미 발급됨"으로 다시 묻는다', { timeout: 120_000 }, async () => {
+    const x = await rig({ loggedIn: true });
+    try {
+      const d = x.shell.createDraft(x.cp, 100_000, null);
+      await x.shell.prepare(d.id);
+      const r = () => x.shell.get(d.id)!;
+      assert.ok(await until(() => r().status === 'waiting', 40_000), `승인 대기가 오지 않음: ${r().status}`);
+      await sleep(3_000);
+      assert.deepEqual([r().status, dupOf(x)], ['waiting', ['']]);
+      elsewhere(x, r());
+      approve(x, d.id);
+      assert.ok(await until(() => dupOf(x).at(-1) === 'committed' && r().status === 'waiting', 40_000), `다시 묻지 않음: ${r().status} ${JSON.stringify(dupOf(x))}`);
+      await sleep(3_000);
+      assert.deepEqual([r().status, r().approvedPending ?? false, x.fx.inner.posts(), dupOf(x)], ['waiting', false, 0, ['', 'committed']]);
+      approve(x, d.id);
+      assert.ok(await until(() => r().status === 'done' && !r().settling, 60_000), `발급 완료가 오지 않음: ${r().status} ${r().stoppedNote ?? ''}`);
+      assert.equal(x.fx.inner.posts(), 1);
     } finally {
       await x.close();
     }

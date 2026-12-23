@@ -30,8 +30,8 @@ function validator(ref: string): ValidateFunction {
   return v;
 }
 
-export type SandboxOp = 'pdf' | 'image' | 'sheet' | 'certInfo' | 'legacyOcr' | 'paperRaster' | 'paperWords' | 'printPages' | 'error';
-type SandboxShape = { pdf: PdfExtract; image: ImageOcr; sheet: SheetOutput; certInfo: CertInfo; legacyOcr: { text: string; confidence: number }; paperRaster: PaperRaster; paperWords: PaperWords; printPages: { pages: Array<{ png: Uint8Array }> }; error: { error: string } };
+export type SandboxOp = 'pdf' | 'image' | 'sheet' | 'certInfo' | 'legacyOcr' | 'paperRaster' | 'paperWords' | 'printPages' | 'previewPages' | 'error';
+type SandboxShape = { pdf: PdfExtract; image: ImageOcr; sheet: SheetOutput; certInfo: CertInfo; legacyOcr: { text: string; confidence: number }; paperRaster: PaperRaster; paperWords: PaperWords; printPages: { pages: Array<{ png: Uint8Array }> }; previewPages: { pages: Array<{ png: Uint8Array }>; totalPages: number }; error: { error: string } };
 
 /** 샌드박스 출력 검증. 통과하면 같은 값, 아니면 null(main은 schema 오류로 끝낸다). */
 export function validateSandboxOutput<K extends SandboxOp>(op: K, v: unknown): SandboxShape[K] | null {

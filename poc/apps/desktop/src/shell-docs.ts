@@ -1,5 +1,5 @@
 import { CERT_DOCS, PORTAL_NAME } from '@sax/chat-core';
-import type { DocumentView } from '@sax/engine';
+import { kstToday, type DocumentView } from '@sax/engine';
 import { hm, type Doc } from './shell-model.ts';
 import type { EngineCall, ImportResult } from './vault-import.ts';
 
@@ -37,6 +37,7 @@ export function toShellDoc(v: DocumentView): Doc {
     source: v.source === 'app' ? '앱이 발급' : '직접 추가',
     deleted: v.fileMissing,
     ext: v.ext,
+    addedOn: kstToday(new Date(v.createdAt)),
     vault: {
       needsUser: v.needsUser,
       reasons: v.reasons,

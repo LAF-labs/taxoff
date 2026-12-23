@@ -5,6 +5,7 @@ WORKDIR /app
 # node:26 이미지에는 corepack이 없다. packageManager와 같은 pnpm을 설치 스크립트 없이 깐다
 RUN npm install -g --ignore-scripts pnpm@12.11.2
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json tsconfig.base.json ./
+COPY patches patches
 COPY services/shared services/shared
 COPY services/push services/push
 # 루트(sax-poc)는 typescript·@types/node 때문에 함께 설치한다. 설치 스크립트는 돌리지 않는다(ADR-028).

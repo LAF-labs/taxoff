@@ -10,6 +10,7 @@ import { readCsv, type SheetOutput } from '@sax/docparse/sandbox';
 import { BANK_WEB_PROVIDER, bankWebConnect, BankService, dueDate, rowKeys, runMatch, sourceRowCounts, sourceRowsToInput, SourceError, type ReceivableView, type RefreshJob, type SourceRow, type TxnSource, type TxnView } from '@sax/engine';
 import { BANK_COMMANDS, BANK_READ_QUERIES, COMMANDS, MAIN_ONLY, READ_QUERIES } from '@sax/engine/protocol';
 import { BankHost } from '../apps/desktop/src/bank-host.ts';
+import { isPayout } from '../packages/engine/src/bank/cashflow.ts';
 
 const sheet = (rows: Cell[][], name = 'Sheet1'): SheetOutput => ({
   format: 'xlsx', encoding: null, sheets: [{ name, hidden: false, rows, hiddenRows: 0 }],
@@ -214,9 +215,30 @@ describe('맞추기 규칙(09 §6, 순수 함수)', () => {
     const r1 = { id: 'r1', cpKey: 'A', writtenOn: '2026-11-25', dueOn: '2026-12-25', remaining: 11_000_000 };
     const txns = [tx('t1', '2026-11-20', 1_000_000, null), tx('t2', '2026-11-28', 10_000_000, null)];
     const one = runMatch({ counterparties: cps, receivables: [r1], txns, rejects: new Set() });
-    assert.deepEqual([one.auto, one.arrived.size, one.splits], [[], 0, [{ receivableId: 'r1', txnIds: ['t1', 't2'] }]]);
+    assert.deepEqual([one.auto, one.arrived.size, one.splits], [[], 0, [{ named: false, receivableId: 'r1', txnIds: ['t1', 't2'] }]]);
     assert.deepEqual(runMatch({ counterparties: cps, receivables: [r1, { ...r1, id: 'r2', cpKey: 'B' }], txns, rejects: new Set() }).splits, [], '두 건 어디에도 맞으면 사람이 고른다');
     assert.deepEqual(runMatch({ counterparties: cps, receivables: [r1], txns, rejects: new Set(['r1|t2']) }).splits, [], '뗀 짝은 다시 묶지 않는다');
+  });
+
+  it('남의 돈으로 닫지 않는다: 상호보다 긴 이름은 후보만, 아는 다른 거래처의 돈은 금액이 같아도 후보로도 내지 않고, 똑같이 맞는 두 거래처는 고르지 않는다', () => {
+    const r = { id: 'r1', cpKey: 'A', writtenOn: '2026-11-01', dueOn: '2026-12-01', remaining: 1_234_500 };
+    const go = (payer: string, more: { listedAs?: string[]; leansTo?: string[] } = {}, cps = [cp('A', { name: '한빛상사', rep: '김민수' })], rs = [r]) => {
+      const m = runMatch({ counterparties: cps, receivables: rs, txns: [{ ...tx('t', '2026-11-10', 1_234_500, payer), ...more }], rejects: new Set() });
+      return [m.auto.length, m.arrived.size, (m.candidates.get('t') ?? []).length];
+    };
+    for (const payer of ['한빛상사물류', '한빛상사건설', '한빛상사 강남점']) assert.deepEqual(go(payer), [0, 0, 1], payer);
+    for (const payer of ['한빛상', '한빛상사', '한빛상사김민수', '한빛상사 11월분', '한빛상사 12월', '한빛상사 물품대금', '한빛상사공사대금', '한빛상사 부가세', '처음보는곳']) assert.equal(go(payer)[0], 1, payer);
+    assert.deepEqual(go('한빛상', { listedAs: ['B'] }), [0, 0, 1], '다른 거래처의 상호 그대로면 잘린 이름으로 닫지 않는다');
+    assert.deepEqual(go('한빛상사', {}, undefined, [{ ...r, writtenOn: '2026-12-01', dueOn: '2026-12-31' }]), [0, 0, 1], '3주 뒤에 쓴 계산서는 후보로만 낸다');
+    assert.deepEqual(go('나래기획', { listedAs: ['B'] }), [0, 0, 0]);
+    assert.deepEqual(go('나래기획', { leansTo: ['B'] }), [0, 0, 1]);
+    assert.deepEqual(go('김민수', {}, [cp('A', { name: '한빛상사', rep: '김민수' }), cp('B', { name: '두빛상사', rep: '김민수' })], [r, { ...r, id: 'r2', cpKey: 'B' }]), [0, 0, 2]);
+  });
+
+  it('세금 환급금과 플랫폼 정산금은 입금자 글 전체가 그 이름일 때만이다. 이름이 섞인 가게와 부가세를 적은 손님은 보통 입금이다', () => {
+    const payout = (payer: string) => isPayout({ direction: 'in', payer });
+    for (const p of ['국세환급금', '강남세무서', '부가세환급', '(주)우아한형제들', '쿠팡 정산대금', '네이버']) assert.equal(payout(p), true, p);
+    for (const p of ['박영희 부가세', '국세 상사', '세무서 앞 식당', '네이버 부동산', '옥션 마트', '쿠팡 풀필먼트']) assert.equal(payout(p), false, p);
   });
 
   it('낼 돈(출금): 규칙은 같고 근거 문구가 "받는 분"이다. 수수료 맞춤은 없다(이체 수수료는 따로 찍힌다)', () => {

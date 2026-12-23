@@ -3,7 +3,7 @@ import type { ElementRef } from './page.ts';
 import { resolveTarget } from './resolve.ts';
 import { isAbsent, isRef, readRef, scalar } from './scope.ts';
 import { NEXT, waitTarget, type Outcome, type StepEnv } from './steps.ts';
-import type { StepOf } from './types.ts';
+import type { SelectorEntry, StepOf } from './types.ts';
 
 const PICK_SELECT_WAIT_MS = 3_000;
 const GONE_QUIET_MS = 300;
@@ -30,6 +30,33 @@ function byName(rows: Row[], name: string): Row | PickResult {
   return a!.expires === b!.expires ? none('pick.ambiguous') : a!;
 }
 
+const css = (value: string) => ({ kind: 'css' as const, value });
+
+async function readRow(env: StepEnv, entry: SelectorEntry, el: ElementRef): Promise<Row> {
+  const { name, expires, nameBefore } = entry.rows!;
+  const cellText = async (sel: string): Promise<string> => {
+    const cell = (await env.page.query(css(sel), entry.frame, el))[0];
+    return cell ? normalizeName(await env.page.text(cell)) : '';
+  };
+  const text = await cellText(name);
+  const cut = nameBefore ? text.indexOf(nameBefore) : -1;
+  return { el, name: cut < 0 ? text : normalizeName(text.slice(0, cut)), expires: expires ? expiryDay(await cellText(expires)) : null };
+}
+
+async function readRows(env: StepEnv, entry: SelectorEntry, root: ElementRef): Promise<Row[]> {
+  const out: Row[] = [];
+  for (const el of await env.page.query(css(entry.rows!.item), entry.frame, root)) {
+    const r = await readRow(env, entry, el);
+    if (r.name !== '') out.push(r);
+  }
+  return out;
+}
+
+export async function rowNames(env: StepEnv, key: string): Promise<string[]> {
+  const t = await resolveTarget(env.page, env.dict, key);
+  return t.ok ? [...new Set((await readRows(env, t.t.entry, t.t.el)).map((r) => r.name))] : [];
+}
+
 const isRow = (x: Row | PickResult): x is Row => 'el' in x;
 
 /** 목록(key)에서 행 하나를 고르고 선택돼 있게 만든다. by는 값 참조($profile.certName 등) 또는 없음. */
@@ -38,34 +65,17 @@ export async function pickRow(env: StepEnv, key: string, o: { by?: string; use?:
   if (!entry?.rows) return { ok: false, code: 'step.selector_miss' };
   const t = await waitTarget(env, key, timeoutMs);
   if (!t.ok) return { ok: false, code: t.code };
-  const { item, name, selected, button, expires, nameBefore } = entry.rows;
-  const css = (value: string) => ({ kind: 'css' as const, value });
+  const { selected, button } = entry.rows;
   const deadline = env.clock.now() + timeoutMs;
-  const cellText = async (el: ElementRef, sel: string): Promise<string> => {
-    const cell = (await env.page.query(css(sel), entry.frame, el))[0];
-    return cell ? normalizeName(await env.page.text(cell)) : '';
-  };
-  const rowName = (text: string): string => {
-    const cut = nameBefore ? text.indexOf(nameBefore) : -1;
-    return cut < 0 ? text : normalizeName(text.slice(0, cut));
-  };
-  const readRow = async (el: ElementRef): Promise<Row> => ({ el, name: rowName(await cellText(el, name)), expires: expires ? expiryDay(await cellText(el, expires)) : null });
   // 실화면 인증서 창은 저장 위치·드라이브를 고른 뒤 목록을 비동기로 다시 그린다(행 요소가 바뀌고 0번 행이 다시 골라진다).
   // 그래서 행은 요소가 아니라 이름(과 만료일)으로 잇고, 고를 때와 확인할 때마다 지금 그려진 목록을 다시 읽는다.
-  const readRows = async (): Promise<Row[]> => {
-    const out: Row[] = [];
-    for (const el of await env.page.query(css(item), entry.frame, t.t.el)) {
-      const r = await readRow(el);
-      if (r.name !== '') out.push(r);
-    }
-    return out;
-  };
+  const drawn = () => readRows(env, entry, t.t.el);
   let rows: Row[];
   for (;;) {
-    rows = await readRows();
+    rows = await drawn();
     if (rows.length > 0) break;
     if (env.stopRequested?.()) return { ok: false, code: 'run.stopped' };
-    if (env.clock.now() >= deadline) return { ok: false, code: 'step.timeout' };
+    if (env.clock.now() >= deadline) return button ? none('step.timeout') : { ok: false, code: 'step.timeout' };
     await env.clock.sleep(Math.min(env.pollMs, Math.max(0, deadline - env.clock.now())));
   }
   const v = o.by && isRef(o.by) ? readRef(env.scope, o.by) : undefined;
@@ -83,7 +93,7 @@ export async function pickRow(env: StepEnv, key: string, o: { by?: string; use?:
   const selectedRow = async (): Promise<Row | null> => {
     const sel = await env.page.query(css(selected), entry.frame, t.t.el);
     if (sel.length !== 1) return null;
-    const r = await readRow(sel[0]!);
+    const r = await readRow(env, entry, sel[0]!);
     return r.name === '' ? null : r;
   };
   let want: Row;
@@ -103,7 +113,7 @@ export async function pickRow(env: StepEnv, key: string, o: { by?: string; use?:
   for (;;) {
     const now = await selectedRow();
     if (now && sameRow(now, want)) break;
-    const row = (await readRows()).find((r) => sameRow(r, want))?.el;
+    const row = (await drawn()).find((r) => sameRow(r, want))?.el;
     if (row && !(clicked && (await env.page.same(row, clicked)))) {
       if (!env.act.pickRow) return { ok: false, code: 'step.cond_unsupported' };
       const c = await env.act.pickRow(t.t, row);

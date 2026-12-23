@@ -1,6 +1,6 @@
 {
  "id": "hometax.invoice.buyer_lookup",
- "version": "1.0.0",
+ "version": "1.2.0",
  "kind": "lookup",
  "portal": "hometax",
  "title": "lookup.title",

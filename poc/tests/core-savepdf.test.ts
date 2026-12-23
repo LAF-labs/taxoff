@@ -101,6 +101,18 @@ describe('save_pdf(M2-3, D02 §4, D05 §3.3, 금고 #164)', () => {
     }
   });
 
+  it('받은 파일이 이 실행의 서류가 아니면(check) 보관함에 넣지 않고 그 코드로 끝난다', async () => {
+    for (const code of ['cert.other_document', 'save_pdf.failed'] as const) {
+      const h = mk();
+      const seen: unknown[] = [];
+      assert.deepEqual(await savePdf({ ...h.d, check: async (f) => (seen.push(f), { ok: false, code }) }, S32), { ok: false, code });
+      assert.deepEqual([seen, h.calls, h.artifacts.size], [[{ stepId: 's32', fileId: FID, docType: 'tax_invoice' }], ['print run-1 s32'], 0]);
+    }
+    const h = mk();
+    assert.deepEqual(await savePdf({ ...h.d, check: async () => ({ ok: true }) }, S32), { ok: true });
+    assert.deepEqual(h.calls, ['print run-1 s32', 'store']);
+  });
+
   it('wallet은 없다(로드 때 V-23a 거부). 실행 시에도 금고를 부르지 않고 save_pdf.unsupported(재시도 없이 중단, FORCED_STOPS)', async () => {
     const h = mk();
     assert.deepEqual(await savePdf(h.d, { ...S32, strategy: 'wallet' }), { ok: false, code: 'save_pdf.unsupported' });

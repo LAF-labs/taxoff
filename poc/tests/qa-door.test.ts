@@ -14,7 +14,7 @@ import { DEV_ONLY_RE, reachable } from '../scripts/packaged-files.mjs';
 
 const POC = path.join(import.meta.dirname, '..');
 const DESKTOP = path.join(POC, 'apps/desktop');
-const DOOR = /qa-door|openQaDoor|qa-shell|qa-protocol|door\.sock|SovereignAX-dev-qa|qa\.cert_start|qa-gateway|e2e-dist/;
+const DOOR = /qa-door|openQaDoor|qa-shell|qa-protocol|door\.sock|SovereignAX-dev-qa|qa\.cert_start|qa-gateway|crash-(shell|child|clock)|CRASH_(ROOT|PORT|HOMETAX)|e2e-dist/;
 
 describe('설치본에는 시험용 문(ADR-101)이 없다', () => {
   const entry = (JSON.parse(fs.readFileSync(path.join(DESKTOP, 'build/app-identity.json'), 'utf8')) as { entry: string }).entry;
@@ -42,7 +42,7 @@ describe('설치본에는 시험용 문(ADR-101)이 없다', () => {
 });
 
 describe('시험용 문이 받는 것(ADR-101)', { skip: process.platform === 'win32' }, () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sax-qa-door-'));
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'sax-qa-door-'));
   const socket = path.join(root, 'qa', 'door.sock');
   const log = new FileEventLog(null, 'qa');
   const view = { locked: false, signedIn: true, onboarded: true };
@@ -64,6 +64,11 @@ describe('시험용 문이 받는 것(ADR-101)', { skip: process.platform === 'w
     list: () => list,
     get: (id: string) => list.find((r) => r.id === id),
     certOffered: () => true,
+    createCertDraft: (code: string, inputs: object, o: { checkOnly?: string }) => {
+      const run = { id: `run-new-${list.length}`, status: 'draft', steps: [], cert: { code, name: code, inputs }, ...o };
+      list.push(run);
+      return run;
+    },
     anyActive: () => false,
     isActive: () => false,
     stop: async (id: string) => (stopped.push(id), list.find((r) => r.id === id)),
@@ -128,6 +133,17 @@ describe('시험용 문이 받는 것(ADR-101)', { skip: process.platform === 'w
     assert.equal(await refusal({ cmd: 'issue', target: 'run-cert' }), 'ok');
     assert.deepEqual(prepared, ['run-cert']);
     assert.ok(log.lines.some((l) => l.includes('"qa.cert_start"') && l.includes('run-cert')));
+  });
+
+  it('--check-only는 카드를 줘도 새로 신청하지 않는 실행으로 시작하고, 신청 목록을 먼저 읽지 않는 정부24는 받지 않는다', async () => {
+    for (const target of ['H-09', 'run-cert']) {
+      const e = await ask({ cmd: 'issue', target, checkOnly: true });
+      const run = list.at(-1) as { id: string; checkOnly?: string };
+      assert.deepEqual([e.ok && (e.result as { checkOnly?: boolean }).checkOnly, run.checkOnly, prepared.at(-1)], [true, 'session', run.id]);
+    }
+    prepared.length = 0;
+    assert.equal(await refusal({ cmd: 'issue', target: 'G-02', checkOnly: true }), 'check_only_hometax');
+    assert.deepEqual(prepared, []);
   });
 
   it('스크립트가 보낸 대화에서 카드 취소, 은행, 설정, 잠금 도구를 고르면 하지 않고, 사람이 보낸 대화는 그대로 둔다', async () => {

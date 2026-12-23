@@ -391,7 +391,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
       node = modal({
         id: 'report-auth',
         title: `${simpleApp(a.provider)}에서 간편인증을 승인해 주세요`,
-        body: ['5분 안에 승인하면 홈택스 자료를 받아요.'],
+        body: ['5분 안에 승인하고 [승인했어요]를 눌러 주세요.'],
         acts: actions(btn('승인했어요', authDone, 'sx-btn-primary sx-btn-lg', { 'data-act': 'report-auth-done', disabled: busy }), cancel),
         attrs: { 'data-report-auth': 'sent' },
       });
@@ -811,21 +811,12 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
     return svg('svg', { viewBox: '0 0 120 120', class: 'rp-ring', role: 'img', 'aria-label': label }, svg('circle', { cx: '60', cy: '60', r: '44', class: 'rp-ring-bg' }), ...arcs);
   }
 
-  const shareText = (share, whole = Math.round(share * 100)) => (share > 0 && share < 0.01 ? '1% 미만' : `${share < 1 ? Math.min(whole, 99) : whole}%`);
-  function wholePercents(values) {
-    const sum = values.reduce((a, v) => a + v, 0);
-    const exact = values.map((v) => (v / sum) * 100);
-    const out = exact.map(Math.floor);
-    const order = exact.map((x, i) => [x - out[i], i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]);
-    const short = 100 - out.reduce((a, v) => a + v, 0);
-    for (const [, i] of order.slice(0, short)) out[i]++;
-    return out;
-  }
+  const shareText = (share) => (share <= 0 ? '—' : share < 0.01 ? '1% 미만' : `${share < 1 ? Math.min(Math.round(share * 100), 99) : 100}%`);
 
-  // 매출은 어디서, 매입은 어디로: 거래처별(2026-11-28 대표: 계산서인지 카드인지보다 어디인지가 궁금하다). 위 세 곳, 그 밖에, 계산서가 없는 몫
-  function mixCard(d, title, side, otherLabel, others) {
-    const tone = side === 'sale' ? 'sale' : 'buy';
-    if (!known(side === 'sale' ? d.sales.invoices : d.purchase.invoices)) return null;
+  function mixParts(d, side) {
+    const [otherLabel, others] = side === 'sale'
+      ? ['카드와 현금 손님', [d.sales.cardSales, d.sales.cashReceipts, d.sales.cashSales]]
+      : ['카드, 영수증, 급여', [d.purchase.card, d.purchase.cashReceipts, d.purchase.receipts, d.purchase.payroll]];
     const r = d.partners[side];
     const top = r.top.slice(0, 3);
     const restN = r.top.length - top.length + (r.rest?.n ?? 0);
@@ -836,17 +827,23 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
       ...(restAmount > 0 ? [[`그 밖에 ${num(restN)}곳`, restAmount, 3]] : []),
       ...(other > 0 ? [[otherLabel, other, 4]] : []),
     ].filter(([, v]) => v > 0);
+    return { parts, restN, total: parts.reduce((a, [, v]) => a + v, 0) };
+  }
+
+  // 매출은 어디서, 매입은 어디로: 거래처별(2026-11-28 대표: 계산서인지 카드인지보다 어디인지가 궁금하다). 위 세 곳, 그 밖에, 계산서가 없는 몫
+  function mixCard(d, title, side) {
+    const tone = side === 'sale' ? 'sale' : 'buy';
+    if (!known(side === 'sale' ? d.sales.invoices : d.purchase.invoices)) return null;
+    const { parts, restN, total } = mixParts(d, side);
     if (!parts.length) return null;
-    const shares = wholePercents(parts.map(([, v]) => v));
-    const total = parts.reduce((a, [, v]) => a + v, 0);
     return cardWith(
       title,
       null,
       h(
         'div',
         { class: 'rp-mix' },
-        ring(parts.map(([label, v]) => [label, v]), tone, `${title}: ${parts.map(([label, v], i) => `${label} ${shareText(v / total, shares[i])}`).join(', ')}`, parts.map(([, , c]) => c)),
-        h('dl', { class: 'sx-kv rp-mix-kv' }, ...parts.map(([label, v, c], i) => [h('dt', {}, h('i', { class: `rp-dot is-${tone}-${c}` }), `${label} ${shareText(v / total, shares[i])}`), h('dd', {}, h('span', { class: 'sx-val' }, won(v)))])),
+        ring(parts.map(([label, v]) => [label, v]), tone, `${title}: ${parts.map(([label, v]) => `${label} ${shareText(v / total)}`).join(', ')}`, parts.map(([, , c]) => c)),
+        h('dl', { class: 'sx-kv rp-mix-kv' }, ...parts.map(([label, v, c]) => [h('dt', {}, h('i', { class: `rp-dot is-${tone}-${c}` }), `${label} ${shareText(v / total)}`), h('dd', {}, h('span', { class: 'sx-val' }, won(v)))])),
       ),
       restN > 0 ? h('div', { class: 'sx-actions' }, btn('거래처 전체 보기', () => open({ kind: 'all', what: 'partners', side, q: '' }), 'sx-btn-quiet', { 'data-act': `report-${tone}-partners-all` })) : null,
     );
@@ -856,8 +853,8 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
     return h(
       'div',
       { class: 'rp-grid2' },
-      mixCard(d, '매출은 어디서', 'sale', '카드와 현금 손님', [d.sales.cardSales, d.sales.cashReceipts, d.sales.cashSales]),
-      mixCard(d, '매입은 어디로', 'purchase', '카드, 영수증, 급여', [d.purchase.card, d.purchase.cashReceipts, d.purchase.receipts, d.purchase.payroll]),
+      mixCard(d, '매출은 어디서', 'sale'),
+      mixCard(d, '매입은 어디로', 'purchase'),
     );
   }
 
@@ -922,7 +919,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
       return card('통장', h('p', {}, '계좌를 연결하면 들어온 돈과 나간 돈이 보여요'), h('div', { class: 'sx-actions' }, btn('계좌 연결', connectBank, 'sx-btn-quiet', { 'data-act': 'report-bank' })));
     const gaps = d.notes.filter((n) => n.kind === 'account_gap');
     if (gaps.length && gaps.length >= d.balance.accounts.length && gaps.every((g) => !g.coverTo))
-      return card('통장', kv([['들어온 돈', '확인 못 함', { state: 'unknown' }], ['나간 돈', '확인 못 함', { state: 'unknown' }], ['남은 돈', '확인 못 함', { total: true, state: 'unknown' }]]));
+      return card('통장', kv([['들어온 돈', '확인 못 함', { state: 'unknown' }], ['나간 돈', '확인 못 함', { state: 'unknown' }], ['늘어난 돈', '확인 못 함', { total: true, state: 'unknown' }]]));
     const most = Math.max(1, d.bank.in, d.bank.out);
     const bar = (side, list, total, tone) => {
       const shown = list.filter(([k]) => d.bankLines[side][k]?.amount);
@@ -940,8 +937,9 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
       '통장',
       h('div', { class: 'rp-bank' }, bar('in', IN, d.bank.in, 'sale'), bar('out', OUT, d.bank.out, 'buy')),
       kv([
-        ['남은 돈', won(d.bank.net), { total: true }],
-        [`계좌 잔액 ${num(acc.length)}곳`, d.balance.total === null ? '확인 못 함' : won(d.balance.total), d.balance.total === null ? { state: 'unknown' } : {}],
+        [d.bank.net < 0 ? '줄어든 돈' : '늘어난 돈', won(Math.abs(d.bank.net)), { total: true }],
+        ...(d.bank.ownOut ? [[d.bank.ownOut > 0 ? '내 다른 계좌로 보낸 돈' : '내 다른 계좌에서 받은 돈', won(Math.abs(d.bank.ownOut))]] : []),
+        [`지금 잔액 ${num(acc.length)}곳`, d.balance.total === null || d.balance.partial ? '확인 못 함' : won(d.balance.total), d.balance.total === null || d.balance.partial ? { state: 'unknown' } : {}],
       ]),
     );
   }
@@ -1073,6 +1071,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
     const q = m.q.trim();
     const list = r ? findIn(r.top, q, (x) => [x.name]) : [];
     const partner = m.what === 'partners';
+    const whole = partner && r ? mixParts(d, m.side).total : 0;
     const title = `${period(d)} ${sideLabel} ${partner ? '거래처' : '품목'} ${r ? `${num(r.top.length)}${partner ? '곳' : '개'}` : ''}`.trim();
     const search = textInput({ value: m.q, max: 40, compact: true, placeholder: partner ? '거래처 찾기' : '품목 찾기', 'aria-label': partner ? '거래처 찾기' : '품목 찾기', 'data-act': 'report-search' });
     search.addEventListener('input', () => {
@@ -1087,8 +1086,8 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
         'tr',
         {},
         ...(partner
-          ? [h('td', { class: 'name' }, x.name ?? '이름 없음'), h('td', { class: 'num' }, num(x.amount)), h('td', { class: 'num' }, pct(x.share)), h('td', { class: 'num' }, x.remaining ? num(x.remaining) : '—'), h('td', { class: 'num' }, num(x.count))]
-          : [h('td', { class: 'name' }, x.name ?? '품목 없음'), h('td', { class: 'num' }, num(x.count)), h('td', { class: 'num' }, num(x.amount)), h('td', { class: 'num' }, pct(x.share))]),
+          ? [h('td', { class: 'name' }, x.name ?? '이름 없음'), h('td', { class: 'num' }, num(x.amount)), h('td', { class: 'num' }, shareText(Math.max(0, x.amount) / (whole || 1))), h('td', { class: 'num' }, x.remaining ? num(x.remaining) : '—'), h('td', { class: 'num' }, num(x.count))]
+          : [h('td', { class: 'name' }, x.name ?? '품목 없음'), h('td', { class: 'num' }, num(x.count)), h('td', { class: 'num' }, num(x.amount)), h('td', { class: 'num' }, shareText(x.share))]),
       ),
     );
     const sideSeg = h('div', { class: 'sx-seg', role: 'group', 'aria-label': '기준' }, ...[['sale', '매출'], ['purchase', '매입']].map(([v, t]) => h('button', { type: 'button', class: m.side === v ? 'is-on' : null, 'aria-pressed': String(m.side === v), onclick: () => ((m.side = v), rerender()) }, t)));

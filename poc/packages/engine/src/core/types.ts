@@ -24,6 +24,7 @@ export type Cond =
   | { textMatches: { target: string; patternRef: string } }
   | { varEquals: { name: string; value: unknown } }
   | { varSet: string }
+  | { varMatches: { name: string; patternRef: string } }
   | { inputPresent: string }
   | { inputEquals: { name: string; value: string } }
   | { inputVerified: string }
@@ -58,10 +59,24 @@ export interface Lookup {
   window: 'issueDate' | 'today' | 'last7d';
   baseline: 'pre_gate_snapshot' | 'none';
   notCommittedPolicy: { minElapsedMs: number; lookups: number };
-  bind?: { approvalNo?: string };
+  bind?: Readonly<Record<string, string>>;
   rowVerdict?: { column: string; sent: string; notSent: string };
+  rowState?: RowStateRule;
   maxMs?: number;
 }
+
+/**
+ * 신청 행의 상태를 정하는 열(IR rev v1.3.12, ADR-104). 위에서부터 처음 맞는 것이다: refused = 거절, spent = 이미 받아 간 것, done = 지금 받을 수 있음,
+ * closed = 처리는 끝났지만 여기서 받는 것이 아님(우편 등). 어디에도 안 맞으면 아직 처리 중이다. receivedAt은 접수일시 열이다(「YYYY-MM-DD HH:mm:ss」).
+ */
+export interface RowStateRule {
+  receivedAt: string;
+  refused: RowPattern;
+  spent: RowPattern;
+  done: RowPattern;
+  closed: RowPattern;
+}
+export interface RowPattern { column: string; patternRef: string }
 
 export type SignFlowAction = 'human:secret' | 'secret_fill:security_card' | 'wait:push';
 export interface SignFlow {
@@ -98,7 +113,8 @@ export type PressStep = StepBase & { type: 'press'; key: 'Enter' | 'Tab' | 'Esca
  * wait. for 'dialog'(IR rev v1.3.5): 마지막 동작 뒤 뜬 네이티브 대화상자(alert 등)를 기다리고, 그 문구가 value(strings 패턴, ^…$)에 맞아야 통과.
  * 다른 문구면 step.dialog_mismatch(재시도 없이 onFail), 시간 안에 안 뜨면 step.timeout. 대화상자는 엔진 정책대로 이미 닫혔다(alert = 확인).
  */
-export type WaitStep = StepBase & { type: 'wait'; for: 'selector' | 'navigation' | 'text' | 'idle' | 'dialog' | 'gone'; value?: string };
+/** for 'cond'(IR rev v1.3.12): until 조건이 참이 될 때까지 기다린다. 시간 안에 안 되면 step.timeout. 어느 화면에 왔는지 갈라 볼 때 쓴다. */
+export type WaitStep = StepBase & { type: 'wait'; for: 'selector' | 'navigation' | 'text' | 'idle' | 'dialog' | 'gone' | 'cond'; value?: string; until?: Cond };
 /**
  * pick(IR rev v1.3.6): rows 항목(목록) 안에서 행 하나를 고른다(홈택스 인증서 창의 인증서 목록).
  * - use 'selected': 지금 선택된 행(사람이 고른 행). 정확히 하나여야 한다.
@@ -126,6 +142,11 @@ export type SignStep = StepBase & { type: 'sign'; method: SignMethod | '$profile
  */
 export type SubmitStep = StepBase & { type: 'submit'; target: string; intent: '$intent.id'; verify: string; expectConfirm?: string; expectConfirmVars?: Record<string, string>; signFlow?: SignFlow };
 export type VerifyStep = StepBase & { type: 'verify'; lookup: Lookup; failSignals?: FailSignal[]; on: { committed: OutcomeTarget; not_committed: OutcomeTarget; unknown: OutcomeTarget } };
+/**
+ * prior(IR rev v1.3.12, ADR-104): 신청 화면을 열기 전에 verify `of`의 조회로 신청 목록을 읽는다. 같은 신청이 이미 처리 중이거나 오늘 거절됐거나
+ * 이 앱이 신청하고 아직 받지 않은 것이면 그 행을 verify의 bind 이름으로 묶고 found로, 없으면 none으로 간다.
+ */
+export type PriorStep = StepBase & { type: 'prior'; of: string; match: Record<string, string>; on: { found: OutcomeTarget; none: OutcomeTarget } };
 export type CaptureStep = StepBase & { type: 'capture'; name: string; from: From };
 export type SavePdfStep = StepBase & { type: 'save_pdf'; strategy: 'original' | 'print' | 'page_pdf' | 'wallet'; docType: string; nameTemplate?: string };
 export type SendEmailStep = StepBase & { type: 'send_email'; via: 'portal' | 'local'; to: string; attach?: string; intent?: '$intent.id'; followUpOf: string; verify: string };
@@ -152,7 +173,7 @@ export type ReportSyncStep = StepBase & { type: 'report_sync'; plan: string };
 
 export type Step =
   | GotoStep | ClickStep | FillStep | SelectStep | PressStep | WaitStep | AssertStep | ExtractStep | DecideStep | CheckpointStep
-  | ReadbackStep | GateStep | HumanStep | HumanCommitStep | SecretFillStep | SignStep | SubmitStep | VerifyStep | CaptureStep
+  | ReadbackStep | GateStep | HumanStep | HumanCommitStep | SecretFillStep | SignStep | SubmitStep | VerifyStep | PriorStep | CaptureStep
   | SavePdfStep | SendEmailStep | BranchStep | RepeatStep | HandoffStep | EndStep | PickStep | UploadStep | GridCheckStep | ReportSyncStep;
 export type StepType = Step['type'];
 export type StepOf<T extends StepType> = Extract<Step, { type: T }>;
@@ -182,7 +203,7 @@ export interface PlaybookIR {
   closeLayers?: { targets: string[]; until: string };
 }
 
-export type Candidate = { kind: 'role'; role: string; name: string } | { kind: 'css'; value: string } | { kind: 'label'; value: string };
+export type Candidate = { kind: 'role'; role: string; name: string; after?: string } | { kind: 'css'; value: string } | { kind: 'label'; value: string };
 
 export interface SelectorEntry {
   candidates: Candidate[];

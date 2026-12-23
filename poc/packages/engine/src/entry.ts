@@ -11,6 +11,7 @@ import { BundleCatalog } from '@sax/model';
 import { BizVerifier } from './bizverify.ts';
 import { portGatewayAuth } from './gateway-auth.ts';
 import { portIssueLock } from './issue-lock.ts';
+import { portPdfText } from './pdf-text.ts';
 import { connectRunBrowser, RunBrowserSlot } from './browser.ts';
 import { COMMANDS, DataService, READ_QUERIES, resetRetiredAuth } from './data-service.ts';
 import { sealVaultFiles } from './documents.ts';
@@ -156,7 +157,7 @@ async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: Messa
   const paths = appPaths(msg.root ?? defaultAppRoot());
   log = new FileEventLog(paths.logs, 'engine');
   const vault = new VaultClient(wrapPort(vaultPort, 'electron'));
-  const slot = new RunBrowserSlot(() => connectRunBrowser(vault), () => vault.rpc('browser.shutdown'));
+  const slot = new RunBrowserSlot(() => connectRunBrowser(vault, { driving: () => bankReading > 0 || !!runs?.driving, onFrozen: () => log.event('run.tab_frozen', {}) }), () => vault.rpc('browser.shutdown'));
   browser = slot;
   const catalog = BundleCatalog.load();
   const key = await vault.rpc<Uint8Array>('getDbKeyOnce');
@@ -176,6 +177,7 @@ async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: Messa
   if (old.sealed || old.failed.length) log.event('engine.files_sealed', { sealed: old.sealed, failed: old.failed.length, ...(old.failed[0] ? { error: old.failed[0].code } : {}) });
   const auth = authPort ? wrapPort(authPort, 'electron') : null;
   const issueLock = auth ? portIssueLock(auth) : null;
+  const pdfText = auth ? portPdfText(auth) : null;
   const egress = new Egress(auth ? { gateway: { auth: portGatewayAuth(auth), bundles: catalog.allowEntries() }, ...(msg.devGateway ? { testOrigins: { gateway: msg.devGateway } } : {}) } : {});
   if (egress.envTampered.length) log.event('egress.env_tampered', { keys: egress.envTampered.join(',') });
   data = new DataService(db, new BizVerifier(egress), files, { vaultDir: paths.vault });
@@ -235,6 +237,8 @@ async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: Messa
       staging: paths.staging,
       documents: data.documents,
       artifact: (bytes, o) => data!.documents.importRunArtifact(bytes, o),
+      ...(pdfText ? { text: pdfText } : {}),
+      other: (bytes, o) => data!.documents.importOtherCert(bytes, o),
     });
     const secret = { vault, targetId: () => slot.current?.targetId ?? '' };
     const packagePortals = ir ? [GOV24_PORTAL] : [];
@@ -264,6 +268,7 @@ async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: Messa
       } : {}),
       page: async () => (await slot.open()).page, openPage: () => slot.current?.page ?? null, log, postGate: (m) => gate.postMessage(m),
       ...(issueLock ? { issueLock } : {}),
+      certPaper: pdf,
       permit: (id) => runPermit(registry?.status() ?? null, GOV24_CERT_IDS.includes(id) ? 'gov24' : 'hometax', id, portal.kind === 'hometax' ? (registry?.policy() ?? { freshness: 'none', policy: null }) : undefined),
       closeBrowser: () => slot.close(),
       currentPage: () => slot.current?.page ?? null,
@@ -305,7 +310,7 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
   if (method === 'engine.status') return { db: !!data, browser: !!browser?.current, runs: !!runs, activeRun: runs?.activeRunId ?? null };
   if (method === 'run.reverify') {
     if (!runs) throw new Error('runs_not_ready');
-    return runs.reverify();
+    return runs.reverify(params.again === true);
   }
   if (method === 'run.simpleAuth') {
     if (!runs) throw new Error('runs_not_ready');
@@ -313,6 +318,12 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
     if (!op) throw new Error('bad_params');
     const d = op === 'request' ? { provider: String(params.provider ?? ''), name: String(params.name ?? ''), birth: String(params.birth ?? ''), phone: String(params.phone ?? ''), ...(typeof params.carrier === 'string' ? { carrier: params.carrier } : {}) } : undefined;
     return runs.simpleAuth(String(params.runId), op, d);
+  }
+  if (method === 'run.address' || method === 'run.addressFind' || method === 'run.addressPick') {
+    if (!runs) throw new Error('runs_not_ready');
+    const runId = String(params.runId);
+    if (method === 'run.addressPick') return runs.pickAddress(runId, String(params.road ?? ''), String(params.detail ?? ''));
+    return method === 'run.address' ? runs.address(runId) : runs.findAddress(runId, String(params.search ?? ''));
   }
   if (method === 'run.resume' || method === 'run.manualDone') {
     if (!runs) throw new Error('runs_not_ready');

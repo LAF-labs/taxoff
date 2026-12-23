@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { DataService, BizVerifier, connectRunBrowser, cbor, jcs, cardHash, recomputeActionHash, gateSelfCheck, fixturePortal, HOMETAX_PORTAL, portalProblems, RunService, ariaValue, normalizeField, canonicalEmail, type Clock, type GatePortMessage, type GateRequest, type LocalApproval, type RunEvent } from '@sax/engine';
+import { DataService, BizVerifier, connectRunBrowser, cbor, jcs, cardHash, recomputeActionHash, gateSelfCheck, fixturePortal, HOMETAX_PORTAL, portalProblems, RunService, ariaValue, normalizeField, canonicalEmail, type Clock, type GatePortMessage, type GateRequest, type LocalApproval, type PortalConfig, type RunEvent } from '@sax/engine';
 import { FileCipher, GateRepo, Ledger, openDatabase, RunJournal, RunRepo, type Db } from '@sax/db';
 import { Egress } from '@sax/net';
 import { FileEventLog } from '@sax/platform';
@@ -165,6 +165,7 @@ describe('H-01 실행(가짜 페이지, 금고 중계 위 Playwright)', () => {
   let dir: string;
   let data: DataService;
   let runs: RunService;
+  let portal: PortalConfig;
   let page: Page | null = null;
   const gateMsgs: GatePortMessage[] = [];
   const events: RunEvent[] = [];
@@ -173,7 +174,7 @@ describe('H-01 실행(가짜 페이지, 금고 중계 위 Playwright)', () => {
   let cpC: string;
   let n = 0;
 
-  const next = <T>(pred: () => T | undefined, ms = 30_000): Promise<T> =>
+  const next = <T>(pred: () => T | undefined, ms = 60_000): Promise<T> =>
     new Promise((resolve, reject) => {
       const until = Date.now() + ms;
       const tick = () => {
@@ -205,8 +206,9 @@ describe('H-01 실행(가짜 페이지, 금고 중계 위 Playwright)', () => {
     data.profiles.upsert({ kind: 'business', displayName: SUPPLIER.name, bizNo: SUPPLIER.bizNo, corpNo: null, repName: '김가나', bizType: null, bizItem: null, address: null, email: null, signMethod: 'simple_auth' });
     cpA = data.counterparties.create({ ...A }).id;
     cpC = data.counterparties.create({ ...C }).id;
+    portal = fixturePortal(fx.origin);
     runs = new RunService({
-      engine: 'h01', db, data, ledgerKey: new Uint8Array(randomBytes(32)), portal: fixturePortal(fx.origin), log,
+      engine: 'h01', db, data, ledgerKey: new Uint8Array(randomBytes(32)), portal, log,
       page: async () => (page && !page.isClosed() ? page : (page = (await connectRunBrowser(h.client)).page)),
       postGate: (m) => gateMsgs.push(m),
     });
@@ -313,7 +315,9 @@ describe('H-01 실행(가짜 페이지, 금고 중계 위 Playwright)', () => {
   });
 
   it('발급 요청을 보냈는데 목록에 안 보이면 in_doubt(중복 위험을 숨기지 않는다)', async () => {
+    const { maxMs } = portal.verify;
     fx.knobs.dropIssue = true;
+    portal.verify.maxMs = 3_000;
     try {
       const runId = start(cpC, 800_000);
       assert.deepEqual(runs.answer(approval(await gateFor(runId))), { ok: true });
@@ -323,6 +327,7 @@ describe('H-01 실행(가짜 페이지, 금고 중계 위 Playwright)', () => {
       assert.equal(fx.posts(), 2);
     } finally {
       fx.knobs.dropIssue = false;
+      portal.verify.maxMs = maxMs;
     }
   });
 

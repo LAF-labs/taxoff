@@ -11,11 +11,11 @@ import { AMEND_HOMETAX, AMEND_READY, AMEND_WHATS } from '../../packages/chat-cor
  * 손으로 고치지 말고 이 파일을 고친 뒤 `node --conditions=development scripts/gen-amend-playbook.ts`로 다시 만든다.
  */
 export const AMEND_ID = 'hometax.invoice.amend';
-export const AMEND_VERSION = '1.1.5';
+export const AMEND_VERSION = '1.1.8';
 const VERIFIED = '2026-11-24';
 const FORM_VERIFIED = '2026-11-25';
-/** 수정발급 1단계 주소(실측). 처음에는 메뉴를 눌러 들어가고, 이 주소는 발급 확인이 끝나지 않았을 때 다시 열 때만 쓴다. */
-const AMEND_URL = 'https://hometax.go.kr/websquare/websquare.html?w2xPath=/ui/pp/index_pp.xml&tmIdx=46&tm2lIdx=4601010000&tm3lIdx=4601010400';
+/** 수정발급 1단계 주소. 상위 메뉴(tm2lIdx)는 건별발급과 같은 4601000000이다. 메뉴 링크는 접힌 메뉴 안에 숨어 있어 누를 수 없다(2026-12-22 실화면). */
+const AMEND_URL = 'https://hometax.go.kr/websquare/websquare.html?w2xPath=/ui/pp/index_pp.xml&tmIdx=46&tm2lIdx=4601000000&tm3lIdx=4601010400';
 
 const H01_DIR = path.resolve(import.meta.dirname, '../../packages/engine/playbooks/hometax.invoice.issue');
 const STRINGS = ['login.loggedIn', 'login.loggedOut', 'form.amountShown', 'counterpart.bizNoOk', 'cert.passwordPrompt', 'cert.pickOne', 'login.certNoticeWindow', 'login.simpleAuth', 'popup.hide', 'popup.hide.idPrefix', 'popup.hide.cookie', 'popup.window.close', 'card.window', 'card.ok', 'card.wrong', 'card.locked'];
@@ -41,7 +41,6 @@ const typed = { inputType: 'text', expect: { visible: true, enabled: true, edita
 function amendEntries(): Record<string, SelectorEntry> {
   const P = '#mf_txppWframe_';
   const out: Record<string, SelectorEntry> = {
-    'hometax.menu.amend': ent('#menuAtag_4601010400', 'link', { landmark: 'hometax.page.root', namePattern: '^(전자\\(세금\\)계산서 수정발급)?$', inputType: 'button', reviewNote: { by: 'amend-package', reason: '상단 메뉴 링크(직접 주소 이동은 로그아웃을 일으킨다, 2026-11-24 실측)' } } as never),
     'hometax.amend.aprvNo': ent(`${P}edtAprvNo1`, 'textbox', { namePattern: '^(승인번호를 입력해 주세요\\.)?$', ...typed }),
     'hometax.amend.aprvConfirm': ent(`${P}grp1030`, 'link', { namePattern: '^(확인)?$', inputType: 'button', reviewNote: { by: 'amend-package', reason: '승인번호로 당초분을 찾는다(조회, 커밋 요청 없음). 승인번호가 비면 조회 화면 UTEETBAA27로 간다' } } as never),
   };
@@ -139,7 +138,7 @@ export function amendPackage(): PackageFiles {
   const totalShown = (id: string, target: string): Step => ({ id, type: 'repeat', max: 10, until: { textMatches: { target, patternRef: 'form.amountShown' } }, steps: [{ id: `${id.slice(0, -1)}z`, type: 'wait', for: 'idle', timeoutMs: 3000 }], onFail: { retry: 0, then: 'handoff' } } as Step);
   const steps: Step[] = [
     ...H01_LOGIN_STEPS.map(byId),
-    click('s10', 'hometax.menu.amend'),
+    { id: 's10', type: 'goto', url: AMEND_URL } as Step,
     waitSel('s10a', 'hometax.amend.aprvNo'),
     { id: 's11', type: 'checkpoint', name: 'amend', expect: { exists: 'hometax.amend.aprvNo' }, url: AMEND_URL, sessionRequired: true, reentry: 'reload' } as Step,
     idle('s11a'),
@@ -175,7 +174,7 @@ export function amendPackage(): PackageFiles {
     when('s17', 'wrong_entry', 's70', 's17a'),
     when('s17a', 'amount_changed', 's75', 's17b'),
     when('s17b', 'returned', 's75', 's17c'),
-    when('s17c', 'deal_cancelled', 's80', 's18'),
+    when('s17c', 'deal_cancelled', 's80', 's15'),
     // 잘못 적음: 아래 칸(새로 작성하는 계산서, 당초 값으로 채워져 있다)을 카드 값으로 다시 쓴다. 위 칸(당초분 취소)은 홈택스가 채우고 잠근다.
     fill('s70', 'hometax.amend.new.counterpartBizNo', '$inputs.counterpart.bizNo'),
     click('s70a', 'hometax.amend.new.bizNoConfirm'),
@@ -197,10 +196,11 @@ export function amendPackage(): PackageFiles {
     fill('s75c', 'hometax.invoice.form.item1.supply', '$inputs.amounts.supply'),
     { id: 's75d', type: 'press', key: 'Tab', target: 'hometax.invoice.form.item1.supply' } as Step,
     totalShown('s75e', 'hometax.invoice.form.total'),
-    jump('s75f', 's18'),
+    jump('s75f', 's15'),
     // 거래 취소: 계약 해제일만. 금액(전액 음수)과 비고(당초 작성일자, 승인번호)는 홈택스가 채운다.
     fill('s80', 'hometax.amend.form.writeDate', '$inputs.issueDate'),
     fill('s80a', 'hometax.invoice.form.item1.day', '$inputs.issueDay'),
+    ...['s15', 's15a'].map((id): Step => ({ ...byId(id), onFail: { retry: 0, then: 'abort' } }) as Step),
     // [발급미리보기]와 되읽기 2
     byId('s18'), byId('s18a'), byId('s18b'),
     { id: 's19b', type: 'readback', fields: ['amendReason', 'supplierBizNo', 'supplierName', 'counterpartBizNo', 'counterpartName', 'counterpartEmail', 'itemName', 'itemCount', 'supplyAmount', 'taxAmount', 'totalAmount', 'issueDate', 'remark', 'receiptType', 'counterpartRepName', 'counterpartAddress'] } as Step,
@@ -281,6 +281,8 @@ export function amendPackage(): PackageFiles {
       issueDate: { type: 'date', required: true },
       issueDay: { type: 'string', required: true },
       email: { type: 'email', required: false },
+      emailLocal: h01.playbook.inputs.emailLocal,
+      emailDomain: h01.playbook.inputs.emailDomain,
     },
     preconditions: [{ profileHas: 'signMethod' }],
     recovery: h01.playbook.recovery,

@@ -42,7 +42,7 @@ describe('녹화 재생 가짜 홈택스(ADR-099): 가짜 민원증명 실행을
     recordingText = text;
     assert.equal(recording.head.flow, 'fixture.cert.vat_tax_base');
     const buttons = recording.events.flatMap((e) => (e.k === 'act' && !isFieldAct(e) ? [`${e.p} ${e.label}`] : []));
-    assert.deepEqual(buttons, ['p1 선택됨', 'p1 조회', 'p0 신청하기', 'p0 신청하기', 'p2 선택됨', 'p2 조회', 'p0 출력', 'p0 예'], '신청 전·후 발급 확인 조회, 신청과 신청 확인 창의 신청하기, 출력, 예를 한 번씩');
+    assert.deepEqual(buttons, ['p0 신청하기', 'p0 신청하기', 'p0 출력', 'p0 예'], '발급 확인 조회는 아무것도 누르지 않고, 신청과 신청 확인 창의 신청하기, 출력, 예를 한 번씩');
     for (const v of [OWNER.name, OWNER.bizNo, '220-81-39938']) assert.ok(!text.includes(v), `녹화에 사장님 값 ${v}가 없다`);
     assert.ok(text.includes(RECORD_PLACEHOLDER.name) && text.includes('123-45-67891'), '그 자리에 자리값');
     assert.deepEqual(recordingPrivacyFindings(text), []);
@@ -77,7 +77,7 @@ describe('녹화 재생 가짜 홈택스(ADR-099): 가짜 민원증명 실행을
       assert.equal(replay.violations.length, 1, replay.violations.join('\n'));
       assert.match(replay.violations[0]!, /녹화에 없는 동작 click input\[button\]#mf_txppWframe_UTECAAP0A024_wframe_btn_no 「아니요」 \(녹화의 다음 동작: click input\[button\]#mf_txppWframe_UTECAAP0A024_wframe_btn_yes 「예」\)/);
       assert.deepEqual(replay.unreached(), ['p0: click input[button]#mf_txppWframe_UTECAAP0A024_wframe_btn_yes 「예」']);
-      assert.deepEqual(replay.unopened(), ['p3 /serp/clipreport.do'], '「예」를 안 눌렀으니 원본 뷰어도 안 열렸다');
+      assert.deepEqual(replay.unopened().map((w) => w.replace(/^p\d+ /, '')), ['/serp/clipreport.do'], '「예」를 안 눌렀으니 원본 뷰어도 안 열렸다');
       assert.notEqual(end.status, 'success', '뷰어가 없으니 원본 PDF도 없다');
     } finally {
       await replay.close();

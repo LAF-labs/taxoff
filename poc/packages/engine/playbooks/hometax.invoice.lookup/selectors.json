@@ -15,6 +15,20 @@
    "commits": false,
    "lastVerified": "2026-11-11"
   },
+  "hometax.lookup.root": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "#mf_txppWframe"
+    }
+   ],
+   "role": "generic",
+   "namePattern": "^$",
+   "frame": "main",
+   "landmark": "hometax.page.root",
+   "commits": false,
+   "lastVerified": "2026-11-24"
+  },
   "hometax.lookup.searchButton": {
    "candidates": [
     {
@@ -70,6 +84,177 @@
     "by": "amend-package",
     "reason": "조회 기간 기준(작성일자/발급일자/전송일자, 기본 작성일자). 수정발급은 당초 작성일로 쓰는 사유가 있어 발급일자로 찾는다(조회, 커밋 요청 없음)"
    }
+  },
+  "hometax.lookup.pageSize": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "#mf_txppWframe_selectbox90"
+    }
+   ],
+   "role": "combobox",
+   "namePattern": "^(조회건수 선택)?$",
+   "frame": "main",
+   "landmark": "hometax.lookup.root",
+   "commits": false,
+   "lastVerified": "2026-11-24",
+   "inputType": "select",
+   "allowedConstants": [
+    "50"
+   ]
+  },
+  "hometax.lookup.count": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "#mf_txppWframe_txtTotal"
+    }
+   ],
+   "role": "generic",
+   "namePattern": "^$",
+   "frame": "main",
+   "landmark": "hometax.lookup.root",
+   "commits": false,
+   "lastVerified": "2026-11-24"
+  },
+  "hometax.lookup.page.2": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "#mf_txppWframe_pglNavi_page_2"
+    }
+   ],
+   "role": "link",
+   "namePattern": "^.{0,20}$",
+   "frame": "main",
+   "landmark": "hometax.lookup.root",
+   "commits": false,
+   "lastVerified": "2026-11-25",
+   "navigationOnly": true,
+   "reviewNote": {
+    "by": "lookup-50",
+    "reason": "쪽 넘김 링크(id는 11/25 실측, 금고 리포트 읽기가 누르는 것과 같다). 총 건수가 한 쪽보다 많을 때만 누르고 같은 조회 요청을 다시 보낸다"
+   }
+  },
+  "hometax.lookup.page.3": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "#mf_txppWframe_pglNavi_page_3"
+    }
+   ],
+   "role": "link",
+   "namePattern": "^.{0,20}$",
+   "frame": "main",
+   "landmark": "hometax.lookup.root",
+   "commits": false,
+   "lastVerified": "2026-11-25",
+   "navigationOnly": true
+  },
+  "hometax.lookup.page.4": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "#mf_txppWframe_pglNavi_page_4"
+    }
+   ],
+   "role": "link",
+   "namePattern": "^.{0,20}$",
+   "frame": "main",
+   "landmark": "hometax.lookup.root",
+   "commits": false,
+   "lastVerified": "2026-11-25",
+   "navigationOnly": true
+  },
+  "hometax.lookup.page.5": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "#mf_txppWframe_pglNavi_page_5"
+    }
+   ],
+   "role": "link",
+   "namePattern": "^.{0,20}$",
+   "frame": "main",
+   "landmark": "hometax.lookup.root",
+   "commits": false,
+   "lastVerified": "2026-11-25",
+   "navigationOnly": true
+  },
+  "hometax.lookup.page.6": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "#mf_txppWframe_pglNavi_page_6"
+    }
+   ],
+   "role": "link",
+   "namePattern": "^.{0,20}$",
+   "frame": "main",
+   "landmark": "hometax.lookup.root",
+   "commits": false,
+   "lastVerified": "2026-11-25",
+   "navigationOnly": true
+  },
+  "hometax.lookup.page.7": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "#mf_txppWframe_pglNavi_page_7"
+    }
+   ],
+   "role": "link",
+   "namePattern": "^.{0,20}$",
+   "frame": "main",
+   "landmark": "hometax.lookup.root",
+   "commits": false,
+   "lastVerified": "2026-11-25",
+   "navigationOnly": true
+  },
+  "hometax.lookup.page.8": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "#mf_txppWframe_pglNavi_page_8"
+    }
+   ],
+   "role": "link",
+   "namePattern": "^.{0,20}$",
+   "frame": "main",
+   "landmark": "hometax.lookup.root",
+   "commits": false,
+   "lastVerified": "2026-11-25",
+   "navigationOnly": true
+  },
+  "hometax.lookup.page.9": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "#mf_txppWframe_pglNavi_page_9"
+    }
+   ],
+   "role": "link",
+   "namePattern": "^.{0,20}$",
+   "frame": "main",
+   "landmark": "hometax.lookup.root",
+   "commits": false,
+   "lastVerified": "2026-11-25",
+   "navigationOnly": true
+  },
+  "hometax.lookup.page.10": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "#mf_txppWframe_pglNavi_page_10"
+    }
+   ],
+   "role": "link",
+   "namePattern": "^.{0,20}$",
+   "frame": "main",
+   "landmark": "hometax.lookup.root",
+   "commits": false,
+   "lastVerified": "2026-11-25",
+   "navigationOnly": true
   }
  },
  "commitEndpoints": [],

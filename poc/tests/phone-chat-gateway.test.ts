@@ -79,6 +79,7 @@ async function start(): Promise<Env> {
     model: gateway,
     store: { load: async () => saved, save: async (d) => void (saved = d) }, archive: { load: async () => null, save: async () => undefined },
     copy: () => COPY(s.clock.now() - 60_000),
+    openAmends: async () => [],
     now: s.clock.now,
     newId: () => `01KB${String(++id).padStart(22, '0')}`,
     randomHex: () => randomBytes(16).toString('hex'),
@@ -102,7 +103,7 @@ describe('폰 대화 끝에서 끝: 폰 코어 → 게이트웨이(chat 범위) 
     assert.equal(r.text, '한빛전자 카드를 만들었어요. 맡기면 PC를 켰을 때 시작해요.');
     const card = r.show.find((x) => x.type === 'card');
     assert.ok(card && card.type === 'card');
-    assert.deepEqual([card.draft.amount, card.draft.vat, card.draft.item], [550000, 'separate', '컨설팅']);
+    assert.deepEqual([card.draft.amount, card.draft.vat, card.draft.item], [550000, null, '컨설팅']);
     assert.equal(e.provider.specs.length, 2);
     const [first, second] = e.provider.specs as [RespondSpec, RespondSpec];
     assert.equal(first.prefix, toolsetPrefix(CHAT_PHONE));
@@ -147,7 +148,7 @@ describe('폰 대화 끝에서 끝: 폰 코어 → 게이트웨이(chat 범위) 
     const held = new PhoneGateway({ origin: GW, fetch: (url, init) => fetch(url.replace(GW, `http://127.0.0.1:${(e.server.address() as { port: number }).port}`), init), authHeaders: async (method, url) => e.phone.headers(method, GW, url.slice(GW.length), token) });
     await assert.rejects(held.runToken(`chat_${randomBytes(16).toString('hex')}`), { code: 'chat.device_suspended' });
     const before = e.provider.specs.length;
-    const r = await new PhoneChat({ model: held, store: { load: async () => null, save: async () => undefined }, archive: { load: async () => null, save: async () => undefined }, copy: () => null, now: e.s.clock.now, newId: () => '01KB0000000000000000000099', randomHex: () => randomBytes(16).toString('hex') }).send('안녕');
+    const r = await new PhoneChat({ model: held, store: { load: async () => null, save: async () => undefined }, archive: { load: async () => null, save: async () => undefined }, openAmends: async () => [], copy: () => null, now: e.s.clock.now, newId: () => '01KB0000000000000000000099', randomHex: () => randomBytes(16).toString('hex') }).send('안녕');
     assert.deepEqual([r.kind, r.kind === 'unavailable' && r.code], ['unavailable', 'chat.device_suspended']);
     assert.equal(e.provider.specs.length, before, '정지 뒤에는 공급사를 부르지 않는다');
   });
