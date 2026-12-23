@@ -63,9 +63,11 @@ function amendEntries(): Record<string, SelectorEntry> {
     'hometax.amend.form.originalBizNo': form(`${P}edtDmnrBsnoDispTop`, 'generic', { namePattern: '^.{0,20}$', fieldKey: 'originalCounterpartBizNo' }),
     'hometax.amend.form.cancelTotal': form(`${P}edtTotaAmtTop`, 'generic', { namePattern: '^.{0,30}$', fieldKey: 'cancelTotalAmount', inputType: 'number' }),
     'hometax.amend.form.writeDate': form(`${P}calWrtDtTop_input`, 'textbox', { ...shown, ...WRITE_DATE }),
-    // 기재사항 착오 정정의 아래쪽(새로 작성하는 계산서). 위쪽은 당초분 취소로 홈택스가 채우고 잠근다.
+    // 기재사항 착오 정정의 아래쪽(새로 작성하는 계산서). 위쪽은 당초분 취소로 홈택스가 채우고 이메일 말고는 잠근다.
     'hometax.amend.new.counterpartBizNo': form(`${P}edtDmnrTxprNoBot`, 'textbox', shown),
     'hometax.amend.new.bizNoConfirm': form(`${P}btnDmnrBsnoCnfrBot`, 'button', { namePattern: '^(확인)?$', inputType: 'button', reviewNote: { by: 'amend-package', reason: '새 계산서 공급받는자 등록번호 확인(조회, 커밋 요청 없음)' } } as never),
+    'hometax.amend.new.emailId': form(`${P}edtDmnrMchrgEmlIdBot`, 'textbox', typed),
+    'hometax.amend.new.emailDomain': form(`${P}edtDmnrMchrgEmlDmanBot`, 'textbox', typed),
     'hometax.amend.new.writeDate': form(`${P}calWrtDtBot_input`, 'textbox', { ...shown, ...WRITE_DATE }),
     'hometax.amend.new.item1.day': form(`${P}genEtxivLsatBot_0_edtLsatSplDdBot`, 'textbox', shown),
     'hometax.amend.new.item1.name': form(`${P}genEtxivLsatBot_0_edtLsatNmBot`, 'textbox', shown),
@@ -81,7 +83,7 @@ function amendEntries(): Record<string, SelectorEntry> {
  * 수정 미리보기 창(mdfIsnPreviewPopup)의 칸. 건별발급 미리보기(isnPreviewPopup)와 창 id와 칸 앞머리(wfNN_)가 다르다.
  * 기재사항 착오 정정은 두 장(위 wf01~wf06 당초분 취소, 아래 wf11~wf16 새 계산서)을 같이 보여 주고, 되읽기와 확정 조회는 새 계산서를 본다.
  * 그래서 아래 칸을 먼저 찾고 위 칸을 읽는다. 다른 사유에서 아래 칸은 비어 있어 보이지 않으므로(크기 0) '보이는 것만' 조건으로 건너뛴다.
- * 비어 있을 수 있는 칸(대표자, 주소, 이메일)은 이 방법을 쓰면 위 칸마저 못 찾으므로 위 칸만 읽는다. 잘못 적음에서 이 셋은 당초분 취소 장의 값이다.
+ * 비어 있을 수 있는 칸(대표자, 주소, 이메일)은 이 방법을 쓰면 위 칸마저 못 찾으므로 위 칸만 읽는다. 잘못 적음에서 이 셋은 당초분 취소 장의 값이고, 이메일은 새 장의 칸도 따로 대조한다.
  */
 const PREVIEW: Record<string, readonly [top: string, bot: string | null]> = {
   'hometax.invoice.preview.supplierBizNo': ['wf01_edtSplrTxprNoTop', 'wf11_edtSplrTxprNoBot'],
@@ -107,6 +109,7 @@ function previewEntries(h01: Record<string, SelectorEntry>): Record<string, Sele
     'hometax.invoice.preview.root': { ...h01['hometax.invoice.preview.root']!, candidates: [{ kind: 'css', value: `${P}mdfIsnPreviewPopup` }], lastVerified: FORM_VERIFIED },
     // 두 장이면 품목 줄도 두 장 것을 센다(당초분 취소 1줄 + 새 계산서 줄).
     'hometax.invoice.preview.itemCount': { ...h01['hometax.invoice.preview.itemCount']!, candidates: [{ kind: 'css', value: `${P}mdfIsnPreviewPopup_wframe` }], countOf: '[id$="_edtLsatNmTop"], [id$="_edtLsatNmBot"]', lastVerified: FORM_VERIFIED },
+    'hometax.amend.preview.newEmail': ent(`${Q}wf12_edtDmnrEmlAdr1Bot`, 'generic', { namePattern: '^$', landmark: 'hometax.invoice.preview.root', inputType: 'email' }, '2026-12-23'),
     'hometax.amend.preview.reason': ent(`${Q}wf04_edtMdfRsnTop`, 'generic', { namePattern: '^$', landmark: 'hometax.invoice.preview.root', fieldKey: 'amendReason', inputType: 'text' }, FORM_VERIFIED),
   };
   for (const [k, [top, bot]] of Object.entries(PREVIEW)) {
@@ -178,11 +181,13 @@ export function amendPackage(): PackageFiles {
     when('s17a', 'amount_changed', 's75', 's17b'),
     when('s17b', 'returned', 's75', 's17c'),
     when('s17c', 'deal_cancelled', 's80', 's15'),
-    // 잘못 적음: 아래 칸(새로 작성하는 계산서, 당초 값으로 채워져 있다)을 카드 값으로 다시 쓴다. 위 칸(당초분 취소)은 홈택스가 채우고 잠근다.
+    // 잘못 적음: 아래 칸(새로 작성하는 계산서, 당초 값으로 채워져 있다)을 카드 값으로 다시 쓴다. 위 칸(당초분 취소)은 홈택스가 채우고 이메일 말고는 잠근다. 두 장 모두 승인 카드에 보이는 이메일로 보낸다.
     fill('s70', 'hometax.amend.new.counterpartBizNo', '$inputs.counterpart.bizNo'),
     click('s70a', 'hometax.amend.new.bizNoConfirm'),
     { ...byId('s13a'), id: 's70b' } as Step,
     idle('s70c'),
+    { ...fill('s70d', 'hometax.amend.new.emailId', '$inputs.emailLocal'), ifAbsent: 'clear' } as Step,
+    { ...fill('s70e', 'hometax.amend.new.emailDomain', '$inputs.emailDomain'), ifAbsent: 'clear' } as Step,
     fill('s71', 'hometax.amend.new.writeDate', '$inputs.issueDate'),
     fill('s71a', 'hometax.amend.new.item1.day', '$inputs.issueDay'),
     fill('s71b', 'hometax.amend.new.item1.name', '$inputs.items[0].name'),
@@ -193,7 +198,7 @@ export function amendPackage(): PackageFiles {
     totalShown('s72b', 'hometax.amend.new.total'),
     { id: 's72c', type: 'readback', fields: ['cancelTotalAmount'] } as Step,
     { id: 's72d', type: 'assert', cond: { readbackEquals: { fieldKey: 'cancelTotalAmount', ref: '$inputs.cancelTotal' } }, code: 'assert.cancel_mismatch', onFail: { retry: 0, then: 'abort' } } as Step,
-    jump('s72e', 's18'),
+    jump('s72e', 's15'),
     // 금액 바뀜, 반품: 사유가 생긴 날과 늘거나 줄어든 금액(부호 포함, 공급가액 칸은 비어 있고 품목은 '기타')
     fill('s75', 'hometax.amend.form.writeDate', '$inputs.issueDate'),
     fill('s75a', 'hometax.invoice.form.item1.day', '$inputs.issueDay'),
@@ -208,6 +213,10 @@ export function amendPackage(): PackageFiles {
     ...['s15', 's15a'].map((id): Step => ({ ...byId(id), onFail: { retry: 0, then: 'abort' } }) as Step),
     // [발급미리보기]와 되읽기 2
     byId('s18'), byId('s18a'), byId('s18b'),
+    when('s18c', 'wrong_entry', 's18d', 's19b'),
+    { id: 's18d', type: 'readback', fields: ['counterpartEmail'] } as Step,
+    { id: 's18e', type: 'extract', name: 'newEmail', from: { selector: 'hometax.amend.preview.newEmail' } } as Step,
+    { id: 's18f', type: 'assert', cond: { readbackEquals: { fieldKey: 'counterpartEmail', ref: '$vars.newEmail', ifAbsent: 'empty' } }, code: 'assert.input_mismatch', onFail: { retry: 0, then: 'abort' } } as Step,
     { id: 's19b', type: 'readback', fields: ['amendReason', 'supplierBizNo', 'supplierName', 'counterpartBizNo', 'counterpartName', 'counterpartEmail', 'itemName', 'itemCount', 'supplyAmount', 'taxAmount', 'totalAmount', 'issueDate', 'remark', 'receiptType', 'counterpartRepName', 'counterpartAddress'] } as Step,
     byId('s19c'), byId('s19d'),
     {
@@ -322,7 +331,7 @@ export function amendCaptureList(): string {
     '| 커밋 요청 | 발급과 같은 ATEETBAA002C04, C05, C08이라고 둠 | 수정발급의 실제 actionId(다르면 commitEndpoints를 고친다) |',
     '| 확정 조회 | 발급 목록(기간 구분 발급일자)에 음(-) 금액 줄로 보인다고 둠 | 수정 줄의 금액 모양, 기재사항 착오 정정 2장이 각각 보이는지 |',
     '| 기재사항 착오 정정 아래 칸 [확인] | 건별발급처럼 사업자번호 확인 알림이 뜬다고 둠 | 알림 문구 |',
-    '| 기재사항 착오 정정 미리보기 아래 칸 | wf11~wf16 칸(`_edt…Bot`)에 새 계산서 값이 들어 있다고 둠 | 공급자 상호, 이메일, 영수/청구 칸 id |',
+    '| 기재사항 착오 정정 미리보기 아래 칸 | wf11~wf16 칸(`_edt…Bot`)에 새 계산서 값이 들어 있다고 둠 | 공급자 상호, 영수/청구 칸 id |',
     '',
   ].join('\n');
 }

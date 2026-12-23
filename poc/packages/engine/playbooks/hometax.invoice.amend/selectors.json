@@ -191,6 +191,46 @@
     "enabled": true
    }
   },
+  "hometax.amend.new.emailDomain": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "#mf_txppWframe_edtDmnrMchrgEmlDmanBot"
+    }
+   ],
+   "role": "textbox",
+   "namePattern": "^.{0,60}$",
+   "frame": "main",
+   "landmark": "hometax.invoice.form.root",
+   "commits": false,
+   "lastVerified": "2026-11-25",
+   "inputType": "text",
+   "expect": {
+    "visible": true,
+    "enabled": true,
+    "editable": true
+   }
+  },
+  "hometax.amend.new.emailId": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "#mf_txppWframe_edtDmnrMchrgEmlIdBot"
+    }
+   ],
+   "role": "textbox",
+   "namePattern": "^.{0,60}$",
+   "frame": "main",
+   "landmark": "hometax.invoice.form.root",
+   "commits": false,
+   "lastVerified": "2026-11-25",
+   "inputType": "text",
+   "expect": {
+    "visible": true,
+    "enabled": true,
+    "editable": true
+   }
+  },
   "hometax.amend.new.item1.day": {
    "candidates": [
     {
@@ -341,6 +381,21 @@
    "expect": {
     "visible": true
    }
+  },
+  "hometax.amend.preview.newEmail": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "#mf_txppWframe_mdfIsnPreviewPopup_wframe_wf12_edtDmnrEmlAdr1Bot"
+    }
+   ],
+   "role": "generic",
+   "namePattern": "^$",
+   "frame": "main",
+   "landmark": "hometax.invoice.preview.root",
+   "commits": false,
+   "lastVerified": "2026-12-23",
+   "inputType": "email"
   },
   "hometax.amend.preview.reason": {
    "candidates": [

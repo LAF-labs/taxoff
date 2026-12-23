@@ -832,6 +832,22 @@
    "timeoutMs": 30000
   },
   {
+   "id": "s70d",
+   "type": "fill",
+   "target": "hometax.amend.new.emailId",
+   "value": "$inputs.emailLocal",
+   "keyEvents": true,
+   "ifAbsent": "clear"
+  },
+  {
+   "id": "s70e",
+   "type": "fill",
+   "target": "hometax.amend.new.emailDomain",
+   "value": "$inputs.emailDomain",
+   "keyEvents": true,
+   "ifAbsent": "clear"
+  },
+  {
    "id": "s71",
    "type": "fill",
    "target": "hometax.amend.new.writeDate",
@@ -931,9 +947,9 @@
     "inputPresent": "originalApprovalNo"
    },
    "cases": {
-    "true": "s18"
+    "true": "s15"
    },
-   "default": "s18"
+   "default": "s15"
   },
   {
    "id": "s75",
@@ -1059,6 +1075,51 @@
    "for": "gone",
    "value": "hometax.common.processing",
    "timeoutMs": 15000
+  },
+  {
+   "id": "s18c",
+   "type": "branch",
+   "on": {
+    "inputEquals": {
+     "name": "what",
+     "value": "wrong_entry"
+    }
+   },
+   "cases": {
+    "true": "s18d"
+   },
+   "default": "s19b"
+  },
+  {
+   "id": "s18d",
+   "type": "readback",
+   "fields": [
+    "counterpartEmail"
+   ]
+  },
+  {
+   "id": "s18e",
+   "type": "extract",
+   "name": "newEmail",
+   "from": {
+    "selector": "hometax.amend.preview.newEmail"
+   }
+  },
+  {
+   "id": "s18f",
+   "type": "assert",
+   "cond": {
+    "readbackEquals": {
+     "fieldKey": "counterpartEmail",
+     "ref": "$vars.newEmail",
+     "ifAbsent": "empty"
+    }
+   },
+   "code": "assert.input_mismatch",
+   "onFail": {
+    "retry": 0,
+    "then": "abort"
+   }
   },
   {
    "id": "s19b",
