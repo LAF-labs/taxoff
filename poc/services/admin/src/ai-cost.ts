@@ -16,10 +16,10 @@ export async function monthByMember(gateway: Sql, now: number): Promise<Map<stri
 }
 
 /** 첫 화면: 오늘과 상한, 이번 달 합계, 지금 체험 중인 회원의 이번 달 합계, 많이 쓴 회원. since는 기록이 시작된 날 */
-export async function homeAi(gateway: Sql, now: number, cap: SpendCap, members: Array<{ id: string; name: string; trial: boolean }>) {
+export async function homeAi(gateway: Sql, now: number, cap: SpendCap, membersOf: (ids: string[]) => Promise<Array<{ id: string; name: string; trial: boolean }>>) {
   const totals = await aiTotals(gateway, now, cap);
   const month = await monthByMember(gateway, now);
-  const spent = members.map((m) => ({ ...m, usd: month.get(m.id) ?? 0 }));
+  const spent = (await membersOf([...month.keys()])).map((m) => ({ ...m, usd: month.get(m.id) ?? 0 }));
   return {
     usd: usd(totals.todayMicroUsd),
     capUsd: usd(totals.capMicroUsd),

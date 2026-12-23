@@ -1,54 +1,70 @@
 import { randomUUID } from 'node:crypto';
-import { MERGED, MS, PLAN, addMonthKst, freeUntil, type AccountService } from '@sax/svc-account';
+import { MERGED, MS, PLAN, addMonthKst, trialSql, type AccountService } from '@sax/svc-account';
 import type { SpendCap } from '@sax/svc-gateway';
-import { fail, kstDay, type Sql } from '@sax/svc-shared';
+import { fail, kstDay, type Param, type Sql } from '@sax/svc-shared';
 import { homeAi, memberAi, monthByMember } from './ai-cost.ts';
 
 export type MemberState = 'trial' | 'paid' | 'failed' | 'promo' | 'ended' | 'deleted';
-export type Act = 'login' | 'refund' | 'refund_failed' | 'promo' | 'cancel' | 'delete' | 'restore' | 'add' | 'name' | 'view' | 'operator_removed';
+export type Act = 'login' | 'refund' | 'refund_failed' | 'promo' | 'cancel' | 'delete' | 'restore' | 'add' | 'name' | 'phone' | 'phone_view' | 'phone_find' | 'view' | 'operator_removed';
 
 interface Row {
   id: string;
-  status: string;
+  name: string | null;
+  phone_sealed: Buffer | null;
   created_at: number;
   delete_after: number | null;
   promo_until: number | null;
-  admin_name: string | null;
   sub: string | null;
   renew_at: number | null;
   next_charge_at: number | null;
+  free: number;
+  state: MemberState;
   seen_at: number | null;
 }
 
 export interface Member {
   id: string;
   name: string;
+  /** 가운데를 가린 번호 */
+  phone: string | null;
   state: MemberState;
   /** 상태 옆에 적을 날짜와 그 뜻 */
   when: { kind: 'charge' | 'retry' | 'end' | 'leave'; at: number } | null;
   seenAt: number | null;
 }
 
-const MEMBERS = `SELECT a.id, a.status, a.created_at, a.delete_after, a.promo_until, a.admin_name, s.status AS sub, s.renew_at, s.next_charge_at,
-  (SELECT MAX(d.last_seen_at) FROM devices d WHERE d.account_id = a.id) AS seen_at
-  FROM accounts a LEFT JOIN subscriptions s ON s.account_id = a.id WHERE (a.pass_ci_hmac IS NULL OR a.pass_ci_hmac NOT LIKE '${MERGED}%')`;
+/** 회원과 지금 상태. $1은 지금 시각이다. */
+const membersSql = (dialect: Sql['dialect']) => `(SELECT b.*,
+  CASE WHEN b.status <> 'active' THEN 'deleted'
+    WHEN b.delete_after IS NOT NULL THEN 'ended'
+    WHEN b.sub = 'past_due' THEN 'failed'
+    WHEN b.promo_until > $1 THEN 'promo'
+    WHEN b.sub = 'active' AND b.renew_at IS NOT NULL AND b.free <= $1 THEN 'paid'
+    WHEN b.sub IN ('canceled', 'pending') AND b.renew_at > $1 AND b.renew_at >= b.free THEN 'paid'
+    WHEN b.free > $1 THEN 'trial'
+    ELSE 'ended' END AS state,
+  (SELECT MAX(d.last_seen_at) FROM devices d WHERE d.account_id = b.id) AS seen_at
+  FROM (SELECT t.*, CASE WHEN t.promo_until > t.trial THEN t.promo_until ELSE t.trial END AS free
+    FROM (SELECT a.id, a.status, a.created_at, a.delete_after, a.promo_until, i.name, i.phone_sealed, s.status AS sub, s.renew_at, s.next_charge_at, ${trialSql(dialect)} AS trial
+      FROM accounts a LEFT JOIN subscriptions s ON s.account_id = a.id LEFT JOIN member_info i ON i.account_id = a.id
+      WHERE a.pass_ci_hmac IS NULL OR a.pass_ci_hmac NOT LIKE '${MERGED}%') t) b) m`;
 
+const SOON = `m.state = 'trial' AND (m.sub IS NULL OR m.sub <> 'active' OR m.renew_at IS NULL) AND m.free - ${3 * MS.D} <= $1`;
 const PAGE = 100;
 const num = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
 export const labelOf = (id: string, name: string | null): string => name ?? `회원 ${id.slice(0, 4).toUpperCase()}`;
+const masked = (phone: string): string => `${phone.slice(0, 3)}-••••-${phone.slice(-4)}`;
 
-function memberOf(r: Row, now: number): Member {
+function whenOf(r: Row): Member['when'] {
   const renew = num(r.renew_at);
-  const free = freeUntil(r);
-  const m = (state: MemberState, when: Member['when']): Member => ({ id: r.id, name: labelOf(r.id, r.admin_name), state, when, seenAt: num(r.seen_at) });
-  if (r.status !== 'active') return m('deleted', null);
-  if (r.delete_after !== null) return m('ended', { kind: 'leave', at: Number(r.delete_after) });
-  if (r.sub === 'past_due') return m('failed', r.next_charge_at === null ? null : { kind: 'retry', at: Number(r.next_charge_at) });
-  if (num(r.promo_until) !== null && Number(r.promo_until) > now) return m('promo', { kind: 'end', at: Number(r.promo_until) });
-  if (r.sub === 'active' && renew !== null) return m(free > now ? 'trial' : 'paid', { kind: 'charge', at: renew });
-  if ((r.sub === 'canceled' || r.sub === 'pending') && renew !== null && renew > now && renew >= free) return m('paid', { kind: 'end', at: renew });
-  if (free > now) return m('trial', { kind: 'end', at: free });
-  return m('ended', { kind: 'end', at: Math.max(free, r.sub === 'canceled' && renew !== null ? renew : 0) });
+  if (r.state === 'deleted') return null;
+  if (r.delete_after !== null) return { kind: 'leave', at: Number(r.delete_after) };
+  if (r.state === 'failed') return r.next_charge_at === null ? null : { kind: 'retry', at: Number(r.next_charge_at) };
+  if (r.state === 'promo') return { kind: 'end', at: Number(r.promo_until) };
+  if (r.sub === 'active' && renew !== null) return { kind: 'charge', at: renew };
+  if (r.state === 'paid') return { kind: 'end', at: renew! };
+  if (r.state === 'trial') return { kind: 'end', at: Number(r.free) };
+  return { kind: 'end', at: Math.max(Number(r.free), r.sub === 'canceled' && renew !== null ? renew : 0) };
 }
 
 export interface Payment {
@@ -69,6 +85,7 @@ export class AdminService {
   private readonly gateway: Sql;
   private readonly spendCap: SpendCap;
   private readonly now: () => number;
+  private readonly from: string;
 
   constructor(o: { svc: AccountService; gateway: Sql; spendCap: SpendCap }) {
     this.svc = o.svc;
@@ -76,6 +93,7 @@ export class AdminService {
     this.gateway = o.gateway;
     this.spendCap = o.spendCap;
     this.now = o.svc.now;
+    this.from = membersSql(o.svc.db.dialect);
   }
 
   async log(q: Sql, by: string, act: Act, accountId: string | null, val: number | null = null): Promise<void> {
@@ -90,61 +108,86 @@ export class AdminService {
     await this.log(this.db, by, 'login', null);
   }
 
-  private async all(): Promise<Array<{ row: Row; m: Member }>> {
-    const now = this.now();
-    return (await this.db.all<Row>(`${MEMBERS} ORDER BY a.created_at DESC, a.id`)).map((row) => ({ row, m: memberOf(row, now) }));
+  private memberOf(r: Row): Member {
+    const phone = this.svc.openPhone(r.id, r.phone_sealed);
+    return { id: r.id, name: labelOf(r.id, r.name), phone: phone && masked(phone), state: r.state, when: whenOf(r), seenAt: num(r.seen_at) };
+  }
+
+  private async counts(where: string, params: Param[]): Promise<{ by: Record<MemberState, number>; soon: number }> {
+    const by = { trial: 0, paid: 0, failed: 0, promo: 0, ended: 0, deleted: 0 };
+    let soon = 0;
+    for (const r of await this.db.all<{ state: MemberState; n: number; soon: number }>(`SELECT m.state, COUNT(*) AS n, SUM(CASE WHEN ${SOON} THEN 1 ELSE 0 END) AS soon FROM ${this.from} WHERE ${where} GROUP BY m.state`, params)) {
+      by[r.state] = Number(r.n);
+      soon += Number(r.soon);
+    }
+    return { by, soon };
   }
 
   async home(): Promise<Record<string, unknown>> {
     const now = this.now();
-    const all = (await this.all()).filter((x) => x.m.state !== 'deleted');
+    const { by, soon } = await this.counts('TRUE', [now]);
     const days = Array.from({ length: 30 }, (_, i) => kstDay(now - (29 - i) * MS.D));
-    const joined = new Map(days.map((d) => [d, 0]));
-    for (const { row } of all) {
-      const d = kstDay(Number(row.created_at));
-      if (joined.has(d)) joined.set(d, joined.get(d)! + 1);
-    }
-    const n = (s: MemberState) => all.filter((x) => x.m.state === s).length;
+    const joined = new Map(
+      (await this.db.all<{ d: number; n: number }>(`SELECT (m.created_at + ${9 * MS.H}) / ${MS.D} AS d, COUNT(*) AS n FROM ${this.from} WHERE m.state <> 'deleted' AND m.created_at >= $2 GROUP BY 1`, [now, Date.parse(`${days[0]}T00:00:00+09:00`)])).map((r) => [new Date(Number(r.d) * MS.D).toISOString().slice(0, 10), Number(r.n)]),
+    );
     const month = await this.payments(kstDay(now).slice(0, 7));
     return {
-      members: all.length,
-      trial: n('trial'),
-      ended: n('ended'),
-      paid: n('paid') + n('failed'),
-      promo: n('promo'),
+      members: by.trial + by.paid + by.failed + by.promo + by.ended,
+      trial: by.trial,
+      ended: by.ended,
+      paid: by.paid + by.failed,
+      promo: by.promo,
       month: { amount: month.paid, count: month.count },
-      joined: days.map((d) => ({ day: d, n: joined.get(d)! })),
-      failed: n('failed'),
-      endingSoon: all.filter((x) => endingSoon(x.m, now)).length,
-      ai: await homeAi(this.gateway, now, this.spendCap, all.map((x) => ({ id: x.m.id, name: x.m.name, trial: x.m.state === 'trial' }))),
+      joined: days.map((d) => ({ day: d, n: joined.get(d) ?? 0 })),
+      failed: by.failed,
+      endingSoon: soon,
+      ai: await homeAi(this.gateway, now, this.spendCap, async (ids) => (await this.byIds<Row>(`SELECT m.id, m.name, m.state FROM ${this.from} WHERE m.state <> 'deleted' AND m.id IN`, [now], ids)).map((r) => ({ id: r.id, name: labelOf(r.id, r.name), trial: r.state === 'trial' }))),
     };
   }
 
-  async members(o: { q: string; state: MemberState | 'soon' | null; offset: number }): Promise<Record<string, unknown>> {
+  private async byIds<T>(select: string, params: Param[], ids: string[]): Promise<T[]> {
+    return ids.length ? this.db.all<T>(`${select} (${ids.map((_, i) => `$${params.length + i + 1}`).join(', ')})`, [...params, ...ids]) : [];
+  }
+
+  /** 친 글로 찾는 조건($2). 휴대폰 번호, 사업자번호, 이름 차례로 본다. */
+  private find(q: string): { where: string; params: Param[]; phone: boolean } {
+    if (!q) return { where: 'TRUE', params: [], phone: false };
+    const ci = this.svc.phoneIdOf(q);
+    if (ci) return { where: 'm.id = (SELECT id FROM accounts WHERE pass_ci_hmac = $2)', params: [ci], phone: true };
+    const no = q.replace(/[\s-]/g, '');
+    if (/^[1-9][0-9]{9}$/.test(no)) return { where: 'EXISTS (SELECT 1 FROM member_businesses b WHERE b.account_id = m.id AND b.reg_no = $2)', params: [no], phone: false };
+    return { where: "LOWER(COALESCE(m.name, '회원 ' || UPPER(SUBSTR(m.id, 1, 4)))) LIKE $2 ESCAPE '!'", params: [`%${q.toLowerCase().replace(/[!%_]/g, '!$&')}%`], phone: false };
+  }
+
+  async members(by: string, o: { q: string; state: MemberState | 'soon' | null; offset: number }): Promise<Record<string, unknown>> {
     const now = this.now();
-    let all = await this.all();
     const q = o.q.trim();
-    if (q) {
-      const ci = this.svc.phoneIdOf(q);
-      const byPhone = ci ? await this.db.one<{ id: string }>('SELECT id FROM accounts WHERE pass_ci_hmac = $1', [ci]) : null;
-      const low = q.toLowerCase();
-      all = ci ? all.filter((x) => x.m.id === byPhone?.id) : all.filter((x) => x.m.name.toLowerCase().includes(low));
-    }
-    const counts: Record<string, number> = { all: all.filter((x) => x.m.state !== 'deleted').length, trial: 0, paid: 0, failed: 0, promo: 0, ended: 0, deleted: 0 };
-    for (const x of all) counts[x.m.state]!++;
-    const hit = all.filter((x) => (o.state === 'soon' ? endingSoon(x.m, now) : o.state ? x.m.state === o.state : q || x.m.state !== 'deleted'));
+    const f = this.find(q);
+    const n = await this.counts(f.where, [now, ...f.params]);
+    const all = n.by.trial + n.by.paid + n.by.failed + n.by.promo + n.by.ended;
+    const state = o.state === 'soon' ? SOON : o.state ? `m.state = '${o.state}'` : q ? 'TRUE' : "m.state <> 'deleted'";
+    const k = f.params.length + 2;
+    const rows = await this.db.all<Row>(`SELECT m.* FROM ${this.from} WHERE ${f.where} AND ${state} ORDER BY m.created_at DESC, m.id LIMIT $${k} OFFSET $${k + 1}`, [now, ...f.params, PAGE, o.offset]);
+    if (f.phone && o.offset === 0) await this.log(this.db, by, 'phone_find', rows[0]?.id ?? null);
+    const businesses = await this.byIds<{ account_id: string; reg_no: string }>('SELECT account_id, reg_no FROM member_businesses WHERE account_id IN', [], rows.map((r) => r.id));
     const ai = await monthByMember(this.gateway, now);
-    return { counts, total: hit.length, rows: hit.slice(o.offset, o.offset + PAGE).map((x) => ({ ...x.m, aiUsd: ai.get(x.m.id) ?? 0 })) };
+    return {
+      counts: { all, ...n.by },
+      total: o.state === 'soon' ? n.soon : o.state ? n.by[o.state] : q ? all + n.by.deleted : all,
+      rows: rows.map((r) => ({ ...this.memberOf(r), businesses: businesses.filter((b) => b.account_id === r.id).map((b) => b.reg_no), aiUsd: ai.get(r.id) ?? 0 })),
+    };
   }
 
   async member(by: string, id: string): Promise<Record<string, unknown>> {
-    const row = await this.db.one<Row>(`${MEMBERS} AND a.id = $1`, [id]);
+    const row = await this.db.one<Row>(`SELECT m.* FROM ${this.from} WHERE m.id = $2`, [this.now(), id]);
     if (!row) return fail('request.not_found');
     await this.log(this.db, by, 'view', id);
+    const businesses = await this.db.all<{ reg_no: string; others: number }>('SELECT b.reg_no, (SELECT COUNT(*) FROM member_businesses o WHERE o.reg_no = b.reg_no AND o.account_id <> b.account_id) AS others FROM member_businesses b WHERE b.account_id = $1 ORDER BY b.added_at, b.reg_no', [id]);
     const devices = await this.db.all<{ name: string; state: string }>("SELECT name, state FROM devices WHERE account_id = $1 AND state IN ('active', 'suspended') ORDER BY registered_at", [id]);
     return {
-      ...memberOf(row, this.now()),
-      named: row.admin_name !== null,
+      ...this.memberOf(row),
+      named: row.name !== null,
+      businesses: businesses.map((b) => ({ no: b.reg_no, others: Number(b.others) })),
       joinedAt: Number(row.created_at),
       nextCharge: (row.sub === 'active' || row.sub === 'past_due') && row.renew_at !== null ? { at: Number(row.renew_at), amount: PLAN.amountKrw } : null,
       devices: devices.map((d) => d.name),
@@ -156,11 +199,11 @@ export class AdminService {
   private async payRows(where: string, params: Array<string | number>): Promise<Payment[]> {
     const mode = this.svc.billingMode;
     if (!mode) return [];
-    const rows = await this.db.all<{ order_id: string; account_id: string; amount: number; at: number; status: Payment['status']; refund_amount: number | null; payment_key: string | null; admin_name: string | null }>(
-      `SELECT p.order_id, p.account_id, p.amount, p.at, p.status, p.refund_amount, p.payment_key, a.admin_name FROM payments p LEFT JOIN accounts a ON a.id = p.account_id WHERE p.mode = $1 AND p.status <> 'charging' AND ${where} ORDER BY p.at DESC, p.order_id`,
+    const rows = await this.db.all<{ order_id: string; account_id: string; amount: number; at: number; status: Payment['status']; refund_amount: number | null; payment_key: string | null; who: string | null }>(
+      `SELECT p.order_id, p.account_id, p.amount, p.at, p.status, p.refund_amount, p.payment_key, COALESCE(i.name, x.name) AS who FROM payments p LEFT JOIN member_info i ON i.account_id = p.account_id LEFT JOIN payer_archive x ON x.account_id = p.account_id WHERE p.mode = $1 AND p.status <> 'charging' AND ${where} ORDER BY p.at DESC, p.order_id`,
       [mode, ...params],
     );
-    return rows.map((r) => ({ id: r.order_id, accountId: r.account_id, name: labelOf(r.account_id, r.admin_name), amount: Number(r.amount), at: Number(r.at), status: r.status, refund: num(r.refund_amount), refundable: r.status === 'paid' && r.payment_key !== null }));
+    return rows.map((r) => ({ id: r.order_id, accountId: r.account_id, name: labelOf(r.account_id, r.who), amount: Number(r.amount), at: Number(r.at), status: r.status, refund: num(r.refund_amount), refundable: r.status === 'paid' && r.payment_key !== null }));
   }
 
   /** 한 달(KST)의 결제. 환불 합계는 그 달 결제 가운데 돌려준 돈이라 목록과 맞는다. */
@@ -204,8 +247,26 @@ export class AdminService {
 
   async rename(by: string, id: string, name: string): Promise<void> {
     await this.db.tx(async (q) => {
-      if (!(await q.run('UPDATE accounts SET admin_name = $2 WHERE id = $1', [id, name.trim() || null]))) fail('request.not_found');
+      if (!(await q.one('SELECT 1 FROM accounts WHERE id = $1', [id]))) fail('request.not_found');
+      await q.run('INSERT INTO member_info (account_id, name) VALUES ($1, $2) ON CONFLICT (account_id) DO UPDATE SET name = excluded.name', [id, name.trim() || null]);
       await this.log(q, by, 'name', id);
+    });
+  }
+
+  async showPhone(by: string, id: string): Promise<{ phone: string }> {
+    const row = await this.db.one<{ phone_sealed: Buffer | null }>('SELECT phone_sealed FROM member_info WHERE account_id = $1', [id]);
+    const phone = this.svc.openPhone(id, row?.phone_sealed ?? null);
+    if (!phone) return fail('request.not_found');
+    await this.log(this.db, by, 'phone_view', id);
+    return { phone };
+  }
+
+  async changePhone(by: string, id: string, typed: string): Promise<void> {
+    const ci = this.svc.phoneIdOf(typed);
+    if (!ci) return fail('request.param_rejected');
+    await this.db.tx(async (q) => {
+      if ((await this.svc.movePhone(q, id, ci, typed.replace(/[\s-]/g, ''))) === 'taken') fail('account.phone_taken');
+      await this.log(q, by, 'phone', id);
     });
   }
 
@@ -214,9 +275,9 @@ export class AdminService {
     if (!ci) return fail('request.param_rejected');
     if (o.until !== null) this.checkPromo(o.until);
     return this.db.tx(async (q) => {
-      const id = randomUUID();
-      const n = await q.run("INSERT INTO accounts (id, email, status, created_at, pass_ci_hmac, admin_name) VALUES ($1, NULL, 'active', $2, $3, $4) ON CONFLICT (pass_ci_hmac) DO NOTHING", [id, this.now(), ci, o.name.trim() || null]);
-      if (!n) return { id: (await q.one<{ id: string }>('SELECT id FROM accounts WHERE pass_ci_hmac = $1', [ci]))!.id, created: false };
+      const { id, created } = await this.svc.openAccount(q, ci, null);
+      if (!created) return { id, created };
+      await this.svc.saveMember(q, id, { name: o.name.trim() });
       await this.log(q, by, 'add', id);
       if (o.until !== null) {
         await this.svc.setPromo(q, id, o.until);
@@ -249,12 +310,10 @@ export class AdminService {
 
   /** 바꾼 일만 보인다. 회원을 본 기록과 운영자를 뺀 기록은 표에만 남는다. */
   async history(offset: number): Promise<Record<string, unknown>> {
-    const rows = await this.db.all<{ at: number; name: string; account_id: string | null; act: Act; val: number | null; admin_name: string | null }>(
-      "SELECT l.at, l.name, l.account_id, l.act, l.val, a.admin_name FROM admin_log l LEFT JOIN accounts a ON a.id = l.account_id WHERE l.act NOT IN ('view', 'operator_removed') ORDER BY l.at DESC, l.id LIMIT $1 OFFSET $2",
+    const rows = await this.db.all<{ at: number; name: string; account_id: string | null; act: Act; val: number | null; who: string | null }>(
+      "SELECT l.at, l.name, l.account_id, l.act, l.val, i.name AS who FROM admin_log l LEFT JOIN member_info i ON i.account_id = l.account_id WHERE l.act NOT IN ('view', 'phone_find', 'operator_removed') ORDER BY l.at DESC, l.id LIMIT $1 OFFSET $2",
       [PAGE + 1, offset],
     );
-    return { more: rows.length > PAGE, rows: rows.slice(0, PAGE).map((r) => ({ at: Number(r.at), by: r.name, member: r.account_id && labelOf(r.account_id, r.admin_name), act: r.act, val: num(r.val) })) };
+    return { more: rows.length > PAGE, rows: rows.slice(0, PAGE).map((r) => ({ at: Number(r.at), by: r.name, member: r.account_id && labelOf(r.account_id, r.who), act: r.act, val: num(r.val) })) };
   }
 }
-
-const endingSoon = (m: Member, now: number) => m.state === 'trial' && m.when?.kind === 'end' && m.when.at <= now + 3 * MS.D;

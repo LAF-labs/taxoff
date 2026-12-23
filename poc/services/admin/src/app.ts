@@ -17,6 +17,7 @@ const V = {
   add: validator<{ phone: string; name: string; until: string | null }>(obj({ phone: PHONE, name: NAME, until: { anyOf: [DAY, { type: 'null' }] } })),
   promo: validator<{ until: string }>(obj({ until: DAY })),
   name: validator<{ name: string }>(obj({ name: NAME })),
+  phone: validator<{ phone: string }>(obj({ phone: PHONE })),
   payments: validator<{ month: string }>(obj({ month: { type: 'string', pattern: '^20[0-9]{2}-(0[1-9]|1[0-2])$' } })),
   log: validator<{ offset: number }>(obj({ offset: OFFSET })),
 } as const;
@@ -72,13 +73,15 @@ export function adminRouter(o: { svc: AdminService; auth: AdminAuth; publicOrigi
   add('/home', () => o.svc.home());
   add('/sms', async () => ({ won: o.smsBalance ? await o.smsBalance() : null }));
   add('/openrouter', async () => (await o.openRouter()) ?? { balanceUsd: null, monthUsd: null });
-  add('/members', (ctx) => o.svc.members(V.members(ctx.body)));
+  add('/members', (ctx, by) => o.svc.members(by, V.members(ctx.body)));
   add('/members/add', (ctx, by) => {
     const b = V.add(ctx.body);
     return o.svc.add(by, { ...b, until: b.until === null ? null : endOfDay(b.until) });
   });
   add('/member/:id', (ctx, by) => o.svc.member(by, ctx.params.id!));
   add('/member/:id/name', (ctx, by) => o.svc.rename(by, ctx.params.id!, V.name(ctx.body).name));
+  add('/member/:id/phone', (ctx, by) => o.svc.changePhone(by, ctx.params.id!, V.phone(ctx.body).phone));
+  add('/member/:id/phone/show', (ctx, by) => o.svc.showPhone(by, ctx.params.id!));
   add('/member/:id/promo', (ctx, by) => o.svc.promo(by, ctx.params.id!, endOfDay(V.promo(ctx.body).until)));
   add('/member/:id/cancel', (ctx, by) => o.svc.cancel(by, ctx.params.id!));
   add('/member/:id/delete', (ctx, by) => o.svc.remove(by, ctx.params.id!));
