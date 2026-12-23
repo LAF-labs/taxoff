@@ -49,7 +49,7 @@ async function stack() {
   const upstream = (p: string) => new URL(p.startsWith('/v1/mailboxes') || p.startsWith('/v1/rooms') ? relay.url : account.url);
   front.on('request', (req, res) => {
     const u = upstream(new URL(req.url ?? '/', 'http://x').pathname);
-    const up = http.request({ host: u.hostname, port: u.port, method: req.method, path: req.url, headers: req.headers }, (r) => {
+    const up = http.request({ host: u.hostname, port: u.port, method: req.method, agent: false, path: req.url, headers: req.headers }, (r) => {
       res.writeHead(r.statusCode ?? 502, r.headers);
       r.pipe(res);
     });
