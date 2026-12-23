@@ -69,7 +69,7 @@
   - 원본은 `packages/engine/playbooks/<패키지 id>/`다(엔진 #231·#237). H-01은 `hometax.invoice.issue`, 조회 패키지 2개는 `hometax.invoice.lookup`·`hometax.invoice.email_status`다.
 - 운영자 토큰(`REGISTRY__REGISTRY_ADMIN_TOKEN`의 값)을 비밀번호 관리자에서 꺼낼 수 있어야 한다.
   - 6단계에서 터미널이 보이지 않게 묻는다. 명령 인자·셸 기록·파일에 넣지 않는다.
-- 홈택스 패키지는 바뀐 부분마다 실홈택스 통과 기록이 있어야 한다(ADR-093). 없으면 dry-run·prepare가 `publish.real_pass_missing`으로 멈추고 빠진 부분을 적는다.
+- 새로 게시하는 홈택스 패키지는 로그인 부분과 업무 부분 모두 실홈택스 통과 기록이 있어야 한다(ADR-093). 운영 판과 같은 부분이어도 기록이 없으면 안 된다. 없으면 dry-run·prepare가 `publish.real_pass_missing`으로 멈추고 빠진 부분을 적는다.
   - 이 맥에서 그 판으로 실홈택스 실행을 성공(발급·확인·원본 PDF)까지 한 번 끝낸다. 로그인 스텝만 바꿨으면 예행(로그인까지)이면 된다.
   - `node scripts/real-pass.mjs list`로 실행 id를 보고 `node scripts/real-pass.mjs record --run <실행 id>`로 적는다. 기록은 `~/sax-publish/real-pass/`에 남는다. 개발판이면 `--logs ~/Library/Application\ Support/SovereignAX-dev/logs`를 준다.
   - 시험 사업자가 못 떼는 증명(폐업·휴업사실증명, 면세사업자 수입금액증명, 종된사업장증명)은 그 판으로 신청까지 누른 녹화와, 커밋 뒤가 같은 성공 증명의 기록으로 통과한다(ADR-093 형제 통과).

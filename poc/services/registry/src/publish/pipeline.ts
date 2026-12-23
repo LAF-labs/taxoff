@@ -369,12 +369,9 @@ async function requireRealPass(srcs: Source[], passes: RealPasses, recordings: r
     if (!REAL_PASS_PORTALS.has(s.manifest.portal)) continue;
     const files = sourceFiles(s);
     const parts = packageParts(files);
-    const live = index?.entries.find((e) => e.id === s.manifest.id);
-    const liveFiles = live ? await published(live) : null;
-    const was = liveFiles ? packageParts(liveFiles) : null;
-    const ownGap = !passes.own.has(parts.own) && parts.own !== was?.own && !(SIBLING_PASS_IDS.has(s.manifest.id) && siblingPassed(files, recordings, await passedTails()));
+    const ownGap = !passes.own.has(parts.own) && !(SIBLING_PASS_IDS.has(s.manifest.id) && siblingPassed(files, recordings, await passedTails()));
     const gaps = [
-      ...(parts.login !== null && !passes.login.has(parts.login) && parts.login !== was?.login ? [`login ${parts.login}`] : []),
+      ...(parts.login !== null && !passes.login.has(parts.login) ? [`login ${parts.login}`] : []),
       ...(ownGap ? [`own ${parts.own}`] : []),
     ];
     if (gaps.length) missing.push(`${s.manifest.id}@${s.manifest.version}(${gaps.join(', ')})`);

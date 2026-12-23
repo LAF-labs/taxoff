@@ -293,6 +293,7 @@ describe('H-01 게시 도구: 로컬 레지스트리(가짜 S3)로 끝까지', (
     fs.cpSync(SOURCES[0]!, next, { recursive: true });
     for (const f of ['manifest.json', 'playbook.json']) fs.writeFileSync(path.join(next, f), read(path.join(next, f)).replace(`"version": "${V.lookup}"`, `"version": "${version}"`));
     const work = path.join(dir, 'lookup-only');
+    await assert.rejects(publish(['prepare', '--registry', prod.origin, '--trust', TRUST_PATH, '--work', path.join(dir, 'lookup-unproven'), next], { ...cliDeps([]), realPass: () => ({ login: new Set(), own: new Set() }) }), new RegExp(`publish\\.real_pass_missing: 실홈택스 통과 기록이 없다: hometax\\.invoice\\.lookup@99\\.0\\.0\\(own ${packageParts(filesOf(SOURCES[0]!)).own}\\)`), '운영 판과 같은 부분이어도 통과 기록이 없으면 멈춘다');
     const p: string[] = [];
     assert.equal(await publish(['prepare', '--registry', prod.origin, '--trust', TRUST_PATH, '--work', work, next], cliDeps(p)), 0);
     await runPrinted(p);
