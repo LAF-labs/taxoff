@@ -32,7 +32,7 @@ import { draftDate, saidOtherDay } from './draft-extra.ts';
 import { amendCurrent } from './amend.ts';
 import { certDocOf, certInputsFor, personalLoginText, type CertCode } from './cert-docs.ts';
 import { asksForAmount, newCardVatSaid, vatSaid } from './turn-said.ts';
-import { unsaidAmount, amendAmountSaid, amountRole, amountToken, answersChange, asksNew, asksOrder, correctsIssued, fillingOrder, fixesDay, fixesIssued, isDraftAmount, leavesOutAmount, newInvoiceFor, picksByDate, saidInvoiceDay, summedItem, type AmendAmountSaid, type CardAmount, changeAnswer } from './amend-said.ts';
+import { unsaidAmount, amendAmountSaid, amountRole, amountToken, answersChange, asksNew, asksOrder, correctsIssued, fillingOrder, fixesDay, fixesIssued, plainFix, isDraftAmount, leavesOutAmount, newInvoiceFor, picksByDate, saidInvoiceDay, summedItem, type AmendAmountSaid, type CardAmount, changeAnswer } from './amend-said.ts';
 import { amendCardNew, amendCardOriginal, amendCardSay, amendKey, amendSaidMoney, type AmendCard, type AmendSaid, type AmendSource } from './amend-card.ts';
 import { ACK_REPLY_HINT, REACTIONS, TurnRecorder, capStreak, isReaction, reactedLine, replayRounds, routeAck, type ReactionId, type RouteAck, type TurnEvent } from './turn.ts';
 
@@ -958,11 +958,12 @@ export class PhoneChat {
     return this.amendNamed(s, turn, p.counterpartyId, token);
   }
 
-  /** 지금 한 말이 가리키는 열린 수정 카드. 열린 것이 하나이고, 이번 말이 거래처나 날짜로 계산서를 새로 부르지 않았을 때다 */
+  /** 지금 한 말이 가리키는 열린 수정 카드. 열린 것이 하나이고, 이번 말이 거래처나 날짜로 계산서를 새로 부르지 않았을 때다. 모델이 거래처를 주지 않았으면 말 전체를 알아들었을 때만이다 */
   private openAmend(turn: Turn, counterpartyId: string | null): string | null {
     const [only, ...more] = turn.open;
     if (!only || more.length || /\[NAME_\d+\]/.test(turn.user) || picksByDate(turn.user)) return null;
-    return counterpartyId === null || counterpartyId === only[1].counterpartyId ? only[0] : null;
+    if (counterpartyId === null) return !turn.frameRefs.size && plainFix(turn.user) ? only[0] : null;
+    return counterpartyId === only[1].counterpartyId ? only[0] : null;
   }
 
   /** 열린 수정 카드의 값을 바꾸는 일. 카드가 정해졌으니 이번 말의 금액은 이번 말만으로 읽는다 */
@@ -986,7 +987,7 @@ export class PhoneChat {
     const unread = unreadAmount(s.red, turn.user.split(PICKED)[0]!, s.asked === null || s.asked === 'amount');
     const open = (asked === 'which_card' || asked === 'counterparty') && fixesIssued(turn.user) && !unread ? this.openAmend(turn, null) : null;
     if (open) return this.didAmend(this.exec(st, copy, now, this.amendCard(s, turn, open, null, null), turn));
-    if ((asked === 'which_card' || asked === 'counterparty') && !unread && fixesDay(turn.user, kstDate(this.ports.now()))) return this.didAmend(this.exec(st, copy, now, this.amendNamed(s, turn, null, amountRole([turn.user], []).token), turn));
+    if ((asked === 'which_card' || asked === 'counterparty') && !unread && fixesDay(turn.user, kstDate(this.ports.now()))) return this.didAmend(this.exec(st, copy, now, this.amendNamed(s, turn, null, null), turn));
     const token = unread ? null : changeAnswer(turn.said);
     const lost = token !== null && [...turn.done.values()].every((o) => o.status === 'no_such_draft');
     if (!lost && !(asked === 'which_card' && fixesIssued(turn.user))) return null;
@@ -1130,7 +1131,7 @@ export class PhoneChat {
     if (!res && !cp && !call.issued) return out('needs_input', null, ['counterparty']);
     if (res && res.kind === 'receivables') return out('not_amendable');
     const pool = newestFirst(res ? res.rows : copy.issued);
-    const rows = cp ? pool.filter((x) => x.counterpartyId === cp.id || (x.counterpartyId === null && x.counterparty === cp.name)) : res ? pool : pool.filter((x) => (x.issueDate ?? x.date).endsWith(call.issued!));
+    const rows = cp ? pool.filter((x) => x.counterpartyId === cp.id || (x.counterpartyId === null && x.counterparty === cp.name)) : res ? pool : pool.filter((x) => [x.date, x.issueDate].some((d) => d?.endsWith(call.issued!)));
     if (!res && !cp && rows.length !== 1) return out('needs_input', null, ['counterparty']);
     if (!rows.length) return out(copy.issuedFrom ? 'partial' : 'empty');
     const sources = amendSourcesOf(copy, rows);

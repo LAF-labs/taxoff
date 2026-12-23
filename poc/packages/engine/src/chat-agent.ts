@@ -28,7 +28,7 @@ import {
   type ToolCall,
 } from '@sax/model';
 import type { Egress } from '@sax/net';
-import { leftOverText, PHONE_AMEND_TEXT, PHONE_NUMBER_TEXT, BACKGROUND_STOP, BACKGROUND_TEXT, BOARD_DEADLINES, CHAT_CALL_UNTIL_MS, TAB_SITE_LABEL, INBOX_LABEL, type InboxKind, RUN_STATE_TEXT, stuck, type StopWay, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, personalLoginText, counterpartiesNamed, partlyNamed, CP_CHOICES_MAX, counterpartyChoiceText, parseKrw, pickCounterparty, routeAck, saidAgain, saidShowDoc, saidBundle, saidTrend, hearAnswer, saidCounterparties, PICKED, refused, takenAsName, onlySwaps, unreadAmount, ownAmountWord, unsaidAmount, meansPastMoney, pricedGoods, type PricedGoods, saidTotal, amendAmountSaid, amountRole, amountToken, answersChange, asksOrder, asksNew, fillingOrder, fixesDay, fixesIssued, correctsIssued, followsChange, leavesOutAmount, itemWithoutCount, summedItem, isDraftAmount, newInvoiceFor, picksByDate, vatSaid, newCardVatSaid, rememberedVat, asksForAmount, saidInvoiceDay, saidNew, saysChange, type AmendAmountSaid, type CardAmount, type OpenScreen, REMARK_SCOPES, type RemarkScope, CP_INFO_ABOUT, type CpInfoAbout, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, OPEN_SITES, type OpenSite, WEB_BANKS, type WebBank, CARD_KINDS, type CardKind, type CertCode, aheadDate, koDate, dayFromNumber, draftDate, saidOtherDay, saidWriteDate, shortDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed, changeAnswer, quantitySaid, saysTotal, saysUnitPrice, parseQuantity, countThenTotal } from '@sax/chat-core';
+import { leftOverText, PHONE_AMEND_TEXT, PHONE_NUMBER_TEXT, BACKGROUND_STOP, BACKGROUND_TEXT, BOARD_DEADLINES, CHAT_CALL_UNTIL_MS, TAB_SITE_LABEL, INBOX_LABEL, type InboxKind, RUN_STATE_TEXT, stuck, type StopWay, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, personalLoginText, counterpartiesNamed, partlyNamed, CP_CHOICES_MAX, counterpartyChoiceText, parseKrw, pickCounterparty, routeAck, saidAgain, saidShowDoc, saidBundle, saidTrend, hearAnswer, saidCounterparties, PICKED, refused, takenAsName, onlySwaps, unreadAmount, ownAmountWord, unsaidAmount, meansPastMoney, pricedGoods, type PricedGoods, saidTotal, amendAmountSaid, amountRole, amountToken, answersChange, asksOrder, asksNew, fillingOrder, fixesDay, fixesIssued, plainFix, correctsIssued, followsChange, leavesOutAmount, itemWithoutCount, summedItem, isDraftAmount, newInvoiceFor, picksByDate, vatSaid, newCardVatSaid, rememberedVat, asksForAmount, saidInvoiceDay, saidNew, saysChange, type AmendAmountSaid, type CardAmount, type OpenScreen, REMARK_SCOPES, type RemarkScope, CP_INFO_ABOUT, type CpInfoAbout, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, OPEN_SITES, type OpenSite, WEB_BANKS, type WebBank, CARD_KINDS, type CardKind, type CertCode, aheadDate, koDate, dayFromNumber, draftDate, saidOtherDay, saidWriteDate, shortDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed, changeAnswer, quantitySaid, saysTotal, saysUnitPrice, parseQuantity, countThenTotal } from '@sax/chat-core';
 import { CHAT_SCOPE_IDLE_MS, ChatTokenMaps, TOKEN_RE, chatDayOf, detokenize, nextChatDayAt, type Redactor } from '@sax/redaction';
 import { ChatError, ChatScope, SCOPE_SPENT, chatSecretShaped, errorOf, thrownErrorOf, type ChatErrorCode } from './chat.ts';
 import { ledgerRecords, registerLedgerRecords } from './ledger-records.ts';
@@ -1162,7 +1162,7 @@ export class ChatAgent {
     if (turn.frameRefs.size || turn.done.has(key)) return null;
     const open = (r.ask === 'which_card' || r.ask === 'counterparty') && fixesIssued(turn.user) && !this.unread(s, turn) ? this.openAmend(turn, null) : null;
     if (open) return this.callAmend(turn, this.amendCard(s, turn, open, null, null), callId);
-    if ((r.ask === 'which_card' || r.ask === 'counterparty') && !this.unread(s, turn) && fixesDay(turn.user, kstDate(this.now()))) return this.callAmend(turn, this.amendNamed(s, turn, null, amountRole([turn.user], []).token), callId);
+    if ((r.ask === 'which_card' || r.ask === 'counterparty') && !this.unread(s, turn) && fixesDay(turn.user, kstDate(this.now()))) return this.callAmend(turn, this.amendNamed(s, turn, null, null), callId);
     const spoken = [...s.transcript.map((t) => t.user), turn.user];
     const token = this.unread(s, turn) ? null : changeAnswer(spoken);
     const lost = token !== null && [...turn.done.values()].every((o) => o.status === 'no_such_draft');
@@ -1180,11 +1180,12 @@ export class ChatAgent {
     return { kind: 'tools', calls: [{ callId: callId ?? key, ...call }] };
   }
 
-  /** 지금 한 말이 가리키는 열린 수정 카드. 열린 것이 하나이고, 이번 말이 거래처나 날짜로 계산서를 새로 부르지 않았을 때다 */
+  /** 지금 한 말이 가리키는 열린 수정 카드. 열린 것이 하나이고, 이번 말이 거래처나 날짜로 계산서를 새로 부르지 않았을 때다. 모델이 거래처를 주지 않았으면 말 전체를 알아들었을 때만이다 */
   private openAmend(turn: Turn, counterpartyId: string | null): string | null {
     const [only, ...more] = turn.amends;
     if (!only || more.length || /\[NAME_\d+\]/.test(turn.user) || picksByDate(turn.user)) return null;
-    return counterpartyId === null || counterpartyId === only[1] ? only[0] : null;
+    if (counterpartyId === null) return !turn.frameRefs.size && plainFix(turn.user) ? only[0] : null;
+    return counterpartyId === only[1] ? only[0] : null;
   }
 
   /** 열린 수정 카드의 값을 바꾸는 일. 카드가 정해졌으니 이번 말의 금액은 이번 말만으로 읽는다 */
@@ -1321,7 +1322,7 @@ export class ChatAgent {
       !rest.length ? null
       : rest.every((r) => r.o.status === 'discarded') ? CHAT_AGENT_DONE_TEXT.discarded!
       : results.length && rest.every(({ o }) => o.status === 'card_shown' || o.status === 'card_updated' || o.status === 'discarded') ? [fixed, made, certs.length > 0 && CHAT_AGENT_CERT_TEXT(certs)].filter((x) => x).join(' ')
-      : amended && (amended.amount || amended.item || amended.date) ? CHAT_AGENT_DONE_TEXT[amended.amount && !amended.card ? 'amend_card_shown' : 'card_updated']!
+      : amended && !amended.card && (amended.amount || amended.item || amended.date) ? CHAT_AGENT_DONE_TEXT[amended.amount ? 'amend_card_shown' : 'card_updated']!
       : (CHAT_AGENT_DONE_TEXT[last!.o.status] ?? CHAT_AGENT_NUMBER_TEXT);
     return { kind: 'did', text: [did, ...personal].filter((x) => x).join(' '), show, ask: null, filtered: 'closed' };
   }

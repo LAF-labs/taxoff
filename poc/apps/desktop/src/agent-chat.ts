@@ -102,7 +102,8 @@ export interface AgentDrafts {
   /** 아직 [발급하기]를 누르지 않은 수정 카드들 */
   openAmends?(): AmendDraft[];
   /** 그 카드에 새로 말한 값만 더한다 */
-  amendSay?(runId: string, said: AmendSaid): void;
+  /** 카드의 값이 말한 대로 바뀌었으면 true */
+  amendSay?(runId: string, said: AmendSaid): boolean;
   /** 수정 발급 패키지(hometax.invoice.amend)를 이 PC가 받아 두었는지. 없으면 카드를 띄우지 않는다(발급하기에서야 실패하지 않게). */
   amendReady?(): boolean;
   /** 말한 금액에 부가세 말이 없을 때 볼 값(설정 > 일반 > 세금계산서 금액) */
@@ -998,15 +999,14 @@ export class AgentChat {
     if (call.card) {
       const runId = s.runOfRef.get(call.card);
       if (!runId || !this.ports.drafts.openAmends?.().some((d) => d.runId === runId)) return out('no_such_draft');
-      this.ports.drafts.amendSay!(runId, this.amendSaid(s, call));
-      return out('amend_card_shown', call.card);
+      return out(this.ports.drafts.amendSay!(runId, this.amendSaid(s, call)) ? 'card_updated' : 'amend_card_shown', call.card);
     }
     const res = call.invoice ? s.results.get(call.invoice) : undefined;
     if (!res && !cp && !call.issued) return out('needs_input', null, ['counterparty']);
     if (res && res.kind !== 'history' && res.kind !== 'sales' && res.kind !== 'receivables') return out('not_amendable');
     const history = await this.ports.issued(cp?.id);
     const pool = res ? res.rows : newestFirst(history);
-    const rows = cp ? pool.filter((x) => x.counterpartyId === cp.id || (x.counterpartyId === null && x.counterparty === cp.name)) : res ? pool : pool.filter((x) => (x.issueDate ?? x.date).endsWith(call.issued!));
+    const rows = cp ? pool.filter((x) => x.counterpartyId === cp.id || (x.counterpartyId === null && x.counterparty === cp.name)) : res ? pool : pool.filter((x) => [x.date, x.issueDate].some((d) => d?.endsWith(call.issued!)));
     if (!res && !cp && rows.length !== 1) return out('needs_input', null, ['counterparty']);
     if (!rows.length) return out('empty');
     const issued = new Map(history.filter((x) => x.approvalNo).map((x) => [x.approvalNo!, x]));

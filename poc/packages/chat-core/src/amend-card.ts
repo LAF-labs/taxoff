@@ -252,6 +252,12 @@ export function amendCardSay(was: AmendCard, heard: AmendSaid, today: string = w
   return withView({ ...next, values: { ...card.values, ...money, ...(v.issueDate ? { issueDate: put.issueDate } : {}), ...(v.item ? { item: put.item } : {}) } });
 }
 
+/** 새로 말한 값대로 카드가 바뀌었는가. 말을 알아듣지 못해 처음 금액으로 되돌린 것은 아니다. */
+export function amendCardMoved(was: AmendCard, now: AmendCard): boolean {
+  const [a, b] = [was.values, now.values];
+  return !now.said.unclear && !!a && !!b && (a.supply !== b.supply || a.tax !== b.tax || a.issueDate !== b.issueDate || a.item !== b.item);
+}
+
 export type AmendPatch =
   | { pick: number }
   | { what: string }

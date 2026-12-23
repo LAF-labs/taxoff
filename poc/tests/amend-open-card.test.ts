@@ -52,14 +52,14 @@ after(async () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-function app() {
+function app(issuedOn: [string, string] = ['2026-12-07', '2026-12-01']) {
   const engine = new ChatAgent(db, { model: gatewayChatAgentModel(new Egress({ env: {}, testOrigins: { gateway: mock.origin }, gateway: { auth: { headers: async () => ({ authorization: 'DPoP device-token', dpop: 'proof' }) }, bundles: catalog.allowEntries() } })), now: () => NOW, closeOnCards: true });
   const host = Object.assign(new EventEmitter(), { rpc: async () => ({}) });
   const runs = new ShellRuns(host as never, { counterparties: () => cps, auth: () => '' });
   const issued = [
     { cp: 0, at: '2026-12-07', no: '20261207-41000012-00000001', supply: 100, tax: 10 },
     { cp: 1, at: '2026-12-01', no: '20261201-41000012-00000002', supply: 500_000, tax: 50_000 },
-  ].map((x) => ({ playbookId: 'hometax.invoice.issue', approvalNo: x.no, counterpartyId: cps[x.cp]!.id, counterpartyName: cps[x.cp]!.name, supply: x.supply, tax: x.tax, issueDate: x.at, item: '용역', startedAt: `${x.at}T01:00:00Z`, finishedAt: `${x.at}T01:05:00Z`, amend: null }));
+  ].map((x) => ({ playbookId: 'hometax.invoice.issue', approvalNo: x.no, counterpartyId: cps[x.cp]!.id, counterpartyName: cps[x.cp]!.name, supply: x.supply, tax: x.tax, issueDate: x.at, item: '용역', startedAt: `${issuedOn[x.cp]}T01:00:00Z`, finishedAt: `${issuedOn[x.cp]}T01:05:00Z`, amend: null }));
   const chat = new AgentChat(agentPorts({
     rpc: async (m, p) => (m === 'chat.step' ? engine.step(p as unknown as StepParams) : { rows: issued, complete: true }),
     route: false,
@@ -140,4 +140,36 @@ it('날짜로 부른 계산서가 하나뿐이면 모델이 거래처를 물어�
   assert.ok(r.kind === 'agent');
   assert.equal(r.ask?.kind, 'counterparty');
   assert.equal(none.cards().length, 0);
+});
+
+it('목록에 없는 거래처나 다른 계산서를 부른 말은 열린 카드를 건드리지도, 다른 거래처의 카드를 열지도 않는다', async () => {
+  for (const text of ['대박상사 5원 줄여 줘', '지난달 거 10원 줄여 줘', '다른 계산서 10원 줄여 줘']) {
+    const t = app();
+    const card = await t.open();
+    await t.say(text, (b) => amend({ amount: amt(b) }));
+    assert.equal(t.runs.get(card.id)!.amend!.values!.supply, 100, text);
+  }
+  const t = app();
+  await t.say('12월 7일 발급한 대박상사 계산서 수정해줘', () => ask('counterparty'));
+  assert.equal(t.cards().length, 0);
+});
+
+it('금액이 말한 대로 바뀌지 않았으면 고쳤다고 하지 않는다', async () => {
+  const t = app();
+  const card = await t.open();
+  const supply = () => t.runs.get(card.id)!.amend!.values!.supply;
+  const text = async (say: string) => {
+    const r = await t.say(say, (b) => amend({ amount: amt(b) }));
+    assert.ok(r.kind === 'agent');
+    return r.text;
+  };
+  assert.deepEqual([await text('10원 줄여 줘'), supply()], ['말씀하신 대로 고쳤어요.', 90]);
+  assert.deepEqual([await text('5원 줄여 줘'), supply()], ['고칠 계산서를 띄워 뒀어요.', 100]);
+});
+
+it('발급한 날이나 작성일이 그날인 계산서가 둘이면 고르지 않고 묻는다', async () => {
+  const t = app(['2026-12-08', '2026-12-07']);
+  const r = await t.say('12월 7일 발급한 계산서 수정해줘', () => ask('counterparty'), () => ask('counterparty'));
+  assert.ok(r.kind === 'agent');
+  assert.deepEqual([r.ask?.kind, t.cards().length], ['counterparty', 0]);
 });

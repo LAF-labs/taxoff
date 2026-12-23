@@ -1,7 +1,7 @@
 import type { DraftResultCard, OutsideSale, ReactionId, RouteStep, ChatStartParams, StepParams, StepResult, VatDue } from '@sax/engine';
 import { kstToday } from './approval-gate.ts';
 import type { AgentChatPorts, AgentPhase, BoardFacts, CashFlowValues, DraftCard, DraftExtraValues, DraftPatch, IssuedAmend, IssuedList, IssuedRow, InvoiceMonth, ReceivableRow } from './agent-chat.ts';
-import type { AmendSaid, AmendSource } from '@sax/chat-core';
+import { amendCardMoved, type AmendSaid, type AmendSource } from '@sax/chat-core';
 import { BACKGROUND_STOP, BOARD_AGAIN_MAX, BOARD_DOCS_MAX, BOARD_DONE_MAX, BOARD_REDO_MAX, BOARD_RUNNING_MAX, certDocOf, certInputsFor, type BackgroundJob, type BoardDone, type BoardRedo, type BoardRun, type BoardTabs, type CertCode, type InboxKind, type RunState, type StopWay } from '@sax/chat-core';
 import type { ToolOutput } from '@sax/engine';
 import { isInvoicePlaybook } from './run-history.ts';
@@ -303,7 +303,10 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
         },
         ...(w.runs.sayAmendCard ? {
           openAmends: () => w.runs.list().filter((r) => r.amend && r.status === 'draft').map((r) => ({ runId: r.id, counterpartyId: r.counterparty.id })),
-          amendSay: (runId: string, said: AmendSaid) => void w.runs.sayAmendCard!(runId, said),
+          amendSay: (runId: string, said: AmendSaid) => {
+            const was = w.runs.list().find((r) => r.id === runId)!.amend!;
+            return amendCardMoved(was, w.runs.sayAmendCard!(runId, said).amend!);
+          },
         } : {}),
         ...(w.amendReady ? { amendReady: w.amendReady } : {}),
         vatDefault: () => w.runs.vatDefault?.() ?? 'separate',

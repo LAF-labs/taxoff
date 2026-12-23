@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { CounterpartyRepo, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
 import { CHAT_AGENT_CANNOT_TEXT, ChatAgent, gatewayChatAgentModel, periodEnd, type DomainCall, type DraftResultCard, type ReportWindow, type StepParams, type StepResult } from '@sax/engine';
-import { amendCardNew, amendCardOriginal, amendCardSay, amendCardUpdate, amendKey, BOARD_DONE_MAX, certDocOf, monthOf, nameCore, type AmendCard } from '@sax/chat-core';
+import { amendCardNew, amendCardOriginal, amendCardMoved, amendCardSay, amendCardUpdate, amendKey, BOARD_DONE_MAX, certDocOf, monthOf, nameCore, type AmendCard } from '@sax/chat-core';
 import { BundleCatalog, CHAT_AGENT, toolsetDigest, toolsetPrefix } from '@sax/model';
 import { Egress } from '@sax/net';
 import { openAIResponsesBody } from '../../services/gateway/src/providers.ts';
@@ -312,7 +312,12 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
           return { runId, ...(open ? { open: true as const } : {}) };
         },
         openAmends: () => [...amendCards].map(([runId, x]) => ({ runId, counterpartyId: (amendCardOriginal(x) ?? x.originals[0]!).counterpartyId })),
-        amendSay: (runId, said) => putAmend(runId, amendCardSay(amendCards.get(runId)!, said, today())),
+        amendSay: (runId, said) => {
+          const was = amendCards.get(runId)!;
+          const now = amendCardSay(was, said, today());
+          putAmend(runId, now);
+          return amendCardMoved(was, now);
+        },
       },
       issued: () => {
         const app = new Set(L.issued.map((r) => `${r.cp} ${r.date} ${r.total}`));
