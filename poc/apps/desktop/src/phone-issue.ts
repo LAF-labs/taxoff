@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import type { AddressTurn } from '@sax/engine';
 import { retryingOnWindows } from '@sax/platform';
 import { certChoices, certDocByCode, certInputsFor, CERT_PERIOD_VALUE, CERT_PICK_KEYS, type CertCode } from '@sax/chat-core';
 import { AMEND_PLAYBOOK, CERT_PLAYBOOK, checkIssueRequest, COUNTERPARTY_SAVE, ISSUE_PLAYBOOK, parseAmendInputs, parseCounterpartySave, parseVatDefault, ulid, VAT_DEFAULT_PLAYBOOK, type VatDefault, type CmdAckBody, type CmdRejectReason, type CmdRunBody, type PhoneAmendRequest, type PhoneCounterpartySave, type PhoneIssueRequest, type RunEventBody, type RunPhase } from '@sax/remote';
@@ -6,6 +7,7 @@ import { kstToday } from './approval-gate.ts';
 import { issueUnsure } from './issue-check.ts';
 import type { RemoteFeature } from './remote-kill.ts';
 import type { Counterparty, RunView } from './shell-model.ts';
+import { ADDRESS_ASK } from './shell-runs.ts';
 
 const UUID4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const APPROVAL_NO = /^[0-9-]{8,40}$/;
@@ -96,6 +98,14 @@ export function parseSimpleAnswer(v: unknown): { op: 'request'; d: { provider: s
   const m = typeof v === 'string' ? SA_REQ.exec(v) : null;
   return m ? { op: 'request', d: { provider: m[1]!, birth: m[3]!, phone: m[4]!, name: m[5]!, ...(m[2] ? { carrier: m[2].toUpperCase() } : {}) } } : null;
 }
+
+export function parseAddressAnswer(v: unknown): { op: 'find'; search: string } | { op: 'pick'; row: number; detail: string } | { op: 'stop' } | null {
+  if (v === 'ad1:stop') return { op: 'stop' };
+  const m = typeof v === 'string' ? /^ad1:(?:find:(.+)|pick:(\d{1,2}):(.*))$/u.exec(v) : null;
+  if (!m) return null;
+  return m[1] === undefined ? { op: 'pick', row: Number(m[2]), detail: m[3]! } : { op: 'find', search: m[1] };
+}
+
 function turnCode(h: NonNullable<RunView['handoff']>, r?: RunView): string {
   if (h.code === 'login.simple_sent' && r?.simpleAuth && /^[a-z]{2,10}$/.test(r.simpleAuth.provider)) return `login.simple_sent.${r.simpleAuth.provider}`;
   if (h.code && TURN_CODE.test(h.code) && h.code.length <= 40) return h.code;
@@ -172,6 +182,12 @@ export interface PhoneIssuePorts {
   retryCert?: (id: string) => Promise<unknown>;
   checkIssue?: (id: string) => void;
   simpleAuth?: (id: string, op: 'request' | 'complete', d?: { provider: string; name: string; birth: string; phone: string; carrier?: string }) => Promise<unknown>;
+  address?: {
+    read: (id: string) => Promise<AddressTurn | null>;
+    find: (id: string, search: string) => Promise<AddressTurn | null>;
+    pick: (id: string, road: string, detail: string) => Promise<unknown>;
+    stop: (id: string) => Promise<unknown>;
+  };
   /** 서명 정책 킬스위치(D08 §9.8). secret_relay가 꺼지면 폰에 간편인증 정보를 묻지도 받지도 않는다. */
   allows?: (f: RemoteFeature) => boolean;
   get: (id: string) => RunView | undefined;
@@ -210,6 +226,7 @@ export interface PhoneRun {
 interface Tracked extends Omit<PhoneRun, 'id'> {
   last: string;
   simpleReq?: string;
+  address?: { reqId: string; rows: string[] };
   rev: number;
   deniedByPhone?: boolean;
   /** 끝(완료·멈춤)을 이미 알렸다. 뒤이어 오는 메일 결과로는 다시 깨우지 않는다. */
@@ -219,6 +236,7 @@ interface Tracked extends Omit<PhoneRun, 'id'> {
 export class PhoneIssue {
   #o: PhoneIssuePorts;
   #sinks = new Map<string, PhoneSink>();
+  #pickers = new Set<string>();
   #runs = new Map<string, Tracked>();
   #queue: Promise<void> = Promise.resolve();
   #today = new Map<string, { day: string; n: number }>();
@@ -236,8 +254,10 @@ export class PhoneIssue {
     return u?.day === kstToday(this.#now()) ? u.n : 0;
   }
 
-  attach(pairId: string, sink: PhoneSink): void {
+  attach(pairId: string, sink: PhoneSink, can: { address?: boolean } = {}): void {
     this.#sinks.set(pairId, sink);
+    if (can.address) this.#pickers.add(pairId);
+    else this.#pickers.delete(pairId);
     for (const [id, t] of this.#runs) {
       if (t.pairId !== pairId) continue;
       const r = this.#o.get(id);
@@ -350,6 +370,7 @@ export class PhoneIssue {
         t.simpleReq ??= ulid(this.#now());
         (sink.send as unknown as (ty: string, b: object) => unknown)('human.request', { runId: t.runId, stepId: 's7e', reqId: t.simpleReq, kind: 'manual', prompt: 'simple_auth', ttl: 600 });
       }
+      if (ev.event === 'turn' && ev.code === ADDRESS_ASK) void this.#askAddress(r.id, t);
     } catch {
       this.#log('event_send_failed');
       return;
@@ -387,11 +408,50 @@ export class PhoneIssue {
     return false;
   }
 
+  async #askAddress(id: string, t: Tracked, turn?: AddressTurn | null): Promise<void> {
+    if (!this.#o.address || !this.#pickers.has(t.pairId)) return;
+    try {
+      const a = turn ?? (await this.#o.address.read(id));
+      if (!a) return;
+      if (turn || !t.address || t.address.rows.join('\n') !== a.rows.join('\n')) t.address = { reqId: ulid(this.#now()), rows: a.rows };
+      const address = { search: a.search, rows: a.rows, detail: a.detail, ...(a.road ? { road: a.road } : {}) };
+      const sink = this.#sinks.get(t.pairId);
+      if (!sink) return;
+      (sink.send as unknown as (ty: string, b: object) => unknown).call(sink, 'human.request', { runId: t.runId, stepId: 's14h', reqId: t.address.reqId, kind: 'manual', prompt: 'address', ttl: 600, address });
+    } catch {
+      this.#log('address_send_failed');
+    }
+  }
+
+  async #answerAddress(pairId: string, body: { runId?: unknown; reqId?: unknown }, a: NonNullable<ReturnType<typeof parseAddressAnswer>>): Promise<boolean> {
+    const at = [...this.#runs].find(([, x]) => x.pairId === pairId && x.runId === body.runId && !!x.address);
+    const r = at && this.#o.get(at[0]);
+    if (!at || !this.#o.address || r?.status !== 'turn' || r.handoff?.code !== ADDRESS_ASK) return (this.#log('address_unknown'), false);
+    const [id, t] = at;
+    try {
+      if (a.op === 'stop') await this.#o.address.stop(id);
+      else if (a.op === 'find') await this.#askAddress(id, t, await this.#o.address.find(id, a.search));
+      else {
+        const road = t.address!.reqId === body.reqId ? t.address!.rows[a.row] : undefined;
+        if (!road) throw new Error('address.not_listed');
+        await this.#o.address.pick(id, road, a.detail);
+      }
+      this.#log(`address_${a.op}`);
+      return true;
+    } catch {
+      this.#log('address_failed');
+      await this.#askAddress(id, t);
+      return false;
+    }
+  }
+
   #relaysHuman(): boolean {
     return !!this.#o.simpleAuth && this.#o.allows?.('secret_relay') !== false;
   }
 
   async human(pairId: string, sink: PhoneSink, body: { runId?: unknown; reqId?: unknown; value?: unknown }): Promise<boolean> {
+    const address = parseAddressAnswer(body?.value);
+    if (address) return this.#answerAddress(pairId, body, address);
     const at = [...this.#runs].find(([, x]) => x.pairId === pairId && x.runId === body?.runId && !!x.simpleReq && x.simpleReq === body?.reqId);
     if (!at || !this.#relaysHuman()) return (this.#log('human_unknown'), false);
     const [id, t] = at;

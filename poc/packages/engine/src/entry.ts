@@ -319,6 +319,12 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
     const d = op === 'request' ? { provider: String(params.provider ?? ''), name: String(params.name ?? ''), birth: String(params.birth ?? ''), phone: String(params.phone ?? ''), ...(typeof params.carrier === 'string' ? { carrier: params.carrier } : {}) } : undefined;
     return runs.simpleAuth(String(params.runId), op, d);
   }
+  if (method === 'run.address' || method === 'run.addressFind' || method === 'run.addressPick') {
+    if (!runs) throw new Error('runs_not_ready');
+    const runId = String(params.runId);
+    if (method === 'run.addressPick') return runs.pickAddress(runId, String(params.road ?? ''), String(params.detail ?? ''));
+    return method === 'run.address' ? runs.address(runId) : runs.findAddress(runId, String(params.search ?? ''));
+  }
   if (method === 'run.resume' || method === 'run.manualDone') {
     if (!runs) throw new Error('runs_not_ready');
     return method === 'run.resume' ? runs.resume(String(params.runId)) : runs.manualDone(String(params.runId));

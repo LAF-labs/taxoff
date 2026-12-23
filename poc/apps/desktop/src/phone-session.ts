@@ -71,7 +71,7 @@ export function phoneSession(o: PhoneSessionOptions): PhoneSessionHook {
       live.set(pairId, ch);
       const sink = sinkFor(ch, have);
       sinks.set(ch, sink);
-      if (have.has(CAP.issue)) o.issue.attach(pairId, sink);
+      if (have.has(CAP.issue)) o.issue.attach(pairId, sink, { address: have.has(CAP.address) });
       if (approves(ch)) o.approve!.gate.attach(pairId, sink);
       if (have.has(CAP.copy) && o.allows('query')) await sendCopy(pairId, ch, have);
       if (o.docs && have.has(CAP.docs) && o.allows('file_offer')) void o.docs.open(ch);

@@ -41,7 +41,8 @@ import { CERT_ALERT_MSG_CSS, CERT_ALERT_OK_CSS, CERT_FRAME_CSS, CertSecretPort, 
 import type { SecretVault } from '../driver/secret.ts';
 import { PopupLookupPort } from '../driver/lookup.ts';
 import { PlaywrightPageReader } from '../driver/reader.ts';
-import { gov24Address } from '../cert.ts';
+import { rowNames } from '../core/pick.ts';
+import { ADDRESS_ASK, ADDRESS_ROWS, type AddressTurn, type CertAddress } from '../cert.ts';
 import { PlaywrightScreenSource } from '../driver/screen.ts';
 import { PortalClock } from '../driver/portal-clock.ts';
 import { wireRun, type RunWiring } from '../driver/wire.ts';
@@ -105,7 +106,8 @@ export interface IrRunInput {
   ir: IrPackage;
   portal: PortalConfig;
   rate: RateGuard;
-  profile: { id: string; bizNo: string; signMethod: string | null; certName?: string | null; address?: string | null };
+  profile: { id: string; bizNo: string; signMethod: string | null; certName?: string | null; address?: (CertAddress & { settled: boolean }) | null };
+  keepAddress?: (a: CertAddress) => void;
   profileWrite?: (field: 'certName', value: string) => Promise<boolean>;
   kind?: 'invoice' | 'cert' | 'report';
   rehearsal?: boolean;
@@ -167,6 +169,7 @@ export const WARM_DONE = 'warm.ready';
 export const HANDOFF_CAP_MS = 30 * 60_000;
 /** 실행 전체 수명 상한(대기 포함). 넘으면 사람 대기 중이면 run.handoff_timeout, 서명 차례면 verify(부장 결정 2026-11-11). */
 export const RUN_LIFETIME_MS = 2 * 60 * 60_000;
+const addressVars = (a: CertAddress, settled: boolean) => ({ addressSearch: a.search, addressRoad: settled ? a.road : '', addressDetail: settled ? a.detail : '' });
 type HandoffCommand = 'resume' | 'manual' | 'stop' | 'cap' | 'halted';
 const LISTED_SINCE = 'verify.listed_since';
 
@@ -299,6 +302,10 @@ export class IrRun {
   private cmdWake: ((c: HandoffCommand) => void) | null = null;
   private waitingState: RunStateName | null = null;
   private waitingCode: string | null = null;
+  private setAddress: ((a: CertAddress, settled: boolean) => void) | null = null;
+  private asked: CertAddress | null = null;
+  private addressTurn: AddressTurn | null = null;
+  private addressOpened: ((t: AddressTurn | null) => void) | null = null;
   private lockAsked = false;
   private readonly secretAbort = new AbortController();
   private readonly stopAbort = new AbortController();
@@ -398,6 +405,34 @@ export class IrRun {
     this.i.journal('run.simple_auth', { op, ok: r.ok, ...(r.ok ? {} : { code: r.code }) });
     if (!r.ok) return r;
     return this.command('resume');
+  }
+
+  get address(): AddressTurn | null {
+    return this.cmdWake ? this.addressTurn : null;
+  }
+
+  async findAddress(search: string): Promise<AddressTurn | null> {
+    if (!this.address) return null;
+    this.asked = { search, road: '', detail: '' };
+    this.setAddress!(this.asked, false);
+    const opened = new Promise<AddressTurn | null>((resolve) => (this.addressOpened = resolve));
+    this.command('resume');
+    return opened;
+  }
+
+  pickAddress(road: string, detail: string): { ok: boolean; code?: string } {
+    const turn = this.address;
+    if (!turn) return { ok: false, code: 'not_handed_off' };
+    if (!turn.rows.includes(road)) return { ok: false, code: 'address.not_listed' };
+    this.asked = { search: turn.search, road, detail };
+    this.setAddress!(this.asked, true);
+    this.i.keepAddress?.(this.asked);
+    return this.command('resume');
+  }
+
+  private showAddress(t: AddressTurn | null): void {
+    this.addressOpened?.(t);
+    this.addressOpened = null;
   }
 
   private waitCommand(ms: number): Promise<HandoffCommand> {
@@ -530,8 +565,8 @@ export class IrRun {
     this.wiring = await wireRun({ page, reader, enforcer, actuator: act, domains, ...(closeWindows.length ? { closeWindows, journal: i.journal } : {}) });
 
     const p = i.profile;
-    const address = gov24Address(p.address);
-    const scope = newScope({ inputs: i.inputs, profile: { bizNo: p.bizNo, signMethod: p.signMethod ?? DEFAULT_SIGN_METHOD, ...(p.certName ? { certName: p.certName } : {}), ...address }, intentId: i.intentId });
+    const address = p.address;
+    const scope = newScope({ inputs: i.inputs, profile: { bizNo: p.bizNo, signMethod: p.signMethod ?? DEFAULT_SIGN_METHOD, ...(p.certName ? { certName: p.certName } : {}), ...(address ? addressVars(address, address.settled) : {}) }, intentId: i.intentId });
     let tokenP: Promise<RunToken> | null = null;
     const runToken = (): Promise<RunToken> => {
       tokenP ??= (i.ir.runTokenFor ? i.ir.runTokenFor(i.runId) : Promise.resolve(i.ir.runToken ?? (i.runId as RunToken))).catch((e: unknown) => {
@@ -543,7 +578,11 @@ export class IrRun {
     const redactor = new Redactor({ runId: i.runId });
     registerLedgerRecords(redactor, i.db);
     const addReadName = (v: string | undefined) => v && redactor.addName(v);
-    for (const v of [address?.addressRoad, address?.addressDetail]) addReadName(v);
+    for (const v of [address?.road, address?.detail]) addReadName(v);
+    this.setAddress = (a, settled) => {
+      for (const v of [a.search, a.road, a.detail]) addReadName(v);
+      scope.profile = { ...scope.profile, ...addressVars(a, settled) };
+    };
     const day = { spent: false };
     const locateBudget = { spent: false, day };
     const pageAiBudget = { spent: false, day };
@@ -694,7 +733,7 @@ export class IrRun {
     let formTurn = false;
     let blind = false;
     let handed: { at: number; day: string } | null = null;
-    let usedAtLogin = false;
+    let filedInTurn = false;
     const commitPaths = new EndpointClassifier(dict.commitEndpoints.map(({ match: { method, host, pathPattern }, ...e }) => ({ ...e, match: { method, pathPattern, ...(host ? { host } : {}) } })), [], domains);
     const portalDay = (at: number) => kstDay(at + portalAhead());
     const portalTurn = (at = clock.now()) => ({ at, day: portalDay(at) });
@@ -724,7 +763,7 @@ export class IrRun {
         formRow = false;
         commit.ledgerEffect('ledger.not_committed{window}', sole);
       }
-      formOpened = formTurn = usedAtLogin = blind = false;
+      formOpened = formTurn = filedInTurn = blind = false;
       handed = null;
     };
     const pdfCheck = async (f: { stepId: string; fileId: string; docType: string }): ReturnType<NonNullable<SavePdfDeps['check']>> => {
@@ -781,7 +820,7 @@ export class IrRun {
       }).then((j) => j.result);
       const result = await look.finally(() => (this.checking = false));
       if (result === 'not_committed') {
-        approved = blind = usedAtLogin = false;
+        approved = blind = filedInTurn = false;
         handed = null;
         i.phase('verify', 'done');
       }
@@ -1000,13 +1039,15 @@ export class IrRun {
             }
           }
         }
+        const asksAddress = out.code === ADDRESS_ASK;
         const atLogin = loginSteps.has(out.at ?? '');
+        const appHolds = atLogin || asksAddress;
         const guarded = !!soleVerify && !!soleGate && !approved && (!atLogin || !!book.firstListed(soleVerify.id));
         const lockTurn = out.code === ISSUE_LOCKED_ELSEWHERE || out.code === ISSUE_LOCK_UNAVAILABLE;
         if (guarded && !book.firstListed(soleVerify.id)) await readList(this.stopAbort.signal);
         const first = guarded && sinceFirst();
         const turn = portalTurn();
-        if (guarded && !atLogin) {
+        if (guarded && !appHolds) {
           handed ??= turn;
           formOpened = true;
           formTurn ||= !lockTurn;
@@ -1014,14 +1055,22 @@ export class IrRun {
           if (kind !== 'cert' && !formRow && !ledgerStates().some((x) => x !== 'not_committed')) formRow = commit.handedOver(sole!, { blind, at: handed.at });
         }
         if (kind !== 'report' && !atLogin) await sendOnce(true);
-        i.handoff?.({ phase: turnPhase, ...(out.code ? { code: out.code } : {}), stepId: out.at, ...(guarded && !atLogin ? { formOpen: true } : {}) });
+        if (asksAddress) {
+          const known = this.asked ?? p.address;
+          const rows = await rowNames(env, ADDRESS_ROWS).catch((): string[] => []);
+          rows.forEach(addReadName);
+          this.addressTurn = { search: known?.search ?? '', rows, road: known && rows.includes(known.road) ? known.road : null, detail: known?.detail ?? '' };
+        } else this.addressTurn = null;
+        i.handoff?.({ phase: turnPhase, ...(out.code ? { code: out.code } : {}), stepId: out.at, ...(guarded && !appHolds ? { formOpen: true } : {}) });
         enforcer.pauseClock();
         const onRequest = (r: Request) => {
-          if (atLogin && soleGate && commitPaths.classify({ url: r.url(), method: r.method() }).kind === 'commit') usedAtLogin = true;
+          if (appHolds && soleGate && commitPaths.classify({ url: r.url(), method: r.method() }).kind === 'commit') filedInTurn = true;
         };
         page.context().on('request', onRequest);
-        const cmd = await (left > 0 ? this.waitCommand(left) : Promise.resolve('cap' as const)).finally(() => page.context().off('request', onRequest));
-        if (atLogin && usedAtLogin) {
+        const waiting = left > 0 ? this.waitCommand(left) : Promise.resolve('cap' as const);
+        this.showAddress(this.address);
+        const cmd = await waiting.finally(() => page.context().off('request', onRequest));
+        if (appHolds && filedInTurn) {
           handed ??= turn;
           blind ||= !first;
         }
@@ -1041,7 +1090,7 @@ export class IrRun {
           break;
         }
         i.journal('run.resumed', { stepId: out.at ?? '', how: cmd });
-        if (cmd === 'resume' && guarded && !lockTurn) {
+        if (cmd === 'resume' && guarded && !lockTurn && !(asksAddress && !filedInTurn)) {
           const now = await readList(this.stopAbort.signal);
           if ((blind && !(now.ok && noneListed())) || !covers()) closeUnknown();
           blind = false;
@@ -1055,7 +1104,7 @@ export class IrRun {
       const byHand = !!i.paper && (filed as FiledBy) === 'hand';
       formRow = false;
       const row = sole && kind !== 'cert' ? i.ledger.get(i.intentId, sole) : null;
-      const onlyWindow = row?.state === 'in_doubt' ? row.reason === 'window' : (formOpened || usedAtLogin) && !ledgerStates().some((x) => x !== 'not_committed');
+      const onlyWindow = row?.state === 'in_doubt' ? row.reason === 'window' : (formOpened || filedInTurn) && !ledgerStates().some((x) => x !== 'not_committed');
       const canLook = out.state !== 'InDoubt' && !this.halted && !page.isClosed();
       if (soleVerify && (onlyWindow || (canLook && ledgerStates().includes('in_doubt')))) {
         if (onlyWindow && !approved) sinceFirst();
@@ -1074,6 +1123,7 @@ export class IrRun {
         }
       }
     } finally {
+      this.showAddress(null);
       await sendOnce(false);
       page.off('crash', this.pageGone);
       page.off('close', this.pageGone);

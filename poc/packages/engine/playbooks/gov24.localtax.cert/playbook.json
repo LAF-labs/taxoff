@@ -138,36 +138,39 @@
   },
   {
    "id": "s13",
+   "type": "wait",
+   "for": "idle",
+   "timeoutMs": 15000,
+   "loopGuard": {
+    "max": 2
+   }
+  },
+  {
+   "id": "s14x",
    "type": "branch",
    "on": {
-    "all": [
-     {
-      "profileHas": "addressRoad"
-     },
-     {
-      "profileHas": "addressDetail"
-     }
-    ]
+    "exists": "gov24.address.query"
    },
    "cases": {
-    "true": "s14w"
+    "true": "s14z"
    },
-   "default": "s14h"
+   "default": "s14w"
   },
   {
    "id": "s14h",
+   "type": "handoff",
+   "reason": "gov24.address",
+   "resumeAt": "s13",
+   "code": "gov24.address_card"
+  },
+  {
+   "id": "s14m",
    "type": "handoff",
    "reason": "gov24.address",
    "resumeAt": "s14r"
   },
   {
    "id": "s14w",
-   "type": "wait",
-   "for": "idle",
-   "timeoutMs": 15000
-  },
-  {
-   "id": "s14x",
    "type": "branch",
    "on": {
     "exists": "gov24.form.addressSearch"
@@ -175,7 +178,7 @@
    "cases": {
     "true": "s14"
    },
-   "default": "s14h"
+   "default": "s14m"
   },
   {
    "id": "s14",
@@ -193,6 +196,17 @@
    "type": "branch",
    "on": {
     "exists": "gov24.address.query"
+   },
+   "cases": {
+    "true": "s14z"
+   },
+   "default": "s14m"
+  },
+  {
+   "id": "s14z",
+   "type": "branch",
+   "on": {
+    "profileHas": "addressSearch"
    },
    "cases": {
     "true": "s14b"
@@ -222,7 +236,7 @@
    "type": "pick",
    "target": "gov24.address.results",
    "by": "$profile.addressRoad",
-   "timeoutMs": 15000,
+   "timeoutMs": 3000,
    "ifNone": "s14h"
   },
   {
@@ -240,14 +254,25 @@
    "cases": {
     "true": "s14j"
    },
-   "default": "s14h"
+   "default": "s14m"
   },
   {
    "id": "s14j",
    "type": "pick",
    "target": "gov24.address.office",
    "timeoutMs": 15000,
-   "ifNone": "s14h"
+   "ifNone": "s14m"
+  },
+  {
+   "id": "s14l",
+   "type": "branch",
+   "on": {
+    "profileHas": "addressDetail"
+   },
+   "cases": {
+    "true": "s14k"
+   },
+   "default": "s14r"
   },
   {
    "id": "s14k",
@@ -304,7 +329,6 @@
     "fieldsFilled": {
      "fields": [
       "addressBase",
-      "addressDetail",
       "rrnDisclosure",
       "purposeKind",
       "purpose",
