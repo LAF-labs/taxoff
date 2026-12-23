@@ -412,7 +412,11 @@ export class AccountService {
     const out = await this.db.tx(async (q) => {
       const row = await this.takePass(q, passId);
       if (typeof row === 'string') return row;
-      return this.movePhone(q, accountId, `phone:${row.ci_hmac}`, this.checkedPhone(row));
+      const phone = this.checkedPhone(row);
+      const moved = await this.movePhone(q, accountId, `phone:${row.ci_hmac}`, phone);
+      const { created_at } = (await q.one<{ created_at: number }>('SELECT created_at FROM accounts WHERE id = $1', [accountId]))!;
+      if (moved === 'moved' && phone && this.d.member!.covers(Number(created_at), this.now())) await this.saveMember(q, accountId, { phone });
+      return moved;
     });
     if (out === 'invalid') fail('account.unauthorized');
     if (out === 'pending') fail('account.pass_pending');
@@ -420,7 +424,7 @@ export class AccountService {
     this.d.onEvent?.('account.phone_changed');
   }
 
-  /** 계정의 번호를 바꾼다. 그 번호의 계정을 이미 쓰고 있으면 'taken', 가입만 하고 쓰지 않았으면 그 계정이 물러난다. */
+  /** 계정의 번호를 바꾼다. 이미 받아 둔 번호만 새 번호로 고치고, 동의 없이 새로 남기지 않는다. 그 번호의 계정을 이미 쓰고 있으면 'taken', 가입만 하고 쓰지 않았으면 그 계정이 물러난다. */
   async movePhone(q: Sql, accountId: string, ci: string, phone: string | null): Promise<'moved' | 'taken'> {
     const me = await q.one<{ status: string; pass_ci_hmac: string | null; created_at: number }>(`SELECT status, pass_ci_hmac, created_at FROM accounts WHERE id = $1${q.forUpdate}`, [accountId]);
     if (me?.status !== 'active') return fail('request.not_found');
@@ -438,7 +442,7 @@ export class AccountService {
       await q.run('UPDATE accounts SET pass_ci_hmac = $2 WHERE id = $1', [accountId, ci]);
       await this.revokeAllSessions(accountId, undefined, q);
     }
-    if (phone && this.d.member?.covers(Number(me.created_at), this.now())) await this.saveMember(q, accountId, { phone });
+    await q.run('UPDATE member_info SET phone_sealed = $2 WHERE account_id = $1 AND phone_sealed IS NOT NULL', [accountId, (phone && this.d.member?.seal(accountId, phone)) || null]);
     return 'moved';
   }
 
