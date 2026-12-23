@@ -819,7 +819,7 @@ export class IrRun {
           commit.handedOver(sole);
         }
         const left = Math.min(capMs, lifeLeft());
-        const phase = PHASE_OF[out.at ?? ''] ?? 'login';
+        const turnPhase = PHASE_OF[out.at ?? ''] ?? (kind === 'cert' || loginSteps.has(out.at ?? '') ? 'login' : phase ?? 'login');
         this.waitingState = out.state;
         this.waitingCode = out.code ?? null;
         const at = stoppedAtOf(ir, out.at ?? null);
@@ -842,7 +842,7 @@ export class IrRun {
           }
         }
         if (kind !== 'report' && !loginSteps.has(out.at ?? '')) await sendOnce(true);
-        i.handoff?.({ phase, ...(out.code ? { code: out.code } : {}), stepId: out.at });
+        i.handoff?.({ phase: turnPhase, ...(out.code ? { code: out.code } : {}), stepId: out.at });
         enforcer.pauseClock();
         const cmd = left > 0 ? await this.waitCommand(left) : 'cap';
         enforcer.resumeClock();
