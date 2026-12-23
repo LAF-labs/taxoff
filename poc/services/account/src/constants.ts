@@ -16,7 +16,7 @@ export const NOTICE = {
 } as const;
 
 export const DEVICE = {
-  maxDesktops: 3,
+  maxDesktops: 2,
   maxMobiles: 3,
   churnWindowDays: 30,
   churnDesktop: 5,
@@ -36,6 +36,8 @@ export const PASS = {
   startsPerIpHour: 20,
   returnsPerIpHour: 40,
   redeemsPerIpHour: 8000,
+  /** 번호 바꾸기는 창을 연 10분 동안 1.5초마다 묻는다 */
+  redeemsPerDeviceHour: 1200,
   sharePutsPerDeviceHour: 30,
   unlocksPerDeviceHour: 5,
 } as const;
@@ -48,6 +50,10 @@ export const SMS = {
   sendsPerPhoneHour: 5,
   sendsPerPhoneDay: 10,
   sendsPerDay: 300,
+  /** 하루 상한은 가입이 끝난 계정 수만큼 늘어난다. 문자만 받고 가입하지 않는 요청은 상한을 올리지 못한다 */
+  sendsPerSignup: 5,
+  noticeFromHour: 9,
+  noticeUntilHour: 20,
   sendTimeoutMs: 10_000,
   lowBalanceWon: 3000,
 } as const;
@@ -99,10 +105,22 @@ export const BILLING = {
   maxFailedCharges: 3,
   orderName: '택스오프 월 구독',
   trialMonths: 1,
+  /** 무료가 끝나기 이만큼 전부터 카드를 받고, 앱과 문자로 한 번 묻는다 */
+  askBeforeMs: 7 * D,
   refundWindowMs: 7 * D,
   pastDueGraceMs: 3 * D,
   refundSettleAfterMs: 5 * 60_000,
   refundSettleForMs: 14 * D,
+} as const;
+
+/** 회원 정보(ADR-108) */
+export const MEMBER = {
+  noticeMs: 30 * D,
+  payerKeepYears: 5,
+  leftPhoneKeepMs: 365 * D,
+  blockedKeepMs: 7 * D,
+  consent: 'member-info-1',
+  businessPutsPerDeviceDay: 60,
 } as const;
 
 export const MS = { H, D };

@@ -308,6 +308,12 @@ export class DeviceSession {
   async cancelDelete(): Promise<void> {
     return this.#retry(() => this.#client.cancelAccountDelete(this.auth));
   }
+  async changePhone(passId: string): Promise<void> {
+    return this.#retry(() => this.#client.changePhone(this.auth, passId));
+  }
+  async tellBusiness(regNo: string): Promise<void> {
+    if (await this.#retry(() => this.#client.wantsBusiness(this.auth))) await this.#client.putBusiness(this.auth, regNo);
+  }
   async #retry<T>(f: () => Promise<T>): Promise<T> {
     try {
       return await f();

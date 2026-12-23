@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import type { Server } from 'node:http';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import { Logger, TokenIssuer, TokenVerifier, createServer, ed25519RawPublic, listen, migrate, openSqlite, type Sql } from '../services/shared/src/index.ts';
-import { AccountService, BILLING, MIGRATIONS_DIR, MockBillingGateway, MockMailSender, TossPaymentGateway, accountRouter, addMonthKst, buildAccount, tossEndpointAllowed } from '../services/account/src/index.ts';
+import { InternalClient, Logger, TokenIssuer, TokenVerifier, createServer, ed25519RawPublic, listen, migrate, openSqlite, type Sql } from '../services/shared/src/index.ts';
+import { AccountService, type AccountDeps, BILLING, MIGRATIONS_DIR, MockBillingGateway, MockMailSender, TossPaymentGateway, accountRouter, addMonthKst, buildAccount, tossEndpointAllowed } from '../services/account/src/index.ts';
 import { Clock, D, H, client, edKey, internalAuth } from './services-kit.ts';
 import { MockPassProvider, type PassProvider } from '../services/account/src/pass.ts';
 import { SmsPassProvider } from '../services/account/src/pass-sms.ts';
+import { SolapiSms } from '../services/account/src/sms-solapi.ts';
+import { MemberInfo } from '../services/account/src/member-info.ts';
 import { MemoryLimiter } from '../services/shared/src/limits.ts';
 import { passChecked } from './services-stack.ts';
 
@@ -24,7 +26,7 @@ interface Env {
   flush: () => Promise<void>;
 }
 
-async function start(o: { pass?: PassProvider } = {}): Promise<Env> {
+async function start(o: { pass?: PassProvider; deps?: Partial<AccountDeps> } = {}): Promise<Env> {
   const clock = new Clock();
   const db = openSqlite();
   await migrate(db, 'account', MIGRATIONS_DIR);
@@ -45,6 +47,7 @@ async function start(o: { pass?: PassProvider } = {}): Promise<Env> {
     onEvent: (n) => void events.push(n),
     defer: (t) => void deferred.push(t),
     now: clock.now,
+    ...o.deps,
   });
   const router = accountRouter({ svc, verifier: new TokenVerifier({ k1: ed25519RawPublic(signKey) }), publicOrigin: ORIGIN, internal: internalAuth() });
   const server = createServer(router, { logger: new Logger('account', () => undefined, clock.now) });
@@ -434,6 +437,153 @@ describe('청약철회 환불·유료 기능 권리(체험 1달)', () => {
   });
 });
 
+describe('무료가 끝나기 7일 전부터 묻는다(ADR-109)', () => {
+  let e: Env;
+  let sms: string[];
+  const member = new MemberInfo({ key: randomBytes(32), from: 0 });
+  beforeEach(async () => {
+    sms = [];
+    e = await start({ deps: { member, askBeforeFreeEnds: true, sms: { send: async (to, text) => void sms.push(`${to} ${text}`) } } });
+  });
+  afterEach(() => e.server.close());
+
+  const join = async (email: string) => {
+    const s = await login(e, email, { trial: true });
+    const id = (await e.svc.session(`Bearer ${s}`)).accountId;
+    await e.db.run('INSERT INTO member_info (account_id, phone_sealed) VALUES ($1, $2) ON CONFLICT (account_id) DO UPDATE SET phone_sealed = excluded.phone_sealed', [id, member.seal(id, '01012345678')]);
+    return { s, id };
+  };
+  const again = (email: string) => login(e, email, { trial: true });
+  const ask = async (s: string) => (await e.req('GET', '/v1/billing/entitlement', { headers: bearer(s) })).json.ask;
+  const tick = async () => {
+    await e.svc.runCharges();
+    await e.svc.noticeFreeEnding();
+    await e.flush();
+    await e.svc.drainNotices();
+  };
+
+  it('무료 중에는 카드를 받지 않고, 7일 전에 문자 한 번, 등록한 카드는 무료가 끝나는 날 처음 청구한다', async () => {
+    const { s, id } = await join('ask@example.com');
+    const end = addMonthKst(e.clock.now());
+    assert.equal(await ask(s), false);
+    const c = await e.req('POST', '/v1/billing/checkout', { headers: bearer(s) });
+    const ref = new URL(c.json.checkoutUrl as string).searchParams.get('ref')!;
+    for (const path of [`/v1/billing/card?ref=${ref}`, `/v1/billing/card/success?customerKey=${ref}&authKey=auth_ok`]) assert.match((await e.req('GET', path)).text, /카드는 2026년 12월 3일부터 등록할 수 있어요/);
+    assert.equal((await st(e, ref)).status, 'pending');
+    await tick();
+    assert.deepEqual(sms, []);
+
+    e.clock.t = end - 7 * D - 1;
+    await tick();
+    assert.deepEqual(sms, []);
+    e.clock.t = end - 7 * D + 12 * H;
+    await tick();
+    assert.deepEqual(sms, [], '밤에는 보내지 않는다');
+    e.clock.t = end - 6 * D;
+    await tick();
+    await tick();
+    assert.deepEqual(sms, ['01012345678 [택스오프] 무료가 12월 10일에 끝나요. PC 앱에서 [계속 쓰기]를 누르면 월 19,900원이에요.']);
+
+    const s2 = await again('ask@example.com');
+    assert.equal(await ask(s2), true);
+    const { ref: r2, done } = await subscribe(e, s2);
+    assert.equal(done.status, 200, done.text);
+    assert.equal(await ask(s2), false);
+    assert.equal(e.pg.charges.length, 0);
+    e.clock.t = end;
+    await tick();
+    await tick();
+    assert.equal(e.pg.charges.length, 1);
+    assert.deepEqual(await st(e, r2), { status: 'active', renewAt: addMonthKst(end) });
+    assert.equal((await e.svc.entitlement(id)).state, 'paid');
+    assert.equal(sms.length, 1);
+  });
+
+  it('카드가 없으면 그날 멈추고, 뒤에 등록하면 바로 청구한다', async () => {
+    const { id } = await join('stop@example.com');
+    e.clock.t = addMonthKst(e.clock.now());
+    assert.equal((await e.svc.entitlement(id)).state, 'none');
+    e.clock.advance(3 * D);
+    const s = await again('stop@example.com');
+    assert.equal(await ask(s), true);
+    await tick();
+    assert.deepEqual(sms, []);
+    await subscribe(e, s);
+    assert.equal(e.pg.charges.length, 1);
+    assert.equal((await e.svc.entitlement(id)).state, 'paid');
+  });
+
+  it('결제 실패와 구독 끝은 메일 대신 문자로, 밤에 난 실패는 아침 9시에 보낸다. 그사이 구독이 끝났으면 실패 문자는 뺀다', async () => {
+    const { s } = await join('smsfail@example.com');
+    await e.db.run('UPDATE accounts SET created_at = created_at - $1', [40 * D]);
+    const { ref } = await subscribe(e, s);
+    await tick();
+    const renew = (await st(e, ref)).renewAt!;
+    e.clock.t = renew + 13 * H;
+    for (let i = 0; i < 3; i++) e.pg.next.push({ ok: false, uncertain: false, code: 'REJECT_CARD_COMPANY' });
+    await tick();
+    assert.deepEqual(sms, []);
+    e.clock.t = renew + D;
+    await tick();
+    assert.deepEqual(sms, ['01012345678 [택스오프] 카드 결제가 안 됐어요. 오늘 다시 결제해요. 카드는 PC 앱 설정 > 계정에서 바꿔요.']);
+    e.clock.t = renew + D + 13 * H;
+    await tick();
+    e.clock.t = renew + 2 * D + 13 * H;
+    await tick();
+    assert.equal((await st(e, ref)).status, 'canceled');
+    e.clock.t = renew + 3 * D;
+    await tick();
+    assert.equal(sms.length, 2);
+    assert.equal(sms.at(-1), '01012345678 [택스오프] 카드 결제가 안 돼서 구독이 끝났어요. PC 앱에서 [계속 쓰기]를 누르면 다시 써요.');
+    assert.ok(!e.mail.outbox.some((m) => m.kind === 'payment_failed' || m.kind === 'subscription_ended'));
+  });
+
+  it('솔라피가 받았는지 모르는 문자는 다시 보내지 않고, 거절된 문자만 다시 보낸다', async () => {
+    let calls = 0;
+    let answer: () => Response = () => { throw new TypeError('timeout'); };
+    const relay = new InternalClient({ base: 'https://relay.test', key: randomBytes(32), fetchFn: async () => (calls++, answer()) });
+    const solapi = new SolapiSms({ apiKey: 'A'.repeat(16), apiSecret: 'b'.repeat(32), sender: '0212345678', relay });
+    e.server.close();
+    e = await start({ deps: { member, askBeforeFreeEnds: true, sms: solapi } });
+    const { id } = await join('lost@example.com');
+    const queue = async () => {
+      calls = 0;
+      await e.db.run('UPDATE accounts SET free_notice_until = NULL WHERE id = $1', [id]);
+      for (let i = 0; i < 6; i++) {
+        await tick();
+        e.clock.t += 10 * 60_000;
+      }
+      return calls;
+    };
+    e.clock.t = addMonthKst(e.clock.now()) - 6 * D;
+    assert.equal(await queue(), 1);
+    answer = () => Response.json({ status: 200, body: { failedMessageList: [{}] } });
+    assert.ok((await queue()) > 1);
+  });
+
+  it('31일에 시작하면 2월은 말일, 3월은 다시 31일에 결제하고 카드 창도 31일로 받는다', async () => {
+    await join('last@example.com');
+    const at = (m: number, d: number) => Date.UTC(2027, m - 1, d, 1) - 9 * H;
+    await e.db.run('UPDATE accounts SET created_at = created_at - $1', [40 * D]);
+    e.clock.t = at(1, 31);
+    const { ref } = await subscribe(e, await again('last@example.com'));
+    for (const next of [at(2, 28), at(3, 31), at(4, 30), at(5, 31)]) {
+      assert.deepEqual(await st(e, ref), { status: 'active', renewAt: next });
+      e.clock.t = next;
+      if (next === at(4, 30)) {
+        e.pg.next.push({ ok: false, uncertain: false, code: 'REJECT_CARD_COMPANY' });
+        await tick();
+        let day: number | undefined;
+        e.pg.billing.cardPage = (o) => ((day = o.start?.billDay), '');
+        await e.req('GET', `/v1/billing/card?ref=${ref}`);
+        assert.equal(day, 31);
+        e.clock.t = next + D;
+      }
+      await tick();
+    }
+  });
+});
+
 describe('한 달 뒤(KST 달력)', () => {
   it('말일 보정·연말', () => {
     const kst = (y: number, m: number, d: number) => Date.UTC(y, m - 1, d, 1) - 9 * H;
@@ -555,7 +705,7 @@ describe('요금 페이지 구독(웹)', () => {
   let e: Env;
   const sent: string[] = [];
   beforeEach(async () => {
-    e = await start({ pass: new SmsPassProvider({ sms: { send: async (_to, text) => void sent.push(text) }, limiter: new MemoryLimiter(Date.now), ciKey: randomBytes(32) }) });
+    e = await start({ pass: new SmsPassProvider({ signupsToday: async () => 0, sms: { send: async (_to, text) => void sent.push(text) }, limiter: new MemoryLimiter(Date.now), ciKey: randomBytes(32) }) });
   });
   afterEach(() => e.server.close());
 

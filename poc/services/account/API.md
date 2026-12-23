@@ -47,7 +47,7 @@
 | `POST /v1/pass/start` | 없음 | `{tag?(b64 32B)}` | `200 {passId, url, expiresInSec:600, windowKey}` | PASS 확인을 시작한다. 앱은 `url`(대행사 창)을 열고 `passId`는 앱만 갖는다. 창 주소에는 거래 번호만 실린다. `windowKey`(hex 64)는 앱이 자기 PASS 창에만 `sax_pass_window` 쿠키(경로 `/v1/pass/`, HttpOnly)로 싣는다(ADR-080 결정 8 개정). `tag`는 이 앱 설치의 비밀이고 HMAC만 남긴다(모의 PASS 신원, ADR-080 결정 8). IP당 시간당 20번 |
 | `POST /v1/pass/start-web` | 없음 | 없음 | `200 {passId, txn, expiresInSec:600}` + `Set-Cookie: sax_pass_window`(경로 `/v1/pass/`, HttpOnly, SameSite=Strict) | 사이트 가입 화면(`/signup`)의 문자 확인 시작. `start`와 같고, 창 키는 쿠키로만 준다. `tag` 없음(전화번호 신원만). `start`와 같은 IP 한도 |
 | `POST /v1/pass/web/send` | 창 키 쿠키 | `{txn, phone}` | `200 {phone, st, exp}` 또는 `200 {warn}` | 문자 확인(`PASS_PROVIDER=sms`)만. 인증번호 6자리를 보낸다. 한도·문구는 문자 확인 창과 같다. 쿠키가 없거나 거래가 끝났으면 `401 account.unauthorized` |
-| `POST /v1/pass/web/verify` | 창 키 쿠키 | `{txn, phone, code, st, exp}` | `200 {}`(확인 끝) 또는 `200 {warn, again}` | 맞으면 거래를 끝내고 `redeem`이 세션을 준다. `again`이면 번호부터 다시 |
+| `POST /v1/pass/web/verify` | 창 키 쿠키 | `{txn, phone, code, st, exp, name?}` | `200 {}`(확인 끝) 또는 `200 {warn, again}` | 맞으면 거래를 끝내고 `redeem`이 세션을 준다. `again`이면 번호부터 다시. `name`은 회원 정보 동의 글을 보인 화면만 보낸다(ADR-108) |
 | `GET /v1/pass/page/:txn` | `sax_pass_window` 쿠키 | — | `200 text/html` | 대행사 창. `sms`는 휴대폰 번호 칸. 쿠키가 그 거래의 창 키가 아니면 `403`(확인하지 못했어요 화면). 끝났거나 만료됐거나 없는 거래는 `404`(시간이 지났어요 화면) |
 | `POST /v1/pass/return` | 대행사 결과의 서명·암호 + `sax_pass_window` 쿠키 | 폼(`application/x-www-form-urlencoded`) | `200 text/html` `data-pass="done"` | 창이 폼을 보낸다. 창 키와 열린 거래를 먼저 확인하고 대행사에 넘긴다. 단계가 남았으면 `200` 다음 화면이다: `sms`는 `step=send`(번호, 문자 1통)에 인증번호 칸, `step=verify`(인증번호)가 틀리면 같은 칸에 "인증번호가 달라요", 3분이 지났거나 5번 틀렸으면 번호 칸에 "인증번호를 다시 받아 주세요", 받기 한도(창마다 5통, 번호마다 시간당 5통·하루 10통, 전체 하루 300통)나 발송 실패면 "잠시 뒤 다시 받아 주세요". 끝나면 CI는 `HMAC(PASS_CI_KEY, "SAX-pass-ci-v1" ‖ 0x00 ‖ CI)`만 남긴다(`sms`의 CI는 `"phone:" ‖ 번호`). 끝난 거래는 바꾸지 않고 끝난 화면(`200`), 만료·사용한 거래는 `404`. 결과가 위조·변조면 `400` `data-pass="failed"`, 쿠키가 그 거래의 창 키가 아니면 `403` `data-pass="failed"`. 앱의 창은 `data-pass` 화면에 닿으면 닫는다. IP당 시간당 40번 |
 | `POST /v1/pass/redeem` | 없음(`passId`) | `{passId}` | `200 {session, expiresInSec, accountId, created}` | 끝난 확인으로 로그인한다. PC 앱은 `accountId`로 이 PC의 주인과 같은 계정인지 본다(ADR-080 결정 6). 같은 CI의 계정이 없으면 만든다(`created: true`, 이메일 없음). `sms`는 `"phone:" ‖ CI HMAC`이 계정이다. 그 번호의 계정이 없고 이 `tag`의 PC가 조각과 함께 맡긴 모의 계정이 있으면 그 계정을 한 번만 이 번호로 옮긴다(`account.pass_phone_linked`). 모의 PASS는 이름과 `tag`로 계정을 찾는다: 이름만으로 만든 옛 계정은 그 계정의 PC가 조각과 함께 맡긴 `tag`로만 들어오고(맡긴 PC가 없으면 이름만으로는 들어오지 못한다), 그 밖에는 이름과 `tag`의 계정이다. `tag`가 없으면 `401`. 세션 방식은 `pass`. 확인은 한 번만 쓴다(다시 쓰면 `401`). 아직 끝나지 않았으면 `409 account.pass_pending`(앱은 1.5초마다 묻는다). IP당 시간당 8000번 |
@@ -67,16 +67,19 @@
 | `GET /v1/account/deletion` | 세션 또는 데스크톱 기기:devlist | — | `200 {deleteAfter: number\|null}` | 탈퇴 예정 시각. 폰 토큰 `403 account.scope_denied` |
 | `POST /v1/account/delete-request` | 세션 또는 데스크톱 기기:devlist | — | `202 {deleteAfter}` | 탈퇴 요청(F-06, 약관 제15조·처리방침 3항). 7일 유예(D09 §2.2 계정 세션만 있는 삭제), 구독이 있으면 바로 해지(PG cancel, 다음 결제 없음), 알림 메일 `account_delete_pending`. 이미 요청 중이면 같은 시각. `GET /v1/me`의 `deleteAfter`로 보인다. 유예가 끝나면 주기 작업이 기기 정지 훅을 부르고 계정 행을 지운다(다른 표는 CASCADE, 이벤트 `account.deleted`) |
 | `POST /v1/account/delete-cancel` | 세션 또는 데스크톱 기기:devlist | — | `204` | 유예 중 취소. 요청이 없으면 `409 account.not_pending`. 해지한 구독은 되살리지 않는다 |
+| `POST /v1/account/phone` | 데스크톱 기기:devlist | `{passId}` | `204` | 새 번호로 문자 확인을 끝낸 `passId`로 이 계정의 번호를 바꾼다(ADR-108). 확인이 아직이면 `409 account.pass_pending`, 다른 회원이 쓰는 번호면 `409 account.phone_taken`. 로그인 세션을 모두 끊는다 |
+| `GET /v1/account/business` | 데스크톱 기기:devlist | — | `200 {collect}` | 사업자번호를 모으는 때인지. `false`면 PC는 번호를 보내지 않는다 |
+| `PUT /v1/account/business` | 데스크톱 기기:devlist | `{regNo(숫자 10자리)}` | `204` | 이 PC에 등록한 사업자번호를 더한다. 모으는 때가 아니면 저장하지 않는다. 결제나 접근에 쓰지 않는다 |
 
 ## 구독(19,900원 한 플랜, ADR-034)
 
 | 메서드·경로 | 인증 | 요청 | 응답 | 오류 |
 |---|---|---|---|---|
-| `POST /v1/billing/checkout` | 세션 또는 데스크톱 기기 토큰(devlist) | — | `200 {checkoutUrl}` | 이미 활성이면 `400 request.param_rejected`. pending·past_due는 같은 PG 참조로 다시(동시 클릭도 같은 참조), 해지 뒤는 새 참조 |
-| `GET /v1/billing/subscription` | 세션 | — | `200 {subscription: {plan:"standard", status, renewAt, amountKrw:19900, period:"month", refund?: {refundableUntil, amountKrw}} \| null, entitlement: {state, until, trialMonths}}` | `entitlement`는 `GET /v1/billing/entitlement`와 같다. `refund`는 지금 청약철회할 수 있을 때만(빌링키 PG) |
+| `POST /v1/billing/checkout` | 세션 또는 기기 토큰(PC는 devlist, 폰은 devices) | — | `200 {checkoutUrl}` | 이미 활성이면 `400 request.param_rejected`. pending·past_due는 같은 PG 참조로 다시(동시 클릭도 같은 참조), 해지 뒤는 새 참조 |
+| `GET /v1/billing/subscription` | 세션 또는 기기 토큰(PC는 devlist, 폰은 devices) | — | `200 {subscription: {plan:"standard", status, renewAt, amountKrw:19900, period:"month", refund?: {refundableUntil, amountKrw}} \| null, entitlement: {state, until, trialMonths}}` | `entitlement`는 `GET /v1/billing/entitlement`와 같다. `refund`는 지금 청약철회할 수 있을 때만(빌링키 PG) |
 | `POST /v1/billing/cancel` | 세션 | — | `204` | 다음 결제 없음, 낸 기간(`renewAt`)까지 사용. 접수 메일(`subscription_canceled`) |
 | `POST /v1/billing/refund` | 세션 | — | `200 {amountKrw}` | 청약철회(결제 후 7일, 빌링키 PG만). 금액 = 결제액 − 쓴 날 일할(올림), 당일이면 전액. 구독은 바로 끝난다. `409 account.refund_unavailable`(기간 지남·환불할 결제 없음), `502 account.refund_failed`(PG 거절·결과 모름, 다시 해도 같은 멱등 키라 두 번 환불되지 않음) |
-| `GET /v1/billing/entitlement` | 세션 | — | `200 {state:"trial"\|"paid"\|"none", until, trialMonths}` | 유료 기능 권리. 체험 = 가입 뒤 1달(KST 달력, 카드 없음, 사용자 결정 2026-11-16). paid = 활성(갱신일까지, 연체·청구 대기는 +3일 유예)·해지했지만 갱신일 전. `GET /v1/me`에도 `entitlement`가 있다 |
+| `GET /v1/billing/entitlement` | 세션 | — | `200 {state:"trial"\|"paid"\|"none", until, trialMonths, ask?}` | 유료 기능 권리. `ask`는 지금 [계속 쓰기]를 보일지다(ADR-109, `FREE_TO_PAID_ASK`를 켠 서버만). 체험 = 가입 뒤 1달(KST 달력, 카드 없음, 사용자 결정 2026-11-16). paid = 활성(갱신일까지, 연체·청구 대기는 +3일 유예)·해지했지만 갱신일 전. `GET /v1/me`에도 `entitlement`가 있다 |
 
 **유료 기능 잠금**: 권리가 `none`이면 데스크톱 기기 토큰에서 `gateway` 범위를 뺀다(연결·기기 관리 범위는 그대로). `gateway`만 요청하면 `402 account.subscription_required`. 게이트웨이는 범위 없는 토큰을 `account.scope_denied`로 거부한다. 토큰 수명이 15분이라 구독·만료가 15분 안에 반영된다.
 | `POST /v1/billing/webhook` | PG 서명 | PG 원본 본문(16KB) | `200 {ok:true}` | `400 account.billing_signature_invalid`. 모의 PG: `x-mock-pg-signature` = HMAC-SHA256 hex. 이벤트에 PG 쪽 시각 `at`(필수, 서명 범위 안)이 있고 마지막으로 반영한 이벤트보다 늦은 것만 반영(늦게 온·재전송 이벤트 무시). 해지는 끝 상태(다시 구독은 checkout이 새 PG 참조로 연다), 결제 실패는 active에서만 |
@@ -89,11 +92,11 @@ PG에는 무작위 `pgCustomerRef`만 넘기고 이메일을 주지 않는다. �
 
 | 메서드·경로 | 인증 | 응답 | 설명 |
 |---|---|---|---|
-| `GET /v1/billing/card?ref=` | 없음(브라우저, 참조는 그 계정만 받은 무작위 값) | `200 text/html` \| `404` | checkout이 준 결제 창. 결제 직전 고지(총액·자동 갱신·해지·청약철회·결제 실패)와 약관 동의 체크 뒤 토스 SDK `requestBillingAuth`. 결제 대기·연체만 연다 |
+| `GET /v1/billing/card?ref=` | 없음(브라우저, 참조는 그 계정만 받은 무작위 값) | `200 text/html` \| `404` | checkout이 준 결제 창. 결제 직전 고지(총액·자동 갱신·해지·청약철회·결제 실패)와 약관 동의 체크 뒤 토스 SDK `requestBillingAuth`. 결제 대기·연체만 연다. `FREE_TO_PAID_ASK`를 켜면 첫 결제 날과 매월 결제일을 보이는 창이 열리고, 무료가 7일 넘게 남았으면 언제부터 되는지만 보인다(ADR-109) |
 | `GET /v1/billing/card/success?customerKey&authKey` | 없음(토스가 돌려보냄) | `200` 결제됨 \| `202` 확인 중 \| `402` 거절 \| `400` | 빌링키 발급 → 봉인 저장 → 이번 기간 청구. 약관 판 `terms-2026-12-21`을 동의 이력에 남긴다. 새로 고쳐도 두 번 청구하지 않는다 |
 | `GET /v1/billing/card/fail?code` | 없음 | `200 text/html` | 고정 문구(토스 메시지는 보여주지 않음) |
 
-갱신: 청구 cron(`/api/charge-cron`, 10분마다, 정리와 따로)이 갱신일이 된 구독을 청구한다. 25초가 지나면 새 청구를 시작하지 않고 남은 것은 다음 실행이 기한이 이른 것부터 이어 한다. 주문번호 = 참조·기간 시작·실패 수이고 토스 멱등 키로도 쓴다(결과를 모르면 15분 뒤 같은 주문번호로 다시 물어 두 번 결제되지 않음). 카드 사유 실패는 `past_due` → 하루 뒤 재시도, 세 번이면 해지. 첫 결제 실패는 빌링키를 지우고 다른 카드로 다시 등록하게 한다. 해지는 빌링키를 지우고 `renewAt`(이미 낸 기간 끝)은 남긴다.
+갱신: 청구 cron(`/api/charge-cron`, 10분마다, 정리와 따로)이 갱신일이 된 구독을 청구한다. 25초가 지나면 새 청구를 시작하지 않고 남은 것은 다음 실행이 기한이 이른 것부터 이어 한다. 주문번호 = 참조·기간 시작·실패 수이고 토스 멱등 키로도 쓴다(결과를 모르면 15분 뒤 같은 주문번호로 다시 물어 두 번 결제되지 않음). 카드 사유 실패는 `past_due` → 하루 뒤 재시도, 세 번이면 해지. 첫 결제 실패는 빌링키를 지우고 다른 카드로 다시 등록하게 한다. 해지는 빌링키를 지우고 `renewAt`(이미 낸 기간 끝)은 남긴다. 매월 처음 정한 날(`bill_day`)에 청구하고 그날이 없는 달은 말일이다.
 
 ## 기기(계정 세션)
 
@@ -101,7 +104,7 @@ PG에는 무작위 `pgCustomerRef`만 넘기고 이메일을 주지 않는다. �
 |---|---|---|---|---|
 | `POST /v1/aik` | 세션 | `{aikPub, deviceList:{listVersion:1, entries:[자기 항목], revoked:[]}, platform:"windows"\|"macos", name}` | `201 {deviceId}` | `account.aik_already_pinned`, `account.aik_signature_invalid`. 계정당 1회, 알림 메일 |
 | `GET /v1/devices` | 세션 또는 기기:devlist·devices | — | `200 {devices:[{deviceId, role, platform, name, state, registeredAt, Sx, Vx, holdUntil, deleteAfter}]}` | |
-| `POST /v1/devices/enroll` | 세션 | `{deviceId(uuid4), role, platform, name, Sx, Vx}` | `201 {holdUntil}` | 플랫폼·역할 불일치 400, `account.device_limit`(데스크톱 3·모바일 3, 폐기 제외. 본문은 코드뿐이고 서버는 어느 기기도 대신 끊지 않는다, ADR-048), `account.device_churn_limit`(30일 추가 데스크톱 5·모바일 5), 이미 있는 기기 ID 400 |
+| `POST /v1/devices/enroll` | 세션 | `{deviceId(uuid4), role, platform, name, Sx, Vx}` | `201 {holdUntil}` | 플랫폼·역할 불일치 400, `account.device_limit`(데스크톱 2·모바일 3, 폐기 제외. 본문은 코드뿐이고 서버는 어느 기기도 대신 끊지 않는다, ADR-048), `account.device_churn_limit`(30일 추가 데스크톱 5·모바일 5), 이미 있는 기기 ID 400 |
 | `POST /v1/devices/enroll`(폰 대리 등록) | 데스크톱 기기:devlist | `{deviceId(uuid4), role:"mobile", platform:"ios"\|"android", name, Sx, Vx, roomId}` | `201 {holdUntil}`, 재등록 `200 {holdUntil, state}` | 폰 앱에는 계정 로그인이 없어서 페어링 7단계에서 PC가 대신 등록한다(팀장 결정 2026-11-06, D08 §4.2). `roomId`는 그 PC가 `POST /v1/rooms`로 만들고 폰이 실제로 붙은(정원 2가 찬) 1회용 룸이어야 하고, 등록에 한 번만 쓸 수 있다(릴레이 `/internal/v1/rooms/:id/redeem`). 룸이 없음·만료·미페어링·다른 PC는 모두 `404 relay.room_unavailable`, 그 PC의 룸이 이미 등록에 쓰였으면 `409 relay.room_used`. 폰 토큰 403 `account.scope_denied`. 상한·교체 한도는 세션 경로와 같고 룸을 소비하기 전에 본다. 등록된 폰은 pending이고 같은 PC의 `PUT /v1/device-list`로 활성이 된다. **재등록은 멱등이다**(팀장 결정 2026-11-06): 같은 계정·같은 `deviceId`·같은 `Sx`·`Vx`의 pending/active 폰이면 `200 {holdUntil(pending일 때만, 아니면 null), state}`로 기존 기록을 돌려준다. 이때 상한·교체 한도에 다시 넣지 않고 알림도 없다. **룸 하나에 enroll 성공은 한 번**이다. 200도 룸을 사용됨으로 표시한다(룸은 `PAIR_OK`까지 그대로 열려 있다). 같은 룸의 두 번째 enroll은 키와 무관하게 `409 relay.room_used`다. 같은 `deviceId`인데 키·계정이 다르거나 정지·폐기된 기록이면 `400 request.param_rejected`(룸 소비 전)이고, 폐기 뒤 새 기기 ID로 등록한다. `RELAY_INTERNAL_URL`이 없으면 이 경로는 닫힌다(404) |
 | `POST /v1/devices/:id/activate` | 세션 | — | `204` | `423 account.device_hold`(+`Retry-After`): 이메일만으로 추가한 기기는 72시간 뒤. `account.not_pending`, `account.device_not_found` |
 | `POST /v1/devices/:id/suspend` | 세션 | — | `204` | 긴급 정지. 즉시 릴레이·푸시 정지 훅 + 알림 메일 |

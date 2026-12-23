@@ -39,7 +39,11 @@
 | profile_slots | biz_bound_at | **D09 추가 필요**: 바인딩 시각(D09 §2 B-28에는 있음) |
 | subscriptions | account_id, plan, status, period, renew_at, pg_customer_ref, pg_event_at | 구독 플랜·상태·갱신일·결제 참조 ID, **추가 필요**: 마지막 반영 PG 이벤트 시각(PG 쪽 시각, 웹훅 순서 판정) |
 | consents | account_id, version, at | 동의 이력 |
-| accounts(백오피스) | promo_until, admin_name | 프로모션이 끝나는 시각, 운영자가 적은 회원 이름(ADR-102) |
+| accounts(백오피스) | promo_until, trial_until, free_notice_until, admin_name | 프로모션과 가입 체험이 끝나는 시각, 무료가 끝난다고 알린 끝 시각(ADR-109). `admin_name`은 020에서 `member_info.name`으로 옮겨 이제 쓰지 않는다 |
+| member_info | account_id, name, phone_sealed | 회원 이름과 봉인한 휴대폰 번호(ADR-108). 처리방침을 게시하기 전에는 운영자가 적은 이름만 있다. `pass_checks`의 `name`·`phone_sealed`는 확인이 끝날 때까지 10분만 있다 |
+| member_businesses | account_id, reg_no, added_at | 회원이 등록한 사업자번호(ADR-108). 관리용이고 결제나 접근에 쓰지 않는다 |
+| payer_archive | account_id, name, phone_sealed, reg_nos, until | 떠난 결제자의 정보(마지막 결제 5년 뒤 삭제) |
+| left_phones | ci_hmac, joined_at, until | 떠난 번호의 HMAC과 처음 가입한 때(1년 뒤 삭제) |
 | payments | order_id, account_id, mode, payment_key, amount, at, status, refund_amount, refund_at, refund_tries | 결제 한 건마다 한 줄. 청구를 보내기 전에 `charging`으로 적고 답이 오면 결과로 바꾼다. 계정이 지워져도 남긴다 |
 | admin_users · admin_sessions · admin_log | 이름, 비밀번호 scrypt 해시, 세션 토큰 해시, 한 일 | 백오피스 운영자와 작업 기록 |
 | lim_salts | label, day, salt | 한도 키 솔트(KST 당일 행만, 다음 날 삭제). 공용 마이그레이션 `shared/migrations` |

@@ -10,13 +10,15 @@ export interface PassProvider {
    * 창이 returnUrl로 보낸 폼. 확인이 끝났으면 거래 번호와 CI, 단계가 남았으면 다음 화면, 위조·변조·다른 대행사 값이면 null.
    * 서비스는 창 키와 거래(열려 있고 아직 끝나지 않음)를 확인한 뒤에만 부른다.
    */
-  result(form: Record<string, string>, o: PassPageOpts): Promise<{ txn: string; ci: string } | PassPage | null>;
+  result(form: Record<string, string>, o: PassPageOpts): Promise<{ txn: string; ci: string; name?: string } | PassPage | null>;
 }
 
 export interface PassPageOpts {
   txn: string;
   returnUrl: string;
   nonce: string;
+  /** 회원 정보에 동의를 받는 창(ADR-108). name이면 이름 칸도 둔다. */
+  ask?: 'phone' | 'name' | null;
 }
 
 export interface PassPage {
@@ -40,7 +42,8 @@ button{font:inherit;font-size:17px;font-weight:600;padding:16px;border:0;border-
 .row:focus-within{border-color:#4e5968}
 .row input{flex:1;min-width:0;border:0;padding:14px 0}
 .row button{font-size:15px;padding:8px 10px;border-radius:8px;background:#f3f4f5;color:#4e5968}
-.warn{color:#8a5a0b;font-size:14px;margin:-8px 0 0 4px}`;
+.warn{color:#8a5a0b;font-size:14px;margin:-8px 0 0 4px}
+.note{font-size:14px;word-break:keep-all}`;
 
 export const passPageCsp = (nonce: string, extra = '') => `default-src 'none'; style-src 'nonce-${nonce}'${extra}; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`;
 

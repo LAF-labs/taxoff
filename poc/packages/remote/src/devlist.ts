@@ -6,7 +6,7 @@ import type { DeviceListEntryJson, DeviceListJson, RevokedJson, Role } from './e
 import { jcsBytes, parseJcs } from './jcs.ts';
 import type { AikSigner, VdSigner } from './keys.ts';
 
-/** 계정당 PC 3대·폰 3대(ADR-048 결정 1). 계정 서비스 DEVICE.maxDesktops·maxMobiles와 같다(서버가 강제하고, 앱은 이 값으로 한도 안내를 만든다). */
+/** 서명 목록이 받는 최대 대수. 새 PC는 계정 서비스가 2대까지만 받지만(ADR-108), 이미 3대인 계정의 목록은 그대로 읽어야 한다. */
 export const MAX_DESKTOPS = 3;
 export const MAX_MOBILES = 3;
 export const MAX_DEVICES = MAX_DESKTOPS + MAX_MOBILES;

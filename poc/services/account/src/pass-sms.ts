@@ -12,6 +12,8 @@ const PHONE = /^01[016789][0-9]{7,8}$/;
 const CODE = /^[0-9]{6}$/;
 const ST = /^[0-9a-f]{64}$/;
 const EXP = /^[0-9]{13}$/;
+export const MEMBER_NAME = /^[^\p{Cc}\p{Cf}<>]{1,40}$/u;
+const MEMBER_NOTE = '이름, 휴대폰 번호, 사업자번호는 회원 확인과 연락에 써요. 탈퇴하면 지우고, 결제한 분 것만 5년 보관해요.';
 
 function phoneDigits(s: string): string | null {
   const d = s.replace(/[\s-]/g, '');
@@ -36,30 +38,34 @@ export class SmsPassProvider implements PassProvider {
   private readonly key: Buffer;
   private readonly now: () => number;
   private readonly onEvent: (name: string) => void;
+  private readonly signupsToday: () => Promise<number>;
 
-  constructor(o: { sms: SmsSender; limiter: Limiter; ciKey: Buffer; now?: () => number; onEvent?: (name: string) => void }) {
+  constructor(o: { sms: SmsSender; limiter: Limiter; ciKey: Buffer; signupsToday: () => Promise<number>; now?: () => number; onEvent?: (name: string) => void }) {
     this.sms = o.sms;
     this.limiter = o.limiter;
     this.key = o.ciKey;
+    this.signupsToday = o.signupsToday;
     this.now = o.now ?? Date.now;
     this.onEvent = o.onEvent ?? (() => undefined);
   }
 
   async page(o: PassPageOpts): Promise<PassPage> {
-    return this.phonePage(o, '', '');
+    return this.phonePage(o, '', '', '');
   }
 
-  async result(form: Record<string, string>, o: PassPageOpts): Promise<{ txn: string; ci: string } | PassPage | null> {
+  async result(form: Record<string, string>, o: PassPageOpts): Promise<{ txn: string; ci: string; name?: string } | PassPage | null> {
     if (form.txn !== o.txn) return null;
+    const name = o.ask === 'name' ? (form.name ?? '').normalize('NFC').trim() : '';
     if (form.step === 'send') {
+      if (o.ask === 'name' && !MEMBER_NAME.test(name)) return this.phonePage(o, name, (form.phone ?? '').slice(0, 13), '이름을 확인해 주세요');
       const r = await this.sendCode(o.txn, form.phone ?? '');
-      return 'warn' in r ? this.phonePage(o, r.shown, r.warn) : this.codePage(o, r.phone, r.st, r.exp, '');
+      return 'warn' in r ? this.phonePage(o, name, r.shown, r.warn) : this.codePage(o, name, r.phone, r.st, r.exp, '');
     }
     if (form.step !== 'verify') return null;
     const r = await this.checkCode(o.txn, { phone: form.phone ?? '', code: form.code ?? '', st: form.st ?? '', exp: form.exp ?? '' });
     if (!r) return null;
-    if ('ci' in r) return { txn: o.txn, ci: r.ci };
-    return r.again ? this.phonePage(o, shown(form.phone!), r.warn) : this.codePage(o, form.phone!, form.st!, form.exp!, r.warn);
+    if ('ci' in r) return { txn: o.txn, ci: r.ci, ...(MEMBER_NAME.test(name) ? { name } : {}) };
+    return r.again ? this.phonePage(o, name, shown(form.phone!), r.warn) : this.codePage(o, name, form.phone!, form.st!, form.exp!, r.warn);
   }
 
   /** 맞는 번호면 6자리를 보내고 확인에 쓸 봉인(st)과 만료를 준다. 아니면 다시 넣을 번호와 안내 글. */
@@ -71,7 +77,7 @@ export class SmsPassProvider implements PassProvider {
       [`sms:txn:${txn}`, SMS.sendsPerTxn, PASS.ttlMs],
       [`sms:ph:${p}`, SMS.sendsPerPhoneHour, MS.H],
       [`sms:pd:${p}`, SMS.sendsPerPhoneDay, MS.D],
-      ['sms:all', SMS.sendsPerDay, MS.D],
+      ['sms:all', SMS.sendsPerDay + SMS.sendsPerSignup * (await this.signupsToday()), MS.D],
     ] as const;
     for (const [key, n, ms] of hits) {
       if (!(await this.limiter.hit(key, n, ms)).ok) {
@@ -103,22 +109,22 @@ export class SmsPassProvider implements PassProvider {
     return hmacHex(this.key, 'SAX-pass-sms-code-v1', '\u0000', txn, '\u0000', phone, '\u0000', code, '\u0000', exp);
   }
 
-  private phonePage(o: PassPageOpts, value: string, warn: string): PassPage {
+  private phonePage(o: PassPageOpts, name: string, value: string, warn: string): PassPage {
     return this.html(
       o,
       `<form method="post" action="${esc(o.returnUrl)}"><input type="hidden" name="txn" value="${esc(o.txn)}"><input type="hidden" name="step" value="send">
-<input name="phone" value="${esc(value)}" required maxlength="13" inputmode="numeric" autocomplete="tel" placeholder="휴대폰 번호" aria-label="휴대폰 번호" autofocus>${warn ? `<p class="warn">${esc(warn)}</p>` : ''}
-<button type="submit">인증번호 받기</button></form>`,
+${o.ask === 'name' ? `<input name="name" value="${esc(name)}" required maxlength="40" autocomplete="name" placeholder="이름" aria-label="이름" autofocus>\n` : ''}<input name="phone" value="${esc(value)}" required maxlength="13" inputmode="numeric" autocomplete="tel" placeholder="휴대폰 번호" aria-label="휴대폰 번호"${o.ask === 'name' ? '' : ' autofocus'}>${warn ? `<p class="warn">${esc(warn)}</p>` : ''}
+${o.ask ? `<p class="note">${MEMBER_NOTE}</p>\n` : ''}<button type="submit">${o.ask ? '동의하고 인증번호 받기' : '인증번호 받기'}</button></form>`,
     );
   }
 
-  private codePage(o: PassPageOpts, phone: string, st: string, exp: string, warn: string): PassPage {
+  private codePage(o: PassPageOpts, name: string, phone: string, st: string, exp: string, warn: string): PassPage {
     const hidden = (n: string, v: string) => `<input type="hidden" name="${n}" value="${esc(v)}">`;
     return this.html(
       o,
-      `<form class="row" method="post" action="${esc(o.returnUrl)}">${hidden('txn', o.txn)}${hidden('step', 'send')}
+      `<form class="row" method="post" action="${esc(o.returnUrl)}">${hidden('txn', o.txn)}${hidden('step', 'send')}${name ? hidden('name', name) : ''}
 <input name="phone" value="${esc(shown(phone))}" required maxlength="13" inputmode="numeric" autocomplete="tel" aria-label="휴대폰 번호"><button type="submit">다시 받기</button></form>
-<form method="post" action="${esc(o.returnUrl)}">${hidden('txn', o.txn)}${hidden('step', 'verify')}${hidden('phone', phone)}${hidden('st', st)}${hidden('exp', exp)}
+<form method="post" action="${esc(o.returnUrl)}">${hidden('txn', o.txn)}${hidden('step', 'verify')}${name ? hidden('name', name) : ''}${hidden('phone', phone)}${hidden('st', st)}${hidden('exp', exp)}
 <input name="code" required maxlength="6" inputmode="numeric" autocomplete="one-time-code" placeholder="인증번호 6자리" aria-label="인증번호" autofocus>${warn ? `<p class="warn">${esc(warn)}</p>` : ''}
 <button type="submit" data-pass="confirm">확인</button></form>`,
     );

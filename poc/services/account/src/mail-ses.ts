@@ -1,6 +1,6 @@
 import { createHash, createHmac } from 'node:crypto';
 import { randomBytes } from 'node:crypto';
-import type { FeedbackMail, InvoiceMail, MailSender, NoticeKind } from './adapters.ts';
+import type { FeedbackMail, InvoiceMail, MailSender, MailNoticeKind } from './adapters.ts';
 import { FEEDBACK } from './constants.ts';
 
 /** 허용 리전. Phase 1은 서울만(D09 §1, 국내 처리 원칙) */
@@ -65,9 +65,9 @@ export function sigv4(i: SigV4Input): string {
 
 export const amzDate = (ms: number) => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
 
-export type MailKind = NoticeKind;
+export type MailKind = MailNoticeKind;
 
-const NOTICE_TEXT: Record<NoticeKind, { subject: string; body: string }> = {
+const NOTICE_TEXT: Record<MailNoticeKind, { subject: string; body: string }> = {
   device_enrolled: { subject: '새 기기가 등록됐어요', body: '계정에 새 기기가 등록됐어요. 직접 한 일이 아니면 PC 앱에서 그 기기를 긴급 정지하세요.' },
   device_suspended: { subject: '기기를 긴급 정지했어요', body: '계정의 기기 하나를 긴급 정지했어요. 그 기기는 더 이상 연결되지 않아요.' },
   device_delete_pending: { subject: '기기 삭제를 요청했어요', body: '기기 삭제를 요청했어요. 7일 뒤에 삭제돼요. 직접 한 일이 아니면 PC 앱에서 취소하세요.' },
@@ -214,7 +214,7 @@ export class SesMailSender implements MailSender {
     return { provider: 'ses', region: this.#o.region };
   }
 
-  async sendNotice(to: string, kind: NoticeKind): Promise<void> {
+  async sendNotice(to: string, kind: MailNoticeKind): Promise<void> {
     await this.send(to, mailContent(kind));
   }
 

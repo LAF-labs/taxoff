@@ -49,7 +49,7 @@ async function stack() {
   const upstream = (p: string) => new URL(p.startsWith('/v1/mailboxes') || p.startsWith('/v1/rooms') ? relay.url : account.url);
   front.on('request', (req, res) => {
     const u = upstream(new URL(req.url ?? '/', 'http://x').pathname);
-    const up = http.request({ host: u.hostname, port: u.port, method: req.method, path: req.url, headers: req.headers }, (r) => {
+    const up = http.request({ host: u.hostname, port: u.port, method: req.method, agent: false, path: req.url, headers: req.headers }, (r) => {
       res.writeHead(r.statusCode ?? 502, r.headers);
       r.pipe(res);
     });
@@ -202,6 +202,9 @@ describe('계정 화면 경로(#224 계정 경로가 실제 앱에서 net.path�
       accountDeletion: [auth],
       requestAccountDelete: [auth],
       cancelAccountDelete: [auth],
+      changePhone: [auth, 'P'.repeat(43)],
+      wantsBusiness: [auth],
+      putBusiness: [auth, '1234500001'],
     };
     const methods = Object.keys(ports.account);
     assert.deepEqual(methods.filter((m) => !(m in args)), [], '새 계정 메서드는 이 대조 표에 넣는다');

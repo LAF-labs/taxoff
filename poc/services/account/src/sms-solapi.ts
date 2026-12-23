@@ -9,6 +9,15 @@ interface Forwarded {
   body: unknown;
 }
 
+/** 문자 실패. 갔는지 모르면 다시 보내지 않는다(retryable false). 같은 문자가 두 번 갈 수 있다 */
+export class SmsError extends Error {
+  readonly retryable: boolean;
+  constructor(kind: string) {
+    super(`solapi_${kind}`);
+    this.retryable = kind === 'rejected' || kind === 'auth_failed';
+  }
+}
+
 const fail = (name: string): never => {
   throw new Error(`config_${name}`);
 };
@@ -50,7 +59,8 @@ export class SolapiSms implements SmsSender {
   async send(to: string, text: string): Promise<void> {
     const r = await this.call('send', { messages: [{ to, from: this.sender, text }] });
     const failed = (r.body as { failedMessageList?: unknown } | null)?.failedMessageList;
-    if (r.status === 200 && Array.isArray(failed) && failed.length === 0) {
+    if (r.status === 200 && !Array.isArray(failed)) this.fault('unavailable');
+    if (r.status === 200 && (failed as unknown[]).length === 0) {
       this.onEvent('account.solapi.sent');
       return;
     }
@@ -83,7 +93,7 @@ export class SolapiSms implements SmsSender {
 
   private fault(kind: string): never {
     this.onEvent(`account.solapi.${kind}`);
-    throw new Error(`solapi_${kind}`);
+    throw new SmsError(kind);
   }
 
   private auth(): string {

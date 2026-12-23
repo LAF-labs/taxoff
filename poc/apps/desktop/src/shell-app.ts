@@ -40,6 +40,7 @@ import { securityBlocks, securityStatus, startSecurityProgram, type SecurityStat
 import { APPROVAL_SCHEME, ApprovalBar } from './approval-bar.ts';
 import { nativeSurfaces, NOTHING_REPORTED, type PanelKind, type SecretSlot } from './native-surfaces.ts';
 import { startDaemonHost, type DaemonHost, type ShowNotification } from './daemon-host.ts';
+import { billingAsk } from './billing-ask.ts';
 import { loadTheme, saveTheme, type Theme } from './theme-pref.ts';
 import { startUpdateHost, updatePolicy, type UpdateHost } from './update-host.ts';
 import type { AppUpdaterLike, ProviderBase } from './update-electron.ts';
@@ -76,7 +77,7 @@ import { readBizCert, type BizCertReadPorts } from './bizcert-read.ts';
 import { CounterpartyBook } from './counterparty-book.ts';
 import { nameMissing, ProfileEditLog, ProfileEditor } from './profile-edit.ts';
 import { DesktopAccount, RemoteIdentityFile, type AccountView } from './remote-account.ts';
-import { PASS_WINDOW_COOKIE, PassInstall, PendingPassFile, runPass, type PassCheck, type PassWindow } from './pass-host.ts';
+import { PASS_WINDOW_COOKIE, PassInstall, PendingPassFile, runPass, waitPass, type PassCheck, type PassWindow } from './pass-host.ts';
 import { GatewayAuthHost } from './gateway-auth.ts';
 import { IssueLockHost } from './issue-lock-host.ts';
 import type { AccountClient, BillingView, CloudPorts, DeviceAuth, VaultKeysFactory } from './remote-ports.ts';
@@ -363,6 +364,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let vatDefault: Vat = 'separate';
   let notify: NotifyPrefs = emptyNotifyPrefs();
   let taxKindAsked: string | null = null;
+  let tellBusiness = (): void => {};
   const refresh = async () => {
     const ps = (await host.rpc('db.query.profiles.list')) as DbProfile[];
     const b = ps.find((p) => p.kind === 'business');
@@ -387,6 +389,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     vatDefault = (await host.rpc('vatDefault.load', {})) as Vat;
     notify = (await host.rpc('notify.load', {})) as NotifyPrefs;
     runs.syncAuth();
+    tellBusiness();
   };
   const businessProfileId = async () => ((await host.rpc('db.query.profiles.list')) as DbProfile[]).find((p) => p.kind === 'business')?.id ?? null;
   const bank = new BankHost({
@@ -2098,6 +2101,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const afterAccount = <T extends AccountView>(v: T): T => {
     const dev = account.device();
     if (dev) void lockHost.identity(dev.deviceId);
+    tellBusiness();
     if (shouldStartPhones({ signedIn: !!account.device(), running: !!phoneLink })) {
       void Promise.resolve(phones()?.start())
         .then(() => syncAwake())
@@ -2105,11 +2109,44 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     }
     return v;
   };
+  let toldBusiness: string | null = null;
+  tellBusiness = () => {
+    const regNo = business?.bizNo?.replace(/\D/g, '');
+    const dev = account.device();
+    if (!regNo || !dev || account.view().step !== 'signed_in') return;
+    const key = `${dev.accountId} ${regNo}`;
+    if (toldBusiness === key) return;
+    toldBusiness = key;
+    dev.tellBusiness(regNo).catch((e: { code?: string }) => {
+      toldBusiness = null;
+      log.event('main.account_business', { result: e.code ?? 'error' });
+    });
+  };
+  let phoneChanging = false;
+  /** 새 번호로 문자 확인을 받아 이 계정의 번호를 바꾼다. 확인하지 않고 창을 닫으면 아무 일도 없다. */
+  const changePhone = async (): Promise<void> => {
+    const client = accountClient;
+    const dev = account.device();
+    if (!client || !dev || phoneChanging) return;
+    phoneChanging = true;
+    try {
+      const done = await waitPass({ client, install: await passInstall.tag(), open: passWindow }, (passId) => dev.changePhone(passId).then(() => true));
+      log.event('main.account_phone', { result: done ? 'ok' : 'closed' });
+      if (done) send({ type: 'phone-changed', error: null });
+    } catch (e) {
+      const code = (e as { code?: string }).code ?? 'account.pass_failed';
+      log.event('main.account_phone', { result: code });
+      send({ type: 'phone-changed', error: code });
+    } finally {
+      phoneChanging = false;
+    }
+  };
   let accountReady: Promise<unknown> | null = null;
   const accountInit = () =>
     (accountReady ??= account.init().then(async () => {
       const pending = await passFile(dataRoot).take().catch(() => null);
       if (pending && !account.device()) await admit(pending).catch((e: Error) => log.event('main.pass_resume', { result: e.message.slice(0, 40) }));
+      tellBusiness();
       return account.view();
     }));
   let gwSeq = 0;
@@ -3488,6 +3525,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       return v;
     },
     'billing.view': async () => billingCall((c, a) => c.billing(a)),
+    'billing.ask': async () => ({ ask: billingAsk(path.join(paths.userData, 'billing-ask'), await billingCall((c, a) => c.billing(a))) }),
     'chat.usage': async () => chatUsage(),
     'billing.subscribe': async () => {
       needGesture(3_000);
@@ -3522,6 +3560,13 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       const r = await d.requestDelete();
       log.event('main.account_delete_request', { result: 'ok' });
       return r;
+    },
+    'account.phone': async () => {
+      needGesture(2_000);
+      await accountInit();
+      if (!account.device()) throw new Error('account_signed_out');
+      await lockHost.startChange(() => void changePhone());
+      return lockHost.view();
     },
     'account.deleteCancel': async () => {
       needGesture(3_000);
