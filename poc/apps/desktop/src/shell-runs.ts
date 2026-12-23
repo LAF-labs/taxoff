@@ -675,8 +675,13 @@ export class ShellRuns extends EventEmitter implements Drafts {
   sayAmend(originals: readonly AmendSource[], said: AmendSaid): RunView | null {
     const want = amendKey(amendCardNew(originals, said, dayOffset(0)));
     const r = [...this.runs.values()].find((x) => x.status === 'draft' && x.amend && amendKey(x.amend) === want);
-    if (!r) return null;
-    r.amend = amendCardSay(r.amend!, said, dayOffset(0));
+    return r ? this.sayAmendCard(r.id, said) : null;
+  }
+
+  sayAmendCard(id: string, said: AmendSaid): RunView {
+    const r = this.mustDraft(id);
+    if (!r.amend) throw new Error('not_draft');
+    r.amend = amendCardSay(r.amend, said, dayOffset(0));
     this.syncAmend(r);
     this.emit('update', r);
     return r;

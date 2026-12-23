@@ -84,6 +84,11 @@ export interface DraftExtraValues {
 }
 export type DraftPatch = { amount?: number; vat?: Vat; item?: string } & DraftExtraValues;
 
+export interface AmendDraft {
+  runId: string;
+  counterpartyId: string;
+}
+
 export interface AgentDrafts {
   list(): DraftCard[];
   setupMissing(): boolean;
@@ -94,6 +99,10 @@ export interface AgentDrafts {
   discard(runId: string): void | Promise<void>;
   /** 수정세금계산서 카드(ADR-058). 사유 없이 당초분 후보와 말에서 읽은 값만 넘긴다. open이면 새 카드가 아니라 이미 열린 같은 계산서 카드에 더했다. */
   amend?(originals: AmendSource[], said: AmendSaid): { runId: string; open?: true } | { setup: true };
+  /** 아직 [발급하기]를 누르지 않은 수정 카드들 */
+  openAmends?(): AmendDraft[];
+  /** 그 카드에 새로 말한 값만 더한다 */
+  amendSay?(runId: string, said: AmendSaid): void;
   /** 수정 발급 패키지(hometax.invoice.amend)를 이 PC가 받아 두었는지. 없으면 카드를 띄우지 않는다(발급하기에서야 실패하지 않게). */
   amendReady?(): boolean;
   /** 말한 금액에 부가세 말이 없을 때 볼 값(설정 > 일반 > 세금계산서 금액) */
@@ -543,8 +552,14 @@ export class AgentChat {
       .map((d) => ({ ...d, name: names.get(d.counterpartyId)! }));
   }
 
+  private openAmends(book: AgentCounterparty[]): AmendDraft[] {
+    return (this.ports.drafts.openAmends?.() ?? []).filter((d) => book.some((c) => c.id === d.counterpartyId)).slice(-FRAME_MAX);
+  }
+
   private frame(s: Session): ScreenFrame {
-    return { cards: this.openCards(this.ports.counterparties()).map((d) => ({ ref: this.cardRef(s, d.runId), counterpartyId: d.counterpartyId, amount: d.amount !== null, won: d.amount, vat: d.vat, item: !!d.item, state: CARD_STATE[d.status]! })) };
+    const book = this.ports.counterparties();
+    const amends = this.openAmends(book).map((d) => ({ ref: this.cardRef(s, d.runId), counterpartyId: d.counterpartyId }));
+    return { ...(amends.length ? { amends } : {}), cards: this.openCards(book).map((d) => ({ ref: this.cardRef(s, d.runId), counterpartyId: d.counterpartyId, amount: d.amount !== null, won: d.amount, vat: d.vat, item: !!d.item, state: CARD_STATE[d.status]! })) };
   }
 
   private async checkedToday(cps: AgentCounterparty[]): Promise<AgentCounterparty[]> {
@@ -913,16 +928,18 @@ export class AgentChat {
       case 'draft_discard': {
         const runId = s.runOfRef.get(call.draft);
         const card = runId === undefined ? undefined : this.ports.drafts.list().find((d) => d.runId === runId);
-        if (!card) return out('no_such_draft');
         const ref = call.draft;
         if (call.tool === 'draft_discard') {
+          const open = card ?? this.ports.drafts.openAmends?.().find((d) => d.runId === runId);
+          if (!open) return out('no_such_draft');
           try {
-            await this.ports.drafts.discard(card.runId);
+            await this.ports.drafts.discard(open.runId);
           } catch {
             return out('not_editable', ref);
           }
           return out('discarded', ref);
         }
+        if (!card) return out('no_such_draft');
         const patch: DraftPatch = {};
         const needs: ToolNeed[] = [];
         const ex = this.extra(s, call);
@@ -978,6 +995,12 @@ export class AgentChat {
     if (!this.ports.drafts.amend) return out('not_amendable');
     if (this.ports.drafts.amendReady?.() === false) return out('amend_not_ready');
     if (this.ports.drafts.setupMissing()) return out('setup_missing');
+    if (call.card) {
+      const runId = s.runOfRef.get(call.card);
+      if (!runId || !this.ports.drafts.openAmends?.().some((d) => d.runId === runId)) return out('no_such_draft');
+      this.ports.drafts.amendSay!(runId, this.amendSaid(s, call));
+      return out('amend_card_shown', call.card);
+    }
     const res = call.invoice ? s.results.get(call.invoice) : undefined;
     if (!res && !cp) return out('needs_input', null, ['counterparty']);
     if (res && res.kind !== 'history' && res.kind !== 'sales' && res.kind !== 'receivables') return out('not_amendable');
@@ -996,6 +1019,7 @@ export class AgentChat {
         item: x.item ?? c.item ?? '', supply: x.supply, tax: x.tax, adjusted: a?.adjusted ?? null, cancelled: a?.cancelled ?? false, replaced: a?.replaced ?? false, unconfirmed: a?.unconfirmed ?? false,
       }];
     });
+    if (!sources.length && rows.every((r) => !book.some((b) => b.id === r.counterpartyId))) return out('unknown_counterparty');
     if (!sources.length && rows.every((r) => r.outside)) return out('issued_outside');
     const open = sources.filter((x) => !x.cancelled && !x.replaced);
     if (!open.length) return out('not_amendable');

@@ -40,6 +40,7 @@ export interface AgentRuns {
   createAmend?(originals: readonly AmendSource[], said: AmendSaid): RunView;
   vatDefault?(): Vat;
   sayAmend?(originals: readonly AmendSource[], said: AmendSaid): RunView | null;
+  sayAmendCard?(id: string, said: AmendSaid): RunView;
   createCertDraft?(code: CertCode, inputs: Record<string, string>): RunView;
   certOffered?(code: CertCode): boolean;
   /** 카드의 [다시 준비]. 다시 할 수 없으면 not_redoable·no_counterparty를 던진다 */
@@ -300,6 +301,10 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
           const open = w.runs.sayAmend?.(originals, said);
           return open ? { runId: open.id, open: true as const } : { runId: w.runs.createAmend!(originals, said).id };
         },
+        ...(w.runs.sayAmendCard ? {
+          openAmends: () => w.runs.list().filter((r) => r.amend && r.status === 'draft').map((r) => ({ runId: r.id, counterpartyId: r.counterparty.id })),
+          amendSay: (runId: string, said: AmendSaid) => void w.runs.sayAmendCard!(runId, said),
+        } : {}),
         ...(w.amendReady ? { amendReady: w.amendReady } : {}),
         vatDefault: () => w.runs.vatDefault?.() ?? 'separate',
       } : {}),
