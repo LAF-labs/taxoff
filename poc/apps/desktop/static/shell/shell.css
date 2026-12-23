@@ -1986,6 +1986,7 @@ section[data-view="report"] .rp-why-i { background: color-mix(in srgb, var(--sur
 .addr-find .sx-btn { height: 52px; padding: 0; border-radius: 14px; font-size: 16px; font-weight: 600; }
 .addr-area { display: grid; align-content: start; gap: 6px; height: 192px; overflow-y: auto; }
 .addr-area .sx-reply { width: 100%; min-height: 60px; padding: 8px 16px; border-radius: 14px; font-size: 16px; line-height: 22px; }
+.addr-area:has(> :nth-child(4)) .sx-reply { min-height: 52px; }
 .addr-area .sx-reply svg { width: 18px; height: 18px; }
 .addr-area .sx-reply.is-picked:hover { background: var(--accent-soft); }
 .addr-area:has(.addr-detail) { overflow: visible; }

@@ -2239,6 +2239,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       checkIssue: (id) => void issueCheck?.again(id, false).catch(() => {}),
       changed: () => void saveResume(),
       simpleAuth: (id, op, d) => runs.simpleAuth(id, op, d),
+      address: { read: (id) => runs.address(id), find: (id, search) => runs.findAddress(id, search), pick: (id, road, detail) => runs.pickAddress(id, road, detail), stop: (id) => runs.stop(id) },
       get: (id) => runs.get(id),
       onDraft: () => pushBoard(),
       held: (d) => runs.emit('update', d),

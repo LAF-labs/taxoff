@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import type { AddressTurn } from '@sax/engine';
 import { attestSelfCheck, gateSelfCheck, type AttestRequest, type GateRequest } from '@sax/engine/gate';
 import { actionText, ISSUED_OR_UNKNOWN, kstToday, summarize, type BatchLine } from './approval-gate.ts';
 import type { AttestAnswerResult, AttestWithdrawn, EngineHost, GateAnswerResult } from './engine-host.ts';
@@ -1539,14 +1540,14 @@ export class ShellRuns extends EventEmitter implements Drafts {
     return r;
   }
 
-  address(id: string): Promise<unknown> {
+  address(id: string): Promise<AddressTurn | null> {
     this.asksAddress(id);
-    return this.host.rpc('run.address', { runId: id });
+    return this.host.rpc('run.address', { runId: id }) as Promise<AddressTurn | null>;
   }
 
-  findAddress(id: string, search: string): Promise<unknown> {
+  findAddress(id: string, search: string): Promise<AddressTurn | null> {
     this.asksAddress(id);
-    return this.host.rpc('run.addressFind', { runId: id, search });
+    return this.host.rpc('run.addressFind', { runId: id, search }) as Promise<AddressTurn | null>;
   }
 
   async pickAddress(id: string, road: string, detail: string): Promise<RunView> {
