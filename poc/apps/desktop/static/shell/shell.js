@@ -24,6 +24,7 @@ const call = (m, p) => window.sax.call(m, p);
 const $ = (s) => document.querySelector(s);
 
 const state = {
+  reask: null,
   screen: null,
   move: { step: 'none' },
   browser: { shown: false, available: false, runId: null, embedded: false, width: 0 },
@@ -1414,6 +1415,7 @@ function showReply(r, again) {
   if (r.kind === 'unavailable') {
     const box = h('div', { class: 'sx-app', 'data-intent-unavailable': '' }, h('p', {}, r.text));
     appendThread(box);
+    if (r.relogin) state.reask = { box, again };
     if (r.relogin) box.append(h('div', { class: 'sx-actions' }, btn('다시 로그인', () => void relogin(), 'sx-btn-primary', { 'data-act': 'chat-relogin' })));
     if (r.retry === false) return;
     const retry = btn(
@@ -2811,7 +2813,7 @@ const SETTINGS_NAV = [
   ],
 ];
 const feedback = createFeedback({ call, toast, rerender: () => renderModal() });
-const billing = createBilling({ call, rerender: () => render(), errText: (e) => errText(e), });
+const billing = createBilling({ call, rerender: () => render(), errText: (e) => errText(e), relogin });
 const devices = createDevices({
   call,
   rerender: () => state.view === 'settings' && (state.setTab === 'devices' || state.setTab === 'account') && render(),
@@ -2921,10 +2923,26 @@ async function lockNow() {
   if ((await lockCall('lock.now')) && state.lock && !state.lock.locked) toast('PIN을 만든 뒤에 잠글 수 있어요');
 }
 
+/** 로그인이 풀려 답을 못 받은 마지막 말을, 다시 로그인하고 잠금까지 풀린 뒤 한 번 다시 보낸다. */
+function resumeAsk() {
+  const held = state.reask;
+  if (!held || state.passBusy || state.sending || state.lock?.locked || signupStage() !== null) return;
+  state.reask = null;
+  chat.root?.querySelectorAll('[data-act=chat-relogin]').forEach((b) => b.closest('.sx-actions').remove());
+  held.box.remove();
+  held.again(held.box);
+}
+
 function setAccount(v) {
   const was = state.account?.step === 'signed_in';
   state.account = v;
-  if (was !== (v?.step === 'signed_in')) devices.reset();
+  const now = v?.step === 'signed_in';
+  if (was !== now) {
+    devices.reset();
+    billing.reset();
+    if (now && state.view === 'settings' && state.setTab === 'account') void Promise.all([loadDeletion(), billing.load()]);
+    resumeAsk();
+  }
   if (state.view === 'settings' && state.setTab === 'devices') void devices.load();
 }
 
@@ -3029,6 +3047,7 @@ async function passStart() {
     state.passError = null;
   }
   render();
+  resumeAsk();
 }
 
 const WIPE_ACT = {
@@ -3944,7 +3963,8 @@ window.sax.onEvent((ev) => {
       if (loginGate()) return render();
     }
     if (!state.lock?.locked && state.view === 'settings' && state.setTab === 'devices') render();
-    return renderModal();
+    renderModal();
+    return resumeAsk();
   }
   if (ev.type === 'pin-changed') return void (pinChanged() || toast('PIN을 바꿨어요', 'done'));
   if (ev.type === 'account') {
