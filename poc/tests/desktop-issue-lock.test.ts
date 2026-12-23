@@ -324,7 +324,8 @@ describe('발급 잠금: 배선(소스 검사)', () => {
     assert.match(runs, /\.\.\.\(this\.d\.issueLock && !a\.rehearsal \? \{ issueLock: this\.d\.issueLock \} : \{\}\),/);
     const ir = read('packages/engine/src/run/service-ir.ts');
     assert.match(ir, /const lock = kind === 'invoice' \? i\.issueLock : undefined;/);
-    assert.match(ir, /return this\.takeIssueLock\(clock\);\s*\},\s*baseline: async \(g, signal\) => \{\s*const result = await takeBaseline\(verifyDeps, ir, g, signal\);/);
+    assert.match(ir, /return this\.takeIssueLock\(clock\);\s*\},\s*baseline: async \(g, signal\) => \{\s*const r = await baseline\(g, signal\);/);
+    assert.match(ir, /const baseline = async \(g: StepOf<'gate'>, signal: AbortSignal\): Promise<ActResult> => \{\s*const result = await takeBaseline\(verifyDeps, ir, g, signal\);/);
   });
 
   it('잠금 코드는 다른 발급 길로 넘어가지 않고(stop), 재시도 없이 사람 차례다(handoff)', async () => {

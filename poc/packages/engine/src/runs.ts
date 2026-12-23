@@ -19,6 +19,9 @@ import { type AddressTurn, CERT_CARDS, type CertAddress, certBusinessKey, certBy
 import { certByYear, readCertPaper, type CertPaperPort, type FiledBy } from './run/cert-paper.ts';
 import type { HumanPort } from './run/controller.ts';
 import type { SimpleAuthIdentity } from '@sax/platform';
+import { amendStates } from './amend-state.ts';
+import { amendedOnHometax, readSaleList, type AmendedOriginal } from './run/amend-check.ts';
+import type { ActResult } from './core/page.ts';
 import { ratePolicyFrom, runSignalDict, type RunEnforcer } from './enforcer.ts';
 import type { SecretTurnEvent } from './driver/cert-secret.ts';
 import { waitForLookupPopupCleanup } from './driver/lookup.ts';
@@ -174,7 +177,7 @@ interface ActiveRun {
   report?: { inputs: { plan: ReportPlanItem[] }; read: number } | null;
   find?: { biz: FoundBiz | null } | null;
   /** 수정세금계산서 실행이면 사유와 원본, 플레이북 입력에 더할 값. */
-  amend?: { what: AmendWhat; originalApprovalNo: string; extra: Record<string, string>; sheet: { counterpartyId: string; supply: number; tax: number; issueDate: string; item: string; amendOf: string } } | null;
+  amend?: { what: AmendWhat; originalApprovalNo: string; original: AmendedOriginal; extra: Record<string, string>; sheet: { counterpartyId: string; supply: number; tax: number; issueDate: string; item: string; amendOf: string } } | null;
   /** 홈택스 일괄발급 한 묶음(ADR-063): 검사한 줄과 플레이북 입력. */
   bulk?: { plan: BulkPlan; inputs: Record<string, unknown> } | null;
 }
@@ -427,12 +430,10 @@ export class RunService extends EventEmitter {
     const cp = this.d.data.counterparties.get(String(o.counterpartyId));
     if (!cp) throw new RunEnd('failed', 'counterparty_missing');
     const repo = new AmendRepo(this.d.db);
-    const prior = repo.forOriginal(o.approvalNo);
-    const issued = prior.filter((r) => r.state === 'committed');
-    const adj = issued.filter((r) => r.what === 'amount_changed' || r.what === 'returned').reduce((a, r) => ({ supply: a.supply + r.supply, tax: a.tax + r.tax }), { supply: 0, tax: 0 });
+    const state = amendStates(this.d.db).get(o.approvalNo) ?? null;
     const original: AmendOriginal = {
       approvalNo: o.approvalNo, issueDate: o.issueDate, issuedOn: o.issuedOn ?? null, counterpartBizNo: cp.bizNo, counterpartName: cp.name, item: String(o.item ?? ''),
-      supply: o.supply, tax: o.tax, adjusted: adj, cancelled: issued.some((r) => r.blockKey === 'full_cancel'), replaced: issued.some((r) => r.blockKey === 'replace'), unconfirmed: issued.length < prior.length,
+      supply: o.supply, tax: o.tax, ...state,
     };
     const v = p.values;
     const values: AmendValues = { issueDate: String(v?.issueDate ?? ''), supply: Number(v?.supply), tax: Number(v?.tax), item: String(v?.item ?? '').trim().slice(0, 100), counterpartBizNo: String(v?.counterpartBizNo ?? '').replace(/\D/g, '') };
@@ -473,7 +474,7 @@ export class RunService extends EventEmitter {
       if (!rehearsal) repo.finish(p.runId, 'failed', null);
       throw e;
     }
-    a.amend = { what, originalApprovalNo: o.approvalNo, extra, sheet: { counterpartyId: cp.id, supply: main.supply, tax: main.tax, issueDate: main.issueDate, item: inputs.items[0]!.name, amendOf: o.approvalNo } };
+    a.amend = { what, originalApprovalNo: o.approvalNo, original: { approvalNo: o.approvalNo, issueDate: o.issueDate, bizNo: cp.bizNo, supply: o.supply, tax: o.tax, adjusted: state?.adjusted ?? { supply: 0, tax: 0 } }, extra, sheet: { counterpartyId: cp.id, supply: main.supply, tax: main.tax, issueDate: main.issueDate, item: inputs.items[0]!.name, amendOf: o.approvalNo } };
     void this.execute(a, inputs, profile);
     return { runId: p.runId, intentId };
   }
@@ -985,6 +986,7 @@ export class RunService extends EventEmitter {
           return [...listed].filter((n) => !known.has(portalApprovalNo(n)));
         },
       } : {}),
+      ...(a.amend ? { beforeFiling: (p, policy, signal) => this.amendStillSame(a, a.amend!.original, p, policy, signal) } : {}),
       history: (rb, card, listed) => {
         if (a.kind === 'cert') return CERT_CARDS.has(card) ? this.certHistory(a, profile, playbookId) : null;
         if (a.bulk || card === BULK_CARD) return a.bulk && card === BULK_CARD ? this.bulkHistory(a, playbookId) : null;
@@ -1653,6 +1655,23 @@ export class RunService extends EventEmitter {
     if (ir.pkg.files.manifest.id === AMEND_PLAYBOOK_ID || amend.pkg.files.manifest.id !== AMEND_PLAYBOOK_ID) return null;
     const pm = this.d.permit?.(AMEND_PLAYBOOK_ID);
     return pm && !pm.ok ? null : amend;
+  }
+
+  /** 홈택스 목록을 지금 다시 읽어, 이 계산서가 홈택스에서 이미 고쳐졌거나 앱이 아는 것과 다르면 발급하지 않는다. 다르면 읽은 목록을 장부에 넣어 다음부터 제대로 보인다. */
+  private async amendStillSame(a: ActiveRun, original: AmendedOriginal, page: Page, policy: RunEnforcer, signal: AbortSignal): Promise<ActResult> {
+    const read = await readSaleList({ page, ir: a.pkg!, policy, runId: a.runId, from: original.issueDate, today: kstDay(this.rate.clock().now), signal });
+    if (signal.aborted) return { ok: false, code: 'run.stopped' };
+    if (!read) return { ok: false, code: 'verify.baseline_missing' };
+    const r = amendedOnHometax(original, read.flatMap((x) => x.rows ?? []));
+    this.d.log.event('run.amend_checked', { runId: a.runId, ...(r.ok ? {} : { code: r.code }) });
+    if (!r.ok && this.d.reportSink) {
+      try {
+        for (const x of read) await this.d.reportSink.put(a.runId, x);
+      } catch {
+        this.d.log.event('run.amend_list_not_saved', { runId: a.runId });
+      }
+    }
+    return r;
   }
 
   private async readLogin(page: Page, policy: RunEnforcer): Promise<string | null> {

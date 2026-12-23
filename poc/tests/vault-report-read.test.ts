@@ -78,9 +78,27 @@ describe('금고 report.readScreen: 홈택스 월 리포트 조회 화면 읽기
     const one = rows.find((x) => x.supplierName === '공급처1')!;
     assert.deepEqual(one, {
       approvalNo: `${M.replace('-', '')}01${n(41000000)}${n(1)}`, writtenOn: day(M, 1), total: 110_000, supply: 100_000, tax: 10_000, item: '원두',
-      buyerBizNo: '1234567891', supplierBizNo: '2148651233', supplierName: '공급처1', supplierRep: '박공급', receipt: '청구',
+      buyerBizNo: '1234567891', supplierBizNo: '2148651233', supplierName: '공급처1', supplierRep: '박공급', receipt: '청구', amendOf: null,
     });
     assert.ok(fx.requests().some((x) => x.actionId === 'ATEETBDA001R01'));
+  });
+
+  it('세금계산서 목록의 수정분은 당초 승인번호를 읽는다. 화면 자료에 그 열이 없으면 수정분이 아니라고 하지 않고 비워 둔다', async () => {
+    const amendOf = `${M.replace('-', '')}01-41000000-00000001`;
+    const row = data().purchases![0]!;
+    const own = await startHometaxFake({ loggedIn: true, renderDelayMs: 150, xhrDelayMs: 40, report: { purchases: [{ ...row, etan: `${M.replace('-', '')}02-41000000-00000002`, amendOf }] } });
+    try {
+      for (const [noAmendLink, want] of [[false, amendOf.replaceAll('-', '')], [true, undefined]] as const) {
+        own.knobs.noAmendLink = noAmendLink;
+        await rb.page.goto(`${own.origin}/websquare/websquare.html?w2xPath=/ui/pp/index_pp.xml`);
+        const r = await read('purchase_invoice', `${M}-01`, last(M));
+        assert.equal(r.ok, true, JSON.stringify(r));
+        assert.deepEqual((r.rows as Array<Record<string, unknown>>).map((x) => x.amendOf), [want]);
+      }
+    } finally {
+      await own.close();
+      await rb.page.goto(`${fx.origin}/websquare/websquare.html?w2xPath=/ui/pp/index_pp.xml`);
+    }
   });
 
   it('현금영수증 매출: 월별 탭 → 년월 → 조회. 취소거래는 canceled로 표시하고 다른 달은 받지 않는다', async () => {

@@ -16,7 +16,7 @@ export interface ReportPlanItem {
 export const REPORT_PLAN_MAX = 80;
 
 export interface ReportPort {
-  read(r: { runId: string; stepId: string; kind: ReportKind; from: string; to: string }): Promise<{ ok: true; rows: Array<Record<string, unknown>> } | { ok: false; reason: string }>;
+  read(r: { runId: string; stepId: string; kind: ReportKind; from: string; to: string; popup?: boolean }): Promise<{ ok: true; rows: Array<Record<string, unknown>> } | { ok: false; reason: string }>;
 }
 /**
  * 받은 구간 하나. code가 있으면 그 구간은 못 받았다(rows 없음). 받는 곳은 code 있는 구간을 덮음으로 치지 않는다(다음 받기에 다시 받는다).
@@ -57,6 +57,16 @@ function halves(from: string, to: string): [{ from: string; to: string }, { from
   const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
   const mid = a + Math.floor(days / 2) * DAY_MS;
   return [{ from, to: iso(mid) }, { from: iso(mid + DAY_MS), to }];
+}
+
+/** 구간 하나를 줄 상한에 맞게 나눠 다 읽는다. 한 조각이라도 못 읽으면 null */
+export async function readWhole(port: ReportPort, r: Parameters<ReportPort['read']>[0]): Promise<Array<Record<string, unknown>> | null> {
+  const got = await port.read(r).catch(() => ({ ok: false as const, reason: 'port_error' }));
+  if (got.ok) return got.rows;
+  const split = TOO_MANY.has(got.reason) && BY_RANGE.has(r.kind) ? halves(r.from, r.to) : null;
+  const first = split && (await readWhole(port, { ...r, ...split[0] }));
+  const rest = first && (await readWhole(port, { ...r, ...split![1] }));
+  return first && rest ? [...first, ...rest] : null;
 }
 
 /** login: 받는 사업자와, 지금 로그인된 사업자 번호를 읽는 길(읽지 못하면 null). 없으면(사업자번호 찾기) 보지 않는다. */

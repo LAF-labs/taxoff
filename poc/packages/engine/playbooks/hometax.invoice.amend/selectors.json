@@ -229,6 +229,28 @@
     "enabled": true
    }
   },
+  "hometax.amend.new.item1.qty": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "#mf_txppWframe_genEtxivLsatBot_0_edtLsatQtyBot"
+    }
+   ],
+   "role": "textbox",
+   "namePattern": "^.{0,60}$",
+   "frame": "main",
+   "landmark": "hometax.invoice.form.root",
+   "commits": false,
+   "lastVerified": "2026-11-25",
+   "inputType": "text",
+   "expect": {
+    "visible": true,
+    "enabled": true
+   },
+   "allowedConstants": [
+    ""
+   ]
+  },
   "hometax.amend.new.item1.supply": {
    "candidates": [
     {
@@ -247,6 +269,28 @@
     "visible": true,
     "enabled": true
    }
+  },
+  "hometax.amend.new.item1.unitPrice": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "#mf_txppWframe_genEtxivLsatBot_0_edtLsatUtprcBot"
+    }
+   ],
+   "role": "textbox",
+   "namePattern": "^.{0,60}$",
+   "frame": "main",
+   "landmark": "hometax.invoice.form.root",
+   "commits": false,
+   "lastVerified": "2026-11-25",
+   "inputType": "text",
+   "expect": {
+    "visible": true,
+    "enabled": true
+   },
+   "allowedConstants": [
+    ""
+   ]
   },
   "hometax.amend.new.total": {
    "candidates": [

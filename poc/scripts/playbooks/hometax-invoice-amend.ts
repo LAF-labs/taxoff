@@ -11,7 +11,7 @@ import { AMEND_HOMETAX, AMEND_READY, AMEND_WHATS } from '../../packages/chat-cor
  * 손으로 고치지 말고 이 파일을 고친 뒤 `node --conditions=development scripts/gen-amend-playbook.ts`로 다시 만든다.
  */
 export const AMEND_ID = 'hometax.invoice.amend';
-export const AMEND_VERSION = '1.1.9';
+export const AMEND_VERSION = '1.2.0';
 const VERIFIED = '2026-11-24';
 const FORM_VERIFIED = '2026-11-25';
 /** 수정발급 1단계 주소. 상위 메뉴(tm2lIdx)는 건별발급과 같은 4601000000이다. 메뉴 링크는 접힌 메뉴 안에 숨어 있어 누를 수 없다(2026-12-22 실화면). */
@@ -69,6 +69,8 @@ function amendEntries(): Record<string, SelectorEntry> {
     'hometax.amend.new.writeDate': form(`${P}calWrtDtBot_input`, 'textbox', { ...shown, ...WRITE_DATE }),
     'hometax.amend.new.item1.day': form(`${P}genEtxivLsatBot_0_edtLsatSplDdBot`, 'textbox', shown),
     'hometax.amend.new.item1.name': form(`${P}genEtxivLsatBot_0_edtLsatNmBot`, 'textbox', shown),
+    'hometax.amend.new.item1.qty': form(`${P}genEtxivLsatBot_0_edtLsatQtyBot`, 'textbox', { ...shown, allowedConstants: [''] }),
+    'hometax.amend.new.item1.unitPrice': form(`${P}genEtxivLsatBot_0_edtLsatUtprcBot`, 'textbox', { ...shown, allowedConstants: [''] }),
     'hometax.amend.new.item1.supply': form(`${P}genEtxivLsatBot_0_edtLsatSplCftBot`, 'textbox', { ...shown, inputType: 'number' }),
     'hometax.amend.new.total': form(`${P}edtTotaAmtBot`, 'generic', { namePattern: '^.{0,30}$' }),
   });
@@ -184,6 +186,8 @@ export function amendPackage(): PackageFiles {
     fill('s71', 'hometax.amend.new.writeDate', '$inputs.issueDate'),
     fill('s71a', 'hometax.amend.new.item1.day', '$inputs.issueDay'),
     fill('s71b', 'hometax.amend.new.item1.name', '$inputs.items[0].name'),
+    fill('s71c', 'hometax.amend.new.item1.qty', ''),
+    fill('s71d', 'hometax.amend.new.item1.unitPrice', ''),
     fill('s72', 'hometax.amend.new.item1.supply', '$inputs.amounts.supply'),
     { id: 's72a', type: 'press', key: 'Tab', target: 'hometax.amend.new.item1.supply' } as Step,
     totalShown('s72b', 'hometax.amend.new.total'),

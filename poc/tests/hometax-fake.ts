@@ -19,6 +19,9 @@ export interface FakeInvoice {
   visibleAt: number;
   /** 수정분이면 당초 승인번호(목록 종류 칸은 '수정'). */
   amendOf?: string;
+  /** 첫 품목의 수량과 단가. */
+  lsatQty?: string;
+  lsatUtprc?: string;
   /** 발급일(YYYY-MM-DD). 없으면 오늘 발급한 것으로 본다. */
   isnDt?: string;
 }
@@ -42,6 +45,8 @@ export interface FakeKnobs extends FakeReportKnobs {
   tamperPreview: boolean;
   hangC05: boolean;
   listLagMs: number;
+  /** 목록 화면 자료에 당초 승인번호 열이 없다(홈택스가 화면을 바꾼 것을 흉내 낸다). */
+  noAmendLink?: boolean;
   /** 발급목록 조회 요청이 실패한다(500). 화면 표는 비어 보인다. */
   listDown: boolean;
   /** 발급목록 조회 요청에 답하기 직전마다 부른다. 조회하는 사이 다른 곳에서 발급한 것을 흉내 낸다. */
@@ -694,11 +699,17 @@ ${REPORT_CLIENT}
     const bot = document.createElement('table');
     bot.innerHTML = '<caption>수정 세금계산서</caption><tr><td>등록번호 ' + tx('edtDmnrTxprNoBot', orig.dmnrTxprDscmNo) + '<input type="button" id="' + P + 'btnDmnrBsnoCnfrBot" value="확인"> 작성일자 ' + tx('calWrtDtBot_input', orig.wrtDt) +
       ' 비고 ' + tx('edtRmrkCntnBot', rmrk) + '</td></tr><tr><td>' + tx('genEtxivLsatBot_0_edtLsatSplDdBot', orig.wrtDt.slice(8, 10)) + tx('genEtxivLsatBot_0_edtLsatNmBot', orig.lsatNm) +
-      tx('genEtxivLsatBot_0_edtLsatSplCftBot', '') + tx('genEtxivLsatBot_0_edtLsatTxamtBot', '') + '</td></tr><tr><td>합계 <span id="' + P + 'edtTotaAmtBot"></span> 공급가액 <span id="' + P + 'edtSumSplCftBot"></span> 세액 <span id="' + P + 'edtSumTxamtBot"></span></td></tr>';
+      tx('genEtxivLsatBot_0_edtLsatQtyBot', orig.lsatQty) + tx('genEtxivLsatBot_0_edtLsatUtprcBot', orig.lsatUtprc) + tx('genEtxivLsatBot_0_edtLsatSplCftBot', '') + tx('genEtxivLsatBot_0_edtLsatTxamtBot', '') + '</td></tr><tr><td>합계 <span id="' + P + 'edtTotaAmtBot"></span> 공급가액 <span id="' + P + 'edtSumSplCftBot"></span> 세액 <span id="' + P + 'edtSumTxamtBot"></span></td></tr>';
     v('btnIsnPreview').before(bot);
     calendar('calWrtDtBot_input');
     setTotals('Bot', os, ot);
     signed('Bot');
+    // 실측(2026-12-23): 수량이나 단가를 바꾸면 둘의 곱이 공급가액이 되고, 하나라도 비면 금액이 지워진다. 공급가액을 바꿔도 수량과 단가는 그대로다.
+    for (const id of ['edtLsatQtyBot', 'edtLsatUtprcBot']) v('genEtxivLsatBot_0_' + id).addEventListener('change', () => {
+      const q = Number(digits(v('genEtxivLsatBot_0_edtLsatQtyBot').value)); const u = Number(digits(v('genEtxivLsatBot_0_edtLsatUtprcBot').value));
+      setTotals('Bot', q * u, Math.trunc(q * u / 10));
+      if (!(q * u)) { v('genEtxivLsatBot_0_edtLsatSplCftBot').value = ''; v('genEtxivLsatBot_0_edtLsatTxamtBot').value = ''; }
+    });
     v('btnDmnrBsnoCnfrBot').addEventListener('click', async () => {
       const d = digits(v('edtDmnrTxprNoBot').value);
       const r = await act('ATEETBAE001R06', 'UTEETBAA01', { bsno: d });
@@ -708,7 +719,7 @@ ${REPORT_CLIENT}
     const topSheet = { dmnrNo: orig.dmnrTxprDscmNo, wrtDt: orig.wrtDt, spl: neg(orig.sumSplCftStr), tx: neg(orig.sumTxamtStr), tota: neg(orig.totaAmtStr), lines: [{ nm: orig.lsatNm }] };
     C.amendSheet = () => ({
       dmnrNo: v('edtDmnrTxprNoBot').value, wrtDt: v('calWrtDtBot_input').value, spl: v('edtSumSplCftBot').textContent, tx: v('edtSumTxamtBot').textContent, tota: v('edtTotaAmtBot').textContent,
-      lines: [{ mm: v('calWrtDtBot_input').value.slice(5, 7), dd: v('genEtxivLsatBot_0_edtLsatSplDdBot').value, nm: v('genEtxivLsatBot_0_edtLsatNmBot').value, spl: v('genEtxivLsatBot_0_edtLsatSplCftBot').value, tx: v('genEtxivLsatBot_0_edtLsatTxamtBot').value }],
+      lines: [{ mm: v('calWrtDtBot_input').value.slice(5, 7), dd: v('genEtxivLsatBot_0_edtLsatSplDdBot').value, nm: v('genEtxivLsatBot_0_edtLsatNmBot').value, qty: v('genEtxivLsatBot_0_edtLsatQtyBot').value, utprc: v('genEtxivLsatBot_0_edtLsatUtprcBot').value, spl: v('genEtxivLsatBot_0_edtLsatSplCftBot').value, tx: v('genEtxivLsatBot_0_edtLsatTxamtBot').value }],
       rmrk, rsn,
     });
     C.amendTop = () => topSheet;
@@ -752,6 +763,7 @@ ${REPORT_CLIENT}
     $(P + 'radio7_input_0').onclick = () => { $(P + 'selectbox5').value = '-전체-'; $(P + 'txprDscmNoA').disabled = true; };
     // WebSquare 컴포넌트: 표 API, 번호 종류 코드(-전체-=00, 사업자등록번호=01), 날짜(yyyymmdd)
     comps[P + 'resultGrid'] = { getRowCount: () => Math.min(size, Math.max(0, all.length - (cur - 1) * size)), getCellData: (i, c) => { const x = all[(cur - 1) * size + i]; return x ? x[c] : undefined; } };
+    comps[P + 'dlt_resultGrid'] = { getRowJSON: (i) => { const x = all[(cur - 1) * size + i]; if (x && C.noAmendLink) return { ...x }; return x ? { ...x, tfstEtan: x.amendOf ?? '', mdfYn: x.amendOf ? 'Y' : '' } : null; } };
     comps[P + 'selectbox5'] = { setValue: (v) => { $(P + 'selectbox5').value = v === '00' ? '-전체-' : v === '01' ? '사업자등록번호' : $(P + 'selectbox5').value; $(P + 'selectbox5').onchange(); }, getValue: () => ($(P + 'selectbox5').value === '-전체-' ? '00' : '01') };
     for (const k of ['inqrDtStrt', 'inqrDtEnd']) comps[P + k] = { setValue: (v) => { const d = String(v); $(P + k + '_input').value = d.slice(0, 4) + '-' + d.slice(4, 6) + '-' + d.slice(6, 8); } };
     const pg = document.createElement('div');
@@ -949,7 +961,7 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
       state.lastScreen = { screen, at: Date.now() };
       const today = knobs.today ?? kstToday();
       if (screen === 'issue') state.issueDay = today;
-      return send(res, 200, 'text/html; charset=utf-8', page({ screen, teet: teetOrigin, uuid: 100 + Math.floor(Math.random() * 900), notice: knobs.certNoticePopup, mainNotice: knobs.mainNotice, renderDelayMs: knobs.renderDelayMs, formInitMs: Math.min(800, knobs.renderDelayMs), today, loggedIn: state.loggedIn, tamperPreview: knobs.tamperPreview, fieldLabels: knobs.fieldLabels, syncConfirmAlert: knobs.syncConfirmAlert, bulkClosedRow: knobs.bulkClosedRow, reportEmptyAlert: knobs.reportEmptyAlert, reportAlert: knobs.reportAlert, reportPagerStuck: knobs.reportPagerStuck, reportLateInit: knobs.reportLateInit, reportSumOff: knobs.reportSumOff, leaveAsk: knobs.leaveAsk }));
+      return send(res, 200, 'text/html; charset=utf-8', page({ screen, teet: teetOrigin, uuid: 100 + Math.floor(Math.random() * 900), notice: knobs.certNoticePopup, mainNotice: knobs.mainNotice, renderDelayMs: knobs.renderDelayMs, formInitMs: Math.min(800, knobs.renderDelayMs), today, loggedIn: state.loggedIn, tamperPreview: knobs.tamperPreview, fieldLabels: knobs.fieldLabels, syncConfirmAlert: knobs.syncConfirmAlert, bulkClosedRow: knobs.bulkClosedRow, reportEmptyAlert: knobs.reportEmptyAlert, reportAlert: knobs.reportAlert, reportPagerStuck: knobs.reportPagerStuck, reportLateInit: knobs.reportLateInit, reportSumOff: knobs.reportSumOff, noAmendLink: knobs.noAmendLink, leaveAsk: knobs.leaveAsk }));
     }
     if (u.pathname === '/MagicLine4XML/ML4Web/Child.html') return send(res, 200, 'text/html; charset=utf-8', CHILD(origin, knobs.certs, knobs.realLoginNav, knobs.certPwType, knobs.drives));
     if (u.pathname === '/_fx/certpw') {
@@ -1035,7 +1047,7 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
         const ymd = today.replaceAll('-', '');
         const newEtan = () => `${ymd}-10${String(Math.floor(Math.random() * 1e6)).padStart(6, '0')}-${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`;
         const etan = newEtan();
-        const line = (body.lines as Array<{ nm: string }> | undefined)?.[0];
+        const line = (body.lines as Array<{ nm: string; qty?: string; utprc?: string }> | undefined)?.[0];
         const amend = body.amend as { etan: string; what: string } | undefined;
         const orig = amend ? state.invoices.find((i) => i.etan === amend.etan) : undefined;
         const neg = (x: string) => (x.startsWith('-') ? x.slice(1) : `-${x}`);
@@ -1045,7 +1057,7 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
         }
         state.invoices.push({
           ...(amend ? { amendOf: amend.etan } : {}),
-          etan, wrtDt: String(body.wrtDt ?? today), dmnrTxprDscmNo: fmtBiz(String(body.dmnrNo ?? '')), tnmNm: String(body.dmnrNm ?? ''), rprsFnm: String(body.dmnrRep ?? ''), lsatNm: line?.nm ?? '',
+          etan, wrtDt: String(body.wrtDt ?? today), dmnrTxprDscmNo: fmtBiz(String(body.dmnrNo ?? '')), tnmNm: String(body.dmnrNm ?? ''), rprsFnm: String(body.dmnrRep ?? ''), lsatNm: line?.nm ?? '', lsatQty: line?.qty ?? '', lsatUtprc: line?.utprc ?? '',
           totaAmtStr: String(body.tota ?? ''), sumSplCftStr: String(body.spl ?? ''), sumTxamtStr: String(body.tx ?? ''), dmnrEmail: String(body.dmnrEml ?? ''), dmnrAdr: String(body.dmnrAdr ?? ''), rmrk: String(body.rmrk ?? ''), visibleAt: Date.now() + knobs.listLagMs, isnDt: today,
         });
         state.stage = 'issued';
