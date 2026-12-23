@@ -14,6 +14,8 @@ export interface AmendAmountSaid {
   vat: Vat | null;
   /** 지금 한 말에 든 금액인가. 앞서 한 말의 금액을 모델이 다시 넘긴 것이면 false */
   now: boolean;
+  /** 금액과 함께 계산서를 때나 차례로 불렀는가("지난달 계산서 90원으로"). 부른 것과 다른 계산서에는 이 금액을 채우지 않는다 */
+  which?: true;
 }
 
 /**
@@ -33,8 +35,8 @@ const VAT_WORD = /(?:^| |(?<=[\]원]))(?:부가세|세금|vat) ?(포함|별도)(
 /** 고칠 계산서를 고르거나 고쳐 달라고만 한 말의 낱말. 앞뒤 말은 이것뿐이어야 한다. */
 const NEUTRAL = new RegExp(
   `^(?:${[
-    String.raw`\[NAME_\d+\](?:거|건|요)?`, String.raw`\[BIZNO_\d+\]`, '(?:세금)?계산서(?:를|요)?', String.raw`\d{1,2}월(?:에|달)?`, String.raw`\d{1,2}일(?:에|자|날|거)?`, '오늘', '어제', '이번', '지난', '달', '이번달', '지난달', '금액(?:을|만)?',
-    '끊은', '발급한', '거', '건', '그거', '이거', '금액이', '틀렸어요?', '바뀌었어요?', '바뀐', '거야', '잘못', '끊었어요?', '다시', '좀', `(?:고쳐|바꿔|수정해)(?:${ASK})?`, ASK, '수정', '첫', String.raw`(?:첫|두|세|네|\d)?번째(?:거|요)?`, '네', '응', '예', '아',
+    String.raw`\[NAME_\d+\](?:거|건|요)?`, String.raw`\[BIZNO_\d+\]`, '(?:세금)?계산서(?:를|요)?', String.raw`\d{1,2}월(?:에|달)?`, String.raw`\d{1,2}일(?:에|자|날|거)?`, '오늘', '어제', '이번', '지난', '달', '이번달', '지난달', '금액(?:을|만)?', '공급가액(?:을|이|만)?', '합계(?:를|가|만)?', '방금', '전에',
+    '끊은', '발급한', '거', '건', '그거', '이거', '금액이', '틀렸어요?', '바뀌었어요?', '바뀐', '거야', '잘못', '끊었어요?', '적었어요?', '다시', '좀', `(?:고쳐|바꿔|수정해)(?:${ASK})?`, ASK, '수정', '첫', String.raw`(?:첫|두|세|네|\d)?번째(?:거|요)?`, '네', '응', '예', '아',
   ].join('|')})$`,
   'u',
 );
@@ -46,16 +48,32 @@ const isNeutral = (line: string): boolean => {
   return said.length <= LINE_MAX && plain(said).split(' ').every((w) => w === '' || NEUTRAL.test(w));
 };
 
-function read(line: string, token: string): { means: AmendAmountMeans; vat: Vat | null } {
+/** 어느 계산서인지 때나 차례로 부른 말(NEUTRAL 가운데) */
+const WHICH = /방금|오늘|어제|이번|지난|첫|번째|\d ?[월일]/u;
+
+/** 금액을 말한 마디. 앞에 붙은 "방금 발급한 계산서 공급가액을 잘못 적었어" 같은 말은 따로 한 말처럼 뗀다. 계산서를 고른 날짜가 아니면 바꿀 작성일일 수 있어 떼지 않는다. */
+function amountPart(said: string): string {
+  if (/\d ?일/u.test(said) && !picksByDate(said)) return said;
+  const words = said.split(' ');
+  for (let i = 0; i < words.length; i++) {
+    const part = words.slice(i).join(' ');
+    if ([LESS, MORE, NEW].some((verb) => verb.test(part))) return part;
+    if (!NEUTRAL.test(words[i]!)) break;
+  }
+  return said;
+}
+
+/** near는 금액을 말한 말과 그 앞뒤 말. 합계나 공급가액 가운데 무엇을 말했는지는 여기서 본다. 줄이거나 늘릴 만큼이나 둘 다 말한 것은 어느 쪽 금액인지 몰라 비운다. */
+function read(line: string, token: string, near: readonly string[]): { means: AmendAmountMeans; vat: Vat | null } {
   if (line.length > LINE_MAX) return UNCLEAR;
   const vatWord = VAT_WORD.exec(plain(line));
-  const said = plain(plain(line).replace(VAT_WORD, ' ')).replace(token, '#');
+  const said = amountPart(plain(plain(line).replace(VAT_WORD, ' ')).replace(token, '#'));
   const vat = vatWord ? (vatWord[1] === '포함' ? 'included' : 'separate') : null;
-  if (LESS.test(said)) return { means: 'less', vat };
-  if (MORE.test(said)) return { means: 'more', vat };
-  const priced = NEW.exec(said);
-  if (!priced) return UNCLEAR;
-  const by = priced[1] === '합계' ? 'included' : priced[1] === '공급가액' ? 'separate' : null;
+  const fields = [...new Set(near.join(' ').match(/합계|공급가액/gu) ?? [])];
+  const less = LESS.test(said);
+  if (less || MORE.test(said)) return fields.length ? UNCLEAR : { means: less ? 'less' : 'more', vat };
+  if (!NEW.test(said) || fields.length > 1) return UNCLEAR;
+  const by = fields[0] === '합계' ? 'included' : fields[0] === '공급가액' ? 'separate' : null;
   return vat && by && vat !== by ? UNCLEAR : { means: 'new', vat: vat ?? by };
 }
 
@@ -69,8 +87,9 @@ export const amountToken = (v: unknown): string | null => (/^\s*(\[AMT_\d+\])\s*
 export function amendAmountSaid(lines: readonly string[], token: string | null): AmendAmountSaid {
   const at = token === null ? -1 : lines.findLastIndex((line) => line.includes(token));
   if (token === null || at < 0) return { ...UNCLEAR, now: false };
-  const settled = lines.slice(Math.max(0, at - EARLIER)).every((line, i) => i === Math.min(at, EARLIER) || isNeutral(line));
-  return { ...(settled ? read(lines[at]!, token) : UNCLEAR), now: at === lines.length - 1 };
+  const near = lines.slice(Math.max(0, at - EARLIER));
+  const settled = near.every((line, i) => i === Math.min(at, EARLIER) || isNeutral(line));
+  return { ...(settled ? read(lines[at]!, token, near) : UNCLEAR), now: at === lines.length - 1, ...(WHICH.test(lines[at]!) ? { which: true as const } : {}) };
 }
 
 /**
@@ -329,13 +348,24 @@ export function changeAnswer(lines: readonly string[]): string | null {
 /** "11월 5일 거"처럼 날짜로 계산서를 고른 말인가. 이런 날짜는 바꿀 작성일이 아니다. */
 export const picksByDate = (line: string): boolean => /(?:\d ?일|오늘|어제)(?:자|에)? ?(?:거|건|것|꺼|계산서|끊은|발급한)(?!로)/u.test(line) && (line.match(/\d ?일/gu) ?? []).length < 2 && !/작성일|날짜|(?:일|오늘|어제)(?:자)?(?:로|으로)/u.test(line);
 
+/** saidInvoiceDay가 "방금 발급한 것"에 주는 값. 어느 것인지는 발급 기록으로 정한다(ledger.ts justIssued) */
+export const JUST_ISSUED = 'just_issued';
+const JUST = /방금 ?(?:전에 ?)?(?:\[NAME_\d+\](?:에|한테|에게)? ?)?(?:발급|발행|끊)/u;
 const REFUSED_DAY = /^(?:에|자)? ?[가-힣 ]{0,10}?(?:말고|아니|아닌|빼고|빼면|제외)/u;
+
+const saysJustIssued = (line: string): boolean => {
+  const at = JUST.exec(line);
+  return at !== null && !REFUSED_DAY.test(line.slice(at.index + at[0].length));
+};
+/** 이번 말이 고칠 계산서를 날짜나 "방금 발급한"으로 새로 골랐는가 */
+export const picksInvoice = (line: string): boolean => picksByDate(line) || saysJustIssued(line);
 
 /**
  * "11월 5일 거", "지난달 5일 거"처럼 고른 계산서의 작성일이나 그 끝자리("2026-10-05", "-11-05", "-05").
  * 날짜로 고른 말이 아니거나, 그 날짜를 마다했거나("5일 거 말고"), 달과 해를 하나로 못 읽으면 null이고 카드에서 고른다.
  */
 export function saidInvoiceDay(line: string, today: string): string | null {
+  if (saysJustIssued(line)) return JUST_ISSUED;
   if (!picksByDate(line) || /다음 ?달|내년|(?:지난|저번|이번|다음) ?주/u.test(line)) return null;
   const m = /(?:(\d{1,2}) ?(?:월 ?|[./]))?(?<!\d)(\d{1,2}) ?일/u.exec(line);
   const near = m ?? /오늘|어제/u.exec(line);
@@ -357,10 +387,17 @@ export function saidInvoiceDay(line: string, today: string): string | null {
 }
 
 /** 거래처를 부르지 않고 날짜만으로 고칠 계산서를 고른 말인가("11월 7일 발급한 계산서 수정해줘"). 그날 끊은 것이 하나면 앱이 그 계산서를 안다 */
-export const fixesDay = (line: string, today: string): boolean => fixesIssued(line) && isNeutral(line) && !/\[NAME_\d+\]/.test(line) && saidInvoiceDay(line, today) !== null;
+export const fixesDay = (line: string, today: string): boolean => fixesIssued(line) && understood(line) && !/\[NAME_\d+\]/.test(line) && saidInvoiceDay(line, today) !== null;
+
+/** 말에 든 하나뿐인 금액. 모델이 금액을 빼고 넘겨도 사장님이 말한 금액은 카드에 간다 */
+export function onlyAmount(line: string): string | null {
+  const own = [...new Set(line.match(/\[AMT_\d+\]/g) ?? [])];
+  return own.length === 1 ? own[0]! : null;
+}
+const understood = (line: string): boolean => {
+  const own = onlyAmount(line);
+  return own ? amendAmountSaid([line], own).means !== 'unclear' : isNeutral(line);
+};
 
 /** 말 전체를 알아들었는가("10원 줄여 줘", "금액 고쳐줘"). 목록에 없는 거래처나 다른 계산서를 부른 말은 아니다 */
-export function plainFix(line: string): boolean {
-  const own = [...new Set(line.match(/\[AMT_\d+\]/g) ?? [])];
-  return own.length === 1 ? amendAmountSaid([line], own[0]!).means !== 'unclear' : isNeutral(line);
-}
+export const plainFix = (line: string): boolean => understood(line) && !(onlyAmount(line) && /번째|\d ?월|지난|이번 ?달/u.test(line));

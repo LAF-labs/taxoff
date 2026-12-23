@@ -1,3 +1,4 @@
+import { amendAmountSaid } from '@sax/chat-core';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
@@ -27,6 +28,7 @@ const fc = (name: string, args: object): Item[] => [{ type: 'function_call', cal
 const amend = (o: object): Item[] => fc('invoice_amend', { invoice: null, amount: null, vat: null, item: null, date_month_offset: null, date_day: null, counterparty: null, ...o });
 const edit = (b: Item, o: object): Item[] => fc('draft_edit', { draft: /카드 (d\d+)\(수정세금계산서/.exec(nowText(b))?.[1] ?? 'd9', amount: null, vat: null, item: null, date_month_offset: null, date_day: null, quantity: null, unit_price: null, ...o });
 const ask = (kind: string): Item[] => [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: JSON.stringify({ kind: 'ask', text: '어느 거래처로 할까요?', show: [], ask: kind, reason: null }) }] }];
+const did = (text: string): Item[] => [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: JSON.stringify({ kind: 'did', text, show: [], ask: null, reason: null }) }] }];
 
 let dir: string;
 let db: Db;
@@ -52,14 +54,16 @@ after(async () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-function app(issuedOn: [string, string] = ['2026-12-07', '2026-12-01']) {
+interface Issued { cp: number; at: string; no: string; supply: number; tax: number; amend?: object }
+function app(issuedOn: [string, string] = ['2026-12-07', '2026-12-01'], today: Issued[] = [], outside: object[] = [], sole = false) {
   const engine = new ChatAgent(db, { model: gatewayChatAgentModel(new Egress({ env: {}, testOrigins: { gateway: mock.origin }, gateway: { auth: { headers: async () => ({ authorization: 'DPoP device-token', dpop: 'proof' }) }, bundles: catalog.allowEntries() } })), now: () => NOW, closeOnCards: true });
   const host = Object.assign(new EventEmitter(), { rpc: async () => ({}) });
-  const runs = new ShellRuns(host as never, { counterparties: () => cps, auth: () => '' });
+  const runs = new ShellRuns(host as never, { counterparties: () => cps, auth: () => '', soleProprietor: () => sole });
   const issued = [
+    ...today,
     { cp: 0, at: '2026-12-07', no: '20261207-41000012-00000001', supply: 100, tax: 10 },
     { cp: 1, at: '2026-12-01', no: '20261201-41000012-00000002', supply: 500_000, tax: 50_000 },
-  ].map((x) => ({ playbookId: 'hometax.invoice.issue', approvalNo: x.no, counterpartyId: cps[x.cp]!.id, counterpartyName: cps[x.cp]!.name, supply: x.supply, tax: x.tax, issueDate: x.at, item: '용역', startedAt: `${issuedOn[x.cp]}T01:00:00Z`, finishedAt: `${issuedOn[x.cp]}T01:05:00Z`, amend: null }));
+  ].map((x) => ({ playbookId: 'hometax.invoice.issue', approvalNo: x.no, counterpartyId: cps[x.cp]!.id, counterpartyName: cps[x.cp]!.name, supply: x.supply, tax: x.tax, issueDate: x.at, item: '용역', startedAt: `${today.includes(x) ? x.at : issuedOn[x.cp]}T01:00:00Z`, finishedAt: `${today.includes(x) ? x.at : issuedOn[x.cp]}T01:05:00Z`, amend: (x as Issued).amend ?? null }));
   const chat = new AgentChat(agentPorts({
     rpc: async (m, p) => (m === 'chat.step' ? engine.step(p as unknown as StepParams) : { rows: issued, complete: true }),
     route: false,
@@ -68,7 +72,7 @@ function app(issuedOn: [string, string] = ['2026-12-07', '2026-12-01']) {
     setupMissing: () => false,
     onCreated: () => {},
     onProgress: () => {},
-    outsideSales: async () => ({ rows: [], complete: true }),
+    outsideSales: async () => ({ rows: outside as never[], complete: true }),
     now: () => NOW,
   } as never));
   const say = (text: string, ...steps: Step[]) => {
@@ -172,4 +176,96 @@ it('발급한 날이나 작성일이 그날인 계산서가 둘이면 고르지 
   const r = await t.say('12월 7일 발급한 계산서 수정해줘', () => ask('counterparty'), () => ask('counterparty'));
   assert.ok(r.kind === 'agent');
   assert.deepEqual([r.ask?.kind, t.cards().length], ['counterparty', 0]);
+});
+
+const name1 = (b: Item) => /\[NAME_\d+\]/.exec(nowText(b).split('사용자: ')[1]!)![0];
+const TODAY: Issued[] = [
+  { cp: 0, at: '2026-12-23', no: '20261223-41000012-00000004', supply: 100, tax: 10 },
+  { cp: 0, at: '2026-12-23', no: '20261223-41000012-00000003', supply: 100, tax: 10 },
+];
+const seen = (t: ReturnType<typeof app>) => t.cards().map((c) => ({ stage: c.amend!.view.stage, no: c.amend!.originals.map((o) => o.approvalNo.at(-1)).join(''), said: c.amend!.said.supply ?? null, what: c.amend!.what }));
+
+it('"방금 발급한"은 가장 나중에 발급한 계산서이고, 말한 금액은 이유를 고른 뒤 카드에 들어간다', async () => {
+  const lines: Record<string, Step> = {
+    '방금 발급한 가람유통 세금계산서 공급가액을 잘못 적었어. 90원으로 고쳐줘': (b) => amend({ counterparty: name1(b), amount: amt(b) }),
+    '방금 발급한 가람유통 계산서 90원으로 고쳐줘': (b) => amend({ counterparty: name1(b) }),
+    '방금 발급한 거 90원으로 고쳐줘': () => ask('which_card'),
+  };
+  for (const [text, step] of Object.entries(lines)) {
+    const t = app(undefined, TODAY);
+    await t.say(text, step);
+    assert.deepEqual(seen(t), [{ stage: 'what', no: '4', said: 90, what: null }], text);
+    const v = t.runs.updateAmend(t.cards()[0]!.id, { what: 'wrong_entry' }).amend!;
+    assert.deepEqual([v.values!.supply, v.values!.tax, v.view.ready], [90, 9, true], text);
+  }
+});
+
+it('말한 날의 계산서가 아닌 것 하나만 고칠 수 있으면 말한 금액을 그 계산서에 넣지 않는다', async () => {
+  const said = async (text: string, today: Issued[] = []) => {
+    const t = app(undefined, today);
+    await t.say(text, (b) => amend({ counterparty: name1(b), amount: amt(b) }));
+    return seen(t).map((c) => [c.no, c.said]);
+  };
+  const fixed = { ...TODAY[0]!, amend: { adjusted: null, cancelled: false, replaced: true } };
+  assert.deepEqual(await said('방금 발급한 가람유통 계산서 90원으로 고쳐줘', [fixed]), [['1', null]]);
+  for (const when of ['방금 발급한 가람유통', '오늘 발급한 가람유통', '어제 끊은 가람유통', '지난달 가람유통', '가람유통 10월', '가람유통 11월 5일']) assert.deepEqual(await said(`${when} 계산서 90원으로 고쳐줘`), [['1', null]], when);
+  assert.deepEqual(await said('가람유통 5일 거 90원으로 고쳐줘'), [['1', null]]);
+  for (const text of ['가람유통 7일 거 90원으로 고쳐줘', '가람유통 12월 7일 계산서 90원으로 고쳐줘', '가람유통 계산서 90원으로 고쳐줘']) assert.deepEqual(await said(text), [['1', 90]], text);
+});
+
+it('어느 계산서인지 모르면 목록을 보이고, 고른 뒤에도 말한 금액이 남는다', async () => {
+  const outside = [{ counterpartyId: cps[0]!.id, counterparty: '가람유통', writtenOn: '2026-12-23', supply: 100, tax: 10, total: 110, item: '용역', approvalNo: '20261223-41000012-00000009', amend: null }];
+  const t = app(undefined, TODAY, outside);
+  await t.say('방금 발급한 가람유통 세금계산서 공급가액을 잘못 적었어. 90원으로 고쳐줘', (b) => amend({ counterparty: name1(b), amount: amt(b) }));
+  assert.equal(seen(t)[0]!.stage, 'which');
+  t.runs.updateAmend(t.cards()[0]!.id, { pick: 1 });
+  assert.equal(t.runs.updateAmend(t.cards()[0]!.id, { what: 'wrong_entry' }).amend!.values!.supply, 90);
+});
+
+const localTaxStopped = (t: ReturnType<typeof app>) => {
+  const old = t.runs.createCertDraft('G-03', { purpose: '제출용' });
+  Object.assign(old, { status: 'stopped', endedAt: NOW });
+};
+const certCards = (t: ReturnType<typeof app>) => t.runs.list().filter((r) => r.cert && r.status === 'draft').map((r) => r.cert!.code);
+
+it('"납세증명서"라고 하면 앞서 멈춘 지방세 납세증명서를 다시 준비하지 않는다', async () => {
+  const retry: Step = (b) => fc('task_retry', { task: /작업 (j\d+) 지방세 납세증명서/.exec(userText(b))![1] });
+  const local: Step = () => fc('cert_draft', { doc: '지방세 납세증명서', purpose: null });
+  for (const step of [retry, local]) {
+    const t = app(undefined, [], [], true);
+    localTaxStopped(t);
+    const r = await t.say('납세증명서 발급해줘', step);
+    assert.ok(r.kind === 'agent');
+    assert.equal(r.text, '납세증명서는 대표자 개인 인증서로 홈택스에서 받아야 해요.');
+    assert.deepEqual(certCards(t), []);
+  }
+  const refused = app();
+  await refused.say('사업자등록증명 말고 부가세 신고한 거 증명서', () => fc('cert_draft', { doc: '부가가치세 과세표준증명', purpose: null }));
+  assert.deepEqual(certCards(refused), ['H-08']);
+  for (const [text, step] of [['지방세 납세증명서 발급해줘', retry], ['납세증명서 다시 해줘', retry], ['지방세 완납증명 떼줘', local]] as const) {
+    const t = app(undefined, [], [], true);
+    localTaxStopped(t);
+    await t.say(text, step, () => ask('counterparty'));
+    assert.deepEqual(certCards(t), ['G-03'], text);
+  }
+});
+
+it('기다리는 증명서 카드를 취소해 달라면 그 카드가 없어진다', async () => {
+  const t = app(undefined, [], [], true);
+  t.runs.createCertDraft('G-03', { purpose: '제출용' });
+  t.runs.createCertDraft('H-08', {});
+  const r = await t.say('지방세 납세증명서 카드는 취소해줘', (b) => fc('draft_discard', { draft: /카드 (d\d+)\(지방세 납세증명서/.exec(nowText(b))![1] }), () => did('취소했어요.'));
+  assert.ok(r.kind === 'agent');
+  assert.deepEqual(certCards(t), ['H-08']);
+});
+
+it('줄일 만큼에 합계나 공급가액을 붙였거나 둘 다 말했으면 금액을 비운다. 앞말에서 말한 합계도 합계다', () => {
+  const read = (...lines: string[]) => {
+    const { means, vat } = amendAmountSaid(lines, '[AMT_1]');
+    return [means, vat];
+  };
+  for (const line of ['합계 [AMT_1] 줄여줘', '공급가액 [AMT_1] 늘려줘', '합계를 잘못 적었어. [AMT_1] 빼줘', '공급가액을 잘못 적었어. 합계 [AMT_1]으로 고쳐줘']) assert.deepEqual(read(line), ['unclear', null], line);
+  assert.deepEqual(read('공급가액을 잘못 적었어', '합계 [AMT_1]으로 고쳐줘'), ['unclear', null]);
+  assert.deepEqual(read('합계를 잘못 적었어', '[AMT_1]으로 고쳐줘'), ['new', 'included']);
+  assert.deepEqual(read('공급가액을 잘못 적었어. [AMT_1]으로 고쳐줘'), ['new', 'separate']);
 });

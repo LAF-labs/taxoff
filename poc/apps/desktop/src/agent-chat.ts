@@ -1,4 +1,4 @@
-import { AMOUNT_MAX, PHONE_NUMBER_TEXT, choiceLabel, OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, finalOf, fixJosa, koDate, monthOf, newestFirst, periodLabel, periodMonths, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOfRow, tally, VAT_DATE_FIELDS, won, type CashField, type InfoField, type SummaryPeriod, type VatField } from '@sax/chat-core';
+import { AMOUNT_MAX, PHONE_NUMBER_TEXT, choiceLabel, OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, finalOf, fixJosa, koDate, monthOf, newestFirst, justIssued, JUST_ISSUED, periodLabel, periodMonths, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOfRow, tally, VAT_DATE_FIELDS, won, type CashField, type InfoField, type SummaryPeriod, type VatField } from '@sax/chat-core';
 import { calcAnywhere, calcParts, certDocOf, type CpInfoAbout, draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, TurnRecorder, INBOX_KINDS, type BackgroundJob, type BoardDone, type BoardLinks, type BoardRedo, type BoardRun, type BoardTabs, type CertCode, type ChatBoard, type InboxKind, type OpenSite, type SettingKey, type SettingValue } from '@sax/chat-core';
 import { vatNet } from '@sax/engine/report';
 import type { AgentReply, DomainCall, DraftExtra, DraftResultCard, FrameCardState, ReactionId, ReportResult, ReportWindow, RouteStep, ScreenFrame, ShownReply, ChatStartParams, StepParams, StepResult, ToolOutput, TurnEvent, Vat, VatDue } from '@sax/engine';
@@ -7,7 +7,7 @@ import { CHAT_ERROR_TEXT } from './chat-reply.ts';
 import { g24DocOf, type BizState, type G24Doc } from './shell-model.ts';
 import type { AgainDraft } from './board.ts';
 import { dayRange } from './report-pdf.ts';
-import { amendSaidMoney, amendStateText, type AmendSaid, type AmendSource, type WebBank } from '@sax/chat-core';
+import { amendSaidMoney, heardFor, amendStateText, type AmendSaid, type AmendSource, type WebBank } from '@sax/chat-core';
 export type { AmendSaid } from '@sax/chat-core';
 
 export type BankStart = { bank: WebBank | null } & ({ state: 'fetching'; accountId: string } | { state: 'connect'; banks: WebBank[] } | { state: 'unsupported' });
@@ -101,6 +101,8 @@ export interface AgentDrafts {
   amend?(originals: AmendSource[], said: AmendSaid): { runId: string; open?: true } | { setup: true };
   /** 아직 [발급하기]를 누르지 않은 수정 카드들 */
   openAmends?(): AmendDraft[];
+  /** 아직 [발급하기]를 누르지 않은 증명서 카드들. doc는 CERT_DOCS의 code */
+  openCerts?(): Array<{ runId: string; doc: string }>;
   /** 그 카드에 새로 말한 값만 더한다 */
   /** 카드의 값이 말한 대로 바뀌었으면 true */
   amendSay?(runId: string, said: AmendSaid): boolean;
@@ -560,7 +562,8 @@ export class AgentChat {
   private frame(s: Session): ScreenFrame {
     const book = this.ports.counterparties();
     const amends = this.openAmends(book).map((d) => ({ ref: this.cardRef(s, d.runId), counterpartyId: d.counterpartyId }));
-    return { ...(amends.length ? { amends } : {}), cards: this.openCards(book).map((d) => ({ ref: this.cardRef(s, d.runId), counterpartyId: d.counterpartyId, amount: d.amount !== null, won: d.amount, vat: d.vat, item: !!d.item, state: CARD_STATE[d.status]! })) };
+    const certs = (this.ports.drafts.openCerts?.() ?? []).slice(-FRAME_MAX).map((d) => ({ ref: this.cardRef(s, d.runId), doc: d.doc }));
+    return { ...(amends.length ? { amends } : {}), ...(certs.length ? { certs } : {}), cards: this.openCards(book).map((d) => ({ ref: this.cardRef(s, d.runId), counterpartyId: d.counterpartyId, amount: d.amount !== null, won: d.amount, vat: d.vat, item: !!d.item, state: CARD_STATE[d.status]! })) };
   }
 
   private async checkedToday(cps: AgentCounterparty[]): Promise<AgentCounterparty[]> {
@@ -931,7 +934,7 @@ export class AgentChat {
         const card = runId === undefined ? undefined : this.ports.drafts.list().find((d) => d.runId === runId);
         const ref = call.draft;
         if (call.tool === 'draft_discard') {
-          const open = card ?? this.ports.drafts.openAmends?.().find((d) => d.runId === runId);
+          const open = [card, ...(this.ports.drafts.openAmends?.() ?? []), ...(this.ports.drafts.openCerts?.() ?? [])].find((d) => d && d.runId === runId);
           if (!open) return out('no_such_draft');
           try {
             await this.ports.drafts.discard(open.runId);
@@ -999,14 +1002,16 @@ export class AgentChat {
     if (call.card) {
       const runId = s.runOfRef.get(call.card);
       if (!runId || !this.ports.drafts.openAmends?.().some((d) => d.runId === runId)) return out('no_such_draft');
-      return out(this.ports.drafts.amendSay!(runId, this.amendSaid(s, call)) ? 'card_updated' : 'amend_card_shown', call.card);
+      return out(this.ports.drafts.amendSay!(runId, this.amendSaid(s, call, [], null)) ? 'card_updated' : 'amend_card_shown', call.card);
     }
     const res = call.invoice ? s.results.get(call.invoice) : undefined;
     if (!res && !cp && !call.issued) return out('needs_input', null, ['counterparty']);
     if (res && res.kind !== 'history' && res.kind !== 'sales' && res.kind !== 'receivables') return out('not_amendable');
     const history = await this.ports.issued(cp?.id);
     const pool = res ? res.rows : newestFirst(history);
-    const rows = cp ? pool.filter((x) => x.counterpartyId === cp.id || (x.counterpartyId === null && x.counterparty === cp.name)) : res ? pool : pool.filter((x) => [x.date, x.issueDate].some((d) => d?.endsWith(call.issued!)));
+    const ofCp = (xs: readonly IssuedRow[]) => (cp ? xs.filter((x) => x.counterpartyId === cp.id || (x.counterpartyId === null && x.counterparty === cp.name)) : xs);
+    const just = call.issued === JUST_ISSUED ? justIssued(ofCp(newestFirst(history)), this.ports.today()) : null;
+    const rows = cp || res ? ofCp(pool) : just ? [just] : pool.filter((x) => [x.date, x.issueDate].some((d) => d?.endsWith(call.issued!)));
     if (!res && !cp && rows.length !== 1) return out('needs_input', null, ['counterparty']);
     if (!rows.length) return out('empty');
     const issued = new Map(history.filter((x) => x.approvalNo).map((x) => [x.approvalNo!, x]));
@@ -1025,7 +1030,8 @@ export class AgentChat {
     const open = sources.filter((x) => !x.cancelled && !x.replaced);
     if (!open.length) return out('not_amendable');
     if (open.length === 1 && amendCurrent(open[0]!).total <= 0) return out('nothing_left');
-    const r = this.ports.drafts.amend(open, this.amendSaid(s, call));
+    const last = open.filter((x) => x.approvalNo === just?.approvalNo);
+    const r = this.ports.drafts.amend(last.length ? last : open, this.amendSaid(s, call, open, just?.approvalNo ?? null));
     if ('setup' in r) return out('setup_missing');
     if (!r.open) created.push(r.runId);
     return out('amend_card_shown', this.cardRef(s, r.runId));
@@ -1037,16 +1043,16 @@ export class AgentChat {
     return (await this.ports.issued(cpId)).filter((x) => x.date.startsWith(month)).map((x) => `${x.approvalNo ?? ''} ${x.date} ${x.total}`).sort().join();
   }
 
-  private amendSaid(s: Session, call: Extract<DomainCall, { tool: 'invoice_amend' }>): AmendSaid {
+  private amendSaid(s: Session, call: Extract<DomainCall, { tool: 'invoice_amend' }>, open: readonly AmendSource[], just: string | null): AmendSaid {
     const today = this.ports.today();
     const said: AmendSaid = {};
     const d = call.date ? draftDate(today, call.date.monthOffset, call.date.day) : null;
     if (d && d !== 'bad') said.issueDate = d;
     const a = this.amount(s, call.amount);
-    if (a) Object.assign(said, amendSaidMoney(a.value, call.heard, this.ports.drafts.vatDefault?.() ?? 'separate'));
+    if (a) Object.assign(said, amendSaidMoney(a.value, heardFor(call.heard, open, call.issued, just), this.ports.drafts.vatDefault?.() ?? 'separate'));
     const item = call.item === null ? null : cleanItem(call.item);
     if (item) said.item = item;
-    if (call.issued) said.issued = call.issued;
+    if (call.issued && call.issued !== JUST_ISSUED) said.issued = call.issued;
     return said;
   }
 

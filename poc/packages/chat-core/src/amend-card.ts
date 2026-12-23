@@ -17,7 +17,7 @@ import {
   type AmendValues,
   type AmendWhat,
 } from './amend.ts';
-import type { AmendAmountSaid } from './amend-said.ts';
+import { JUST_ISSUED, type AmendAmountSaid } from './amend-said.ts';
 import { splitVat, won } from './fill.ts';
 import type { Vat } from './tables.ts';
 
@@ -52,6 +52,14 @@ export function amendSaidMoney(amount: number, read: AmendAmountSaid, fallback: 
 
 export interface AmendSource extends AmendOriginal {
   counterpartyId: string;
+}
+
+/** 고칠 수 있는 것이 하나뿐인데 사장님이 때나 차례로 부른 그 계산서인지 모르면, 말한 금액의 뜻을 비운다. 여러 장이면 사장님이 카드에서 고르므로 그대로다. */
+export function heardFor(heard: AmendAmountSaid, open: readonly Pick<AmendSource, 'approvalNo' | 'issueDate' | 'issuedOn'>[], issued: string | null, just: string | null): AmendAmountSaid {
+  const [o, ...more] = open;
+  if (!heard.which || more.length) return heard;
+  const named = !!o && !!issued && (issued === JUST_ISSUED ? o.approvalNo === just : [o.issueDate, o.issuedOn].some((d) => d?.endsWith(issued)));
+  return named ? heard : { ...heard, means: 'unclear' };
 }
 
 export interface AmendCard {
