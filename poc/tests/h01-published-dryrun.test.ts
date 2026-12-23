@@ -39,6 +39,7 @@ interface Scenario {
   onHandoff?: (h: { phase: string; code?: string }, c: { runs: RunService; fx: LoginFixture; n: number }) => void;
   deps?: Record<string, unknown>;
   /** 참이 되면 실행 탭의 화면 프로세스를 죽인다. */
+  /** 탭이 닫힐 때까지 1초마다 죽인다. 화면을 옮기는 중에는 새 화면 프로세스가 살아남거나, 죽어도 Chrome이 알리지 않을 때가 있다(그때는 frozenMs가 닫는다). */
   tabDies?: (fx: LoginFixture) => boolean;
 }
 
@@ -83,7 +84,7 @@ async function dryRun(sc: Scenario): Promise<Outcome> {
     const data = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));
     data.profiles.upsert({ kind: 'business', displayName: '가나다컴퍼니', bizNo: '1234567891', corpNo: null, repName: '김', bizType: null, bizItem: null, address: null, email: null, signMethod: sc.signMethod });
     const cp = data.counterparties.create({ bizNo: '2148651233', name: 'A상사', email: 'tax@asangsa.example' }).id;
-    const rb = await connectRunBrowser(h.client);
+    const rb = await connectRunBrowser(h.client, sc.tabDies ? { frozenMs: 10_000 } : {});
     const runs = new RunService({
       db, data, ledgerKey: new Uint8Array(randomBytes(32)), portal: p, log: new FileEventLog(null, 'engine'), page: async () => rb.page,
       postGate: (m) => gm.push(m), engine: 'ir', irSource: () => ({ ok: true, ir }), ...sc.deps,
@@ -98,12 +99,12 @@ async function dryRun(sc: Scenario): Promise<Outcome> {
     const t0 = Date.now();
     let approved = false;
     let seen = 0;
-    let dead = false;
+    let killedAt = 0;
     const handoffs = () => events.filter((e): e is Extract<RunEvent, { type: 'handoff' }> => e.type === 'handoff');
     while (!ended() && Date.now() - t0 < (sc.maxMs ?? 40_000)) {
       sc.human?.(fx);
-      if (!dead && sc.tabDies?.(fx)) {
-        dead = true;
+      if (sc.tabDies?.(fx) && !rb.page.isClosed() && Date.now() - killedAt > 1_000) {
+        killedAt = Date.now();
         await killTabs(h);
       }
       for (const e of handoffs().slice(seen)) sc.onHandoff?.(e, { runs, fx, n: seen++ });
@@ -133,7 +134,7 @@ async function dryRun(sc: Scenario): Promise<Outcome> {
     }
     for (let i = 0; i < 100 && !ended(); i++) await sleep(100);
     let again: string | null = null;
-    if (dead && sc.issueKey) {
+    if (killedAt && sc.issueKey) {
       try {
         start('r2');
       } catch (e) {
