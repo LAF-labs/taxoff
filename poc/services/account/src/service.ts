@@ -21,10 +21,10 @@ import {
   type Sql,
 } from '@sax/svc-shared';
 import { TERMS_VERSION, resultPageHtml } from './pg-toss.ts';
-import { PLAN, type DeviceStopHook, type FeedbackMail, type InvoiceMail, type MailSender, type PairingRooms, type NoticeKind, type PaymentEvent, type PaymentGateway } from './adapters.ts';
-import { ACCOUNT, BILLING, DEVICE, ISSUE_LOCK, MS, NOTICE, PASS, PROFILE } from './constants.ts';
+import { PLAN, type DeviceStopHook, type FeedbackMail, type InvoiceMail, type MailNoticeKind, type MailSender, type PairingRooms, type NoticeKind, type PaymentEvent, type PaymentGateway } from './adapters.ts';
+import { ACCOUNT, BILLING, DEVICE, ISSUE_LOCK, MS, NOTICE, PASS, PROFILE, SMS } from './constants.ts';
 import { isPassTxn, passDonePage, passPageCsp, type PassProvider } from './pass.ts';
-import { phoneCi, type SmsPassProvider } from './pass-sms.ts';
+import { phoneCi, type SmsPassProvider, type SmsSender } from './pass-sms.ts';
 import { hpkeSeal } from './hpke.ts';
 
 /** 세션을 준 수단. 계정 세션은 PASS로만 받는다(ADR-080 결정 7) */
@@ -75,6 +75,9 @@ export interface AccountDeps {
   pairing?: PairingRooms;
   pass?: { provider: PassProvider; ciKey: Buffer };
   billingKeySealKey?: Buffer;
+  sms?: SmsSender;
+  /** 무료 중에는 카드를 받지 않고 끝나기 7일 전부터 묻는다(ADR-102). 끄면 예전처럼 언제든 받는다 */
+  askBeforeFreeEnds?: boolean;
   onEvent?: (name: string) => void;
   defer?: (task: () => Promise<void>) => void;
   now?: () => number;
@@ -462,7 +465,41 @@ export class AccountService {
     this.later(() => this.drainNotices(), 'account.notice_drain_failed');
   }
 
-  async drainNotices(limit: number = NOTICE.batch): Promise<{ sent: number; failed: number }> {
+  /** 문자를 보낼 번호. 회원 정보에 번호가 없으면 null이고, 그 회원에게는 문자가 가지 않는다. */
+  async contactOf(_accountId: string): Promise<{ phone: string } | null> {
+    return null;
+  }
+
+  private async noticeSms(accountId: string, kind: NoticeKind, now: number): Promise<{ to: string; text: string } | 'stale' | null> {
+    if (!this.d.sms || (kind !== 'payment_failed' && kind !== 'subscription_ended' && kind !== 'free_ending')) return null;
+    const to = (await this.contactOf(accountId))?.phone;
+    if (!to) return null;
+    const sub = await this.db.one<{ status: string; next_charge_at: number | null }>('SELECT status, next_charge_at FROM subscriptions WHERE account_id = $1', [accountId]);
+    if (kind === 'payment_failed') return sub?.status === 'past_due' ? { to, text: NOTICE_SMS.payment_failed(kstDay(Number(sub.next_charge_at)) === kstDay(now) ? '오늘' : '내일') } : 'stale';
+    if (sub?.status === 'active' || sub?.status === 'past_due') return 'stale';
+    if (kind === 'subscription_ended') return { to, text: NOTICE_SMS.subscription_ended };
+    const ent = await this.entitlement(accountId);
+    return ent.state === 'trial' ? { to, text: NOTICE_SMS.free_ending(ent.until!) } : 'stale';
+  }
+
+  /** 무료가 7일 안에 끝나는데 이어 쓰기로 하지 않은 회원에게 끝나는 날마다 한 번 알린다. */
+  async noticeFreeEnding(): Promise<void> {
+    const now = this.now();
+    if (!this.d.askBeforeFreeEnds || !this.d.sms || smsOpensAt(now) > now) return;
+    const near = await this.db.all<{ id: string; free_notice_until: number | null }>(
+      "SELECT a.id, a.free_notice_until FROM accounts a LEFT JOIN subscriptions s ON s.account_id = a.id WHERE a.delete_after IS NULL AND (s.status IS NULL OR s.status NOT IN ('active', 'past_due')) AND ((a.created_at >= $1 AND a.created_at <= $2) OR (a.promo_until > $3 AND a.promo_until <= $4))",
+      [now - 31 * MS.D, now + BILLING.askBeforeMs - 28 * MS.D, now, now + BILLING.askBeforeMs],
+    );
+    for (const a of near) {
+      const ent = await this.entitlement(a.id);
+      if (ent.state !== 'trial' || !this.cardOpen(ent) || Number(a.free_notice_until) === ent.until || !(await this.contactOf(a.id))) continue;
+      await this.db.tx(async (q) => {
+        if (await q.run('UPDATE accounts SET free_notice_until = $2 WHERE id = $1 AND (free_notice_until IS NULL OR free_notice_until <> $2)', [a.id, ent.until])) await this.enqueueNotice(q, a.id, 'free_ending', now);
+      });
+    }
+  }
+
+  async drainNotices(until = Infinity, limit: number = NOTICE.batch): Promise<{ sent: number; failed: number }> {
     const now = this.now();
     const due = await this.db.all<{ id: string; account_id: string; kind: NoticeKind; attempts: number; next_at: number }>(
       'SELECT id, account_id, kind, attempts, next_at FROM notice_outbox WHERE next_at <= $1 ORDER BY next_at, id LIMIT $2',
@@ -471,13 +508,22 @@ export class AccountService {
     let sent = 0;
     let failed = 0;
     for (const r of due) {
+      if (this.now() >= until) break;
       const claimed = await this.db.run('UPDATE notice_outbox SET next_at = $1 WHERE id = $2 AND next_at = $3', [now + NOTICE.leaseMs, r.id, r.next_at]);
       if (!claimed) continue;
       const a = await this.db.one<{ email: string | null }>('SELECT email FROM accounts WHERE id = $1', [r.account_id]);
-      const res = !a?.email ? 'ok' : await this.d.mail.sendNotice(a.email, r.kind).then(() => 'ok' as const, (e: unknown) => ((e as { retryable?: unknown } | null)?.retryable === false ? ('final' as const) : ('retry' as const)));
+      const sms = await this.noticeSms(r.account_id, r.kind, now);
+      const opensAt = smsOpensAt(now);
+      if (sms && sms !== 'stale' && opensAt > now) {
+        await this.db.run('UPDATE notice_outbox SET next_at = $1 WHERE id = $2', [opensAt, r.id]);
+        continue;
+      }
+      const kind = r.kind;
+      const sending = sms === 'stale' ? null : sms ? this.d.sms!.send(sms.to, sms.text) : a?.email && kind !== 'free_ending' ? this.d.mail.sendNotice(a.email, kind) : null;
+      const res = !sending ? 'ok' : await sending.then(() => 'ok' as const, (e: unknown) => ((e as { retryable?: unknown } | null)?.retryable === false ? ('final' as const) : ('retry' as const)));
       if (res === 'ok') {
         await this.db.run('DELETE FROM notice_outbox WHERE id = $1', [r.id]);
-        if (a?.email) {
+        if (sending) {
           sent++;
           this.d.onEvent?.(`account.notice_sent.${r.kind}`);
         }
@@ -497,7 +543,7 @@ export class AccountService {
     return { sent, failed };
   }
 
-  private async notify(accountId: string, kind: NoticeKind): Promise<void> {
+  private async notify(accountId: string, kind: MailNoticeKind): Promise<void> {
     const a = await this.db.one<{ email: string | null }>('SELECT email FROM accounts WHERE id = $1', [accountId]);
     if (a?.email) await this.d.mail.sendNotice(a.email, kind);
   }
@@ -528,22 +574,37 @@ export class AccountService {
     else await this.db.run("UPDATE subscriptions SET status = 'canceled', pg_event_at = CASE WHEN pg_event_at IS NULL OR pg_event_at < $2 THEN $2 ELSE pg_event_at END WHERE pg_customer_ref = $1", [ev.pgCustomerRef, ev.at]);
   }
 
+  /** 지금 카드를 받는지. 무료가 7일 넘게 남았으면 받지 않는다. */
+  private cardOpen(ent: { state: string; until: number | null }): boolean {
+    return !this.d.askBeforeFreeEnds || ent.state !== 'trial' || ent.until! - this.now() <= BILLING.askBeforeMs;
+  }
+
+  private tooEarlyPage(until: number, nonce: string): { status: number; html: string } {
+    return { status: 200, html: this.resultPage(`${kstDateLabel(until)}까지 무료예요`, `카드는 ${kstDateLabel(until - BILLING.askBeforeMs)}부터 등록할 수 있어요.`, nonce) };
+  }
+
+  private get subscribeButton(): string {
+    return this.d.askBeforeFreeEnds ? '[계속 쓰기]를' : '구독하기를';
+  }
+
   async billingCardPage(ref: string, nonce: string): Promise<{ status: number; html: string }> {
     const b = this.billingOrFail();
     const sub = REF_RE.test(ref) ? await this.cardSub(ref) : undefined;
     if (!sub || (sub.status !== 'pending' && sub.status !== 'past_due'))
-      return { status: 404, html: this.resultPage('결제 창이 만료됐어요', '앱에서 구독하기를 다시 눌러 주세요.', nonce) };
+      return { status: 404, html: this.resultPage('결제 창이 만료됐어요', `앱에서 ${this.subscribeButton} 다시 눌러 주세요.`, nonce) };
     if (!(await this.settleCharges(sub.account_id))) return this.chargeOpenPage(nonce);
     if ((await this.cardSub(ref))?.status === 'active') return this.subscribedPage(nonce);
     const base = `${this.d.publicOrigin}/v1/billing/card`;
     const ent = sub.status === 'pending' ? await this.entitlement(sub.account_id) : null;
+    if (ent && !this.cardOpen(ent)) return this.tooEarlyPage(ent.until!, nonce);
+    const start = this.d.askBeforeFreeEnds ? { firstChargeAt: ent?.until ?? null, billedFrom: ent ? (ent.until ?? this.now()) : Number(sub.renew_at) } : undefined;
     const trialEndsAt = ent?.state === 'trial' && ent.until !== null ? ent.until : undefined;
-    return { status: 200, html: b.cardPage({ customerKey: ref, successUrl: `${base}/success`, failUrl: `${base}/fail`, amountKrw: PLAN.amountKrw, nonce, ...(trialEndsAt ? { trialEndsAt } : {}) }) };
+    return { status: 200, html: b.cardPage({ customerKey: ref, successUrl: `${base}/success`, failUrl: `${base}/fail`, amountKrw: PLAN.amountKrw, nonce, ...(trialEndsAt ? { trialEndsAt } : {}), ...(start ? { start } : {}) }) };
   }
 
   async billingCardSuccess(customerKey: string, authKey: string, nonce: string): Promise<{ status: number; html: string }> {
     const b = this.billingOrFail();
-    const bad = () => ({ status: 400, html: this.resultPage('카드를 등록하지 못했어요', '앱에서 구독하기를 다시 눌러 주세요.', nonce) });
+    const bad = () => ({ status: 400, html: this.resultPage('카드를 등록하지 못했어요', `앱에서 ${this.subscribeButton} 다시 눌러 주세요.`, nonce) });
     if (!REF_RE.test(customerKey) || !/^[A-Za-z0-9_=.-]{1,300}$/.test(authKey)) return bad();
     const before = await this.cardSub(customerKey);
     if (!before || before.status === 'canceled') return bad();
@@ -551,10 +612,11 @@ export class AccountService {
     const sub = await this.cardSub(customerKey);
     if (!sub || sub.status === 'canceled') return bad();
     if (sub.status === 'active') return this.subscribedPage(nonce);
-    const key = await b.issueBillingKey({ authKey, customerKey });
-    if (!key) return bad();
     const now = this.now();
     const ent = sub.status === 'pending' ? await this.entitlement(sub.account_id) : null;
+    if (ent && !this.cardOpen(ent)) return this.tooEarlyPage(ent.until!, nonce);
+    const key = await b.issueBillingKey({ authKey, customerKey });
+    if (!key) return bad();
     const until = ent?.until ?? null;
     const saved = await this.db.tx(async (q) => {
       const s = await q.one<{ status: string }>(`SELECT status FROM subscriptions WHERE pg_customer_ref = $1${q.forUpdate}`, [customerKey]);
@@ -584,8 +646,8 @@ export class AccountService {
     return this.chargeOpenPage(nonce);
   }
 
-  private async cardSub(ref: string): Promise<{ status: string; account_id: string } | undefined> {
-    return this.db.one<{ status: string; account_id: string }>('SELECT status, account_id FROM subscriptions WHERE pg_customer_ref = $1', [ref]);
+  private async cardSub(ref: string): Promise<{ status: string; account_id: string; renew_at: number | null } | undefined> {
+    return this.db.one<{ status: string; account_id: string; renew_at: number | null }>('SELECT status, account_id, renew_at FROM subscriptions WHERE pg_customer_ref = $1', [ref]);
   }
 
   private subscribedPage(nonce: string): { status: number; html: string } {
@@ -600,7 +662,7 @@ export class AccountService {
     this.billingOrFail();
     const canceled = code === 'PAY_PROCESS_CANCELED' || code === 'USER_CANCEL';
     this.d.onEvent?.(`account.billing_card_fail.${/^[A-Z_]{1,64}$/.test(code) ? code : 'unknown'}`);
-    return { status: 200, html: this.resultPage(canceled ? '카드 등록을 취소했어요' : '카드를 등록하지 못했어요', '앱에서 구독하기를 다시 눌러 주세요.', nonce) };
+    return { status: 200, html: this.resultPage(canceled ? '카드 등록을 취소했어요' : '카드를 등록하지 못했어요', `앱에서 ${this.subscribeButton} 다시 눌러 주세요.`, nonce) };
   }
 
   /** 갱신일이 된 구독을 청구하고 답을 못 받은 청구를 끝낸다. `until`이 지나면 새로 시작하지 않고 다음 실행에 남긴다. */
@@ -774,8 +836,12 @@ export class AccountService {
     return out;
   }
 
-  async entitlementOf(s: BillingCaller): Promise<{ state: string; until: number | null; trialMonths: number }> {
-    return { ...(await this.entitlement(s.accountId)), trialMonths: BILLING.trialMonths };
+  /** ask: 지금 [계속 쓰기]를 보일지. 7일 전부터 묻는 흐름을 켠 서버만 준다. */
+  async entitlementOf(s: BillingCaller): Promise<{ state: string; until: number | null; trialMonths: number; ask?: boolean }> {
+    const ent = await this.entitlement(s.accountId);
+    if (!this.d.askBeforeFreeEnds) return { ...ent, trialMonths: BILLING.trialMonths };
+    const sub = await this.db.one<{ status: string }>('SELECT status FROM subscriptions WHERE account_id = $1', [s.accountId]);
+    return { ...ent, trialMonths: BILLING.trialMonths, ask: sub?.status !== 'active' && sub?.status !== 'past_due' && this.cardOpen(ent) };
   }
 
   async cancelSubscription(s: BillingCaller, within?: (q: Sql) => Promise<void>): Promise<void> {
@@ -1262,6 +1328,25 @@ const bkAad = (ref: string) => `sax-billing-key-v1|${ref}`;
 export function kstDateLabel(ms: number): string {
   const k = new Date(ms + 9 * 3600_000);
   return `${k.getUTCFullYear()}년 ${k.getUTCMonth() + 1}월 ${k.getUTCDate()}일`;
+}
+
+/** 안내 문자를 보낼 수 있는 가장 이른 시각. 낮(한국 시간)이면 지금이다. */
+function smsOpensAt(now: number): number {
+  const k = new Date(now + 9 * MS.H);
+  const h = k.getUTCHours();
+  if (h >= SMS.noticeFromHour && h < SMS.noticeUntilHour) return now;
+  return Date.UTC(k.getUTCFullYear(), k.getUTCMonth(), k.getUTCDate() + (h < SMS.noticeFromHour ? 0 : 1), SMS.noticeFromHour) - 9 * MS.H;
+}
+
+/** 안내 문자(대표 승인 2026-12-23). 90바이트(EUC-KR)를 넘으면 요금이 비싼 장문으로 간다. 링크는 넣지 않는다. */
+const NOTICE_SMS = {
+  free_ending: (until: number) => `[택스오프] 무료가 ${kstDateLabel(until).slice(6)}에 끝나요. PC 앱에서 [계속 쓰기]를 누르면 월 ${PLAN.amountKrw.toLocaleString('ko-KR')}원이에요.`,
+  payment_failed: (day: string) => `[택스오프] 카드 결제가 안 됐어요. ${day} 다시 결제해요. 카드는 PC 앱 설정 > 계정에서 바꿔요.`,
+  subscription_ended: '[택스오프] 카드 결제가 안 돼서 구독이 끝났어요. PC 앱에서 [계속 쓰기]를 누르면 다시 써요.',
+};
+
+export async function signupsSince(db: Sql, at: number): Promise<number> {
+  return Number((await db.one<{ n: number }>('SELECT COUNT(*) AS n FROM accounts WHERE created_at > $1', [at]))!.n);
 }
 
 /** 가입 체험이 끝나는 시각 */

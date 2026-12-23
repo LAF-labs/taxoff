@@ -48,6 +48,10 @@ export const SMS = {
   sendsPerPhoneHour: 5,
   sendsPerPhoneDay: 10,
   sendsPerDay: 300,
+  /** 하루 상한은 가입이 끝난 계정 수만큼 늘어난다. 문자만 받고 가입하지 않는 요청은 상한을 올리지 못한다 */
+  sendsPerSignup: 5,
+  noticeFromHour: 9,
+  noticeUntilHour: 20,
   sendTimeoutMs: 10_000,
   lowBalanceWon: 3000,
 } as const;
@@ -99,6 +103,8 @@ export const BILLING = {
   maxFailedCharges: 3,
   orderName: '택스오프 월 구독',
   trialMonths: 1,
+  /** 무료가 끝나기 이만큼 전부터 카드를 받고, 앱과 문자로 한 번 묻는다 */
+  askBeforeMs: 7 * D,
   refundWindowMs: 7 * D,
   pastDueGraceMs: 3 * D,
   refundSettleAfterMs: 5 * 60_000,

@@ -22,7 +22,7 @@ export const CHAT_ERROR_TEXT = {
   'chat.budget_exceeded': { text: '대화가 길어졌어요. 잠시 뒤에 다시 말해 주세요.', retry: true },
   'chat.quota_exceeded': { text: '이번 달 대화를 다 썼어요. 다음 달 1일에 다시 채워져요.', retry: false },
   'chat.weekly_limit': { text: '이번 주 대화를 다 썼어요. 월요일에 다시 채워져요. 세금계산서 발급과 승인은 그대로 할 수 있어요.', retry: false },
-  'chat.subscription_required': { text: '무료 체험이 끝났어요. 설정 > 계정에서 구독하면 대화를 다시 쓸 수 있어요.', retry: false },
+  'chat.subscription_required': { text: '무료가 끝났어요. 설정 > 계정에서 [계속 쓰기]를 누르면 대화를 다시 쓸 수 있어요.', retry: false },
   'chat.input_too_large': { text: '문장이 길어요. 두세 번에 나눠서 말해 주세요.', retry: false },
   'chat.secret_rejected': { text: '비밀번호 같은 값은 대화창에 쓰지 말아 주세요. 이 문장은 보내지 않았어요.', retry: false },
   'chat.device_suspended': { text: '이 PC는 쓸 수 없게 막혀 있어요. 다른 PC의 설정 > 기기에서 다시 켤 수 있어요.', retry: false },

@@ -555,7 +555,7 @@ describe('요금 페이지 구독(웹)', () => {
   let e: Env;
   const sent: string[] = [];
   beforeEach(async () => {
-    e = await start({ pass: new SmsPassProvider({ sms: { send: async (_to, text) => void sent.push(text) }, limiter: new MemoryLimiter(Date.now), ciKey: randomBytes(32) }) });
+    e = await start({ pass: new SmsPassProvider({ signupsToday: async () => 0, sms: { send: async (_to, text) => void sent.push(text) }, limiter: new MemoryLimiter(Date.now), ciKey: randomBytes(32) }) });
   });
   afterEach(() => e.server.close());
 

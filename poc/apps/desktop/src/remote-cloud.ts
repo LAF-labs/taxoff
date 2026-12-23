@@ -158,7 +158,7 @@ export function cloudPorts(o: CloudPortsOptions): CloudPorts {
       const rf = sub && isObj(sub.refund) ? (sub.refund as Record<string, unknown>) : null;
       if (rf && (!int(rf.refundableUntil) || !int(rf.amountKrw))) shape();
       return {
-        entitlement: { state: e.state as 'trial' | 'paid' | 'none', until: e.until as number | null },
+        entitlement: { state: e.state as 'trial' | 'paid' | 'none', until: e.until as number | null, ...(typeof e.ask === 'boolean' ? { ask: e.ask } : {}) },
         subscription: sub ? { status: sub.status as 'pending' | 'active' | 'past_due' | 'canceled', renewAt: sub.renewAt as number | null, amountKrw: sub.amountKrw as number, refund: rf ? { refundableUntil: rf.refundableUntil as number, amountKrw: rf.amountKrw as number } : null } : null,
       };
     },

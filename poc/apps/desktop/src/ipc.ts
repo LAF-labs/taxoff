@@ -200,6 +200,7 @@ export const SHELL_METHODS = {
   'devices.px': { deviceId: { t: 'string', max: 36, required: true }, on: { t: 'boolean', required: true } },
   'devices.leave': {},
   'billing.view': {},
+  'billing.ask': {},
   'chat.usage': {},
   'billing.subscribe': {},
   'billing.cancel': {},

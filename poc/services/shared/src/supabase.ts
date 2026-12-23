@@ -44,6 +44,7 @@ const svc = (name: string, from: number, to: number): ExportService => ({ name, 
  * - 2026121701: 게이트웨이 006 모든 계정을 합친 하루 지출(spend_daily, 표 추가만이라 새 코드 배포 전에 넣는다)
  * - 2026121702: 레지스트리 002 경로별 기준선 원문(log_docs, 표 추가만이라 새 코드 배포 전에 넣는다)
  * - 2026122200: 계정 019 백오피스(payments·admin_* 표, accounts.promo_until·admin_name, ADR-102). 칸·표 추가만이라 새 코드 배포 전에 넣는다
+ * - 2026122301: 계정 020 무료가 끝난다고 알린 끝 시각(accounts.free_notice_until, 칸 추가만이라 새 코드 배포 전에 넣는다)
  */
 export const SUPABASE_PHASES: readonly ExportPhase[] = [
   { prefix: '2026110600', rolesFile: '20261106000000_sax_roles.sql', limits: true, services: [svc('account', 1, 1), svc('gateway', 1, 1), svc('relay', 1, 1), svc('push', 1, 1)] },
@@ -70,6 +71,7 @@ export const SUPABASE_PHASES: readonly ExportPhase[] = [
   { prefix: '2026121701', rolesFile: null, limits: false, services: [svc('gateway', 6, 6)] },
   { prefix: '2026121702', rolesFile: null, limits: false, services: [svc('registry', 2, 2)] },
   { prefix: '2026122200', rolesFile: null, limits: false, services: [svc('account', 19, 19)] },
+  { prefix: '2026122301', rolesFile: null, limits: false, services: [svc('account', 20, 20)] },
 ];
 
 /** 함수·룸 호스트로 올리는 서비스 전부(이름마다 하나, 처음 나온 단계 순서) */

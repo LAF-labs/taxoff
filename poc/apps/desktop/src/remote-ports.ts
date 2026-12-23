@@ -10,7 +10,7 @@ export interface AccountLogin {
 }
 
 export interface BillingView {
-  entitlement: { state: 'trial' | 'paid' | 'none'; until: number | null };
+  entitlement: { state: 'trial' | 'paid' | 'none'; until: number | null; /** 지금 [계속 쓰기]를 보일지. 묻는 흐름을 켜지 않은 서버는 주지 않는다 */ ask?: boolean };
   subscription: { status: 'pending' | 'active' | 'past_due' | 'canceled'; renewAt: number | null; amountKrw: number; refund: { refundableUntil: number; amountKrw: number } | null } | null;
 }
 

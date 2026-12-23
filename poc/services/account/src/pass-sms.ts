@@ -36,11 +36,13 @@ export class SmsPassProvider implements PassProvider {
   private readonly key: Buffer;
   private readonly now: () => number;
   private readonly onEvent: (name: string) => void;
+  private readonly signupsToday: () => Promise<number>;
 
-  constructor(o: { sms: SmsSender; limiter: Limiter; ciKey: Buffer; now?: () => number; onEvent?: (name: string) => void }) {
+  constructor(o: { sms: SmsSender; limiter: Limiter; ciKey: Buffer; signupsToday: () => Promise<number>; now?: () => number; onEvent?: (name: string) => void }) {
     this.sms = o.sms;
     this.limiter = o.limiter;
     this.key = o.ciKey;
+    this.signupsToday = o.signupsToday;
     this.now = o.now ?? Date.now;
     this.onEvent = o.onEvent ?? (() => undefined);
   }
@@ -71,7 +73,7 @@ export class SmsPassProvider implements PassProvider {
       [`sms:txn:${txn}`, SMS.sendsPerTxn, PASS.ttlMs],
       [`sms:ph:${p}`, SMS.sendsPerPhoneHour, MS.H],
       [`sms:pd:${p}`, SMS.sendsPerPhoneDay, MS.D],
-      ['sms:all', SMS.sendsPerDay, MS.D],
+      ['sms:all', SMS.sendsPerDay + SMS.sendsPerSignup * (await this.signupsToday()), MS.D],
     ] as const;
     for (const [key, n, ms] of hits) {
       if (!(await this.limiter.hit(key, n, ms)).ok) {

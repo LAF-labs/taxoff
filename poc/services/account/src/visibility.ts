@@ -11,6 +11,7 @@ export const ACCOUNT_VISIBILITY: Record<string, Record<string, string>> = {
     pass_at: 'ADR-080 결정 1: PASS로 마지막으로 확인한 시각',
     promo_until: 'ADR-102: 프로모션이 끝나는 시각',
     admin_name: 'ADR-102: 운영자가 적은 회원 이름',
+    free_notice_until: 'ADR-102: 무료가 끝난다고 문자로 알린 끝 시각',
   },
   pass_checks: { id_hash: 'ADR-080: 진행 중인 PASS 확인(앱이 받은 값의 해시)', txn: 'PASS 대행사 거래 번호(무작위)', ci_hmac: 'PASS 본인확인 결과(CI)의 HMAC', verified_at: 'PASS 확인 시각', expires_at: 'PASS 확인 만료(10분)', tag_hash: 'ADR-080 결정 8 개정: PASS를 시작한 앱 설치의 비밀(HMAC, 원문 없음)' },
   unlock_pass_shares: { device_id: 'ADR-080 결정 5: PIN을 잊었을 때 PASS로 여는 PC', account_id: '계정', sp: 'PASS로 열기 조각(그 PC의 디스크와 기기 결박 없이는 쓸모없다)', set_at: '조각을 맡긴 시각' , tag_hash: 'ADR-080 결정 8 개정: 그 PC 앱 설치의 비밀(HMAC, 원문 없음)' },

@@ -73,7 +73,7 @@ describe('백오피스 API(ADR-102)', () => {
           { name: '늦음', hash: sha256hex('x'.repeat(43)), exp: Date.now() - 1 },
         ]),
       },
-      { logger: new Logger('admin', () => undefined), payments: pg, pass: new SmsPassProvider({ sms: { send: async () => undefined }, limiter: new MemoryLimiter(), ciKey: Buffer.from(ciKey, 'hex') }) },
+      { logger: new Logger('admin', () => undefined), payments: pg, pass: new SmsPassProvider({ signupsToday: async () => 0, sms: { send: async () => undefined }, limiter: new MemoryLimiter(), ciKey: Buffer.from(ciKey, 'hex') }) },
     );
     const entry = functionEntry({ build: async () => a.listener });
     server = http.createServer((q, r) => void entry(q, r));

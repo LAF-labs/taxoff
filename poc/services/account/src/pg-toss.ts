@@ -1,4 +1,4 @@
-import type { BillingKeyGateway, ChargeResult, LookupResult, PaymentEvent, PaymentGateway, PLAN } from './adapters.ts';
+import type { BillingKeyGateway, CardStart, ChargeResult, LookupResult, PaymentEvent, PaymentGateway, PLAN } from './adapters.ts';
 
 export const TOSS_API = 'https://api.tosspayments.com';
 export const TOSS_SDK = 'https://js.tosspayments.com/v2/standard';
@@ -142,8 +142,44 @@ const kstDate = (ms: number) => {
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
-function cardPageHtml(clientKey: string, o: { customerKey: string; successUrl: string; failUrl: string; amountKrw: number; nonce: string; trialEndsAt?: number }): string {
+function continuePageHtml(o: { amountKrw: number; nonce: string }, start: CardStart, data: string): string {
+  const won = `${o.amountKrw.toLocaleString('ko-KR')}원`;
+  const first = start.firstChargeAt === null ? null : kstDate(start.firstChargeAt);
+  const day = new Date(start.billedFrom + 9 * 3600_000).getUTCDate();
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>계속 쓰기</title><style nonce="${esc(o.nonce)}">${CONTINUE_CSS}</style></head><body><main>
+<h1>${first ? `${first.slice(6)}부터<br>` : ''}월 ${won}</h1>
+<dl>
+<div><dt>첫 결제</dt><dd>${first ?? '오늘'}</dd></div>
+<div><dt>그다음</dt><dd>매월 ${day}일${day > 28 ? '(없으면 말일)' : ''} ${won}</dd></div>
+<div><dt>해지</dt><dd>앱 설정 &gt; 계정에서 언제든</dd></div>
+<div><dt>환불</dt><dd>결제하고 7일 안에</dd></div>
+</dl>
+<button id="go" type="button">동의하고 카드 등록</button>
+<p id="msg" role="status"></p>
+<nav><a href="${TERMS_URL}" target="_blank" rel="noopener">이용약관</a><a href="${PRIVACY_URL}" target="_blank" rel="noopener">개인정보처리방침</a></nav>
+<footer>${SELLER_INFO}, 결제 대행: 토스페이먼츠</footer></main>
+<script src="${TOSS_SDK}"></script>
+<script nonce="${esc(o.nonce)}">
+const d = ${data};
+const btn = document.getElementById('go');
+const msg = document.getElementById('msg');
+btn.addEventListener('click', async () => {
+  btn.disabled = true; msg.textContent = '';
+  try {
+    const p = TossPayments(d.clientKey).payment({ customerKey: d.customerKey });
+    await p.requestBillingAuth({ method: 'CARD', successUrl: d.successUrl, failUrl: d.failUrl });
+  } catch (e) {
+    msg.textContent = '카드 등록 창을 열지 못했어요. 다시 눌러 주세요.';
+    btn.disabled = false;
+  }
+});
+</script></body></html>`;
+}
+
+function cardPageHtml(clientKey: string, o: { customerKey: string; successUrl: string; failUrl: string; amountKrw: number; nonce: string; trialEndsAt?: number; start?: CardStart }): string {
   const data = JSON.stringify({ clientKey, customerKey: o.customerKey, successUrl: o.successUrl, failUrl: o.failUrl }).replace(/</g, '\\u003c');
+  if (o.start) return continuePageHtml(o, o.start, data);
   const won = `${o.amountKrw.toLocaleString('ko-KR')}원`;
   const trial = o.trialEndsAt ? kstDate(o.trialEndsAt) : null;
   return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -196,6 +232,15 @@ export const PAGE_CSS =
   'dl{margin:20px 0;font-size:14px}dt{font-weight:600;margin-top:10px}dd{margin:2px 0 0;color:#4e5968;line-height:1.5}' +
   '.agree{display:flex;gap:8px;align-items:flex-start;font-size:14px;line-height:1.5;margin-top:16px}.agree input{margin-top:4px}a{color:#3182f6}' +
   'footer{margin-top:32px;font-size:12px;color:#8b95a1}@media(prefers-color-scheme:dark){body{background:#17171c;color:#f2f4f6}p{color:#b0b8c1}}';
+
+const CONTINUE_CSS =
+  'body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Pretendard","Malgun Gothic",sans-serif;background:#fff;color:#111112;word-break:keep-all}' +
+  'main{max-width:416px;min-height:100vh;margin:0 auto;padding:48px 32px 32px;box-sizing:border-box;display:flex;flex-direction:column}' +
+  'h1{margin:0 0 24px;font-size:28px;line-height:1.3}dl{margin:0;font-size:17px}dl div{display:flex;justify-content:space-between;align-items:center;gap:24px;min-height:52px;border-top:1px solid #ecedee}' +
+  'dt{color:#4b4d4f}dd{margin:0;text-align:right;font-weight:600}' +
+  'button{margin-top:28px;min-height:60px;border:0;border-radius:9999px;background:#0064d4;color:#fff;font:inherit;font-size:18px;font-weight:700;cursor:pointer}button:disabled{opacity:.5}' +
+  '#msg{margin:0;padding-top:14px;min-height:22px;text-align:center;font-size:15px;color:#c62f34}nav{display:flex;justify-content:center;gap:16px;font-size:14px}a{color:#0064d4}' +
+  'footer{margin-top:auto;padding-top:32px;font-size:12px;line-height:1.5;color:#686a6e}';
 
 /** 결과 페이지(고정 문구). 돌아갈 주소는 설정 값(BILLING_RETURN_URL)만 쓴다 */
 export function resultPageHtml(o: { title: string; body: string; returnUrl: string; nonce: string }): string {

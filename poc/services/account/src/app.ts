@@ -173,9 +173,9 @@ export function accountRouter(o: AccountAppOpts): Router {
     return json(204, undefined);
   });
 
-  r.add('POST', '/v1/billing/checkout', async (ctx) => json(200, await svc.checkout(await billingAuth(ctx))));
+  r.add('POST', '/v1/billing/checkout', async (ctx) => json(200, await svc.checkout({ accountId: await sessionOrDevice(ctx) })));
   r.add('GET', '/v1/billing/subscription', async (ctx) => {
-    const who = await billingAuth(ctx);
+    const who = { accountId: await sessionOrDevice(ctx) };
     return json(200, { subscription: await svc.subscription(who), entitlement: await svc.entitlementOf(who) });
   });
   r.add('GET', '/v1/billing/entitlement', async (ctx) => json(200, await svc.entitlementOf(await billingAuth(ctx))));

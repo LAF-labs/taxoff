@@ -2198,6 +2198,34 @@ function cpAskModal() {
   });
 }
 
+/** 무료가 끝나기 7일 전부터와 끝난 뒤에 한 번씩 묻는다. 물었는지는 main이 기억한다(ADR-102) */
+async function billingAskCheck() {
+  if (state.billingAskDay === state.today || state.account?.step !== 'signed_in' || state.lock?.locked || onbActive() || topLayer) return;
+  const r = await call('billing.ask', {}).catch(() => null);
+  if (!r) return;
+  state.billingAskDay = state.today;
+  if (r.ask) state.billingAsk = r.ask;
+  renderModal();
+}
+async function continueUse() {
+  closeBillingAsk();
+  await go('settings');
+  setTab('account');
+  await billing.subscribe();
+}
+const closeBillingAsk = () => ((state.billingAsk = null), renderModal());
+function billingAskModal() {
+  const { until } = state.billingAsk;
+  const d = until === null ? null : new Date(until + 9 * 3600_000);
+  return modal({
+    id: 'billing-ask',
+    title: !d ? '무료가 끝났어요' : `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일에 무료가 끝나요`,
+    body: ['매월 19,900원에 계속 쓸 수 있어요.'],
+    acts: actions(btn('계속 쓰기', () => void continueUse(), 'sx-btn-primary sx-btn-lg', { 'data-act': 'billing-ask-yes' }), btn('나중에', closeBillingAsk, 'sx-btn-lg', { 'data-act': 'billing-ask-no' })),
+    onClose: closeBillingAsk,
+  });
+}
+
 function docAskModal() {
   const ask = state.docAsk;
   return modal({
@@ -3692,6 +3720,7 @@ const LAYERS = [
   { id: 'cp-ask', open: () => (state.view === 'cps' ? bankUi.cpAskModal() : null), show: mountLayer('[data-act=bank-cp-ask-back]'), dismiss: () => bankUi.closeCpAsk() },
   { id: 'bulk', open: () => (bulk.modalOpen() ? bulk.modal() : null), show: mountOnce('[role=dialog]'), dismiss: () => bulk.close() },
   { id: 'report', open: () => ((state.view === 'report' || state.onb?.step === 'customers') && reportUi.modalOpen() ? reportUi.modal() : null), show: showReportModal, dismiss: () => reportUi.close() },
+  { id: 'billing-ask', open: () => (state.billingAsk ? billingAskModal() : null), show: mountLayer('[data-act=billing-ask-no]'), dismiss: () => closeBillingAsk() },
   { id: 'update', open: () => (state.updateAsk ? updateModal() : null), show: mountLayer('[data-act=update-confirm]'), dismiss: () => closeUpdateAsk() },
   { id: 'amend', open: openAmendMenu, whenCovered: () => (state.amendMenu = null), show: mountLayer('[role=dialog]'), dismiss: () => act.amendMenuToggle(null) },
   { id: 'cert', open: openCertMenu, whenCovered: () => (state.certMenu = null), show: mountLayer('[role=dialog]'), dismiss: () => act.certMenuToggle(null) },
@@ -3962,6 +3991,7 @@ window.sax.onEvent((ev) => {
     }
     if (!state.lock?.locked && state.view === 'settings' && state.setTab === 'devices') render();
     renderModal();
+    void billingAskCheck();
     return resumeAsk();
   }
   if (ev.type === 'pin-changed') return void (pinChanged() || toast('PIN을 바꿨어요', 'done'));
@@ -4130,6 +4160,7 @@ setInterval(() => {
   state.today = kstToday();
   renderToday();
   renderRail();
+  void billingAskCheck();
 }, 60_000);
 
 function applyLayout() {}
@@ -4161,8 +4192,8 @@ async function boot() {
   if (state.boot.loginRequired) await refreshAccount();
   render();
   document.body.dataset.ready = '1';
+  void billingAskCheck();
   void loadMonthSum();
 }
 
 void boot();
-

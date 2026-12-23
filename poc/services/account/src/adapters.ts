@@ -16,10 +16,16 @@ export type ChargeResult = { ok: true; paymentKey?: string } | { ok: false; unce
 export type LookupResult = { state: 'paid'; paymentKey: string } | { state: 'none' } | { state: 'uncertain'; code: string };
 
 /** 빌링키 방식 PG(토스페이먼츠 자동결제). PG가 매달 스스로 청구하지 않아서 우리가 갱신일에 청구한다(정리 cron). */
+/** [계속 쓰기] 카드 창에 적는 날. 첫 결제 시각(null이면 오늘)과 매월 결제일을 세는 시각 */
+export interface CardStart {
+  firstChargeAt: number | null;
+  billedFrom: number;
+}
+
 export interface BillingKeyGateway {
   readonly kind: 'billing_key';
   readonly mode: 'test' | 'live';
-  cardPage(o: { customerKey: string; successUrl: string; failUrl: string; amountKrw: number; nonce: string; trialEndsAt?: number }): string;
+  cardPage(o: { customerKey: string; successUrl: string; failUrl: string; amountKrw: number; nonce: string; trialEndsAt?: number; start?: CardStart }): string;
   issueBillingKey(o: { authKey: string; customerKey: string }): Promise<{ billingKey: string } | null>;
   charge(o: { billingKey: string; customerKey: string; orderId: string; amountKrw: number; orderName: string }): Promise<ChargeResult>;
   /** 주문번호로 그 청구가 됐는지 묻는다. 돈은 움직이지 않는다. */
@@ -122,10 +128,14 @@ export type NoticeKind =
   | 'subscription_canceled'
   | 'subscription_refunded'
   | 'payment_failed'
-  | 'subscription_ended';
+  | 'subscription_ended'
+  | 'free_ending';
+
+/** 무료가 끝난다는 알림은 문자로만 보낸다 */
+export type MailNoticeKind = Exclude<NoticeKind, 'free_ending'>;
 
 export interface MailSender {
-  sendNotice(to: string, kind: NoticeKind): Promise<void>;
+  sendNotice(to: string, kind: MailNoticeKind): Promise<void>;
   /** 거래처에게 세금계산서 PDF를 붙여 보낸다(대표 결정 2026-11-24). 본문은 고정 문구에 값만 넣는다. */
   sendInvoice(m: InvoiceMail): Promise<void>;
   sendFeedback(m: FeedbackMail): Promise<void>;
@@ -154,7 +164,7 @@ export interface InvoiceMail {
 
 /** 모의 메일. 받은 편지함을 메모리에만 둔다(표준 출력·로그에 쓰지 않는다). */
 export class MockMailSender implements MailSender {
-  readonly outbox: Array<{ to: string; kind: NoticeKind }> = [];
+  readonly outbox: Array<{ to: string; kind: MailNoticeKind }> = [];
   readonly invoices: InvoiceMail[] = [];
   readonly feedback: FeedbackMail[] = [];
   async sendInvoice(m: InvoiceMail): Promise<void> {
@@ -163,7 +173,7 @@ export class MockMailSender implements MailSender {
   async sendFeedback(m: FeedbackMail): Promise<void> {
     this.feedback.push(m);
   }
-  async sendNotice(to: string, kind: NoticeKind): Promise<void> {
+  async sendNotice(to: string, kind: MailNoticeKind): Promise<void> {
     this.outbox.push({ to, kind });
   }
 }
