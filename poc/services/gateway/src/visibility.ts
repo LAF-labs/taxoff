@@ -1,6 +1,15 @@
 export const GATEWAY_VISIBILITY: Record<string, Record<string, string>> = {
-  usage_monthly: {
+  usage_by_day: {
     account_id: '계정',
+    day: '시각(KST 일, 12개월 뒤 정리)',
+    kind: '대화 범위(chat)·실행 범위(task) 구분',
+    calls: '호출 수',
+    input_tokens: '토큰 수(캐시에서 읽은 입력은 빼고)',
+    output_tokens: '토큰 수',
+    cost_micro_usd: 'D09 §3 계량 분리 (1) 결제 레코드의 cost(공급사 청구액, 없으면 한도 단가)',
+  },
+  usage_monthly: {
+    account_id: '옛 표(더 쓰지 않음, 다음 마이그레이션에서 지움): 계정',
     month: '시각(월)',
     input_tokens: '토큰 수(캐시에서 읽은 입력은 빼고)',
     output_tokens: '토큰 수',
@@ -15,8 +24,8 @@ export const GATEWAY_VISIBILITY: Record<string, Record<string, string>> = {
     input_tokens: '토큰 수',
     output_tokens: '토큰 수',
   },
-  usage_weekly: { account_id: '계정', week: 'D09 §1.1 보충: 주간 한도의 주(KST 월요일 날짜, 지난주 행은 정리)', cost_micro_usd: 'D09 §1.1 보충: 그 주 대화 사용 금액(주간 한도 판정)' },
-  spend_daily: { day: '시각(KST 일)', cost_micro_usd: '모든 계정을 합친 그날 사용 금액(전체 하루 차단기 판정, 35일 뒤 정리)' },
+  usage_weekly: { account_id: '옛 표(더 쓰지 않음): 계정', week: 'D09 §1.1 보충: 주간 한도의 주(KST 월요일 날짜, 지난주 행은 정리)', cost_micro_usd: 'D09 §1.1 보충: 그 주 대화 사용 금액(주간 한도 판정)' },
+  spend_daily: { day: '옛 표(더 쓰지 않음): 시각(KST 일)', cost_micro_usd: '모든 계정을 합친 그날 사용 금액(전체 하루 차단기 판정, 35일 뒤 정리)' },
   ops_stats: { day: '시각(KST 일)', surface: '번들·툴셋 ID', outcome: 'D09 §3 계량 분리 (2) 운영 통계 outcome', n: '호출 수', latency_ms_sum: '지연' },
   crash_reports: {
     id: '보고 ID(무작위)',

@@ -1,3 +1,4 @@
+import type { openRouterAccount } from '@sax/svc-gateway';
 import { Router, S, fail, json, validator, type Ctx, type Reply, type RouteOpts } from '@sax/svc-shared';
 import { ADMIN, COOKIE, type AdminAuth, type Opened } from './auth.ts';
 import type { AdminService, MemberState } from './service.ts';
@@ -24,7 +25,7 @@ const V = {
 const endOfDay = (day: string) => Date.parse(`${day}T00:00:00+09:00`) + 24 * 3600_000 - 1;
 
 /** `/admin/api/*`. 로그인과 초대 말고는 모든 길이 세션을 먼저 확인한다. */
-export function adminRouter(o: { svc: AdminService; auth: AdminAuth; publicOrigin: string; smsBalance: (() => Promise<number>) | null }): Router {
+export function adminRouter(o: { svc: AdminService; auth: AdminAuth; publicOrigin: string; smsBalance: (() => Promise<number>) | null; openRouter: () => ReturnType<typeof openRouterAccount> }): Router {
   const r = new Router();
   const at = '/admin/api';
   const cookie = (v: string, maxAge: number) => ({ 'set-cookie': `${COOKIE}=${v}; Path=${at}; HttpOnly; Secure; SameSite=Strict; Max-Age=${maxAge}` });
@@ -70,6 +71,7 @@ export function adminRouter(o: { svc: AdminService; auth: AdminAuth; publicOrigi
 
   add('/home', () => o.svc.home());
   add('/sms', async () => ({ won: o.smsBalance ? await o.smsBalance() : null }));
+  add('/openrouter', async () => (await o.openRouter()) ?? { balanceUsd: null, monthUsd: null });
   add('/members', (ctx) => o.svc.members(V.members(ctx.body)));
   add('/members/add', (ctx, by) => {
     const b = V.add(ctx.body);
