@@ -2028,7 +2028,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       NAV_EXEMPT_SESSIONS.add(passSession);
     }
     const s = passSession;
-    const w = new BrowserWindow({ parent: win, modal: true, width: 480, height: 720, title: '본인 확인', autoHideMenuBar: true, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, session: s } });
+    const w = new BrowserWindow({ parent: win, ...(process.platform === 'darwin' ? { minimizable: false, fullscreenable: false } : { modal: true }), width: 480, height: 720, title: '본인 확인', autoHideMenuBar: true, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, session: s } });
     w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     confineNavigation(w.webContents, onPassSite);
     const secure = passOrigin.startsWith('https:');
@@ -2036,7 +2036,19 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       .set({ url: passOrigin, name: PASS_WINDOW_COOKIE, value: windowKey, path: '/v1/pass/', httpOnly: true, secure, sameSite: secure ? 'no_restriction' : 'lax' })
       .then(() => w.loadURL(url))
       .catch((e: Error) => log.event('main.pass_window', { error: e.message.slice(0, 80) }));
-    const closed = new Promise<void>((r) => w.on('closed', () => r()));
+    const withMain = () => {
+      if (!win.isVisible()) w.hide();
+      else if (!w.isVisible()) w.show();
+    };
+    win.on('hide', withMain);
+    win.on('show', withMain);
+    const closed = new Promise<void>((r) =>
+      w.on('closed', () => {
+        win.off('hide', withMain);
+        win.off('show', withMain);
+        r();
+      }),
+    );
     return { closed, close: () => (w.isDestroyed() ? undefined : w.close()) };
   };
   const passFile = (r: string) => new PendingPassFile(appPaths(r).userData, tokenSeal);
@@ -2922,17 +2934,10 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     .catch((e: Error) => log.event('main.doc_refresh_load_failed', { error: e.message.slice(0, 80) }));
   const refreshTimer = setInterval(() => void refreshTick('timer'), DOC_REFRESH_EVERY_MS);
   refreshTimer.unref();
-  const bankDailyFile = path.join(appPaths(root ?? defaultAppRoot()).userData, 'bank-daily.json');
-  let bankDailyDay: string | null = null;
   const bankDaily = async () => {
-    const today = kstToday(Date.now());
-    bankDailyDay ??= await fs.readFile(bankDailyFile, 'utf8').then((t) => String((JSON.parse(t) as { day?: unknown }).day ?? ''), () => '');
-    if (!businessId || bankDailyDay === today) return;
+    if (!businessId) return;
     const r = await bank.call<{ started: number }>('bank.autoRefresh', { firstOpen: false, locked: lockHost.locked });
     log.event('main.bank_daily', { started: r.started });
-    if (r.started === 0) return;
-    bankDailyDay = today;
-    await fs.writeFile(bankDailyFile, JSON.stringify({ day: today }));
   };
   const bankDailyTick = () => void bankDaily().catch((e: Error) => log.event('main.bank_daily', { error: e.message.slice(0, 40) }));
   void host.ready.then(() => setTimeout(bankDailyTick, 60_000).unref());
