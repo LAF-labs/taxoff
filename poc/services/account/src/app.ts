@@ -255,10 +255,12 @@ export function accountRouter(o: AccountAppOpts): Router {
     await svc.changePhone(c.acc, V.passRedeem(ctx.body).passId);
     return json(204, undefined);
   });
+  r.add('GET', '/v1/account/business', async (ctx) => json(200, { collect: await svc.collectsBusiness((await desktop(ctx)).acc) }));
   r.add('PUT', '/v1/account/business', async (ctx) => {
     const c = await desktop(ctx);
     await limit(`business:${await devSalt.hash(c.dev)}`, MEMBER.businessPutsPerDeviceDay, MS.D);
-    return json(200, await svc.addBusiness(c.acc, V.business(ctx.body).regNo));
+    await svc.addBusiness(c.acc, V.business(ctx.body).regNo);
+    return json(204, undefined);
   });
 
   r.add('POST', '/v1/device-tokens', async (ctx) => {

@@ -65,7 +65,8 @@ describe('회원 정보(ADR-108)', () => {
       const c = await check(phone, null);
       assert.ok(!c.page.includes('name="name"') && !c.page.includes('동의'));
       const { accountId } = await svc.redeemPass(c.passId);
-      assert.deepEqual(await svc.addBusiness(accountId, '1234500001'), { stored: false });
+      assert.equal(await svc.collectsBusiness(accountId), false);
+      await svc.addBusiness(accountId, '1234500001');
       assert.equal(await svc.contactOf(accountId), null);
       await leave(accountId);
     }

@@ -149,7 +149,7 @@ describe('백오피스 API(ADR-102)', () => {
     const [m, other] = [await member({ name: '100%상회' }), await member()];
     const { svc, db } = a.account;
     await svc.saveMember(db, m.id, { phone: m.phone });
-    for (const x of [m, other]) assert.deepEqual(await svc.addBusiness(x.id, '1234500001'), { stored: true });
+    for (const x of [m, other]) await svc.addBusiness(x.id, '1234500001');
     await svc.addBusiness(m.id, '1234500002');
     const ids = async (q: string) => ((await post('/members', { q, state: null, offset: 0 })).json.rows as Array<{ id: string }>).map((x) => x.id).sort();
     assert.deepEqual(await ids('123-45-00001'), [m.id, other.id].sort());

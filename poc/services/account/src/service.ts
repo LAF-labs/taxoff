@@ -359,11 +359,13 @@ export class AccountService {
   }
 
   /** PC에 등록한 사업자번호. 보기만 하는 값이라 결제나 권한에 쓰지 않는다. */
-  async addBusiness(accountId: string, regNo: string): Promise<{ stored: boolean }> {
-    const a = await this.account(accountId);
-    if (!this.d.member?.covers(Number(a.created_at), this.now())) return { stored: false };
+  async addBusiness(accountId: string, regNo: string): Promise<void> {
+    if (!(await this.collectsBusiness(accountId))) return;
     await this.db.run('INSERT INTO member_businesses (account_id, reg_no, added_at) VALUES ($1, $2, $3) ON CONFLICT (account_id, reg_no) DO NOTHING', [accountId, regNo, this.now()]);
-    return { stored: true };
+  }
+
+  async collectsBusiness(accountId: string): Promise<boolean> {
+    return this.d.member?.covers(Number((await this.account(accountId)).created_at), this.now()) ?? false;
   }
 
   /** 새 계정. 1년 안에 떠난 번호면 체험은 처음 가입한 날부터 센다. */

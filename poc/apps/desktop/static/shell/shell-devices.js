@@ -1,14 +1,14 @@
 import { btn, GESTURE_TEXT, h, setGroup } from './shell-views.js';
 import { actions, modal as confirmModal } from './shell-ui.js';
 
-export const MAX_PER_ROLE = 3;
-export const FULL_NOTE = '3대까지 연결할 수 있어요. 새 기기를 연결하려면 하나를 끊어 주세요.';
+const PC_FULL = 'PC는 2대까지 연결할 수 있어요. 하나를 끊은 뒤 다시 해 주세요.';
+const FULL = { desktop: [2, PC_FULL], mobile: [3, '3대까지 연결할 수 있어요. 새 기기를 연결하려면 하나를 끊어 주세요.'] };
 const LAST_PC = '계정에 남은 마지막 PC는 연결을 끊을 수 없어요.';
 const DAY = 86_400_000;
 
 const ERR = {
   'account.last_desktop': LAST_PC,
-  'account.device_limit': 'PC는 3대까지 연결할 수 있어요. 하나를 끊은 뒤 다시 해 주세요.',
+  'account.device_limit': PC_FULL,
   'account.device_churn_limit': '최근에 PC를 여러 번 바꿨어요. 며칠 뒤에 다시 해 주세요.',
   'policy.rate_limited': '요청이 많아요. 잠시 뒤에 다시 해 주세요.',
   run_active: '발급이 진행 중이라 지금은 끊을 수 없어요. 끝난 뒤에 해 주세요.',
@@ -166,14 +166,15 @@ export function createDevices(ctx) {
   }
 
   function group(title, list, activePcs, role, headAct = null) {
-    const full = list.length >= MAX_PER_ROLE;
+    const [max, note] = FULL[role];
+    const full = list.length >= max;
     return setGroup(
       h('div', { class: 'sx-card-hd set-hd', 'data-device-count': String(list.length) }, h('h3', { class: 'sx-card-title' }, title), headAct),
       h(
         'article',
         { class: 'sx-card dev-group' },
         list.length ? h('div', { class: 'dev-rows' }, ...list.map((d) => deviceRow(d, activePcs))) : h('p', { class: 'sx-body-sm is-muted' }, role === 'mobile' ? '아직 연결한 폰이 없어요' : '연결한 PC가 없어요'),
-        full ? h('p', { class: 'sx-meta', 'data-device-full-note': '' }, FULL_NOTE) : null,
+        full ? h('p', { class: 'sx-meta', 'data-device-full-note': '' }, note) : null,
       ),
       { 'data-device-group': role, ...(full ? { 'data-device-full': '' } : {}) },
     );
