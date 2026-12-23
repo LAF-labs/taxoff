@@ -170,12 +170,17 @@ describe('백오피스 API(ADR-102)', () => {
   it('번호를 바꿔도 같은 계정이고, 다른 회원이 쓰는 번호로는 못 바꾼다', async () => {
     const m = await paying();
     const used = await paying();
+    await a.account.svc.saveMember(a.account.db, m.id, { phone: m.phone });
     assert.equal((await post(`/member/${m.id}/phone`, { phone: used.phone })).json.error, 'account.phone_taken');
     const next = `010${n++}`;
     assert.equal((await post(`/member/${m.id}/phone`, { phone: next })).status, 200);
     const found = async (q: string) => ((await post('/members', { q, state: null, offset: 0 })).json.rows as Array<{ id: string; phone: string; state: string }>).map((x) => [x.id, x.phone, x.state]);
     assert.deepEqual(await found(next), [[m.id, `010-••••-${next.slice(-4)}`, 'paid']]);
     assert.deepEqual(await found(m.phone), []);
+    const added = (await post('/members/add', { phone: `010${n++}`, name: '새 회원', until: null })).json.id as string;
+    assert.equal((await post(`/member/${added}/phone`, { phone: `010${n++}` })).status, 200);
+    assert.equal((await post(`/member/${added}/phone/show`)).status, 404);
+    assert.deepEqual(await a.account.db.all('SELECT version FROM consents WHERE account_id = $1', [added]), []);
   });
 
   it('목록은 100명씩 이어지고 수는 모두 센 값이다', async () => {
