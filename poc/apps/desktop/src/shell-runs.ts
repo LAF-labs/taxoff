@@ -4,7 +4,7 @@ import type { AddressTurn } from '@sax/engine';
 import { attestSelfCheck, gateSelfCheck, type AttestRequest, type GateRequest } from '@sax/engine/gate';
 import { actionText, ISSUED_OR_UNKNOWN, kstToday, summarize, type BatchLine } from './approval-gate.ts';
 import type { AttestAnswerResult, AttestWithdrawn, EngineHost, GateAnswerResult } from './engine-host.ts';
-import { certChoices, certDocByCode, PORTAL_NAME, type CertCode, type CertPickKey } from '@sax/chat-core';
+import { certChoices, certDocByCode, needsPersonalLogin, PORTAL_NAME, type CertCode, type CertPickKey } from '@sax/chat-core';
 import { AMEND_TEXT, cleanItem, issueDateRule, splitVat, type Vat } from '@sax/chat-core';
 import { dayOffset, draftExtraOf, SIGN_LABEL, emptyPending, hm, maybeIssued, parseAmount, pastGate, RUN_STATUS_NEXT, type Counterparty, type Doc, type Drafts, type Pending, type RunStatus, type RunView, type StepState } from './shell-model.ts';
 import { emailOk } from './onboarding.ts';
@@ -739,9 +739,13 @@ export class ShellRuns extends EventEmitter implements Drafts {
     });
   }
 
+  soleProprietor(): boolean {
+    return this.src.soleProprietor?.() === true;
+  }
+
   certOffered(code: CertCode): boolean {
     const def = certDocByCode(code);
-    return !!def && !def.personalLogin && (!def.soleOnly || this.src.soleProprietor?.() === true) && this.src.playbookReady?.(def.playbookId) !== false;
+    return !!def && !needsPersonalLogin(def, this.soleProprietor()) && (!def.soleOnly || this.soleProprietor()) && this.src.playbookReady?.(def.playbookId) !== false;
   }
 
   createCertDraft(code: CertCode, inputs: Record<string, string>, o: { rehearsal?: boolean; checkOnly?: RunView['checkOnly'] } = {}): RunView {

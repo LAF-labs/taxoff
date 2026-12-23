@@ -4,7 +4,7 @@ import { cleanItem, fixJosa, type Vat } from '@sax/chat-core';
 import type { DraftExtraValues } from './agent-chat.ts';
 import { kstToday } from './approval-gate.ts';
 import type { IssueCheckState } from './issue-check.ts';
-import { CERT_DOCS_SHOWN, certDocByCode, certDocOf, certInputsFor, personalLoginText, PORTAL_NAME, type CertCode, type CertPickKey, type CertPortal } from '@sax/chat-core';
+import { CERT_DOCS_SHOWN, certDocByCode, certDocOf, certInputsFor, needsPersonalLogin, personalLoginText, PORTAL_NAME, type CertCode, type CertPickKey, type CertPortal } from '@sax/chat-core';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 export const dayOffset = (n: number) => kstToday(Date.now() + n * 86_400_000);
@@ -198,6 +198,7 @@ export interface Drafts {
   createDraft(cp: Counterparty, amount: number, vat: Vat | null, item?: string | null): RunView;
   createCertDraft(code: CertCode, inputs: Record<string, string>): RunView;
   certOffered(code: CertCode): boolean;
+  soleProprietor(): boolean;
 }
 
 export interface Parsed {
@@ -297,7 +298,7 @@ export function interpret(text: string, vat: Vat | null, profile: Profile['kind'
   }
   if (parsed.intent === 'cert') {
     const doc = parsed.cert ? certDocByCode(parsed.cert) : null;
-    if (doc?.personalLogin) return { kind: 'say', text: personalLoginText(doc) };
+    if (doc && needsPersonalLogin(doc, runs.soleProprietor())) return { kind: 'say', text: personalLoginText(doc) };
     if (!doc || !runs.certOffered(doc.code)) {
       const g24 = g24DocOf(text);
       return g24 ? { kind: 'g24', doc: g24 } : { kind: 'say', text: CERT_OTHER_TEXT };
