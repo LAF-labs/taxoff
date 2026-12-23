@@ -663,7 +663,7 @@ ${REPORT_CLIENT}
     v('edtDmnrBsnoTop').after(disp);
     v('edtDmnrTnmNmTop').value = orig.tnmNm; v('edtDmnrRprsFnmTop').value = orig.rprsFnm; v('edtDmnrPfbAdrTop').value = '부산광역시 가짜구 1';
     const at = orig.dmnrEmail.lastIndexOf('@');
-    if (what !== 'wrong_entry') for (const id of ['edtDmnrMchrgEmlIdTop', 'edtDmnrMchrgEmlDmanTop']) v(id).readOnly = false;
+    for (const id of ['edtDmnrMchrgEmlIdTop', 'edtDmnrMchrgEmlDmanTop']) v(id).readOnly = false;
     if (at > 0) { v('edtDmnrMchrgEmlIdTop').value = orig.dmnrEmail.slice(0, at); v('edtDmnrMchrgEmlDmanTop').value = orig.dmnrEmail.slice(at + 1); }
     v('calWrtDtTop_input').value = sameDate ? orig.wrtDt : C.today;
     calendar('calWrtDtTop_input');
@@ -698,7 +698,7 @@ ${REPORT_CLIENT}
     const tx = (id, val) => '<input type="text" id="' + P + id + '" value="' + (val ?? '') + '">';
     const bot = document.createElement('table');
     bot.innerHTML = '<caption>수정 세금계산서</caption><tr><td>등록번호 ' + tx('edtDmnrTxprNoBot', orig.dmnrTxprDscmNo) + '<input type="button" id="' + P + 'btnDmnrBsnoCnfrBot" value="확인"> 작성일자 ' + tx('calWrtDtBot_input', orig.wrtDt) +
-      ' 비고 ' + tx('edtRmrkCntnBot', rmrk) + '</td></tr><tr><td>' + tx('genEtxivLsatBot_0_edtLsatSplDdBot', orig.wrtDt.slice(8, 10)) + tx('genEtxivLsatBot_0_edtLsatNmBot', orig.lsatNm) +
+      ' 비고 ' + tx('edtRmrkCntnBot', rmrk) + ' 이메일 ' + tx('edtDmnrMchrgEmlIdBot', v('edtDmnrMchrgEmlIdTop').value) + '@' + tx('edtDmnrMchrgEmlDmanBot', v('edtDmnrMchrgEmlDmanTop').value) + '</td></tr><tr><td>' + tx('genEtxivLsatBot_0_edtLsatSplDdBot', orig.wrtDt.slice(8, 10)) + tx('genEtxivLsatBot_0_edtLsatNmBot', orig.lsatNm) +
       tx('genEtxivLsatBot_0_edtLsatQtyBot', orig.lsatQty) + tx('genEtxivLsatBot_0_edtLsatUtprcBot', orig.lsatUtprc) + tx('genEtxivLsatBot_0_edtLsatSplCftBot', '') + tx('genEtxivLsatBot_0_edtLsatTxamtBot', '') + '</td></tr><tr><td>합계 <span id="' + P + 'edtTotaAmtBot"></span> 공급가액 <span id="' + P + 'edtSumSplCftBot"></span> 세액 <span id="' + P + 'edtSumTxamtBot"></span></td></tr>';
     v('btnIsnPreview').before(bot);
     calendar('calWrtDtBot_input');
@@ -716,13 +716,14 @@ ${REPORT_CLIENT}
       alert(r.msg);
       if (r.ok) v('edtDmnrTxprNoBot').value = bizFmt(d);
     });
+    const eml = (side) => { const a = v('edtDmnrMchrgEmlId' + side).value; const b = v('edtDmnrMchrgEmlDman' + side).value; return a || b ? a + '@' + b : ''; };
     const topSheet = { dmnrNo: orig.dmnrTxprDscmNo, wrtDt: orig.wrtDt, spl: neg(orig.sumSplCftStr), tx: neg(orig.sumTxamtStr), tota: neg(orig.totaAmtStr), lines: [{ nm: orig.lsatNm }] };
     C.amendSheet = () => ({
-      dmnrNo: v('edtDmnrTxprNoBot').value, wrtDt: v('calWrtDtBot_input').value, spl: v('edtSumSplCftBot').textContent, tx: v('edtSumTxamtBot').textContent, tota: v('edtTotaAmtBot').textContent,
+      dmnrEml: eml('Bot'), topEml: eml('Top'), dmnrNo: v('edtDmnrTxprNoBot').value, wrtDt: v('calWrtDtBot_input').value, spl: v('edtSumSplCftBot').textContent, tx: v('edtSumTxamtBot').textContent, tota: v('edtTotaAmtBot').textContent,
       lines: [{ mm: v('calWrtDtBot_input').value.slice(5, 7), dd: v('genEtxivLsatBot_0_edtLsatSplDdBot').value, nm: v('genEtxivLsatBot_0_edtLsatNmBot').value, qty: v('genEtxivLsatBot_0_edtLsatQtyBot').value, utprc: v('genEtxivLsatBot_0_edtLsatUtprcBot').value, spl: v('genEtxivLsatBot_0_edtLsatSplCftBot').value, tx: v('genEtxivLsatBot_0_edtLsatTxamtBot').value }],
       rmrk, rsn,
     });
-    C.amendTop = () => topSheet;
+    C.amendTop = () => ({ ...topSheet, dmnrEml: eml('Top') });
   }
 
   // ---------------- 그리드(목록·메일) ----------------
@@ -1053,7 +1054,7 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
         const neg = (x: string) => (x.startsWith('-') ? x.slice(1) : `-${x}`);
         // 기재사항 착오 정정: 당초분 취소 1장을 홈택스가 자동으로 같이 발급한다.
         if (amend?.what === 'wrong_entry' && orig) {
-          state.invoices.push({ ...orig, etan: newEtan(), totaAmtStr: neg(orig.totaAmtStr), sumSplCftStr: neg(orig.sumSplCftStr), sumTxamtStr: neg(orig.sumTxamtStr), visibleAt: Date.now() + knobs.listLagMs, amendOf: orig.etan, isnDt: today });
+          state.invoices.push({ ...orig, dmnrEmail: String(body.topEml ?? ''), etan: newEtan(), totaAmtStr: neg(orig.totaAmtStr), sumSplCftStr: neg(orig.sumSplCftStr), sumTxamtStr: neg(orig.sumTxamtStr), visibleAt: Date.now() + knobs.listLagMs, amendOf: orig.etan, isnDt: today });
         }
         state.invoices.push({
           ...(amend ? { amendOf: amend.etan } : {}),
