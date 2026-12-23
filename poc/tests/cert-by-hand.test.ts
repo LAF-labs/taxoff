@@ -8,7 +8,7 @@ import { certRuns, ID, INPUTS } from './cert-run-setup.ts';
 
 describe('앱에 맡긴 뒤 사장님이 직접 신청한 증명서(run.startCert, ADR-104 결정 11)', () => {
   const t = certRuns();
-  const { start, next, gateFor, endOf, approval, diag, row, noApply, byHand, now, patient, events, gateMsgs, listsAtGate, others, papers } = t;
+  const { start, next, gateFor, endOf, approval, diag, row, noApply, byHand, now, patient, events, gateMsgs, others, papers } = t;
   let fx: CertFixture;
   let pkgs: Map<string, IrPackage>;
   let runs: RunService;
@@ -84,7 +84,6 @@ describe('앱에 맡긴 뒤 사장님이 직접 신청한 증명서(run.startCer
     const runId = start(runs, 'H-32', { ...INPUTS['H-32'], purpose: '신용카드발급용' });
     try {
       const req = await gateFor(runId);
-      await next(() => (fx.lists() > listsAtGate.get(runId)! ? true : undefined));
       const rec = byHand('H-32');
       const posts = fx.posts();
       assert.deepEqual(runs.answer(approval(req)), { ok: true });
@@ -108,8 +107,7 @@ describe('앱에 맡긴 뒤 사장님이 직접 신청한 증명서(run.startCer
       let rec: CertRecord | null = null;
       try {
         const req = await gateFor(runId);
-        await next(() => (fx.lists() > listsAtGate.get(runId)! ? true : undefined));
-        rec = byHand(doc, values, 'refused' in values ? { refused: true } : {});
+          rec = byHand(doc, values, 'refused' in values ? { refused: true } : {});
         const posts = fx.posts();
         assert.deepEqual(runs.answer(approval(req)), { ok: true });
         const again = await gateFor(runId, 1);

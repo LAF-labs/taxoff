@@ -74,10 +74,9 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
   let unreadable = false;
   let daysLater = 0;
   let listDelay = 0;
-  let lists = 0;
   let rename = '';
   let listFails = false;
-  let listsAtGate = 0;
+  let noViewer = false;
   let lastNo = 1000;
   const fakeNow = () => Date.now() + daysLater * 86_400_000;
   const receipt = (at = fakeNow()) => {
@@ -148,7 +147,6 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
         const rows = (listFails ? [] : listDelay > 0 ? applied.slice(1) : applied).filter((a) => recent(a.no)).map((a) => `<tr><td>${a.no}</td><td>${a.name}</td><td>1</td><td>${a.status ?? `처리완료<br><button class="btn xsm" onclick="window.open('/doc')">문서출력</button>`}</td></tr>`).join('');
         const list = `<table><caption>${HISTORY}</caption><colgroup><col></colgroup>${rows && `<thead><tr><th>접수번호[신청일시]</th><th>민원 사무명</th><th>부수</th><th>처리상태 <div><button><span>툴팁 열기</span></button></div></th></tr></thead><tbody>${rows}</tbody>`}</table>${rows ? '' : '<div class="no-data">민원신청내역이 없습니다.</div>'}`;
         if (u.pathname === '/mypage/search') {
-          lists++;
           listDelay--;
           return void r.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(list);
         }
@@ -181,7 +179,7 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
     const lookups = new Map([[history.files.manifest.id, local(history)]]);
     const portal = fixturePortal(origin);
     const pdf: PdfPort = {
-      print: async () => ({ ok: true, fileId: 'b'.repeat(32) }), original: async () => ({ ok: true, fileId: 'c'.repeat(32) }), armDownload: async () => ({ armed: true }),
+      print: async () => ({ ok: true, fileId: 'b'.repeat(32) }), original: async () => (noViewer ? { ok: false, reason: 'viewer_not_found' } : { ok: true, fileId: 'c'.repeat(32) }), armDownload: async () => ({ armed: true }),
       awaitDownload: async () => ({ ok: true, fileId: 'b'.repeat(32) }), disarmDownload: async () => {}, store: async () => ({ ok: true, documentId: 'doc' }),
     };
     const pkgs = new Map(GOV24_DOCS.map((d) => {
@@ -203,7 +201,6 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
       postGate: (m: GatePortMessage) => {
         if (m.t !== 'gate.request') return;
         gates.push(m.req);
-        listsAtGate = lists;
       },
       trace: (runId, e) => traces.push(`${runId} ${e.name}:${e.stepId}${e.code ? `:${e.code}` : ''}`),
       certSource: (id) => ({ ok: true, ir: pkgs.get(id)! }),
@@ -333,10 +330,8 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
     listDelay = 1;
     applied.unshift({ no: receipt(), name: '지방세 납세증명서 발급' });
     assert.deepEqual(runs.resume(runId), { ok: true });
-    const req = await next(() => gates.find((g) => g.runId === runId));
-    runs.answer(approval(req));
     const end = await find(runId, 'end');
-    assert.deepEqual([end.status, applied.length - before], ['success', 1], JSON.stringify(runs.inspect(runId)));
+    assert.deepEqual([end.status, applied.length - before, gates.some((g) => g.runId === runId)], ['success', 1, false], JSON.stringify(runs.inspect(runId)));
     unreadable = false;
   });
 
@@ -361,7 +356,6 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
     const before = applied.length;
     const runId = start('gov24.localtax.cert');
     const req = await next(() => gates.find((g) => g.runId === runId));
-    await next(() => (lists > listsAtGate ? true : undefined));
     applied.unshift({ no: receipt(), name: '지방세 납세증명서 발급' });
     assert.deepEqual(runs.answer(approval(req)), { ok: true });
     const end = await next(() => events.find((e) => e.runId === runId && (e.type === 'end' || e.type === 'handoff')));
@@ -468,4 +462,19 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
       await find(again, 'end');
     });
   }
+
+  it('G-03: 신청이 확인된 뒤 서류를 못 받았으면 다시 눌러도 새로 신청하지 않고 그 서류를 받는다', async () => {
+    signedIn = true;
+    daysLater = 20;
+    const before = applied.length;
+    const shown = gates.length;
+    noViewer = true;
+    const runId = start('gov24.localtax.cert');
+    const req = await next(() => gates.find((g) => g.runId === runId));
+    assert.deepEqual(runs.answer(approval(req)), { ok: true });
+    const first = await find(runId, 'end');
+    noViewer = false;
+    const again = await find(start('gov24.localtax.cert'), 'end');
+    assert.deepEqual([first.documentId, again.status, again.documentId, again.approvalNo, applied.length - before, gates.length - shown], [undefined, 'success', 'doc', applied[0]!.no, 1, 1], JSON.stringify([first, again]));
+  });
 });

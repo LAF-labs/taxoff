@@ -264,7 +264,7 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
       const lists = fx.lists();
       const again = start(runs, 'H-08', inputs);
       const card = await gateFor(again);
-      assert.equal(listsAtGate.get(again)! - lists, 2, '없는 것을 두 번 확인한다');
+      assert.equal(listsAtGate.get(again)! - lists, 3, '없는 것을 두 번 확인하고, 승인을 받기 전에 한 번 더 읽는다');
       assert.deepEqual(row(runId), { state: 'not_committed', reason: 'verify', verify_ref: null });
       assert.deepEqual(runs.answer(approval(card)), { ok: true });
       assert.equal((await endOf(again)).status, 'success');
