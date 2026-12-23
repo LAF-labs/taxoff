@@ -215,8 +215,7 @@ export class PlaywrightActuator implements Actuator {
         }, option.normalize('NFKC').replace(/\s+/g, ' ').trim());
         const radio = ix < 0 ? undefined : (await h.$$('input[type="radio"]'))[ix];
         if (!radio) return { ok: false, code: 'step.selector_miss' };
-        await radio.check({ timeout: this.timeoutMs });
-        return OK;
+        return await this.pickRadio(radio);
       }
       const radio = await h.evaluate((el, label) => {
         if (!(el instanceof HTMLInputElement) || el.type !== 'radio') return null;
@@ -224,8 +223,7 @@ export class PlaywrightActuator implements Actuator {
       }, option.normalize('NFKC').replace(/\s+/g, ' ').trim());
       if (radio !== null) {
         if (!radio) return { ok: false, code: 'step.selector_miss' };
-        await h.check({ timeout: this.timeoutMs });
-        return OK;
+        return await this.pickRadio(h as ElementHandle<Element>);
       }
       if (option === SELECT_ONLY) {
         const ix = await h.evaluate((el) => {
@@ -245,6 +243,25 @@ export class PlaywrightActuator implements Actuator {
       return this.fail('select', e);
     }
     return OK;
+  }
+
+  /** 라디오를 고른다. 화면이 라벨을 라디오 위에 덮어 그리면(정부24 mw_radio, 2026-12-23 실화면) 사람처럼 라벨을 누른다. */
+  private async pickRadio(radio: ElementHandle<Element>): Promise<ActResult> {
+    const label = (await radio.evaluateHandle((el) => {
+      const r = el as HTMLInputElement;
+      const of = r.labels?.[0];
+      if (r.checked || !of) return null;
+      r.scrollIntoView({ block: 'center', behavior: 'instant' });
+      const b = r.getBoundingClientRect();
+      const top = (r.getRootNode() as Document | ShadowRoot).elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+      return top && of.contains(top) && top !== r ? of : null;
+    })).asElement();
+    if (!label) {
+      await radio.check({ timeout: this.timeoutMs });
+      return OK;
+    }
+    await label.click({ timeout: this.timeoutMs });
+    return (await radio.isChecked()) ? OK : { ok: false, code: 'step.timeout' };
   }
 
   async press(key: PressStep['key'], t: Resolved | null): Promise<ActResult> {

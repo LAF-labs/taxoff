@@ -1595,7 +1595,7 @@ async function handoffCall(method, id) {
         ? GESTURE_TEXT
         : c === 'not_handed_off'
           ? '이미 이어서 진행하고 있어요'
-          : c === 'simple.no_complete_button' || c === 'simple.complete_failed'
+          : c === 'simple.not_approved' || c === 'simple.no_complete_button' || c === 'simple.complete_failed'
             ? '간편인증이 아직 끝나지 않았어요. 인증 앱에서 승인한 뒤 다시 눌러 주세요.'
           : c === 'sign.turn_resume_only'
             ? '홈택스 창에서 서명한 뒤 [다 했어요]를 눌러 주세요.'
