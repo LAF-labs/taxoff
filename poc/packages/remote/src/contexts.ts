@@ -28,6 +28,7 @@ export const CTX = {
   rkEscrowClaim: 'SAX-rk-escrow-claim-v1',
   share: 'SAX-share-v1',
   pxEnroll: 'SAX-px-enroll-v1',
+  pxAttest: 'SAX-px-attest-v1',
   uxEnroll: 'SAX-ux-enroll-v1',
   docRecord: 'SAX-docrec-v2',
   docBlob: 'SAX-docblob-v1',

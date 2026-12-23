@@ -32,6 +32,7 @@ import {
   type CmdRunBody,
   type Envelope,
 } from '@sax/remote';
+import { pxAttestFault } from './px-attest.ts';
 import type { PhoneReceiver } from './phone-receive.ts';
 import type { RemoteKillSwitch } from './remote-kill.ts';
 
@@ -39,7 +40,7 @@ const DAY = 86_400_000;
 const FILE_VERSION = 1;
 export const DESKTOP_CAPS: readonly string[] = Object.freeze([CAP.receipt, CAP.receiptV2, CAP.cash]);
 
-const PX_ACCEPTED_HW: readonly PxHw[] = Object.freeze(['ios_se'] as const);
+const PX_ACCEPTED_HW: readonly PxHw[] = Object.freeze(['ios_se', 'android_tee'] as const);
 
 interface PxRecord {
   pub: string;
@@ -407,6 +408,11 @@ export class PhoneLink {
     if (!PX_ACCEPTED_HW.includes(body.hw) || (body.hw === 'ios_se') !== (rec.platform === 'ios')) return done('rejected');
     const key = b64(pub);
     if (rec.px?.pub === key && rec.px.hw === body.hw) return done('enrolled');
+    const fault = body.hw === 'ios_se' ? null : pxAttestFault(body.attChain ?? [], pub, rec.deviceId);
+    if (fault) {
+      this.#log('main.phone_px', { result: fault });
+      return done('rejected');
+    }
     const now = this.#now();
     if (!rec.pxOff && !rec.px) {
       this.#log('main.phone_px', { result: 'new' });
