@@ -7,7 +7,7 @@ import { CHAT_ERROR_TEXT } from './chat-reply.ts';
 import { g24DocOf, type BizState, type G24Doc } from './shell-model.ts';
 import type { AgainDraft } from './board.ts';
 import { dayRange } from './report-pdf.ts';
-import { cancelAnswer, cancelAsk, type CancelAsk, amendSaidMoney, amendStateText, type AmendSaid, type AmendSource, type WebBank } from '@sax/chat-core';
+import { amendSaidMoney, amendStateText, type AmendSaid, type AmendSource, type WebBank } from '@sax/chat-core';
 export type { AmendSaid } from '@sax/chat-core';
 
 export type BankStart = { bank: WebBank | null } & ({ state: 'fetching'; accountId: string } | { state: 'connect'; banks: WebBank[] } | { state: 'unsupported' });
@@ -330,8 +330,6 @@ interface Session {
   chatCards: ChatCardShow[];
   banks: Array<Exclude<BankStart, { state: 'unsupported' }>>;
   issuedAt: Map<string, string>;
-  /** 전에 끊은 계산서를 취소할지 새로 끊을지 물은 것. 다음 말에서 끝난다 */
-  old: (CancelAsk & { counterpartyId: string }) | null;
 }
 
 const docNamed = (doc: string | null) => {
@@ -422,8 +420,6 @@ export class AgentChat {
     if (!profileId) return { kind: 'agent', text: AGENT_SETUP_TEXT, show: [], ask: null, filtered: null, setup: true };
     const s = this.open(profileId);
     s.said = text;
-    const answer = s.old ? cancelAnswer(text, s.old) : undefined;
-    s.old = null;
     s.g24 = [];
     s.screens = [];
     s.chatCards = [];
@@ -440,7 +436,7 @@ export class AgentChat {
       return r;
     };
     const board = await this.board(s);
-    if (this.ports.route && answer === undefined) {
+    if (this.ports.route) {
       let route: RouteStep | null = null;
       try {
         s.lastAt = this.now();
@@ -464,7 +460,7 @@ export class AgentChat {
       }
     }
     rec.emit({ type: 'path', path: 'tools', tools: [] });
-    return end(await this.loop(s, text, profileId, created, rec, board, answer));
+    return end(await this.loop(s, text, profileId, created, rec, board));
   }
 
   private async board(s: Session): Promise<ChatBoard | undefined> {
@@ -480,7 +476,7 @@ export class AgentChat {
     return { payroll: facts.payroll, running: facts.running, runningMore: facts.runningMore, background: facts.background, redo: facts.redo, inbox, links: facts.links, done: facts.done, doneMore: facts.doneMore, tabs: facts.tabs };
   }
 
-  private async loop(s: Session, text: string, profileId: string, created: string[], rec: TurnRecorder, board: ChatBoard | undefined, answer: string | null | undefined): Promise<AgentTurnResult> {
+  private async loop(s: Session, text: string, profileId: string, created: string[], rec: TurnRecorder, board: ChatBoard | undefined): Promise<AgentTurnResult> {
     let phase: AgentPhase = 'thinking';
     let setup = false;
     try {
@@ -492,7 +488,7 @@ export class AgentChat {
         s.lastAt = this.now();
         return r;
       };
-      let r = await step({ start: { text, frame: this.frame(s), profileId, ...(board ? { board } : {}), ...(answer !== undefined ? { picked: { approvalNo: answer } } : {}) } });
+      let r = await step({ start: { text, frame: this.frame(s), profileId, ...(board ? { board } : {}) } });
       while (r.kind === 'tools') {
         const outputs: Extract<StepParams, { continue: unknown }>['continue']['outputs'] = [];
         for (const { callId, ...call } of r.calls) {
@@ -511,7 +507,6 @@ export class AgentChat {
       const err = e as { code?: unknown; message?: unknown } | null;
       const code = [err?.code, err?.message].find((c): c is string => typeof c === 'string' && Object.hasOwn(AGENT_ERROR_TEXT, c)) ?? 'chat.unavailable';
       for (const runId of created) await this.ports.drafts.discard(runId);
-      s.old = null;
       const raw = [err?.code, err?.message].find((c): c is string => typeof c === 'string') ?? 'unknown';
       return { kind: 'unavailable', code, ...AGENT_ERROR_TEXT[code]!, ...(code === 'chat.unavailable' ? { cause: raw.replace(/[^\w.:-]/g, '_').slice(0, 80) } : {}) };
     }
@@ -521,7 +516,7 @@ export class AgentChat {
     const t = this.now();
     const s = this.session;
     if (s && s.profileId === profileId && chatDayOf(s.lastAt) === chatDayOf(t)) return s;
-    this.session = { profileId, lastAt: t, results: new Map(), refOfRun: new Map(), runOfRef: new Map(), g24: [], screens: [], chatCards: [], banks: [], issuedAt: new Map(), old: null };
+    this.session = { profileId, lastAt: t, results: new Map(), refOfRun: new Map(), runOfRef: new Map(), g24: [], screens: [], chatCards: [], banks: [], issuedAt: new Map() };
     return this.session;
   }
 
@@ -699,8 +694,6 @@ export class AgentChat {
         const cp = cpOf(call.counterpartyId);
         if (!cp) return out('unknown_counterparty');
         if (this.ports.drafts.setupMissing()) return out('setup_missing');
-        if (call.mayCancel && (await this.askOld(s, cp, call.amount, call.mayCancel))) return out('cancel_or_new');
-        if (call.mayCancel?.refuse) return out(call.mayCancel.refuse);
         const issued = call.sameMonthOk ? await this.issuedMark(cp.id) : null;
         const allowed = issued !== null && (!call.restored || s.issuedAt.get(cp.id) === issued);
         if (!allowed && this.ports.again && (await this.ports.again(cp.id)) === 'this_month') return out('issued_this_month');
@@ -726,8 +719,6 @@ export class AgentChat {
         if (!cp) return out('unknown_counterparty');
         if (!this.ports.again) return out('not_set_up');
         if (this.ports.drafts.setupMissing()) return out('setup_missing');
-        if (call.mayCancel && (await this.askOld(s, cp, null, call.mayCancel))) return out('cancel_or_new');
-        if (call.mayCancel?.refuse) return out(call.mayCancel.refuse);
         const open = this.ports.drafts.list().find((d) => d.counterpartyId === cp.id && OPEN_CARD.has(d.status));
         if (open) return out('card_open', this.cardRef(s, open.runId));
         const last = await this.ports.again(cp.id);
@@ -980,32 +971,6 @@ export class AgentChat {
     if (!s.screens.some((x) => x.screen === g.screen && x.site === g.site && x.query === g.query)) s.screens.push(g);
   }
 
-  /** 이 거래처에 살아 있는 계산서가 있으면 그것을 취소할지 새로 끊을지 물을 말을 정한다. 한 말에 물음은 하나다 */
-  private async askOld(s: Session, cp: AgentCounterparty, said: Extract<DomainCall, { tool: 'invoice_draft' }>['amount'], { sameOnly, said: spoken }: { sameOnly: boolean; said: number[] }): Promise<boolean> {
-    if (s.old) return s.old.counterpartyId === cp.id;
-    if (!this.ports.drafts.amend || this.ports.drafts.amendReady?.() === false) return false;
-    const given = this.amount(s, said)?.value;
-    const history = await this.ports.issued(cp.id);
-    const ask = cancelAsk(this.sourcesOf(history.filter((x) => x.counterpartyId === cp.id || (x.counterpartyId === null && x.counterparty === cp.name)), history), [...(given === undefined ? [] : [given]), ...spoken], sameOnly, this.ports.today());
-    if (ask) s.old = { ...ask, counterpartyId: cp.id };
-    return ask !== null;
-  }
-
-  private sourcesOf(rows: readonly IssuedRow[], history: readonly IssuedRow[]): AmendSource[] {
-    const book = this.ports.counterparties();
-    const issued = new Map(history.filter((x) => x.approvalNo).map((x) => [x.approvalNo!, x]));
-    return rows.flatMap((r): AmendSource[] => {
-      const x = r.approvalNo ? (issued.get(r.approvalNo) ?? r) : null;
-      const c = x?.counterpartyId ? book.find((b) => b.id === x.counterpartyId) : undefined;
-      if (!x || !c || x.amendOf || typeof x.supply !== 'number' || typeof x.tax !== 'number') return [];
-      const a = x.amend ?? null;
-      return [{
-        approvalNo: x.approvalNo!, issueDate: x.issueDate ?? x.date, issuedOn: x.date, counterpartyId: c.id, counterpartName: c.name, counterpartBizNo: c.bizNo ?? '',
-        item: x.item ?? c.item ?? '', supply: x.supply, tax: x.tax, adjusted: a?.adjusted ?? null, cancelled: a?.cancelled ?? false, replaced: a?.replaced ?? false, unconfirmed: a?.unconfirmed ?? false,
-      }];
-    });
-  }
-
   private async amend(s: Session, call: Extract<DomainCall, { tool: 'invoice_amend' }>, created: string[]): Promise<ToolOutput> {
     const book = this.ports.counterparties();
     const cp = call.counterpartyId === null ? null : book.find((c) => c.id === call.counterpartyId);
@@ -1020,9 +985,19 @@ export class AgentChat {
     const pool = res ? res.rows : newestFirst(history);
     const rows = cp ? pool.filter((x) => x.counterpartyId === cp.id || (x.counterpartyId === null && x.counterparty === cp.name)) : pool;
     if (!rows.length) return out('empty');
-    const sources = this.sourcesOf(rows, history);
+    const issued = new Map(history.filter((x) => x.approvalNo).map((x) => [x.approvalNo!, x]));
+    const sources = rows.flatMap((r): AmendSource[] => {
+      const x = r.approvalNo ? (issued.get(r.approvalNo) ?? r) : null;
+      const c = x?.counterpartyId ? book.find((b) => b.id === x.counterpartyId) : undefined;
+      if (!x || !c || x.amendOf || typeof x.supply !== 'number' || typeof x.tax !== 'number') return [];
+      const a = x.amend ?? null;
+      return [{
+        approvalNo: x.approvalNo!, issueDate: x.issueDate ?? x.date, issuedOn: x.date, counterpartyId: c.id, counterpartName: c.name, counterpartBizNo: c.bizNo ?? '',
+        item: x.item ?? c.item ?? '', supply: x.supply, tax: x.tax, adjusted: a?.adjusted ?? null, cancelled: a?.cancelled ?? false, replaced: a?.replaced ?? false, unconfirmed: a?.unconfirmed ?? false,
+      }];
+    });
     if (!sources.length && rows.every((r) => r.outside)) return out('issued_outside');
-    const open = sources.filter((x) => !x.cancelled && !x.replaced && (!call.approvalNo || x.approvalNo === call.approvalNo));
+    const open = sources.filter((x) => !x.cancelled && !x.replaced);
     if (!open.length) return out('not_amendable');
     if (open.length === 1 && amendCurrent(open[0]!).total <= 0) return out('nothing_left');
     const r = this.ports.drafts.amend(open, this.amendSaid(s, call));
@@ -1153,9 +1128,9 @@ export class AgentChat {
     const askName = unknown && reply.ask === 'counterparty' && !show.length ? unknown.name : null;
     return {
       kind: 'agent',
-      text: s.old && reply.ask === 'cancel_or_new' ? s.old.text : askName ? `${askName}${finalOf(askName) ? fixJosa(askName, '은 거래처 목록에 없어요.') : '은(는) 거래처 목록에 없어요.'} 사업자번호를 넣으면 바로 만들게요.` : bare.length && !show.length && reply.text === PHONE_NUMBER_TEXT ? bare.join(' ') : slotted ? this.fill(s, reply) : reply.text,
+      text: askName ? `${askName}${finalOf(askName) ? fixJosa(askName, '은 거래처 목록에 없어요.') : '은(는) 거래처 목록에 없어요.'} 사업자번호를 넣으면 바로 만들게요.` : bare.length && !show.length && reply.text === PHONE_NUMBER_TEXT ? bare.join(' ') : slotted ? this.fill(s, reply) : reply.text,
       show,
-      ask: reply.ask && !(reply.ask === 'vat' && created.length > 0) ? { kind: reply.ask, chips: s.old && reply.ask === 'cancel_or_new' ? s.old.picks.map(({ label }) => ({ label, text: label })) : this.chips(reply.ask, reply.choices) } : null,
+      ask: reply.ask && !(reply.ask === 'vat' && created.length > 0) ? { kind: reply.ask, chips: this.chips(reply.ask, reply.choices) } : null,
       filtered: reply.filtered,
       ...(unknown ? { unknown } : {}),
     };

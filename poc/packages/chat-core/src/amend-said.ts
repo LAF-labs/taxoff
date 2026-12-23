@@ -1,4 +1,3 @@
-import { aboutBills, cancelsIssued, ONLY_NAME, type OwnerTalk, saysCorrection, undoes } from './cancel-said.ts';
 import { PICKED } from './rules.ts';
 import { SLOT_MONEY_PATHS, slotPattern } from './tables.ts';
 import type { Vat } from './tables.ts';
@@ -62,10 +61,6 @@ function read(line: string, token: string): { means: AmendAmountMeans; vat: Vat 
 
 /** 도구 인자의 금액이 사장님 말의 금액 토큰이면 그 토큰. 장부 값 슬롯이면 null이다. */
 export const amountToken = (v: unknown): string | null => (/^\s*(\[AMT_\d+\])\s*$/u.exec(String(v ?? ''))?.[1] ?? null);
-
-/** 취소할 계산서의 금액을 모델이 "-[AMT_1]"로 쓴 것. 고친 뒤의 금액이 아니므로 비워 두고 사장님이 카드에서 고른다 */
-export const minusAmount = (v: unknown): boolean => /^\s*[-−]\s*\[AMT_\d+\]\s*$/u.test(String(v ?? ''));
-export const minusBlank = <T extends Record<string, unknown>>(args: T): T => (minusAmount(args.amount) ? { ...args, amount: null } : args);
 
 /**
  * 사장님이 한 말들(가린 글, 오래된 것부터, 끝이 지금 한 말)에서 그 금액이 무슨 뜻인지 읽는다. PC와 폰 대화가 같이 쓴다.
@@ -285,9 +280,11 @@ export const fixesIssued = (line: string): boolean => !asksNew(line) && !OTHER_F
 
 /** 이미 끊은 계산서를 고치거나 취소하는 말. "수정세금계산서 끊어줘"처럼 끊어 달라고 끝나도 새 발급이 아니다. 낼 수 없는 사업자도 할 수 있다(ADR-090 결정 4) */
 const CORRECTS = /수정(?! ?(?:테이프|액|펜|비|료|작업|건))|정정|취소(?! ?(?:수수료|료|위약금))|마이너스|반품(?! ?(?:비|배송|택배|운송))|환불|해제|(?:고[쳐치]|바[꿔꾸])(?! ?(?:준|드린|단))|잘못|틀[렸려린]|두 ?번|다시 ?(?:끊|발급|발행)/u;
-/** 끊어 달라는 말에서는 고치는 말이 계산서에 붙었을 때만 본다. "디자인 수정한 거", "도면 수정 30만원 계산서"는 새로 끊을 일이다 */
-const orders = (line: string): boolean => asksOrder(line) || /계산서(?:[\s.!]*$|로 ?(?:좀 ?)?(?:해|부탁))/u.test(line);
-export const correctsIssued = (line: string): boolean => fixesIssued(line) || (orders(line) ? saysCorrection(line) || /두 ?번|다시 ?(?:끊|발급|발행)/u.test(line) : CORRECTS.test(aboutBills(line)));
+/** 끊어 달라는 말에서는 고치는 말이 계산서에 붙었을 때만 본다. "디자인 수정한 거", "에어컨 고쳐서"는 새로 끊을 일이다 */
+const FIXES = String.raw`(?:수정|정정|취소|해제|환불|반품|고[쳐치]|바[꿔꾸])(?! ?(?:비|료|작업|건|수수료|위약금|배송|택배|운송|준|드린|단))`;
+const CORRECTS_ORDER = new RegExp(String.raw`마이너스|(?:수정|정정|취소|반품|환불|해제) ?(?:전자 ?)?(?:세금 ?)?(?:계산서|발급|발행)|(?:수정|취소)(?:한|된|할) ?(?:세금 ?)?계산서|(?:계산서|금액|공급가액?|세액|작성일|날짜|발급|발행|끊은 ?[거걸것건]|끊었던 ?[거걸것건]|\[AMT_\d+\]원?(?:으로|로| ?(?:빼|더하|더해|깎아|줄여|올려|내려)[고서]?))(?:을|를|은|는|이|가)? ?(?:다 ?|좀 ?)?${FIXES}|(?:취소|정정)(?:하고|해 ?주고|한 ?다음|한 ?뒤)|잘못 ?(?:끊|발급|발행|적|썼|쓴|나|냈|보|된|됐)|틀[렸려린]|두 ?번|다시 ?(?:끊|발급|발행)`, 'u');
+const correctsIn = (line: string, order: boolean): boolean => (order ? CORRECTS_ORDER : CORRECTS).test(line);
+export const correctsIssued = (line: string): boolean => fixesIssued(line) || correctsIn(line, asksOrder(line));
 /** 앞의 금액을 가리키는 말. 알림함의 발급 제안도 지난달 금액이다 */
 const PAST_MONEY = /같은|똑같|동일|지난|저번|전번|전달|전에|이전|작년|그때|아까|그대로|처럼|만큼|하던|최근|마지막|평소|매달|매번|항상|원래|합계|미수|못 ?받은|남은|알림함|제안|그 ?(?:금액|걸|거|돈)/u;
 
@@ -304,6 +301,16 @@ export function unsaidAmount(v: unknown, lines: readonly string[], app: string |
   return !/^\[AMT_\d+\]$/.test(t) || !seen.includes(t) || (!lines.some((line) => line.includes(t)) && !meansPastMoney(lines, app));
 }
 
+/**
+ * 취소, 반품, 환불, 해제한 일의 금액일 수 있는 토큰. 모델이 카드에 넣은 금액(없으면 말한 금액 모두)과 "[AMT_1]짜리 취소해서"처럼 그 말 바로 앞의 금액이다.
+ * 이미 끊은 계산서의 금액과 같으면 새 계산서가 아니라 그 계산서를 취소할 말이다. "취소 수수료 30만원"처럼 금액이 다르면 새로 끊을 일이다.
+ */
+export function takenBack(line: string, given: string | null): string[] {
+  if (!/취소|반품|환불|해제/u.test(line) || saidNew(line)) return [];
+  const all = line.match(/\[AMT_\d+\]/g) ?? [];
+  return [...new Set([...(given === null ? all : all.filter((t) => t === given)), ...[...line.matchAll(/(\[AMT_\d+\])원?(?:짜리|어치)?(?:를|을)? ?(?=취소|반품|환불|해제)/gu)].map((m) => m[1]!)])];
+}
+
 const LOOKS_UP_END = /(?:보여|알려|확인해?|조회해?|찾아) ?(?:줘|주세요|줄래요?|봐|볼래)?[\s.?!~]*$/u;
 /** 계산서를 이미 취소했거나 고쳤는지 묻거나 찾아 달라는 말인가. 고치는 카드를 띄울 말이 아니다 */
 export const asksAboutIssued = (line: string): boolean =>
@@ -311,7 +318,7 @@ export const asksAboutIssued = (line: string): boolean =>
   && (LOOKS_UP_END.test(line) || /언제|몇 ?[건장번]/u.test(line) || /(?:[어나지죠니냐까]|[어나지]요|는지)\s*\?/u.test(line) || /[했됐었았](?:나|니|냐)요?[\s.]*$/u.test(line));
 
 /** 이미 끊은 계산서를 두고 한 말인가. "두 번 끊어줘", "다시 끊어줘"는 새로 끊어 달라는 말일 수 있어 아니다. */
-export const saysWrongIssue = (line: string): boolean => /계산서|끊|발급|발행|마이너스/u.test(line) && !saidNew(line) && !asksAboutIssued(line) && (fixesIssued(line) || (orders(line) ? saysCorrection(line) : CORRECTS.test(aboutBills(line).replace(/다시/gu, ''))));
+export const saysWrongIssue = (line: string): boolean => /계산서|끊|발급|발행|마이너스/u.test(line) && !saidNew(line) && !asksAboutIssued(line) && (fixesIssued(line) || correctsIn(line.replace(asksOrder(line) ? /두 ?번|다시/gu : /다시/gu, ''), asksOrder(line)));
 
 /**
  * 지금 한 말이 있는 계산서를 바꾸라는 말("10만원 더", "계산서 고쳐 줘")에 이어진 말인가. 다른 거래처를 부르면 끝나고,
@@ -334,31 +341,6 @@ export function answersChange(lines: readonly string[]): boolean {
   if (!followsChange(lines) || asksNew(lines.at(-1)!)) return false;
   const from = lines.findLastIndex((line, i) => i < lines.length - 1 && changes(line));
   return !changes(lines.at(-1)!) && lines.slice(from + 1).some((line) => HAS_AMOUNT.test(line));
-}
-
-/**
- * 모델이 고치는 카드를 불렀는데 사장님은 끊어 달라고 했는가. 그러면 새 계산서를 부른 것과 똑같이 다룬다: 취소할 말일 수 있으면 묻고, 아니면 새 카드다.
- * 취소분, 마이너스, 수정세금계산서라고 했거나 금액을 고치는 말이면 아니다. 끊어 달라는 말에 이어 빈 칸만 답한 말과, 다른 일을 꺼낸 뒤 금액만 답한 말도 본다.
- */
-function ordersNew(talk: OwnerTalk, who: string): boolean {
-  const line = talk.lines.at(-1)!;
-  if (cancelsIssued(talk, who) || followsChange(talk.lines) || fixesIssued(line)) return false;
-  if (orders(line) || saidNew(aboutBills(line)) || /다시 ?(?:끊|발급|발행)/u.test(line)) return true;
-  const near = talk.lines.slice(-EARLIER - 1, -1);
-  if (talk.asked && near.some(orders)) return true;
-  if (!HAS_AMOUNT.test(line) || undoes(line)) return false;
-  const job = near.findLastIndex((x) => /\[NAME_\d+\]/.test(x) && !ONLY_NAME.test(x) && !undoes(x));
-  return near.some(orders) || !near.slice(Math.max(job, 0)).some(undoes);
-}
-
-/** 모델이 부른 고치는 카드가 실은 끊어 달라는 말이면 새 계산서를 부른 것으로 바꾼다. 아니면 null */
-export function asOrder(name: string, args: Readonly<Record<string, unknown>>, talk: OwnerTalk): Record<string, unknown> | null {
-  if (name !== 'invoice_amend') return null;
-  const line = talk.lines.at(-1)!;
-  const who = typeof args.counterparty === 'string' ? args.counterparty.trim() : talk.lines.findLast((x) => /\[NAME_\d+\]/.test(x))?.match(/\[NAME_\d+\]/g)?.at(-1);
-  if (!who || asksAboutIssued(line) || !ordersNew(talk, who)) return null;
-  const own = new Set(line.match(/\[AMT_\d+\]/g) ?? []);
-  return { counterparty: who, amount: own.size === 1 ? [...own][0]! : (args.amount ?? null), vat: null, item: args.item ?? null };
 }
 
 /** 고쳐 달라는 말에 이번 말로 답한 금액 하나("금액 고쳐줘" 다음의 "290만원으로 해줘"). 없거나 둘이면 null */

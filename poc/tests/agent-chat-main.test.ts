@@ -442,45 +442,6 @@ describe('AgentChat 기간·거래처 매출과 앱 밖 발급', () => {
     assert.equal(status, 'amend_card_shown');
     assert.deepEqual(drafts.amends.map((o) => o.map((x) => x.approvalNo)), [['20261105-41000012-00000009']]);
   });
-
-  it('취소일 수도 있는 새 카드는 살아 있는 계산서를 대고 묻고, 답한 말을 엔진에 넘긴다. 취소할 계산서가 없으면 새 카드다', async () => {
-    const bill = (date: string, supply: number, n: number, cancelled = false) => ({ counterpartyId: 'cpA', counterparty: 'A상사', date, issueDate: date, total: supply * 1.1, supply, tax: supply / 10, item: '컨설팅', approvalNo: `${date.replaceAll('-', '')}-41000012-0000000${n}`, amend: cancelled ? { adjusted: null, cancelled: true, replaced: false, unconfirmed: false } : null });
-    const draft: DomainCall = { tool: 'invoice_draft', counterpartyId: 'cpA', amount: { value: 1_000_000 }, vat: null, item: null, sameMonthOk: false, mayCancel: { refuse: null, sameOnly: false, said: [] } };
-    const ASK = () => reply({ kind: 'ask', text: '전에 발급한 계산서를 취소할까요?', ask: 'cancel_or_new', filtered: 'closed' });
-    const asked = async (rows: IssuedRow[], call: DomainCall = draft) => {
-      issued = rows;
-      const a = chat();
-      let status = '';
-      const r = agent(await say(a, 'A상사 반품됐어 100만원 계산서 끊어줘', () => tools(call), (p) => ((status = outputs(p)[0]!.status), status === 'cancel_or_new' ? ASK() : reply({}))));
-      return { a, status, text: r.text, chips: r.ask?.chips.map((c) => c.label) };
-    };
-    const pickedAfter = async (a: AgentChat, text: string) => {
-      let start: StepParams | undefined;
-      await say(a, text, (p) => ((start = p), reply({})));
-      return 'start' in start! ? start.start.picked : undefined;
-    };
-    const one = await asked([bill('2026-11-05', 1_000_000, 1), bill('2026-10-05', 500_000, 2)]);
-    assert.deepEqual([one.status, one.text, one.chips], ['cancel_or_new', '11월 5일 100만원 계산서를 취소할까요?', ['취소하기', '새로 발급하기']]);
-    assert.deepEqual(await pickedAfter(one.a, '취소하기'), { approvalNo: '20261105-41000012-00000001' });
-    assert.equal(await pickedAfter(one.a, '취소하기'), undefined, '한 번 답한 물음은 끝났다');
-    assert.equal(drafts.creates.length, 0);
-    const two = await asked([bill('2026-11-05', 3_000_000, 1), bill('2026-10-05', 500_000, 2)], { tool: 'invoice_again', counterpartyId: 'cpA', mayCancel: { refuse: null, sameOnly: false, said: [] } });
-    assert.deepEqual([two.text, two.chips], ['어느 계산서를 취소할까요?', ['11월 5일 330만원', '10월 5일 55만원', '새로 발급하기']]);
-    assert.deepEqual(await pickedAfter(two.a, '새로 발급하기'), { approvalNo: null });
-    const left = await asked([bill('2026-11-05', 1_000_000, 1)]);
-    assert.equal(await pickedAfter(left.a, 'B상사 50만원 계산서 끊어줘'), undefined, '다른 일을 시키면 그 물음은 끝난다');
-    for (const text of ['B상사 계산서 끊어줘', '고마워', '통장 보여줘', '응 근데 B상사 거야']) assert.equal(await pickedAfter((await asked([bill('2026-11-05', 1_000_000, 1)])).a, text), undefined, text);
-    const fix = { ...draft, mayCancel: { refuse: null, sameOnly: true, said: [] } } as DomainCall;
-    assert.equal((await asked([bill('2026-11-05', 1_000_000, 1)], fix)).status, 'cancel_or_new');
-    assert.equal((await asked([bill('2026-11-05', 3_000_000, 1)], fix)).status, 'card_shown', '금액이 다르면 묻지 않는다');
-    drafts = new FakeDrafts();
-    const none = await asked([bill('2026-11-05', 1_000_000, 1, true)]);
-    assert.deepEqual([none.status, drafts.creates.length], ['card_shown', 1]);
-    assert.equal((await asked([], { ...draft, mayCancel: { refuse: 'simple_taxpayer', sameOnly: false, said: [] } } as DomainCall)).status, 'simple_taxpayer');
-    issued = [bill('2026-11-05', 1_000_000, 1), bill('2026-10-05', 500_000, 2)];
-    await say(chat(), '취소하기', () => tools({ tool: 'invoice_amend', invoice: null, counterpartyId: 'cpA', amount: null, item: null, date: null, approvalNo: '20261005-41000012-00000002' } as DomainCall), () => reply({}));
-    assert.deepEqual(drafts.amends.at(-1)!.map((x) => x.approvalNo), ['20261005-41000012-00000002']);
-  });
 });
 
 describe('AgentChat 이 PC 안 일(ADR-088)', () => {
