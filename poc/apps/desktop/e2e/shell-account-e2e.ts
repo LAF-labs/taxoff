@@ -117,6 +117,15 @@ async function main() {
     check(`${at}: 창에 닫기가 있다(맥은 시트가 아니다)`, w.isClosable() && w.isModal() === (process.platform !== 'darwin'));
     await sleep(2_000);
     check(`${at}: 확인을 기다리는 동안 앱은 본인 확인 중이다`, await js<boolean>(`document.querySelector('[data-act=${act}]').disabled`));
+    S!.win.show();
+    for (const n of [1, 2]) {
+      S!.win.hide();
+      check(`${at}: 본체 창을 숨기면 같이 숨는다(${n}번째)`, await until('pass hidden', async () => !S!.win.isVisible() && !w.isVisible()));
+      await sleep(500);
+      check(`${at}: 숨은 동안 혼자 다시 뜨지 않는다(${n}번째)`, !w.isVisible());
+      S!.win.show();
+      check(`${at}: 본체 창을 다시 띄우면 같이 뜬다(${n}번째)`, await until('pass shown again', async () => S!.win.isVisible() && w.isVisible()));
+    }
     w.close();
     check(`${at}: 창을 닫으면 앞 화면으로 돌아가고 다시 누를 수 있다`, await until('pass closed', async () => !passWin() && (await back()) && js<boolean>(`!document.querySelector('[data-act=${act}]').disabled && !document.querySelector('.acct-err')`)));
     passPending = false;
