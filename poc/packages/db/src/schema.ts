@@ -669,4 +669,12 @@ CREATE TABLE agent_memory (
     name: 'ledger_portal_time',
     sql: `ALTER TABLE irreversible_log ADD COLUMN portal_at TEXT;`,
   },
+  {
+    version: 36,
+    name: 'receivable_amend_of',
+    sql: `
+ALTER TABLE receivables ADD COLUMN amend_of TEXT;
+CREATE INDEX ix_recv_amend_of ON receivables(amend_of) WHERE amend_of IS NOT NULL;
+`,
+  },
 ];

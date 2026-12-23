@@ -143,8 +143,12 @@ export const READ_SCRIPT = script(`hook();
     const n = Number(c.getRowCount());
     if (!Number.isSafeInteger(n) || n < 0 || n > a.maxRows) return { ok: false, reason: 'grid_too_many' };
     const rows = [];
+    const data = g.data ? window.$p.getComponentById(a.P + g.data.id) : null;
     for (let r = 0; r < n; r++) {
       const row = {};
+      const more = data && typeof data.getRowJSON === 'function' ? data.getRowJSON(r) : null;
+      const same = !!more && String(more[g.data.key]) === String(c.getCellData(r, g.data.key));
+      for (const col of g.data ? g.data.cols : []) row[col] = same && Object.hasOwn(more, col) ? String(more[col] === null || more[col] === undefined ? '' : more[col]).trim().slice(0, 120) : null;
       for (const col of g.cols) {
         const v = c.getCellData(r, col);
         let s = v === null || v === undefined ? '' : String(v).trim().slice(0, 120);
@@ -177,6 +181,7 @@ export interface ReportReaderOptions {
   log: EventLog;
   send: <T = Json>(method: string, params: Json, sessionId?: string) => Promise<T>;
   exposed: (targetId: string) => TargetState | undefined;
+  popups: () => TargetState[];
   scrub: (t: TargetState) => Promise<boolean>;
   waitMs?: number;
   settleMs?: number;
@@ -225,7 +230,7 @@ const bizNo = (s: string) => {
 /** 거래처 목록의 등록번호 구분(dmnrTxprDscmNoClCd) 중 사업자등록번호. 다른 구분(주민등록번호 등)의 번호는 금고 밖으로 넘기지 않는다. */
 const BIZ_REG_NO_KIND = '01';
 
-type Cells = Record<string, string>;
+type Cells = Record<string, string | null>;
 type Mapped = { ok: true; rows: Json[] } | { ok: false; reason: string };
 
 /**
@@ -234,6 +239,15 @@ type Mapped = { ok: true; rows: Json[] } | { ok: false; reason: string };
  */
 /** 세금계산서 영수/청구 칸. 목록조회 화면은 글(「영수」, 「청구」), 일괄 발급 화면은 코드(01, 02)로 준다(실측 11-24). 모르면 null */
 const receiptOf = (v: string): '영수' | '청구' | null => (v === '영수' || v === '01' ? '영수' : v === '청구' || v === '02' ? '청구' : null);
+
+const approvalOf = (s: string) => s.replace(/[^0-9A-Za-z]/g, '');
+
+/** 수정분이 고친 당초분의 승인번호. 수정분이 아니면 null, 알 수 없으면 undefined */
+const amendOfRow = (r: Cells): string | null | undefined => {
+  if (typeof r.mdfYn !== 'string' || typeof r.tfstEtan !== 'string') return undefined;
+  const of = approvalOf(r.tfstEtan);
+  return of.length === 24 ? of : of || r.mdfYn === 'Y' ? undefined : null;
+};
 
 export function mapRows(screen: ReportScreenId, grids: readonly Cells[][]): Mapped {
   const out: Json[] = [];
@@ -249,8 +263,9 @@ export function mapRows(screen: ReportScreenId, grids: readonly Cells[][]): Mapp
       if (!writtenOn || total === undefined || total === null || supply === undefined || tax === undefined || approvalNo.length !== 24) return bad;
       // 목록의 상호와 대표자는 상대방 것이다(매출 목록은 공급받는자, 매입 목록은 공급자, 실측).
       const other = { name: r.tnmNm ?? '', rep: r.rprsFnm ?? '' };
+      const amendOf = amendOfRow(r);
       out.push({
-        approvalNo, writtenOn, total, supply, tax, item: r.lsatNm ?? '', receipt: receiptOf(r.recApeClCd ?? ''),
+        approvalNo, writtenOn, total, supply, tax, ...(amendOf === undefined ? {} : { amendOf }), item: r.lsatNm ?? '', receipt: receiptOf(r.recApeClCd ?? ''),
         buyerBizNo: bizNo(r.dmnrTxprDscmNo ?? ''), supplierBizNo: bizNo(r.splrTxprDscmNo ?? ''),
         ...(screen === 'sale_invoice' ? { buyerName: other.name, buyerRep: other.rep } : { supplierName: other.name, supplierRep: other.rep }),
       });
@@ -322,7 +337,7 @@ export function mapRows(screen: ReportScreenId, grids: readonly Cells[][]): Mapp
 }
 
 /**
- * 월 리포트 홈택스 자동 받기의 화면 읽기(ADR-068 결정 6). `report.readScreen {runId, targetId, screen, period:{from,to}}`.
+ * 월 리포트 홈택스 자동 받기의 화면 읽기(ADR-068 결정 6). `report.readScreen {runId, targetId, popup?, screen, period:{from,to}}`. popup이면 targetId가 마지막에 연 창에서 읽는다.
  * 금고가 고정 스크립트로 메뉴를 눌러 화면에 들어가고, 기간을 고르고, alert를 가로챈 채 [조회]를 누르고, 쪽을 넘기며 표를 읽는다.
  * 읽기만 한다. 공제여부 [변경하기] 같은 단추는 표에 없어 누를 수 없다. 카드번호는 페이지 안에서 끝 4자리만 남긴다.
  */
@@ -348,7 +363,7 @@ export class ReportReader {
     const from = per?.from;
     const to = per?.to;
     if (typeof from !== 'string' || typeof to !== 'string' || !periodFits(screen === MY_BIZ_SCREEN ? 'snapshot' : SCREENS[screen].unit, from, to)) return this.refuse('bad_period', screen);
-    const t = this.o.exposed(p.targetId);
+    const t = p.popup === true ? this.o.popups().filter((x) => x.openerId === p.targetId).at(-1) : this.o.exposed(p.targetId);
     if (!t) return this.refuse('target_not_exposed', screen);
     if (t.win?.phase === 'tainted') await this.o.scrub(t);
     if (t.win) return this.refuse('secret_window_open', screen);

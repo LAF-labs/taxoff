@@ -1,7 +1,7 @@
 {
  "ir": 2,
  "id": "hometax.invoice.amend",
- "version": "1.1.9",
+ "version": "1.2.0",
  "portal": "hometax",
  "profileKinds": [
   "business"
@@ -850,6 +850,20 @@
    "type": "fill",
    "target": "hometax.amend.new.item1.name",
    "value": "$inputs.items[0].name",
+   "keyEvents": true
+  },
+  {
+   "id": "s71c",
+   "type": "fill",
+   "target": "hometax.amend.new.item1.qty",
+   "value": "",
+   "keyEvents": true
+  },
+  {
+   "id": "s71d",
+   "type": "fill",
+   "target": "hometax.amend.new.item1.unitPrice",
+   "value": "",
    "keyEvents": true
   },
   {

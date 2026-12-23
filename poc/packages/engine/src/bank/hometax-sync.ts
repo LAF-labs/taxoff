@@ -142,6 +142,13 @@ export function syncPlan(records: readonly SyncRecord[], today: string): SyncSte
   return out;
 }
 
+/** 그날 쓴 매출 세금계산서와 그 뒤의 수정분이 모두 들어오는 구간들 */
+export function saleListPlan(from: string, today: string): SyncStep[] {
+  const out: SyncStep[] = [];
+  for (let at = from; at <= today; at = addDays(out.at(-1)!.to, 1)) out.push({ kind: 'sale_invoice', from: at, to: min(addDays(addMonths(at, CHUNK_MONTHS), -1), today) });
+  return out;
+}
+
 export function inDoubtPlan(needs: ReadonlyArray<{ writtenOn: string; issuedOn: string }>, today: string): SyncStep[] {
   const end = (from: string) => min(addDays(addMonths(from, CHUNK_MONTHS), -1), today);
   const want = needs

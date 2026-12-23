@@ -430,10 +430,11 @@ describe('AgentChat 기간·거래처 매출과 앱 밖 발급', () => {
     assert.deepEqual(invoiceMonths, ['2026-10', '2026-11']);
   });
 
-  it('홈택스에서 직접 낸 계산서는 수정 카드를 띄우지 않고 issued_outside로 알린다. 앱에서 낸 것은 카드를 띄운다', async () => {
+  it('홈택스에서 직접 낸 계산서도 앱에서 낸 것처럼 수정 카드를 띄운다. 승인번호가 없는 종이 계산서는 issued_outside로 알린다', async () => {
     issued = [
       { counterpartyId: 'cpB', counterparty: 'B상사', date: '2026-11-03', issueDate: '2026-11-03', total: 550_000, supply: 500_000, tax: 50_000, item: '납품', outside: true },
-      { counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-11-05', issueDate: '2026-11-05', total: 1_100_000, supply: 1_000_000, tax: 100_000, item: '컨설팅', approvalNo: '20261105-41000012-00000009', amend: null },
+      { counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-11-05', issueDate: '2026-11-05', total: 1_100_000, supply: 1_000_000, tax: 100_000, item: '컨설팅', approvalNo: '20261105-41000012-00000009', amend: null, outside: true },
+      { counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-11-06', issueDate: '2026-11-06', total: -110_000, supply: -100_000, tax: -10_000, item: '컨설팅', approvalNo: '20261106-41000012-00000010', amend: null, outside: true },
     ];
     const a = chat();
     const amend = (counterpartyId: string): DomainCall => ({ tool: 'invoice_amend', invoice: null, counterpartyId, amount: null, item: null, date: null });
@@ -444,6 +445,9 @@ describe('AgentChat 기간·거래처 매출과 앱 밖 발급', () => {
     await say(a, 'A상사 계산서 취소해줘', () => tools(amend('cpA')), (p) => ((status = outputs(p)[0]!.status), reply({})));
     assert.equal(status, 'amend_card_shown');
     assert.deepEqual(drafts.amends.map((o) => o.map((x) => x.approvalNo)), [['20261105-41000012-00000009']]);
+    issued = [{ ...issued[1]!, amend: { cancelled: true, replaced: false, unconfirmed: false, adjusted: { supply: 0, tax: 0 } } }];
+    await say(a, 'A상사 계산서 또 취소해줘', () => tools(amend('cpA')), (p) => ((status = outputs(p)[0]!.status), reply({})));
+    assert.deepEqual([status, drafts.amends.length], ['not_amendable', 1], '홈택스에서 직접 취소한 것은 또 취소하지 않는다');
   });
 
   it('지운 거래처의 계산서는 이미 취소했다고 하지 않고 거래처 목록에 없다고 알린다', async () => {

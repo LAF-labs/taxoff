@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { AmendRepo, type Db } from '@sax/db';
 import { realDryRun, AMEND_ORIGINAL, dropButton, type Outcome, type Scenario } from './h01-real-dryrun.ts';
-import { kstToday } from './hometax-fake.ts';
+import { kstToday, type FakeInvoice } from './hometax-fake.ts';
 
 const show = (o: Outcome) => `end=${JSON.stringify(o.end)} steps=${o.steps.join(' ')} journal=${o.journal.join(',')}`;
 const commits = (o: Outcome) => o.actions.filter((a) => /^ATEETBAA002C0[458]$/.test(a));
@@ -22,10 +22,40 @@ describe('수정세금계산서 패키지: 가짜 홈택스 건조 실행(ADR-05
   });
 
   it('잘못 적음(공급가액 330만 → 300만): 당초분 취소 1장(홈택스 자동) + 새 계산서 1장, 취소분 합계도 대조한다', async () => {
-    const o = await realDryRun({ loggedIn: true, amend: { what: 'wrong_entry', values: { supply: 3_000_000, tax: 300_000 } } });
+    const o = await realDryRun({ loggedIn: true, amend: { what: 'wrong_entry', values: { supply: 3_000_000, tax: 300_000 }, original: { lsatQty: '3', lsatUtprc: '1,100,000' } } });
     assert.equal(o.end?.status, 'success', show(o));
     assert.deepEqual(amends(o).map((i) => i.totaAmtStr), ['-3,630,000', '3,300,000']);
+    assert.deepEqual([amends(o)[1]!.lsatQty, amends(o)[1]!.lsatUtprc], ['', ''], '옛 수량과 단가를 남기지 않는다');
     assert.ok(o.steps.includes('s72d'), '취소분 합계 대조');
+  });
+
+  describe('발급 직전에 홈택스 목록을 다시 읽는다. 홈택스에서 직접 고치거나 취소한 계산서를 또 고치지 않는다', () => {
+    const byHand = (total: number, n = 1): FakeInvoice => {
+      const supply = Math.round(total / 1.1);
+      const won = (x: number) => x.toLocaleString('en-US');
+      return { ...AMEND_ORIGINAL, etan: `20261201-10000077-0000007${n}`, wrtDt: kstToday(), isnDt: kstToday(), totaAmtStr: won(total), sumSplCftStr: won(supply), sumTxamtStr: won(total - supply), amendOf: AMEND_ORIGINAL.etan };
+    };
+    const blocked = (o: Outcome, code: string) => {
+      assert.deepEqual([o.end?.code, commits(o)], [code, []], show(o));
+      assert.ok(!o.fx.state.invoices.some((i) => i.amendOf && !i.etan.startsWith('20261201-')), '새로 낸 것이 없다');
+    };
+
+    for (const [name, listed, code] of [
+      ['이미 취소했으면', [byHand(-3_630_000)], 'amend.already_cancelled'],
+      ['이미 고쳐 새로 발급했으면', [byHand(-3_630_000), byHand(1_100_000, 2)], 'amend.already_replaced'],
+      ['앱이 모르는 금액 바뀜이 있으면', [byHand(-330_000)], 'assert.original_mismatch'],
+    ] as const) {
+      it(`${name} 발급하지 않는다`, async () => blocked(await realDryRun({ loggedIn: true, listed: [...listed], amend: { what: 'deal_cancelled' } }), code));
+    }
+
+    it('승인 카드를 띄워 둔 사이 홈택스에서 취소했으면 승인해도 발급하지 않는다', async () => {
+      const o = await realDryRun({ loggedIn: true, amend: { what: 'deal_cancelled' }, onGate: (fx) => void fx.state.invoices.push(byHand(-3_630_000)) });
+      blocked(o, 'amend.already_cancelled');
+    });
+
+    it('그 목록에 당초 승인번호가 없으면 알 수 없는 것이라 발급하지 않는다', async () => {
+      blocked(await realDryRun({ loggedIn: true, handoffCapMs: 500, knobs: { noAmendLink: true }, amend: { what: 'deal_cancelled' } }), 'run.handoff_timeout');
+    });
   });
 
   it('두 번 발급: 값 입력 없이 당초 작성일자로 전액 음수 1장', async () => {

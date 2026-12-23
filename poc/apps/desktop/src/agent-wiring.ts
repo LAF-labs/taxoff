@@ -126,7 +126,7 @@ export function issuedRows(rows: unknown): IssuedRow[] {
 }
 
 const outsideRow = (v: OutsideSale): IssuedRow => ({
-  counterpartyId: v.counterpartyId, counterparty: v.counterparty ?? '거래처', date: v.writtenOn, issueDate: v.writtenOn, total: v.total, supply: v.supply, tax: v.tax, item: v.item, outside: true,
+  counterpartyId: v.counterpartyId, counterparty: v.counterparty ?? '거래처', date: v.writtenOn, issueDate: v.writtenOn, total: v.total, supply: v.supply, tax: v.tax, item: v.item, approvalNo: v.approvalNo, amend: v.amend, ...(v.amendOf ? { amendOf: v.amendOf } : {}), outside: true,
 });
 
 /** 홈택스 준비 중이거나 승인 카드가 떠 있고 아직 승인하지 않은 건. 멈추면 아무것도 나가지 않는다. */

@@ -7,7 +7,7 @@ import { after, before, describe, it } from 'node:test';
 import { ColumnCipher, CounterpartyRepo, FileCipher, openDatabase, ProfileRepo, RunRepo, syntheticBizNo, type Db } from '@sax/db';
 import { parseBankStatement, parseHometaxIssueList, type Cell } from '@sax/docparse';
 import { readCsv, type SheetOutput } from '@sax/docparse/sandbox';
-import { BANK_WEB_PROVIDER, bankWebConnect, BankService, dueDate, rowKeys, runMatch, sourceRowCounts, sourceRowsToInput, SourceError, type ReceivableView, type RefreshJob, type SourceRow, type TxnSource, type TxnView } from '@sax/engine';
+import { BANK_WEB_PROVIDER, bankWebConnect, BankService, dueDate, rowKeys, runMatch, sourceRowCounts, sourceRowsToInput, SourceError, type OutsideSale, type ReceivableView, type RefreshJob, type SourceRow, type TxnSource, type TxnView } from '@sax/engine';
 import { BANK_COMMANDS, BANK_READ_QUERIES, COMMANDS, MAIN_ONLY, READ_QUERIES } from '@sax/engine/protocol';
 import { BankHost } from '../apps/desktop/src/bank-host.ts';
 import { isPayout } from '../packages/engine/src/bank/cashflow.ts';
@@ -489,6 +489,15 @@ describe('BankService(엔진, 실제 DB)', () => {
     const cf = await call<{ month: { accrual: { salesInvoices: number } } }>('db.query.bank.cashflow', { month: '2026-11' });
     assert.equal(r.sales.invoices.amount, cf.month.accrual.salesInvoices, '리포트와 돈 흐름은 같은 숫자');
     assert.ok(r.items.sale.top.some((x) => x.name === '부품' && x.amount === 1_027_400), '품목은 "외 n건"을 떼고 묶는다');
+
+    const byHand = approval(25);
+    await call('bank.importInvoices', { rows: [{ approvalNo: byHand, writtenOn: '2026-11-10', supplierBizNo: me, buyerBizNo: aBiz, buyerName: '(주)에이상사', item: '점검', supply: 600_000, tax: 60_000, total: 660_000 }] });
+    const no = `${byHand.slice(0, 8)}-${byHand.slice(8, 16)}-${byHand.slice(16)}`;
+    issue('run-amend-hand', 26, { supply: -100_000, tax: -10_000, item: '점검' }, { of: no, what: 'amount_changed' });
+    o = await call<Overview>('db.query.bank.overview');
+    assert.ok(o.unpaid.some((v) => v.total === 550_000), '홈택스에서 직접 낸 계산서도 앱에서 고친 만큼 받을 돈이 줄어든다');
+    const sales = await call<{ rows: OutsideSale[] }>('db.query.bank.outsideSales');
+    assert.deepEqual(sales.rows.filter((v) => v.approvalNo === no).map((v) => [v.supply, v.tax, v.amend]), [[600_000, 60_000, { cancelled: false, replaced: false, unconfirmed: false, adjusted: { supply: -100_000, tax: -10_000 } }]], '당초 금액은 그대로고 고친 만큼은 따로 센다');
   });
 
   it('계좌를 지우면 그 입출금과 맞춤이 함께 지워지고 건은 못 받음으로 돌아간다', async () => {

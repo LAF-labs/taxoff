@@ -1,4 +1,5 @@
-import { AmendRepo, APPROVAL_NO_RE, portalApprovalNo, type ColumnCipher, type Db } from '@sax/db';
+import { APPROVAL_NO_RE, portalApprovalNo, type ColumnCipher, type Db } from '@sax/db';
+import { amendStates, type RunHistoryAmend } from './amend-state.ts';
 
 /**
  * 실행 입력 요약(runs.inputs_json_enc). 값이라 봉인한다. 이메일은 두지 않는다(카드를 다시 그리는 데 필요한 것만).
@@ -14,14 +15,7 @@ export interface RunInputsSummary {
   amendOf?: string | null;
 }
 
-/** 당초분 하나에 걸린 수정 상태(ADR-058 결정 7). 발급이 확정된 수정분만 센다. adjusted는 금액 바뀜, 반품 수정분의 합(음수)이다. */
-export interface RunHistoryAmend {
-  cancelled: boolean;
-  replaced: boolean;
-  /** 발급됐는지 아직 모르는 수정분이 있다. */
-  unconfirmed: boolean;
-  adjusted: { supply: number; tax: number };
-}
+export type { RunHistoryAmend } from './amend-state.ts';
 
 export interface RunHistoryRow {
   runId: string;
@@ -147,15 +141,7 @@ function rowsOf(db: Db, cipher: ColumnCipher | null, runs: Array<Record<string, 
   const ledger = db.prepare('SELECT state, reason, verify_ref, recipient_email_hmac FROM irreversible_log WHERE run_id = ? ORDER BY armed_at DESC, attempt DESC, rowid DESC LIMIT 1');
   const doc = db.prepare('SELECT id FROM documents WHERE run_id = ? ORDER BY created_at DESC LIMIT 1').pluck();
   const cpName = db.prepare('SELECT name FROM counterparties WHERE id = ?').pluck();
-  const amends = new Map<string, RunHistoryAmend>();
-  for (const a of new AmendRepo(db).all()) {
-    const m = amends.get(a.originalApprovalNo) ?? { cancelled: false, replaced: false, unconfirmed: false, adjusted: { supply: 0, tax: 0 } };
-    if (a.state !== 'committed') m.unconfirmed = true;
-    else if (a.blockKey === 'full_cancel') m.cancelled = true;
-    else if (a.blockKey === 'replace') m.replaced = true;
-    else m.adjusted = { supply: m.adjusted.supply + a.supply, tax: m.adjusted.tax + a.tax };
-    amends.set(a.originalApprovalNo, m);
-  }
+  const amends = amendStates(db);
   return runs.map((r) => {
     const runId = String(r.id);
     let code: string | null = null;
