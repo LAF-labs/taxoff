@@ -36,7 +36,10 @@ describe('앱이 만드는 세금계산서 PDF: 양식 값', () => {
   it('홈택스 되읽기 값이 실행 값보다 먼저고, 장부 값으로 빈 칸을 채운다', () => {
     const rb = new Map([['itemName', '경영 컨설팅'], ['supplyAmount', '3,000,000'], ['taxAmount', '300000'], ['receiptType', '영수'], ['counterpartName', 'A상사(주)'], ['supplierRepName', '홍대표'], ['supplierEmailId', 'boss'], ['supplierEmailDomain', 'g.example'], ['itemCount', '3']]);
     const f = formFromRun(run, rb, me, { repName: '김철수', address: '성남시', bizType: '제조', bizItem: '식품' })!;
-    assert.deepEqual(f.items, [{ name: '경영 컨설팅', qty: 3, unitPrice: 1_000_000, supply: 3_000_000, tax: 300_000 }]);
+    assert.deepEqual(f.items, [{ name: '경영 컨설팅', supply: 3_000_000, tax: 300_000 }]);
+    const priced = { ...run, quantity: 10, unitPrice: 300_000 };
+    assert.deepEqual(formFromRun(priced, rb, me, null)!.items, [{ name: '경영 컨설팅', qty: 10, unitPrice: 300_000, supply: 3_000_000, tax: 300_000 }]);
+    assert.deepEqual(formFromRun(priced, undefined, me, null)!.items, [{ name: '컨설팅', supply: 3_300_000, tax: 330_000 }]);
     assert.equal(f.receipt, '영수');
     assert.equal(f.buyer.name, 'A상사(주)');
     assert.equal(f.buyer.rep, '김철수');

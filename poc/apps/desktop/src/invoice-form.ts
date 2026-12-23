@@ -162,7 +162,7 @@ export const receiptOf = (v: string | null | undefined): '영수' | '청구' => 
 
 /** 발급 끝난 실행 → 양식 값. 홈택스 되읽기 값이 먼저고, 없는 칸만 실행 값/장부로 채운다. */
 export function formFromRun(
-  run: { counterparty: { name: string; bizNo: string }; email: { value: string }; item: string; supply: number; tax: number; writeDate: string; result: { approvalNo: string } | null; amend?: AmendCard | null },
+  run: { counterparty: { name: string; bizNo: string }; email: { value: string }; item: string; supply: number; tax: number; quantity?: number; unitPrice?: number; writeDate: string; result: { approvalNo: string } | null; amend?: AmendCard | null },
   rb: ReadonlyMap<string, string> | undefined,
   me: { bizNo?: string; name: string; rep?: string; address?: string; bizType?: string; bizItem?: string; email?: string },
   cp: { repName?: string | null; address?: string | null; bizType?: string | null; bizItem?: string | null } | null,
@@ -172,12 +172,12 @@ export function formFromRun(
   const n = (k: string, v: number) => (g(k) !== '' && Number.isFinite(Number(g(k).replace(/,/g, ''))) ? Number(g(k).replace(/,/g, '')) : v);
   const supply = n('supplyAmount', run.supply);
   const tax = n('taxAmount', run.tax);
-  const qty = n('itemCount', 1) > 0 ? n('itemCount', 1) : 1;
+  const entered = run.quantity && run.unitPrice && run.quantity * run.unitPrice === supply ? { qty: run.quantity, unitPrice: run.unitPrice } : {};
   const supplierEmail = g('supplierEmailId') && g('supplierEmailDomain') ? `${g('supplierEmailId')}@${g('supplierEmailDomain')}` : me.email ?? null;
   return {
     approvalNo: run.result.approvalNo,
     issueDate: g('issueDate') || run.writeDate,
-    items: [{ name: g('itemName') || run.item, qty, unitPrice: qty > 0 ? supply / qty : null, supply, tax }],
+    items: [{ name: g('itemName') || run.item, ...entered, supply, tax }],
     remark: g('remark'),
     receipt: receiptOf(g('receiptType')),
     supplier: { bizNo: g('supplierBizNo') || me.bizNo || '', name: g('supplierName') || me.name, rep: g('supplierRepName') || me.rep || null, address: g('supplierAddress') || me.address || null, bizType: g('supplierBizType') || me.bizType || null, bizItem: g('supplierBizItem') || me.bizItem || null, email: supplierEmail },
