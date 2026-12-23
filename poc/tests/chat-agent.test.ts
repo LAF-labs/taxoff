@@ -870,7 +870,7 @@ describe('chat.step 턴 상한·세션 폐기', () => {
         plan.length = 0;
         assert.equal(pc.drafts.length, 1, text);
       }
-      for (const text of ['300만원 계산서 폐기해줘', '300만원 계산서 안 끊은 걸로 해줘', '저번 계산서 250만원으로 다시 해줘', '병원 취소 30만원 계산서 끊어줘', '취소하고 새로 예약한 숙박비 30만원 계산서 끊어줘', '실수로 두 번 발급했어 하나 취소 300만원 끊어줘']) assert.equal(await got(tool, `A상사 ${text}`), 'ask', text);
+      for (const text of ['300만원 계산서 폐기해줘', '300만원 한 번 더 발행됐네 하나 지워줘', '300만원 하나 더 끊은 거 폐기해줘', '300만원 계산서 안 끊은 걸로 해줘', '저번 계산서 250만원으로 다시 해줘', '병원 취소 30만원 계산서 끊어줘', '취소하고 새로 예약한 숙박비 30만원 계산서 끊어줘', '실수로 두 번 발급했어 하나 취소 300만원 끊어줘']) assert.equal(await got(tool, `A상사 ${text}`), 'ask', text);
       for (const text of ['계산서 취소해줘', '300만원 취소분 계산서 끊어줘', '금액 280만원으로 고쳐줘']) assert.match(await got(tool, `A상사 ${text}`), /^invoice_amend/, text);
       assert.equal(await got(tool, 'A상사 반품됐어', '계산서 끊어줘', '300만원'), 'ask', '고치는 카드와 답을 못 들은 물음 뒤에 금액만 답했다');
       assert.equal(await got(tool, 'A상사 반품됐어', '300만원 계산서 끊어줘'), 'ask');

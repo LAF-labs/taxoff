@@ -673,7 +673,7 @@ describe('폰 대화: 도구와 카드', () => {
     };
     for (const script of [amend, both]) {
       for (const text of ['글자 수정 30만원 계산서 끊어줘', '수정 30만원 계산서 끊어줘', '취소 말고 300만원 계산서 끊어줘', '배너 수정 20만원']) assert.equal(await got(script, text), 'card', text);
-      for (const text of ['300만원 계산서 폐기해줘', '저번 계산서 250만원으로 다시 해줘', '병원 취소 30만원 계산서 끊어줘', '취소하고 새로 예약한 숙박비 30만원 계산서 끊어줘']) {
+      for (const text of ['300만원 계산서 폐기해줘', '300만원 한 번 더 발행됐네 하나 지워줘', '300만원 하나 더 끊은 거 폐기해줘', '저번 계산서 250만원으로 다시 해줘', '병원 취소 30만원 계산서 끊어줘', '취소하고 새로 예약한 숙박비 30만원 계산서 끊어줘']) {
         assert.equal(await got(script, text), 'cancel_or_new', text);
         assert.equal(await got(script, text, '새로 발급하기'), 'card', text);
         assert.equal(await got(script, text, '취소하기'), 'amend', text);
