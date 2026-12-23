@@ -1,4 +1,4 @@
-import { GatewayError, type GatewayAuth } from '@sax/net';
+import { GatewayError, type GatewayAuth, type GatewayErrorCode } from '@sax/net';
 import type { PortLike } from '@sax/platform';
 
 /** auth 포트 응답 상한(ADR-040 결정 3). main의 의도 해석 상한(4초)보다 길어도 된다: 그때 main은 먼저 "연결 안 됨"으로 끝낸다. */
@@ -21,6 +21,9 @@ function headersOf(raw: unknown): { authorization: string; dpop: string } | null
   if (!(authorization as string).startsWith('DPoP ')) return null;
   return { authorization: authorization as string, dpop: dpop as string };
 }
+
+const AUTH_FAIL: Readonly<Record<string, GatewayErrorCode>> = { 'account.subscription_required': 'gateway.scope_denied', 'account.relogin_required': 'gateway.signed_out' };
+const failOf = (code: unknown): GatewayErrorCode => (typeof code === 'string' && Object.hasOwn(AUTH_FAIL, code) ? AUTH_FAIL[code]! : 'gateway.unavailable');
 
 export function portGatewayAuth(port: PortLike, o: { timeoutMs?: number } = {}): PortGatewayAuth {
   const timeoutMs = o.timeoutMs ?? GW_AUTH_TIMEOUT_MS;
@@ -47,7 +50,7 @@ export function portGatewayAuth(port: PortLike, o: { timeoutMs?: number } = {}):
           reject(new GatewayError('gateway.unavailable'));
         }, timeoutMs);
         timer.unref?.();
-        pending.set(id, { done: (h, code) => (h ? resolve(h) : reject(new GatewayError(code === 'account.subscription_required' ? 'gateway.scope_denied' : 'gateway.unavailable'))), timer });
+        pending.set(id, { done: (h, code) => (h ? resolve(h) : reject(new GatewayError(failOf(code)))), timer });
         port.postMessage({ t: 'gw.auth', id, htm: req.method, htu: req.url });
       });
     },

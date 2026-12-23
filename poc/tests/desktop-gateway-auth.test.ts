@@ -99,13 +99,15 @@ describe('게이트웨이 인증 호스트: 로그인 안 됨', () => {
     assert.deepEqual(await thrower.handle({ t: 'gw.auth', id: 8, htm: 'POST', htu: DECIDE }), { t: 'gw.auth.result', id: 8, code: 'account.signed_out' });
   });
 
-  it('금고 키를 못 읽음·서버가 인증서 거부 → signed_out, 범위 미지원 → scope_unavailable, 무료 체험 끝 → subscription_required, 그 밖 → auth.unavailable', async () => {
+  it('금고 키를 못 읽음 → signed_out, 서버가 이 PC를 받지 않음 → relogin_required, 범위 미지원 → scope_unavailable, 무료 체험 끝 → subscription_required, 그 밖 → auth.unavailable', async () => {
     const cases: Array<[string | undefined, string]> = [
       ['account.keys_unavailable', 'account.signed_out'],
-      ['account.cert_invalid', 'account.signed_out'],
+      ['account.cert_invalid', 'account.relogin_required'],
+      ['account.device_key_replaced', 'account.relogin_required'],
       ['account.scope_unavailable', 'account.scope_unavailable'],
       ['account.subscription_required', 'account.subscription_required'],
-      ['account.device_suspended', 'auth.unavailable'],
+      ['account.device_suspended', 'account.relogin_required'],
+      ['account.dpop_invalid', 'auth.unavailable'],
       ['net.network', 'auth.unavailable'],
       [undefined, 'auth.unavailable'],
     ];

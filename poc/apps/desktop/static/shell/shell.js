@@ -1414,6 +1414,7 @@ function showReply(r, again) {
   if (r.kind === 'unavailable') {
     const box = h('div', { class: 'sx-app', 'data-intent-unavailable': '' }, h('p', {}, r.text));
     appendThread(box);
+    if (r.relogin) box.append(h('div', { class: 'sx-actions' }, btn('다시 로그인', () => void relogin(), 'sx-btn-primary', { 'data-act': 'chat-relogin' })));
     if (r.retry === false) return;
     const retry = btn(
       '다시 시도',
@@ -2819,10 +2820,7 @@ const devices = createDevices({
     state.login = null;
     render();
   },
-  relogin: async () => {
-    await signOut();
-    if (state.account?.step !== 'signed_in' && !state.login) openLogin();
-  },
+  relogin,
   openPair: () => PAIR_ACT.open(),
   pairRow: () => (state.account?.pairable === false ? null : pairRow()),
   signOut,
@@ -2983,6 +2981,11 @@ function deletionCard() {
       h('div', { class: 'sx-actions' }, btn('탈퇴하기', () => deletionAct('account.delete'), 'sx-btn-primary', { 'data-act': 'account-delete' }), btn('그만두기', () => ((state.deletion = { ...d, confirm: false }), render()), 'sx-btn-quiet', { 'data-act': 'account-delete-back' })),
     );
   return null;
+}
+
+async function relogin() {
+  await signOut();
+  if (state.account?.step !== 'signed_in' && !state.login) openLogin();
 }
 
 function openLogin() {

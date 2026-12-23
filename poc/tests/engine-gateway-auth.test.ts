@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import { openDatabase, type Db } from '@sax/db';
-import { gatewayIntentModel, GW_AUTH_TIMEOUT_MS, IntentResolver, portGatewayAuth } from '@sax/engine';
+import { gatewayIntentModel, GW_AUTH_TIMEOUT_MS, IntentResolver, portGatewayAuth, thrownErrorOf } from '@sax/engine';
 import { BundleCatalog } from '@sax/model';
 import { Egress, GATEWAY_ORIGIN, GatewayError, type GatewayAuth } from '@sax/net';
 import type { PortLike } from '@sax/platform';
@@ -83,6 +83,14 @@ describe('엔진 auth 포트(ADR-040 결정 2·3)', () => {
     const { auth } = wired({ device: () => trialOver });
     await gwCode(egressOf(auth).toGateway({ surface: 'runTokens', body: RUN }), 'gateway.scope_denied');
     assert.equal(mock.calls.length, 0);
+  });
+
+  it('서버가 이 PC를 받지 않으면 게이트웨이를 부르지 않고 gateway.signed_out, 대화 오류는 chat.signed_out', async () => {
+    const replaced: GatewayDevice = { gatewayAuth: async () => Promise.reject(Object.assign(new Error('x'), { code: 'account.device_key_replaced' })), clearGatewayToken: () => {} };
+    const { auth } = wired({ device: () => replaced });
+    await gwCode(egressOf(auth).toGateway({ surface: 'runTokens', body: RUN }), 'gateway.signed_out');
+    assert.equal(mock.calls.length, 0);
+    assert.equal(thrownErrorOf(new GatewayError('gateway.signed_out')), 'chat.signed_out');
   });
 
   it('auth 포트가 시간 안에 답하지 않으면 gateway.unavailable, 늦은 답은 버린다. 기본 상한은 5초', async () => {
