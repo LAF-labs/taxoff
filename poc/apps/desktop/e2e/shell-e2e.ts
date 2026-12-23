@@ -6,7 +6,7 @@ import { buildAttestRequest, buildGateRequest, gateSelfCheck, type GateRequest }
 import { ACTION_TEXT, ATTEST_ACTION_TEXT, ATTEST_STOP_TEXT, cardTargets, kstToday, summarize, type SummaryLine } from '../dist/approval-gate.js';
 import { lastWebPrefs, webPrefsProblems } from '../dist/harden.js';
 import { SHELL_METHODS } from '../dist/ipc.js';
-import { barBounds, browserPanelWidth, SHELL } from '../dist/shell-layout.js';
+import { barBounds, SHELL } from '../dist/shell-layout.js';
 import { registerShellSchemes, startShell, type Shell } from '../dist/shell-app.js';
 import { ATTEST_NOTE } from '../dist/shell-runs.js';
 import { FIXTURE_DEV } from '../dist/fixture-dev.js';
@@ -231,11 +231,14 @@ async function flow(): Promise<void> {
 
   await prepare(id);
   await until('preparing', () => runStatus(id) === 'preparing');
+  const browserOpen = () => js<boolean>(`!!document.querySelector('#panel > .bp')`);
+  check('발급을 시작해도 브라우저 패널은 스스로 열리지 않고, 진행 카드에 [화면 보기]가 있다(ADR-086 결정 4)', !(await browserOpen()) && (await js<string>(`document.querySelector('[data-run="${id}"] [data-act=run-watch]')?.textContent ?? ''`)) === '화면 보기');
   check('실행(준비) 중 바는 뜨지 않는다', runStatus(id) === 'preparing' && !S.bar.snapshot().visible);
   await shot('04-preparing');
 
   await until('waiting', () => runStatus(id) === 'waiting', 15_000);
   await until('bar visible', () => S.bar.snapshot().visible);
+  check('승인 차례가 와도 브라우저 패널은 스스로 열리지 않는다', !(await browserOpen()));
   const req = gates.get(id)!;
   const f = new Map(req?.fields.map((x) => [x.fieldKey, x.value]));
   check('게이트 요청: 엔진이 되읽은 13칸 + 예약 키, main이 다시 계산한 해시가 맞는다(D03 §3)', !!req && req.v === 2 && gateSelfCheck(req) === null && !S.bar.snapshot().refusal && f.get('supplierBizNo') === '1234567891' && f.get('totalAmount') === '3630000' && f.get('counterpartEmail') === 'tax@asangsa.example', req?.fields);
@@ -249,7 +252,7 @@ async function flow(): Promise<void> {
   check('대화의 작성 카드는 제목 한 줄(서류·거래처·합계)로 접히고 되읽은 값 전체·승인·[중지] 버튼을 그리지 않는다(결정 7)', S.runs.get(id)!.confirmed && folded.includes('A상사 세금계산서, 3,630,000원') && !/tax@asangsa|214-86-51233|경영 컨설팅|공급가액|승인하고 발급|승인 카드|승인 바/.test(folded) && (await js<number>(`document.querySelectorAll('[data-run="${id}"] button').length`)) === 0, folded);
   const snap = S.bar.snapshot();
   const [cw, ch] = S.win.getContentSize() as [number, number];
-  const exp = barBounds(cw, ch, false, SHELL.barHeight, browserPanelWidth(cw, null, false, true));
+  const exp = barBounds(cw, ch, false, SHELL.barHeight, SHELL.inbox);
   check('승인 대기에 바가 뜬다(main이 창 크기로 정한 자리)', snap.visible && snap.bounds.x === exp.x && snap.bounds.y === exp.y && snap.bounds.width === exp.width, { snap: snap.bounds, exp });
   check('카드는 뜰 때부터 무장됨이다(무장 지연 없음, 첫 페이지가 무장됨)', snap.mode === 'armed' && snap.armed && snap.committed?.mode === 'armed', snap);
   check('카드 높이는 main이 H-01 줄 수로 정하고, [중지](왼쪽 112)와 [승인하고 발급]은 앱 상수 간격 48로 떨어져 있다', snap.bounds.height === SHELL.barHeight && snap.targets.stop.width === 112 && snap.targets.approve.x - (snap.targets.stop.x + snap.targets.stop.width) === 48 && snap.stop === '중지' && snap.action === ACTION_TEXT && JSON.stringify(snap.targets) === JSON.stringify(cardTargets(snap.bounds.width, snap.bounds.height)), snap);

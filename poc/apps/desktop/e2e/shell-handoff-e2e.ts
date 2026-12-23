@@ -290,6 +290,7 @@ async function flow(): Promise<void> {
   let c = await card(a);
   check('로그인 카드: "홈택스 창에서 로그인해 주세요" + [이어서](주 버튼)·[중지], [직접 발급함] 없음', c.text.includes(HANDOFF_LOGIN.text) && c.text.includes(HANDOFF_LOGIN.note) && c.acts.some((b) => b.act === 'resume' && b.label === '이어서' && b.primary) && c.acts.some((b) => b.act === 'stop') && !c.acts.some((b) => b.act === 'manual-done'), c);
   check('로그인 차례 카드는 끝난 카드처럼 보이지 않는다(발급 완료·중지됨·확인 필요 칩이 아니다)', !/발급 완료|중지됨|취소|확인 필요/.test(c.chip), c.chip);
+  check('홈택스 화면에서 직접 할 차례가 오면 브라우저 패널이 스스로 열린다(ADR-086 결정 4)', await until('panel opened for hands', () => js<boolean>(`!!document.querySelector('#panel > .bp')`), 3000));
   check('로그인 카드에 [홈택스 창 보기]', c.acts.some((b) => b.act === 'show-browser' && b.label === '홈택스 창 보기'), c.acts);
   if (headful) {
     for (let i = 0; i < 5 && !/Finder/.test(frontApp()); i++) {

@@ -596,13 +596,24 @@ function stepsToggle(run, act) {
     b.firstChild.textContent = now ? '단계 접기' : '단계 보기';
     act.toggleSteps(run.id, now);
   });
-  return [b, list];
+  return [h('div', { class: 'sx-run-tools' }, b, watchBtn(run, act)), list];
 }
 
 function progressCount(run) {
   if (fetching(run) || run.status === 'attention' || run.status === 'stopped') return null;
   const gs = runSteps(run);
   return h('span', { class: 'sx-run-count' }, `${Math.min(gs.length, gs.filter((g) => g.state === 'done').length + 1)}/${gs.length}`);
+}
+export function setWatch(b, open) {
+  b.replaceChildren(icon('globe'), open ? '화면 닫기' : '화면 보기');
+  b.setAttribute('aria-expanded', String(open));
+}
+/** 진행 중인 카드의 [화면 보기]: 앱이 일하는 포털 화면을 옆에 연다. 스스로 열지 않는다(ADR-086 결정 4) */
+function watchBtn(run, act) {
+  if (!act?.runShown || run.starting || !['preparing', 'issuing'].includes(run.status)) return null;
+  const b = h('button', { type: 'button', class: 'sx-steps-toggle sx-watch', 'data-act': 'run-watch', 'data-watch-run': run.id, onclick: () => (act.runShown(run.id) ? act.closePanel() : act.open(run.id)) });
+  setWatch(b, act.runShown(run.id));
+  return b;
 }
 export function setMore(b, open) {
   b.textContent = open ? '닫기' : '자세히';

@@ -8,7 +8,7 @@ import { AUTH_SIGN_METHOD } from '../apps/desktop/src/onboarding.ts';
 import { SIGN_LABEL } from '../apps/desktop/src/shell-model.ts';
 import { splitVat } from '@sax/chat-core';
 import { interpret, parseAmount, parseRegex, type Counterparty } from '../apps/desktop/src/shell-model.ts';
-import { HANDOFF_LOGIN, HANDOFF_SIGN, HANDOFF_SIGN_TTL, handoffTurn, NOTE, REGATE_NOTE, ShellRuns, SIGN_BY_AUTH, SIGN_NOW_DEFAULT, STOP_AFTER_SIGN_NOTE } from '../apps/desktop/src/shell-runs.ts';
+import { handsInWindow, HANDOFF_LOGIN, HANDOFF_SIGN, HANDOFF_SIGN_TTL, handoffTurn, NOTE, REGATE_NOTE, ShellRuns, SIGN_BY_AUTH, SIGN_NOW_DEFAULT, STOP_AFTER_SIGN_NOTE } from '../apps/desktop/src/shell-runs.ts';
 
 const CPS: Counterparty[] = [
   { id: 'cp-a', name: 'A상사', bizNo: '2148651233', rep: '이에이', email: 'tax@asangsa.example', item: '경영 컨설팅', status: '계속사업자', checkedOn: '', lastIssuedOn: null },
@@ -399,6 +399,10 @@ describe('셸 목업', () => {
     assert.deepEqual(handoffTurn('sign', 'sign.waiting'), { kind: 'sign', ...HANDOFF_SIGN });
     assert.deepEqual(handoffTurn('sign', 'human.ttl_expired'), { kind: 'sign', ...HANDOFF_SIGN_TTL });
     assert.equal(HANDOFF_LOGIN.text, '홈택스 창에서 로그인해 주세요');
+    const opens = (code?: string) => handsInWindow({ status: 'turn', handoff: { phase: 'login', afterGate: false, kind: 'login', ...(code ? { code } : {}) } });
+    for (const code of [undefined, 'portal.captcha', 'portal.mfa_pending', 'cert.pick_needed', 'login.simple_auth', 'portal.unexpected_page', 'sign.waiting']) assert.equal(opens(code), true, `홈택스 화면에서 직접 할 차례: ${code}`);
+    for (const code of ['login.simple_ask', 'login.simple_sent', 'gov24.address_card', 'issue.locked_elsewhere', 'issue.lock_unavailable', 'issue.lock_lost', 'commit.precheck_failed']) assert.equal(opens(code), false, `화면 밖에서 끝나는 차례: ${code}`);
+    for (const status of ['preparing', 'waiting', 'issuing', 'done'] as const) assert.equal(handsInWindow({ status, handoff: null }), false, status);
     assert.equal(HANDOFF_SIGN.text, '홈택스 창에서 인증 방법을 고르고 인증서 비밀번호를 직접 넣어 주세요. 끝나면 자동으로 이어집니다');
     assert.equal(handoffTurn('readback', 'portal.unexpected_page').kind, 'other');
     for (const t of [HANDOFF_LOGIN, HANDOFF_SIGN, HANDOFF_SIGN_TTL]) assert.ok(!/세액 산정|절세|신고 대리|가산세/.test(t.text + t.note));

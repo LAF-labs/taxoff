@@ -18,7 +18,7 @@ import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
 import { chipRow, cpState, docIssuer, docMark, findBox, findCps, findIn, firstSound, sortMenu } from './shell-lists.js';
 import { lockScreen } from './shell-lock.js';
 import { bizDigits, bizNoInput, checkFields, dateInput, emailInput, field, fieldBox, fieldError, keys, LIMITS, secretInput, selectInput, textInput, vaultSecret } from './fields.js';
-import { dayText, historyCard, setMore, DONE_MAIL_TEXT, GESTURE_TEXT, josa, batchCard, btn, cpGroup, setHead, setItem, setLink, setList, CHIP, emptyState, noteGroup, CHROME_GUIDE_TEXT, ISSUE_DATE_HELD_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, ISSUE_AGE_TEXT, issuedLongAgo, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, settling, steps, browserPane, webPane, browserTabs, webNavButtons, webScreen, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, hmText, pageBack, kstDay, kstToday, seenAgo } from './shell-views.js';
+import { dayText, historyCard, setMore, setWatch, DONE_MAIL_TEXT, GESTURE_TEXT, josa, batchCard, btn, cpGroup, setHead, setItem, setLink, setList, CHIP, emptyState, noteGroup, CHROME_GUIDE_TEXT, ISSUE_DATE_HELD_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, ISSUE_AGE_TEXT, issuedLongAgo, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, settling, steps, browserPane, webPane, browserTabs, webNavButtons, webScreen, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHero, clockText, hmText, pageBack, kstDay, kstToday, seenAgo } from './shell-views.js';
 
 const call = (m, p) => window.sax.call(m, p);
 const $ = (s) => document.querySelector(s);
@@ -45,6 +45,7 @@ const state = {
   cps: [],
   load: { cps: null, docs: null },
   panel: null,
+  runWatch: null,
   inboxOpen: true,
   menu: false,
   editing: null,
@@ -329,7 +330,6 @@ const act = {
   prepare: async (id) => {
     try {
       putRun(await call('run.prepare', { id }));
-      openPanel({ kind: 'run', id });
     } catch (e) {
       const c = errText(e);
       toast(c === 'amend.not_ready' ? '카드의 값을 먼저 확인해 주세요.' : c === 'busy' ? '진행 중인 작업이 끝난 뒤에 시작할 수 있어요' : c === 'item_required' ? '품목이 비어 있어요. 카드의 품목을 눌러 넣고 다시 준비해 주세요.' : c === 'amount_zero' ? '합계가 0원이에요. 카드의 금액을 눌러 고치고 다시 준비해 주세요.' : c === 'issue_date.not_supported' ? ISSUE_DATE_HELD_TEXT : c === 'issue_date.out_of_range' ? '이 작성일로는 발급할 수 없어요. 대화로 작성일을 다시 정해 주세요.' : c === 'bad_email' ? '받는 이메일 모양이 맞지 않아요. 카드의 받는 이메일을 눌러 고치고 다시 준비해 주세요.' : c === 'chrome.not_installed' ? 'Chrome을 찾지 못했어요. Chrome을 설치한 뒤 다시 눌러 주세요.' : prepareRefusal(c) ?? human(e));
@@ -1826,11 +1826,13 @@ function openPanel(p) {
   if (p?.kind === 'run') {
     state.webOn = false;
     if (p.id === state.runTabClosed) state.runTabClosed = null;
-  }
+    state.runWatch = p.id;
+  } else if (state.view === 'chat') state.runWatch = null;
   state.panel = p;
   $('#app').classList.toggle('panel-closed', !p);
   $('#app').classList.toggle('panel-inbox', p?.kind === 'board');
   for (const b of document.querySelectorAll('[data-more-run]')) setMore(b, act.runShown(b.dataset.moreRun));
+  for (const b of document.querySelectorAll('[data-watch-run]')) setWatch(b, act.runShown(b.dataset.watchRun));
   renderPanel();
   renderTitlebar();
 }
@@ -3469,8 +3471,8 @@ async function go(v) {
   if (v === 'report') void reportUi.load();
   if (v === 'docs') void loadDocs();
   if (v === 'chat') {
-    const r = [...state.runs.values()].find((x) => ['turn', 'waiting', 'preparing', 'issuing'].includes(x.status));
-    if (r && r.id !== state.runTabClosed) openPanel({ kind: 'run', id: r.id });
+    const r = state.runs.get(state.runWatch);
+    if (r && ['turn', 'waiting', 'preparing', 'issuing'].includes(r.status)) openPanel({ kind: 'run', id: r.id });
     else if (state.inboxOpen && !onbActive()) openPanel({ kind: 'board' });
     else if (state.panel && state.panel.kind !== 'run' && state.panel.kind !== 'g24') openPanel(null);
   }
@@ -3988,11 +3990,14 @@ window.sax.onEvent((ev) => {
     const runShown = state.panel?.kind === 'run' && state.panel.id === state.browser.runId;
     const started = !wasLive && state.browser.available;
     if (started) {
-      state.webOn = false;
+      state.webOn = state.panel?.kind === 'browser';
       state.runTabClosed = null;
     }
-    if (state.browser.available && ((started && state.panel?.kind === 'browser') || (ev.focus && !runShown))) openPanel({ kind: 'run', id: state.browser.runId });
-    else if (wasLive !== state.browser.available) renderPanel();
+    if (state.browser.available && ev.focus && !runShown) openPanel({ kind: 'run', id: state.browser.runId });
+    else if (wasLive !== state.browser.available && state.panel?.kind === 'browser') {
+      paintWeb();
+      syncBrowserLayout();
+    } else if (wasLive !== state.browser.available) renderPanel();
     else syncBrowserLayout();
     renderTitlebar();
     if (wasLive === state.browser.available) {
@@ -4038,7 +4043,6 @@ window.sax.onEvent((ev) => {
     const prev = state.runs.get(ev.run.id);
     putRun(ev.run);
     if (state.view === 'docs' && prev && settling(prev) !== settling(ev.run)) render();
-    if (prev?.status !== 'waiting' && ev.run.status === 'waiting' && state.view === 'chat') openPanel({ kind: 'run', id: ev.run.id });
   } else if (ev.type === 'bar') {
     state.barActive = ev.active;
     for (const r of state.runs.values()) if (r.status === 'waiting' && !r.batch) renderRun(r);
