@@ -84,6 +84,11 @@ export interface DraftExtraValues {
 }
 export type DraftPatch = { amount?: number; vat?: Vat; item?: string } & DraftExtraValues;
 
+export interface AmendDraft {
+  runId: string;
+  counterpartyId: string;
+}
+
 export interface AgentDrafts {
   list(): DraftCard[];
   setupMissing(): boolean;
@@ -94,6 +99,11 @@ export interface AgentDrafts {
   discard(runId: string): void | Promise<void>;
   /** 수정세금계산서 카드(ADR-058). 사유 없이 당초분 후보와 말에서 읽은 값만 넘긴다. open이면 새 카드가 아니라 이미 열린 같은 계산서 카드에 더했다. */
   amend?(originals: AmendSource[], said: AmendSaid): { runId: string; open?: true } | { setup: true };
+  /** 아직 [발급하기]를 누르지 않은 수정 카드들 */
+  openAmends?(): AmendDraft[];
+  /** 그 카드에 새로 말한 값만 더한다 */
+  /** 카드의 값이 말한 대로 바뀌었으면 true */
+  amendSay?(runId: string, said: AmendSaid): boolean;
   /** 수정 발급 패키지(hometax.invoice.amend)를 이 PC가 받아 두었는지. 없으면 카드를 띄우지 않는다(발급하기에서야 실패하지 않게). */
   amendReady?(): boolean;
   /** 말한 금액에 부가세 말이 없을 때 볼 값(설정 > 일반 > 세금계산서 금액) */
@@ -127,7 +137,7 @@ export interface IssuedRow {
   amend?: IssuedAmend | null;
   /** 수정분이면 당초분 승인번호(그 줄은 "수정분"으로 보인다). */
   amendOf?: string | null;
-  /** 앱 밖(홈택스에서 직접, 종이)에서 낸 계산서라 장부에서 읽었다. 수정 이력을 몰라 앱에서 고치지 않는다 */
+  /** 앱 밖(홈택스에서 직접, 종이)에서 낸 계산서라 장부에서 읽었다. 승인번호가 있으면 앱에서 고치고, 종이로 낸 것은 고치지 않는다 */
   outside?: true;
 }
 /** unconfirmed: 통장 기록 전에 쓴 계산서라 입금을 볼 수 없었다(못 받은 돈으로 세지 않는다) */
@@ -543,8 +553,14 @@ export class AgentChat {
       .map((d) => ({ ...d, name: names.get(d.counterpartyId)! }));
   }
 
+  private openAmends(book: AgentCounterparty[]): AmendDraft[] {
+    return (this.ports.drafts.openAmends?.() ?? []).filter((d) => book.some((c) => c.id === d.counterpartyId)).slice(-FRAME_MAX);
+  }
+
   private frame(s: Session): ScreenFrame {
-    return { cards: this.openCards(this.ports.counterparties()).map((d) => ({ ref: this.cardRef(s, d.runId), counterpartyId: d.counterpartyId, amount: d.amount !== null, won: d.amount, vat: d.vat, item: !!d.item, state: CARD_STATE[d.status]! })) };
+    const book = this.ports.counterparties();
+    const amends = this.openAmends(book).map((d) => ({ ref: this.cardRef(s, d.runId), counterpartyId: d.counterpartyId }));
+    return { ...(amends.length ? { amends } : {}), cards: this.openCards(book).map((d) => ({ ref: this.cardRef(s, d.runId), counterpartyId: d.counterpartyId, amount: d.amount !== null, won: d.amount, vat: d.vat, item: !!d.item, state: CARD_STATE[d.status]! })) };
   }
 
   private async checkedToday(cps: AgentCounterparty[]): Promise<AgentCounterparty[]> {
@@ -913,16 +929,18 @@ export class AgentChat {
       case 'draft_discard': {
         const runId = s.runOfRef.get(call.draft);
         const card = runId === undefined ? undefined : this.ports.drafts.list().find((d) => d.runId === runId);
-        if (!card) return out('no_such_draft');
         const ref = call.draft;
         if (call.tool === 'draft_discard') {
+          const open = card ?? this.ports.drafts.openAmends?.().find((d) => d.runId === runId);
+          if (!open) return out('no_such_draft');
           try {
-            await this.ports.drafts.discard(card.runId);
+            await this.ports.drafts.discard(open.runId);
           } catch {
             return out('not_editable', ref);
           }
           return out('discarded', ref);
         }
+        if (!card) return out('no_such_draft');
         const patch: DraftPatch = {};
         const needs: ToolNeed[] = [];
         const ex = this.extra(s, call);
@@ -978,24 +996,31 @@ export class AgentChat {
     if (!this.ports.drafts.amend) return out('not_amendable');
     if (this.ports.drafts.amendReady?.() === false) return out('amend_not_ready');
     if (this.ports.drafts.setupMissing()) return out('setup_missing');
+    if (call.card) {
+      const runId = s.runOfRef.get(call.card);
+      if (!runId || !this.ports.drafts.openAmends?.().some((d) => d.runId === runId)) return out('no_such_draft');
+      return out(this.ports.drafts.amendSay!(runId, this.amendSaid(s, call)) ? 'card_updated' : 'amend_card_shown', call.card);
+    }
     const res = call.invoice ? s.results.get(call.invoice) : undefined;
-    if (!res && !cp) return out('needs_input', null, ['counterparty']);
+    if (!res && !cp && !call.issued) return out('needs_input', null, ['counterparty']);
     if (res && res.kind !== 'history' && res.kind !== 'sales' && res.kind !== 'receivables') return out('not_amendable');
     const history = await this.ports.issued(cp?.id);
     const pool = res ? res.rows : newestFirst(history);
-    const rows = cp ? pool.filter((x) => x.counterpartyId === cp.id || (x.counterpartyId === null && x.counterparty === cp.name)) : pool;
+    const rows = cp ? pool.filter((x) => x.counterpartyId === cp.id || (x.counterpartyId === null && x.counterparty === cp.name)) : res ? pool : pool.filter((x) => [x.date, x.issueDate].some((d) => d?.endsWith(call.issued!)));
+    if (!res && !cp && rows.length !== 1) return out('needs_input', null, ['counterparty']);
     if (!rows.length) return out('empty');
     const issued = new Map(history.filter((x) => x.approvalNo).map((x) => [x.approvalNo!, x]));
     const sources = rows.flatMap((r): AmendSource[] => {
       const x = r.approvalNo ? (issued.get(r.approvalNo) ?? r) : null;
       const c = x?.counterpartyId ? book.find((b) => b.id === x.counterpartyId) : undefined;
-      if (!x || !c || x.amendOf || typeof x.supply !== 'number' || typeof x.tax !== 'number') return [];
+      if (!x || !c || x.amendOf || typeof x.supply !== 'number' || typeof x.tax !== 'number' || x.supply <= 0) return [];
       const a = x.amend ?? null;
       return [{
         approvalNo: x.approvalNo!, issueDate: x.issueDate ?? x.date, issuedOn: x.date, counterpartyId: c.id, counterpartName: c.name, counterpartBizNo: c.bizNo ?? '',
         item: x.item ?? c.item ?? '', supply: x.supply, tax: x.tax, adjusted: a?.adjusted ?? null, cancelled: a?.cancelled ?? false, replaced: a?.replaced ?? false, unconfirmed: a?.unconfirmed ?? false,
       }];
     });
+    if (!sources.length && rows.every((r) => !book.some((b) => b.id === r.counterpartyId))) return out('unknown_counterparty');
     if (!sources.length && rows.every((r) => r.outside)) return out('issued_outside');
     const open = sources.filter((x) => !x.cancelled && !x.replaced);
     if (!open.length) return out('not_amendable');

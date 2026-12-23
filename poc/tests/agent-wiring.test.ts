@@ -107,11 +107,11 @@ describe('agentPorts', () => {
   });
 
   it('발급 기록에는 홈택스에서 직접 낸 장부 줄도 앱 밖 표시를 달고 들어가고, 장부 줄을 덜었으면 다 읽지 못했다고 알린다', async () => {
-    const sale: OutsideSale = { counterpartyId: 'cpA', counterparty: 'A상사', writtenOn: '2026-11-03', total: 2_200_000, supply: 2_000_000, tax: 200_000, item: '납품' };
-    const all = await setup(false, { rows: [sale, { ...sale, counterpartyId: null, counterparty: null, total: -220_000, supply: -200_000, tax: -20_000 }], complete: false }).ports.issued('cpA');
+    const sale: OutsideSale = { counterpartyId: 'cpA', counterparty: 'A상사', writtenOn: '2026-11-03', total: 2_200_000, supply: 2_000_000, tax: 200_000, item: '납품', approvalNo: '20261103-41000012-00000003', amendOf: null, amend: null };
+    const all = await setup(false, { rows: [sale, { ...sale, counterpartyId: null, counterparty: null, total: -220_000, supply: -200_000, tax: -20_000, approvalNo: null, amendOf: '20261103-41000012-00000003' }], complete: false }).ports.issued('cpA');
     assert.deepEqual([...all], [
-      { counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-11-03', issueDate: '2026-11-03', total: 2_200_000, supply: 2_000_000, tax: 200_000, item: '납품', outside: true },
-      { counterpartyId: null, counterparty: '거래처', date: '2026-11-03', issueDate: '2026-11-03', total: -220_000, supply: -200_000, tax: -20_000, item: '납품', outside: true },
+      { counterpartyId: 'cpA', counterparty: 'A상사', date: '2026-11-03', issueDate: '2026-11-03', total: 2_200_000, supply: 2_000_000, tax: 200_000, item: '납품', approvalNo: '20261103-41000012-00000003', amend: null, outside: true },
+      { counterpartyId: null, counterparty: '거래처', date: '2026-11-03', issueDate: '2026-11-03', total: -220_000, supply: -200_000, tax: -20_000, item: '납품', approvalNo: null, amend: null, amendOf: '20261103-41000012-00000003', outside: true },
     ]);
     assert.equal(all.complete, false);
   });

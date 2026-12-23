@@ -30,6 +30,8 @@ export interface GridSpec {
   cols: readonly string[];
   /** 페이지 안에서 끝 4자리만 남기는 열(카드번호 16자리가 가림 없이 온다, 실측). 금고 밖으로 전체 번호가 나가지 않는다. */
   last4?: readonly string[];
+  /** 표에 없고 화면 자료(DataList)에만 있는 열. 자료 줄의 key 열이 표의 줄과 같을 때만 읽고, 못 읽으면 null이다 */
+  data?: { id: string; key: string; cols: readonly string[] };
 }
 
 export interface ScreenSpec {
@@ -55,7 +57,7 @@ const invoice = (radio: string): ScreenSpec => ({
   menu: 'menuAtag_4609050100', action: 'ATEETBDA001R01', unit: 'range',
   ready: ['trigger50', 'resultGrid', radio],
   period: { kind: 'range', radio, from: 'inqrDtStrt_input', to: 'inqrDtEnd_input', pageSize: { id: 'selectbox90', value: '50' }, partyKind: 'selectbox5' },
-  search: 'trigger50', grids: [{ id: 'resultGrid', cols: INVOICE_COLS }], total: 'txtTotal', sum: 'textbox1079', pager: 'pglNavi_page_',
+  search: 'trigger50', grids: [{ id: 'resultGrid', cols: INVOICE_COLS, data: { id: 'dlt_resultGrid', key: 'etan', cols: ['mdfYn', 'tfstEtan'] } }], total: 'txtTotal', sum: 'textbox1079', pager: 'pglNavi_page_',
 });
 
 export const SCREENS: Readonly<Record<ReportScreenId, ScreenSpec>> = {

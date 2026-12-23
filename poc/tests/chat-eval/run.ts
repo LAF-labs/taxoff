@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { CounterpartyRepo, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
 import { CHAT_AGENT_CANNOT_TEXT, ChatAgent, gatewayChatAgentModel, periodEnd, type DomainCall, type DraftResultCard, type ReportWindow, type StepParams, type StepResult } from '@sax/engine';
-import { BOARD_DONE_MAX, certDocOf, monthOf, nameCore } from '@sax/chat-core';
+import { amendCardNew, amendCardOriginal, amendCardMoved, amendCardSay, amendCardUpdate, amendKey, BOARD_DONE_MAX, certDocOf, monthOf, nameCore, type AmendCard } from '@sax/chat-core';
 import { BundleCatalog, CHAT_AGENT, toolsetDigest, toolsetPrefix } from '@sax/model';
 import { Egress } from '@sax/net';
 import { openAIResponsesBody } from '../../services/gateway/src/providers.ts';
@@ -250,7 +250,13 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
   };
   const drafts: EvalCard[] = [];
   const redo = c.board?.redo ?? [];
-  const amends: Array<{ runId: string; key: string; names: string[]; amount: number | null }> = [];
+  const amendCards = new Map<string, AmendCard>();
+  const amends: Array<{ runId: string; names: string[]; amount: number | null }> = [];
+  const putAmend = (runId: string, card: AmendCard) => {
+    const o = amendCardOriginal(card);
+    amendCards.set(runId, card);
+    amends.push({ runId, names: o ? [o.counterpartName] : [...new Set(card.originals.map((x) => x.counterpartName))], amount: card.values?.supply ?? card.said.supply ?? null });
+  };
   let seq = 0;
   let cur: { calls: TurnLog['calls']; model: TurnLog['model'] } = { calls: [], model: null };
   const summary = (d: EvalCard): DraftResultCard => ({ counterpartyId: d.counterpartyId, amount: d.amount ?? 0, vat: d.vat ?? 'separate', vatGuessed: d.vat === null, writeDate: d.writeDate ?? today(), quantity: d.quantity, unitPrice: d.unitPrice, canPrepare: d.status === 'draft' });
@@ -289,6 +295,7 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
           return { runId: id, card: summary(drafts.at(-1)!) };
         },
         discard: (runId) => {
+          if (amendCards.delete(runId)) return;
           drafts.find((x) => x.runId === runId)!.status = 'discarded';
         },
         cert: (doc) => {
@@ -298,11 +305,18 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
           return { runId: `cert${++seq}` };
         },
         amend: (originals, said) => {
-          const key = originals.map((o) => o.approvalNo).join();
-          const open = amends.find((x) => x.key === key);
-          const card = { runId: open?.runId ?? `amend${++seq}`, key, names: [...new Set(originals.map((o) => o.counterpartName))], amount: said.supply ?? open?.amount ?? null };
-          amends.push(card);
-          return { runId: card.runId, ...(open ? { open: true as const } : {}) };
+          const fresh = amendCardNew(originals, said, today());
+          const open = [...amendCards].find(([, x]) => amendKey(x) === amendKey(fresh));
+          const runId = open?.[0] ?? `amend${++seq}`;
+          putAmend(runId, open ? amendCardSay(open[1], said, today()) : fresh);
+          return { runId, ...(open ? { open: true as const } : {}) };
+        },
+        openAmends: () => [...amendCards].map(([runId, x]) => ({ runId, counterpartyId: (amendCardOriginal(x) ?? x.originals[0]!).counterpartyId })),
+        amendSay: (runId, said) => {
+          const was = amendCards.get(runId)!;
+          const now = amendCardSay(was, said, today());
+          putAmend(runId, now);
+          return amendCardMoved(was, now);
         },
       },
       issued: () => {
@@ -377,6 +391,7 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
       for (const d of drafts) if (d.status === 'preparing') d.status = 'done';
     }
     if (t.restart) chat = boot();
+    if (t.pickReason) for (const [runId, x] of amendCards) amendCards.set(runId, amendCardUpdate(x, { what: t.pickReason }));
     logs.push(await runTurn(t));
   }
   return logs;

@@ -128,6 +128,8 @@ export interface IrRunInput {
   gates: GateRepo;
   history: (rb: Readonly<Record<string, string>>, card: string, listed: boolean) => GateHistory | null;
   issuedElsewhere?: (listed: ReadonlySet<string>) => string[];
+  /** 승인 카드를 띄운 동안과 승인 뒤 누르기 전에 한 번씩 더 보는 것. ok가 아니면 발급하지 않는다 */
+  beforeFiling?: (page: Page, policy: RunEnforcer, signal: AbortSignal) => Promise<ActResult>;
   readbackFixed?: (values: ReadonlyMap<string, string>, card: string) => void;
   manualRow: (stepId: string) => ArmRow | null;
   journal: (type: string, payload?: Record<string, string | number | boolean>) => void;
@@ -934,7 +936,14 @@ export class IrRun {
         if (listed.ok) enter('gate');
         return listed;
       },
-      ...(kind === 'cert' ? {} : { baseline: gateBaseline }),
+      ...(kind === 'cert' ? {} : {
+        baseline: async (g: StepOf<'gate'>, signal: AbortSignal): Promise<ActResult> => {
+          const r = await gateBaseline(g, signal);
+          if (!i.beforeFiling || !(r.ok || r.code === PORTAL_EXISTING)) return r;
+          const more = await i.beforeFiling(page, enforcer, AbortSignal.any([signal, this.stopAbort.signal]));
+          return more.ok ? r : more;
+        },
+      }),
       baselineAfterApproval: !!i.issuedElsewhere,
       baselineDiagnosticFailed: i.baselineDiagnosticFailed,
       ...(lock ? { beforeCommit: async (): Promise<ActResult> => (this.lockAsked ? lock.renew().catch((): ActResult => ({ ok: false, code: ISSUE_LOCK_LOST })) : { ok: false, code: ISSUE_LOCK_LOST }) } : {}),

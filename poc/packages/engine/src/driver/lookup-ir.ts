@@ -374,7 +374,7 @@ export class IrLookupPort implements LookupPort {
   }
 }
 
-function* flattenSteps(steps: readonly Step[]): Generator<Step> {
+export function* flattenSteps(steps: readonly Step[]): Generator<Step> {
   for (const s of steps) {
     yield s;
     for (const v of Object.values(s as unknown as Record<string, unknown>)) if (Array.isArray(v) && v.every((x) => x && typeof x === 'object' && 'type' in x && 'id' in x)) yield* flattenSteps(v as Step[]);

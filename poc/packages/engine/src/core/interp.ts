@@ -77,6 +77,10 @@ export const FORCED_STOPS: ReadonlyMap<string, 'handoff' | 'abort'> = new Map([
   ['issue.lock_unavailable', 'handoff'],
   ['issue.lock_lost', 'handoff'],
   ['commit.precheck_failed', 'handoff'],
+  ['assert.original_mismatch', 'abort'],
+  ['amend.already_cancelled', 'abort'],
+  ['amend.already_replaced', 'abort'],
+  ['amend.unconfirmed', 'abort'],
 ]);
 
 export function retryDelayMs(attempt: number, r: Pick<Policy['retries'], 'baseMs' | 'capMs'>, floorMs: number, u: number): number {

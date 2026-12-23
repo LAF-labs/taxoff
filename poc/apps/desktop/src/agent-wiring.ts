@@ -1,7 +1,7 @@
 import type { DraftResultCard, OutsideSale, ReactionId, RouteStep, ChatStartParams, StepParams, StepResult, VatDue } from '@sax/engine';
 import { kstToday } from './approval-gate.ts';
 import type { AgentChatPorts, AgentPhase, BoardFacts, CashFlowValues, DraftCard, DraftExtraValues, DraftPatch, IssuedAmend, IssuedList, IssuedRow, InvoiceMonth, ReceivableRow } from './agent-chat.ts';
-import type { AmendSaid, AmendSource } from '@sax/chat-core';
+import { amendCardMoved, type AmendSaid, type AmendSource } from '@sax/chat-core';
 import { BACKGROUND_STOP, BOARD_AGAIN_MAX, BOARD_DOCS_MAX, BOARD_DONE_MAX, BOARD_REDO_MAX, BOARD_RUNNING_MAX, certDocOf, certInputsFor, type BackgroundJob, type BoardDone, type BoardRedo, type BoardRun, type BoardTabs, type CertCode, type InboxKind, type RunState, type StopWay } from '@sax/chat-core';
 import type { ToolOutput } from '@sax/engine';
 import { isInvoicePlaybook } from './run-history.ts';
@@ -40,6 +40,7 @@ export interface AgentRuns {
   createAmend?(originals: readonly AmendSource[], said: AmendSaid): RunView;
   vatDefault?(): Vat;
   sayAmend?(originals: readonly AmendSource[], said: AmendSaid): RunView | null;
+  sayAmendCard?(id: string, said: AmendSaid): RunView;
   createCertDraft?(code: CertCode, inputs: Record<string, string>): RunView;
   certOffered?(code: CertCode): boolean;
   /** 카드의 [다시 준비]. 다시 할 수 없으면 not_redoable·no_counterparty를 던진다 */
@@ -124,7 +125,7 @@ export function issuedRows(rows: unknown): IssuedRow[] {
 }
 
 const outsideRow = (v: OutsideSale): IssuedRow => ({
-  counterpartyId: v.counterpartyId, counterparty: v.counterparty ?? '거래처', date: v.writtenOn, issueDate: v.writtenOn, total: v.total, supply: v.supply, tax: v.tax, item: v.item, outside: true,
+  counterpartyId: v.counterpartyId, counterparty: v.counterparty ?? '거래처', date: v.writtenOn, issueDate: v.writtenOn, total: v.total, supply: v.supply, tax: v.tax, item: v.item, approvalNo: v.approvalNo, amend: v.amend, ...(v.amendOf ? { amendOf: v.amendOf } : {}), outside: true,
 });
 
 /** 홈택스 준비 중이거나 승인 카드가 떠 있고 아직 승인하지 않은 건. 멈추면 아무것도 나가지 않는다. */
@@ -300,6 +301,13 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
           const open = w.runs.sayAmend?.(originals, said);
           return open ? { runId: open.id, open: true as const } : { runId: w.runs.createAmend!(originals, said).id };
         },
+        ...(w.runs.sayAmendCard ? {
+          openAmends: () => w.runs.list().filter((r) => r.amend && r.status === 'draft').map((r) => ({ runId: r.id, counterpartyId: r.counterparty.id })),
+          amendSay: (runId: string, said: AmendSaid) => {
+            const was = w.runs.list().find((r) => r.id === runId)!.amend!;
+            return amendCardMoved(was, w.runs.sayAmendCard!(runId, said).amend!);
+          },
+        } : {}),
         ...(w.amendReady ? { amendReady: w.amendReady } : {}),
         vatDefault: () => w.runs.vatDefault?.() ?? 'separate',
       } : {}),

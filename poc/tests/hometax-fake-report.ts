@@ -7,7 +7,7 @@
 /** 가짜 홈택스에 심는 조회 자료. 열 id와 값 모양은 실측 그대로다(금액은 쉼표 없는 글자, 날짜는 실측 꼴). */
 export interface FakeReportData {
   /** 세금계산서 매입 목록 줄. 공급받는자는 가짜 홈택스 사업자다. */
-  purchases: Array<{ etan: string; wrtDt: string; splrTxprDscmNo: string; tnmNm: string; rprsFnm: string; lsatNm: string; totaAmtStr: string; sumSplCftStr: string; sumTxamtStr: string }>;
+  purchases: Array<{ etan: string; wrtDt: string; splrTxprDscmNo: string; tnmNm: string; rprsFnm: string; lsatNm: string; totaAmtStr: string; sumSplCftStr: string; sumTxamtStr: string; amendOf?: string }>;
   /** 현금영수증 매출(trsDtm 9999-99-99 99:99:99) */
   cashIn: Array<Record<string, string>>;
   /** 현금영수증 매입(trsDtTime) */
