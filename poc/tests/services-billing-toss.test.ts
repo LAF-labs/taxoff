@@ -6,7 +6,7 @@ import { Logger, TokenIssuer, TokenVerifier, createServer, ed25519RawPublic, lis
 import { AccountService, BILLING, MIGRATIONS_DIR, MockBillingGateway, MockMailSender, TossPaymentGateway, accountRouter, addMonthKst, buildAccount, tossEndpointAllowed } from '../services/account/src/index.ts';
 import { Clock, D, H, client, edKey, internalAuth } from './services-kit.ts';
 import { MockPassProvider, type PassProvider } from '../services/account/src/pass.ts';
-import { SmsPassProvider } from '../services/account/src/pass-sms.ts';
+import { SmsPassProvider, reviewLoginHash } from '../services/account/src/pass-sms.ts';
 import { MemoryLimiter } from '../services/shared/src/limits.ts';
 import { passChecked } from './services-stack.ts';
 
@@ -19,6 +19,7 @@ interface Env {
   pg: MockBillingGateway;
   svc: AccountService;
   server: Server;
+  url: string;
   req: ReturnType<typeof client>;
   events: string[];
   flush: () => Promise<void>;
@@ -48,7 +49,8 @@ async function start(o: { pass?: PassProvider } = {}): Promise<Env> {
   });
   const router = accountRouter({ svc, verifier: new TokenVerifier({ k1: ed25519RawPublic(signKey) }), publicOrigin: ORIGIN, internal: internalAuth() });
   const server = createServer(router, { logger: new Logger('account', () => undefined, clock.now) });
-  return { clock, db, mail, pg, svc, server, req: client(await listen(server)), events, flush: async () => { while (deferred.length) await deferred.shift()!(); } };
+  const url = await listen(server);
+  return { clock, db, mail, pg, svc, server, url, req: client(url), events, flush: async () => { while (deferred.length) await deferred.shift()!(); } };
 }
 
 const bearer = (s: string) => ({ authorization: `Bearer ${s}` });
@@ -554,8 +556,9 @@ describe('토스페이먼츠 어댑터(가짜 fetch)', () => {
 describe('요금 페이지 구독(웹)', () => {
   let e: Env;
   const sent: string[] = [];
+  const smsPass = (reviewLogin?: string) => new SmsPassProvider({ sms: { send: async (_to, text) => void sent.push(text) }, limiter: new MemoryLimiter(Date.now), ciKey: randomBytes(32), ...(reviewLogin ? { reviewLogin } : {}) });
   beforeEach(async () => {
-    e = await start({ pass: new SmsPassProvider({ sms: { send: async (_to, text) => void sent.push(text) }, limiter: new MemoryLimiter(Date.now), ciKey: randomBytes(32) }) });
+    e = await start({ pass: smsPass() });
   });
   afterEach(() => e.server.close());
 
@@ -592,5 +595,57 @@ describe('요금 페이지 구독(웹)', () => {
     assert.deepEqual((await e.req('GET', '/v1/me', { headers: bearer(s) })).json.consents, ['privacy-2026-12-21', 'terms-2026-12-21']);
     const again = await e.req('POST', '/v1/billing/checkout', { headers: bearer(s) });
     assert.deepEqual([again.status, again.json], [400, { error: 'request.param_rejected' }]);
+  });
+
+  const webPass = async () => {
+    const ws = await e.req('POST', '/v1/pass/start-web');
+    return { jar: { cookie: ws.headers.get('set-cookie')!.split(';')[0]! }, txn: ws.json.txn as string, passId: ws.json.passId as string };
+  };
+  const byPhone = async (phone: string) => {
+    const w = await webPass();
+    const got = await e.req('POST', '/v1/pass/web/send', { headers: w.jar, body: { txn: w.txn, phone } });
+    await e.req('POST', '/v1/pass/web/verify', { headers: w.jar, body: { txn: w.txn, phone: got.json.phone, st: got.json.st, exp: got.json.exp, code: /인증번호 ([0-9]{6})/.exec(sent.at(-1)!)![1]! } });
+    return w.passId;
+  };
+
+  it('사이트 로그인: 가입하지 않은 번호는 계정을 만들지 않고 404, 가입한 번호는 같은 계정으로', async () => {
+    const no = await e.req('POST', '/v1/pass/redeem', { body: { passId: await byPhone('010-1234-5678'), login: true } });
+    assert.deepEqual([no.status, no.json], [404, { error: 'request.not_found' }]);
+    assert.equal(await e.db.one('SELECT 1 FROM accounts'), undefined);
+    const up = await e.req('POST', '/v1/pass/redeem', { body: { passId: await byPhone('010-1234-5678') } });
+    const back = await e.req('POST', '/v1/pass/redeem', { body: { passId: await byPhone('01012345678'), login: true } });
+    assert.deepEqual([back.status, back.json.accountId, back.json.created], [200, up.json.accountId, false]);
+  });
+
+  it('심사용 아이디: 값이 없으면 404, 있으면 맞는 아이디와 비밀번호만 늘 같은 계정 하나로. 그 PC에 맡긴 옛 계정은 그대로', async () => {
+    const off = await webPass();
+    assert.equal((await e.req('POST', '/v1/pass/web/id', { headers: off.jar, body: { txn: off.txn, id: 'review', password: 'right-one' } })).status, 404);
+    assert.ok(!(await e.req('GET', `/v1/pass/page/${off.txn}`, { headers: off.jar })).text.includes('name="password"'));
+    e.server.close();
+    e = await start({ pass: smsPass(reviewLoginHash('review', 'right-one')) });
+    const app = await e.req('POST', '/v1/pass/start', { body: { tag: randomBytes(32).toString('base64') } });
+    const { tag_hash } = (await e.db.one<{ tag_hash: string }>('SELECT tag_hash FROM pass_checks'))!;
+    await e.db.run("INSERT INTO accounts (id, status, created_at, pass_ci_hmac, pass_at) VALUES ('owner', 'active', 1, 'mock-id', 1)");
+    await e.db.run("INSERT INTO devices (device_id, account_id, role, platform, name, sx, vx, registered_at, state) VALUES ('pc', 'owner', 'desktop', 'windows', 'PC', 'x', 'v', 1, 'active')");
+    await e.db.run("INSERT INTO unlock_pass_shares (device_id, account_id, sp, set_at, tag_hash) VALUES ('pc', 'owner', 'sp', 1, $1)", [tag_hash]);
+    const jar = { cookie: `sax_pass_window=${app.json.windowKey as string}` };
+    const txn = (app.json.url as string).split('/').at(-1)!;
+    const form = (password: string) => fetch(`${e.url}/v1/pass/return`, { method: 'POST', headers: { ...jar, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ txn, step: 'id', id: 'review', password }) }).then((r) => r.text());
+    assert.match(await form('wrong'), /아이디나 비밀번호가 달라요/);
+    await form('right-one');
+    const inApp = await e.req('POST', '/v1/pass/redeem', { body: { passId: app.json.passId } });
+    assert.equal(inApp.json.created, true);
+    assert.equal((await e.db.one<{ pass_ci_hmac: string }>("SELECT pass_ci_hmac FROM accounts WHERE id = 'owner'"))!.pass_ci_hmac, 'mock-id');
+    const ids: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const w = await webPass();
+      const id = (headers: Record<string, string>, password: string, name = 'review') => e.req('POST', '/v1/pass/web/id', { headers, body: { txn: w.txn, id: name, password } });
+      assert.equal((await id({}, 'right-one')).json.error, 'account.unauthorized');
+      for (const [password, name] of [['wrong', 'review'], ['right-one', 'other'], ['eview\u0000right-one', 'r']] as const) assert.deepEqual((await id(w.jar, password, name)).json, { warn: '아이디나 비밀번호가 달라요' });
+      assert.equal((await e.req('POST', '/v1/pass/redeem', { body: { passId: w.passId } })).json.error, 'account.pass_pending');
+      assert.deepEqual((await id(w.jar, 'right-one')).json, {});
+      ids.push((await e.req('POST', '/v1/pass/redeem', { body: { passId: w.passId } })).json.accountId as string);
+    }
+    assert.deepEqual(ids, [inApp.json.accountId, inApp.json.accountId]);
   });
 });

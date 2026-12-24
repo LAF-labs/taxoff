@@ -67,7 +67,8 @@ const V = {
     obj({ deviceId: S.uuid4, role: { const: 'mobile' }, platform: { enum: ['ios', 'android'] }, name: { type: 'string', minLength: 1, maxLength: 40 }, Sx: S.b64key32, Vx: S.b64key32, roomId: { type: 'string', pattern: '^[A-Za-z0-9_-]{22}$' } }),
   ),
   deviceToken: validator<{ deviceId: string; scopes?: Scope[]; model?: string }>(obj({ deviceId: S.uuid4, scopes: { type: 'array', minItems: 1, maxItems: ALL_SCOPES.length, uniqueItems: true, items: { enum: [...ALL_SCOPES] } }, model: { type: 'string', minLength: 1, maxLength: 40 } }, ['deviceId'])),
-  passRedeem: validator<{ passId: string }>(obj({ passId: S.token })),
+  passRedeem: validator<{ passId: string; login?: boolean }>(obj({ passId: S.token, login: { type: 'boolean' } }, ['passId'])),
+  passWebId: validator<{ txn: string; id: string; password: string }>(obj({ txn: S.token, id: { type: 'string', minLength: 1, maxLength: 40 }, password: { type: 'string', minLength: 1, maxLength: 80 } })),
   passWebSend: validator<{ txn: string; phone: string }>(obj({ txn: S.token, phone: { type: 'string', pattern: '^[0-9 -]{0,13}$' } })),
   passWebVerify: validator<{ txn: string; phone: string; code: string; st: string; exp: string }>(
     obj({ txn: S.token, phone: { type: 'string', pattern: '^[0-9]{10,11}$' }, code: { type: 'string', pattern: '^[0-9]{0,6}$' }, st: S.hex64, exp: { type: 'string', pattern: '^[0-9]{13}$' } }),
@@ -288,6 +289,11 @@ export function accountRouter(o: AccountAppOpts): Router {
     const b = V.passWebVerify(ctx.body);
     return json(200, await svc.passWebVerify(b.txn, passWindowCookie(ctx.headers.cookie), b));
   });
+  r.add('POST', '/v1/pass/web/id', async (ctx) => {
+    await limit(`pass:t:${await ipKey(ctx)}`, PASS.returnsPerIpHour, MS.H);
+    const b = V.passWebId(ctx.body);
+    return json(200, await svc.passWebId(b.txn, passWindowCookie(ctx.headers.cookie), b));
+  });
   const passPage = (p: { status: number; html: string; csp: string }) => ({ status: p.status, raw: p.html, headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': p.csp } });
   r.add('GET', '/v1/pass/page/:txn', async (ctx) => passPage(await svc.passPage(ctx.params.txn ?? '', randomToken(16), passWindowCookie(ctx.headers.cookie))));
   r.add('POST', '/v1/pass/return', async (ctx) => {
@@ -298,7 +304,7 @@ export function accountRouter(o: AccountAppOpts): Router {
   r.add('POST', '/v1/pass/redeem', async (ctx) => {
     await limit(`pass:r:${await ipKey(ctx)}`, PASS.redeemsPerIpHour, MS.H);
     const b = V.passRedeem(ctx.body);
-    const out = await svc.redeemPass(b.passId);
+    const out = await svc.redeemPass(b.passId, b.login === true);
     ctx.logAid = idSalt.hash(out.accountId);
     return json(200, { session: out.session, expiresInSec: ACCOUNT.sessionTtlMs / 1000, accountId: out.accountId, created: out.created });
   });
