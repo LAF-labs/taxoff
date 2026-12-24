@@ -5,5 +5,5 @@
  "cert.result.refused": "^처리불가",
  "cert.result.cancelled": "^취소",
  "cert.result.print": "^처리완료[\\s\\S]*문서출력",
- "cert.result.closed": "^처리완료[\\s\\S]*(출력완료|기간만료|전자문서지갑)"
+ "cert.result.closed": "^처리완료[\\s\\S]*(출력완료|열람문서|열람완료|기간만료|전자문서지갑)"
 }

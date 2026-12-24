@@ -81,6 +81,7 @@ export async function startGatewayMock(opts: GatewayMockOptions = {}): Promise<G
       return send(404, {});
     });
   });
+  server.keepAliveTimeout = 0;
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const { port } = server.address() as AddressInfo;
   return {

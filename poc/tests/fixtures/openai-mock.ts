@@ -125,6 +125,7 @@ export async function startOpenAIMock(opts: MockOptions = {}): Promise<OpenAIMoc
       res.writeHead(404, headers).end('{}');
     });
   });
+  server.keepAliveTimeout = 0;
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const { port } = server.address() as AddressInfo;
   return { origin: `http://127.0.0.1:${port}`, calls, close: () => new Promise((r) => server.close(() => r())) };
