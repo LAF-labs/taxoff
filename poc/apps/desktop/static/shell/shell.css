@@ -470,6 +470,7 @@ body[data-platform='darwin'] .onb-top { padding-left: 92px; }
 .sx-app:not(:has(> :not(p))) > p { margin: 0; }
 .sx-app:not(:has(> :not(p))) > p + p { margin-top: var(--space-2); }
 .sx-app:has(> :not(p)) > p:not([class]) { margin: 0 0 var(--space-2); background: var(--bubble-app); }
+.sx-app > :not(p) + p:not([class]) { margin: var(--space-2) 0 0; }
 .sx-me.is-joined-prev { margin-top: calc(var(--space-3) * -1); border-top-right-radius: var(--radius-sm); }
 .sx-me.is-joined-next { border-bottom-right-radius: var(--radius-sm); }
 .sx-app.is-joined-prev { margin-top: calc(var(--space-3) * -1); border-top-left-radius: var(--radius-sm); }
