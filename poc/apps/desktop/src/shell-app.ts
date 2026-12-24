@@ -668,15 +668,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const setNotify = async (key: NotifyKey, on: boolean) => {
     await changeNotify((n) => {
       const off = n.off.filter((k) => k !== key);
-      return { ...n, off: on ? off : [...off, key] };
+      return { off: on ? off : [...off, key] };
     });
     pushBoard();
   };
   const notifyOn = (key: NotifyKey) => !notify.off.includes(key);
-  const noteShown = (key: NotifyKey, text: string) => {
-    if (notify.last[key] === text) return;
-    changeNotify((n) => ({ ...n, last: { ...n.last, [key]: text } })).catch((e: Error) => log.event('main.notify_save_failed', { key, error: e.message.slice(0, 60) }));
-  };
   const boardNow = async (): Promise<Board> => {
     const today = kstToday(Date.now());
     const docsNow = await listDocs().catch((e: unknown) => {
@@ -699,13 +695,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       return { seen: r.seen, out: r.board };
     });
     const items = stamped.items.filter((x) => notifyOn(INBOX_NOTIFY[x.kind]));
-    const newest = new Map<NotifyKey, BoardItem>();
-    for (const x of items) {
-      const key = INBOX_NOTIFY[x.kind];
-      const had = newest.get(key);
-      if (!had || (x.at ?? '') > (had.at ?? '')) newest.set(key, x);
-    }
-    for (const [key, x] of newest) noteShown(key, x.detail);
     boardShown = items;
     boardSetup = stamped.setup;
     boardKnown = true;
@@ -1401,7 +1390,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         win.focus();
         send({ type: 'open', to: 'run', id: runId });
       });
-      noteShown(key, shown ? `${title}, ${shown}` : title);
       log.event('main.run_notify', { kind });
     } catch (e) {
       log.event('main.run_notify_failed', { error: (e as Error).message.slice(0, 60) });
