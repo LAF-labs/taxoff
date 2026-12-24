@@ -26,6 +26,7 @@ export const CHAT_ERROR_TEXT = {
   'chat.input_too_large': { text: '문장이 길어요. 두세 번에 나눠서 말해 주세요.', retry: false },
   'chat.secret_rejected': { text: '비밀번호 같은 값은 대화창에 쓰지 말아 주세요. 이 문장은 보내지 않았어요.', retry: false },
   'chat.device_suspended': { text: '이 PC는 쓸 수 없게 막혀 있어요. 다른 PC의 설정 > 기기에서 다시 켤 수 있어요.', retry: false },
+  'chat.signed_out': { text: '이 PC의 로그인이 풀렸어요. 다시 로그인해 주세요.', retry: false, relogin: true },
 } as const;
 export type ChatErrorCode = keyof typeof CHAT_ERROR_TEXT;
 

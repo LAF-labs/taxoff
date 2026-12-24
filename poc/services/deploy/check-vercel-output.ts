@@ -198,6 +198,10 @@ export async function checkVercelOutput(root: string): Promise<{ name: string; e
         { method: 'GET', path: '/api/cron', headers: cron, status: 200 },
         { method: 'GET', path: '/api/cron', status: 401 },
       ]],
+      'charge-cron': ['charge-cron', {}, [
+        { method: 'GET', path: '/api/charge-cron', headers: cron, status: 200 },
+        { method: 'GET', path: '/api/charge-cron', status: 401 },
+      ]],
       admin: ['admin', {}, [
         { method: 'POST', public: '/admin/api/home', body: {}, headers: { origin: env.ACCOUNT__ACCOUNT_PUBLIC_ORIGIN! }, status: 401 },
         { method: 'POST', public: '/admin/api/members', body: {}, status: 401 },
@@ -244,7 +248,7 @@ export async function checkVercelOutput(root: string): Promise<{ name: string; e
       }
       out.push({ name, error: bad ?? runFunction(m.dir, m.handler, { ...env, ...extra }, resolved) });
     }
-    for (const func of ['sax', 'internal', 'cron', 'admin']) {
+    for (const func of ['sax', 'internal', 'cron', 'charge-cron', 'admin']) {
       const cfgFile = path.join(fnRoot, `${func}.func`, '.vc-config.json');
       if (!fs.existsSync(cfgFile)) continue;
       const runtime = String((JSON.parse(fs.readFileSync(cfgFile, 'utf8')) as { runtime?: string }).runtime ?? '');

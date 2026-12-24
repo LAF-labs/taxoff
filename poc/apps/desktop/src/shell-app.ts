@@ -65,7 +65,7 @@ import { engineDocsProvider, type DocsProvider } from './shell-docs.ts';
 import { AMEND_PLAYBOOK, readPastRuns, type PastRun } from './run-history.ts';
 import { IssueCheck, issueUnsure } from './issue-check.ts';
 import { pendingWork, resumePlan, RunResumeStore } from './run-resume.ts';
-import { ADDRESS_ASK, BATCH_AUTO_NOTE, BATCH_CHANGED_NOTE, CERT_ISSUE_NOTE, DOC_REFRESH_NOTE, fatalText, REHEARSAL, ShellRuns, vaultNotice, type SimpleIdentity, QUEUED_NOTE, REPLACED_NOTE, REPLACING_NOTE, SAME_NOTE } from './shell-runs.ts';
+import { BATCH_AUTO_NOTE, BATCH_CHANGED_NOTE, CERT_ISSUE_NOTE, DOC_REFRESH_NOTE, fatalText, handsInWindow, REHEARSAL, ShellRuns, vaultNotice, type SimpleIdentity, QUEUED_NOTE, REPLACED_NOTE, REPLACING_NOTE, SAME_NOTE } from './shell-runs.ts';
 import { AgentChat, type AgentPhase, type AuthChoices } from './agent-chat.ts';
 import { AGENT_HISTORY_LIMIT, agentPorts } from './agent-wiring.ts';
 import { DOC_TYPE_CHOICES, type DocPhoneRow, type DocumentView, type ReportResult, type RunHistoryRow, type StepParams, type StepResult } from '@sax/engine';
@@ -2770,7 +2770,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       chromeSpot.delete(r.id);
       return;
     }
-    const turn = r.status === 'turn' && r.handoff?.code !== ADDRESS_ASK ? `turn:${r.handoff?.phase ?? ''}` : r.status === 'issuing' && !r.cert && r.steps[5]?.state === 'now' ? 'sign' : null;
+    const turn = handsInWindow(r) ? `turn:${r.handoff?.phase ?? ''}` : null;
     const want = turn ?? 'back';
     if (chromeSpot.get(r.id) === want) return;
     if (want === 'back' && chromeSpot.has(r.id)) {
@@ -3023,7 +3023,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         const batched = runs.makeBatch(agentCreated.map((x) => x.id));
         if (sendByUser) for (const run of batched ? agentCreated.filter((x) => x.batch?.index === 0) : agentCreated) if (!run.cert || certDocByCode(run.cert.code)?.match.test(text)) autoPrepare(run.id);
         log.event('main.agent', r.kind === 'agent' ? { result: 'ok', filtered: r.filtered ?? 'none', show: r.show.length, ask: r.ask?.kind ?? 'none', ms: Math.round(performance.now() - t0) } : r.kind === 'reaction' ? { result: 'reaction', reaction: r.reaction, ms: Math.round(performance.now() - t0) } : { result: r.code, ...(r.cause ? { cause: r.cause } : {}), ms: Math.round(performance.now() - t0) });
-        if (r.kind === 'unavailable') return { kind: 'unavailable', text: r.text, retry: r.retry, via: 'model', note: null, sent };
+        if (r.kind === 'unavailable') return { kind: 'unavailable', text: r.text, retry: r.retry, ...(r.relogin ? { relogin: true } : {}), via: 'model', note: null, sent };
         if (r.kind === 'reaction') return { kind: 'reaction', reaction: r.reaction, via: 'model', note: null, sent };
         type Shown = { type: 'card'; run: RunView } | Exclude<(typeof r.show)[number], { type: 'card' }>;
         const show = r.show.flatMap((x): Shown[] => {

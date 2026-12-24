@@ -34,6 +34,7 @@ export type ChatErrorCode =
   | 'chat.weekly_limit'
   | 'chat.subscription_required'
   | 'chat.device_suspended'
+  | 'chat.signed_out'
   | 'chat.input_too_large'
   | 'chat.secret_rejected'
   | 'chat.turn_limit'
@@ -95,6 +96,7 @@ export function errorOf(reason: string | undefined): ChatErrorCode {
   if (reason === 'gateway:weekly_limit') return 'chat.weekly_limit';
   if (reason === 'gateway:scope_denied') return 'chat.subscription_required';
   if (reason === 'gateway:device_suspended') return 'chat.device_suspended';
+  if (reason === 'gateway:signed_out') return 'chat.signed_out';
   if (reason === 'gateway:pii_tripwire' || reason === 'guard:pii_tripwire') return 'chat.secret_rejected';
   if (reason && ['output_schema_mismatch', 'toolset_digest_mismatch', 'unexpected_item', 'tool_call_rejected', 'gateway:bad_response', 'toolset_mismatch'].includes(reason)) return 'chat.bad_response';
   return 'chat.unavailable';

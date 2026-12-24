@@ -26,6 +26,9 @@ class CloudPortError extends Error {
   }
 }
 
+/** 계정 서버가 DPoP 시각을 받아 주는 폭(services/shared token.ts DPOP_SKEW_SEC). */
+const DPOP_SKEW_MS = 60_000;
+
 const CODE = /^[a-z_]+\.[a-z_]+$/;
 const serverCode = (body: unknown): string => {
   const e = (body as { error?: unknown } | null)?.error;
@@ -91,14 +94,19 @@ export function cloudPorts(o: CloudPortsOptions): CloudPorts {
     return b64url(b);
   };
 
-  const httpJson: HttpJson = async (req) => {
+  const cloudJson = async (req: Parameters<HttpJson>[0]): Promise<{ status: number; body: unknown; serverTime?: number }> => {
     const headers = Object.fromEntries(Object.entries(req.headers).filter(([k]) => k.toLowerCase() !== 'content-type'));
     try {
       const r = await o.egress.cloud({ method: req.method as CloudMethod, url: req.url, headers, body: req.body });
-      return { status: r.status, body: r.json };
+      return { status: r.status, body: r.json, serverTime: r.serverTime };
     } catch (e) {
       throw new CloudPortError(e instanceof EgressError ? `net.${e.code}` : 'net.network');
     }
+  };
+
+  const httpJson: HttpJson = async (req) => {
+    const { status, body } = await cloudJson(req);
+    return { status, body };
   };
 
   const serverDevices = (b: unknown): ServerDevice[] => {
@@ -122,12 +130,19 @@ export function cloudPorts(o: CloudPortsOptions): CloudPorts {
       if (!isObj(b) || b.state !== 'active') shape();
     },
     async deviceToken(deviceId, dpop, scopes, model) {
+      let clockOk = false;
+      const post: HttpJson = async (req) => {
+        const r = await cloudJson(req);
+        clockOk = r.serverTime !== undefined && Math.abs(r.serverTime - Date.now()) < DPOP_SKEW_MS;
+        return r;
+      };
       try {
         const extra = { ...(scopes ? { scopes: [...scopes] } : {}), ...(model ? { model: model.slice(0, 40) } : {}) };
-        const http: HttpJson = Object.keys(extra).length ? (req) => httpJson({ ...req, body: JSON.stringify({ ...(JSON.parse(req.body!) as object), ...extra }) }) : httpJson;
+        const http: HttpJson = Object.keys(extra).length ? (req) => post({ ...req, body: JSON.stringify({ ...(JSON.parse(req.body!) as object), ...extra }) }) : post;
         return await requestDeviceToken(http, accountOrigin, deviceId, dpop);
       } catch (e) {
         const code = (e as { code?: unknown }).code;
+        if (code === 'account.dpop_invalid' && clockOk) throw new CloudPortError('account.device_key_replaced');
         throw new CloudPortError(typeof code === 'string' && (CODE.test(code) || code === 'response.shape') ? code : 'server.unknown');
       }
     },
@@ -149,17 +164,17 @@ export function cloudPorts(o: CloudPortsOptions): CloudPorts {
     },
     async billingCheckout(auth) {
       const url = `${accountOrigin}/v1/billing/checkout`;
-      const b = (await call('POST', url, [200], { headers: await authed(auth, 'POST', url) })) as Record<string, unknown> | null;
+      const b = (await call('POST', url, [200], { headers: await authed(auth, 'POST', url), body: {} })) as Record<string, unknown> | null;
       if (!isObj(b) || !str(b.checkoutUrl, 512) || !(b.checkoutUrl as string).startsWith(`${accountOrigin}/v1/billing/card?ref=`)) shape();
       return { checkoutUrl: (b as Record<string, unknown>).checkoutUrl as string };
     },
     async billingCancel(auth) {
       const url = `${accountOrigin}/v1/billing/cancel`;
-      await call('POST', url, [204], { headers: await authed(auth, 'POST', url) });
+      await call('POST', url, [204], { headers: await authed(auth, 'POST', url), body: {} });
     },
     async billingRefund(auth) {
       const url = `${accountOrigin}/v1/billing/refund`;
-      const b = (await call('POST', url, [200], { headers: await authed(auth, 'POST', url) })) as Record<string, unknown> | null;
+      const b = (await call('POST', url, [200], { headers: await authed(auth, 'POST', url), body: {} })) as Record<string, unknown> | null;
       if (!isObj(b) || !int(b.amountKrw)) shape();
       return { amountKrw: (b as Record<string, unknown>).amountKrw as number };
     },

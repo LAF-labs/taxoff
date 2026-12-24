@@ -212,6 +212,21 @@ describe('폰 대화: 수정세금계산서 카드는 같은 계산서에 하나
     }
   });
 
+  it('"방금 발급한"은 가장 나중에 발급한 계산서이고 말한 공급가액이 카드에 남는다. 오늘 발급한 것이 없으면 고르지 않는다', async () => {
+    const today = new Date(T0 + 9 * 3600_000).toISOString().slice(0, 10);
+    const more = [2, 1].map((n) => ({ counterpartyId: 'c1', counterparty: '한빛전자', date: today, supply: 100, tax: 10, total: 110, approvalNo: `${today.replaceAll('-', '')}-41000000-0000000${n}` }));
+    const omit: Script = (r, n) => (r.replay.length ? say(n, 'did', '고칠 카드를 띄웠어요.') : call(n, 'invoice_amend', { invoice: null, counterparty: '[NAME_1]', amount: null, vat: null, item: null, date_month_offset: null, date_day: null }));
+    for (const [rows, stage] of [[[...more, ...issued], 'what'], [[{ ...more[0]!, date: '2026-10-20' }, ...issued], 'which']] as const) {
+      const [card] = await amended(rig({ copy: { ...COPY, issued: rows }, script: omit }), '방금 발급한 한빛전자 세금계산서 공급가액을 잘못 적었어. 90원으로 고쳐줘');
+      assert.deepEqual([card!.card.view.stage, card!.card.said.supply, card!.card.what], [stage, 90, null]);
+      if (stage === 'what') assert.deepEqual(card!.card.originals.map((o) => o.approvalNo), [more[0]!.approvalNo]);
+    }
+    for (const [text, said] of [['방금 발급한 한빛전자 계산서 90원으로 고쳐줘', undefined], ['지난달 한빛전자 계산서 90원으로 고쳐줘', undefined], ['한빛전자 계산서 90원으로 고쳐줘', 90]] as const) {
+      const [card] = await amended(rig({ copy: { ...COPY, issued: [{ ...more[0]!, date: '2026-01-02' }] }, script: omit }), text);
+      assert.deepEqual([card!.card.view.stage, card!.card.said.supply], ['what', said], text);
+    }
+  });
+
   it('여러 장 가운데 "10월 5일 거"라고 하면 그 계산서를 고르고, 앞서 말한 금액과 카드는 그대로다', async () => {
     const two = [...issued, { ...issued.find((x) => x.approvalNo)!, date: '2026-10-05', approvalNo: '20261005-41000000-00000002' }];
     const t = rig({ copy: { ...COPY, issued: two }, script: amending });

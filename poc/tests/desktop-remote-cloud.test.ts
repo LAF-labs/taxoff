@@ -81,6 +81,20 @@ async function stack() {
   };
 }
 
+describe('기기 토큰 거절: 키가 바뀐 것과 시계가 틀린 것을 가른다', () => {
+  const vd = softSigner(ed25519Keygen().secretKey, VD_PURPOSES);
+  const denied = (serverTime?: number) => cloudPorts({ env: 'prod', egress: { cloud: async () => ({ status: 401, json: { error: 'account.dpop_invalid' }, ...(serverTime === undefined ? {} : { serverTime }) }) } as unknown as Egress }).account.deviceToken(uuid4(), vd);
+
+  it('서버 시각과 맞는데 거절되면 account.device_key_replaced', async () => {
+    await assert.rejects(denied(Date.now()), { code: 'account.device_key_replaced' });
+  });
+
+  it('시계가 1분 넘게 틀리거나 서버 시각을 모르면 account.dpop_invalid 그대로(다시 로그인해도 풀리지 않는다)', async () => {
+    await assert.rejects(denied(Date.now() + 5 * 60_000), { code: 'account.dpop_invalid' });
+    await assert.rejects(denied(), { code: 'account.dpop_invalid' });
+  });
+});
+
 describe('egress 계정·릴레이 목적지(cloud.ts): 메서드·경로 정확히 일치, origin 고정', () => {
   it('운영 origin은 https://tax.laf-co.com 하나, 경로·메서드는 표대로만', () => {
     assert.deepEqual(cloudRequestCheck('POST', `${CLOUD_ORIGIN}/v1/pass/start`), { route: 'pass.start', kind: 'prod' });
@@ -127,7 +141,8 @@ describe('egress 계정·릴레이 목적지(cloud.ts): 메서드·경로 정확
     const prod = new Egress({ testOrigins: { cloud: base } });
     await assert.rejects(prod.cloud({ method: 'POST', url: `${base}/v1/pass/start`, body: '{}' }), { code: 'destination_not_allowed' });
     const r = await prod.cloud({ method: 'POST', url: `${CLOUD_ORIGIN}/v1/pass/start`, body: '{"email":"a@b.c"}' });
-    assert.deepEqual(r, { status: 200, json: { loginId: 'l', expiresInSec: 600 } });
+    assert.deepEqual([r.status, r.json], [200, { loginId: 'l', expiresInSec: 600 }]);
+    assert.ok(Math.abs(r.serverTime! - Date.now()) < 60_000, '서버가 답한 시각을 함께 준다');
     await assert.rejects(prod.cloud({ method: 'POST', url: `${CLOUD_ORIGIN}/v1/auth/logout`, body: '{}' }), { code: 'network' }, '302는 따르지 않는다');
     await assert.rejects(prod.cloud({ method: 'POST', url: `${CLOUD_ORIGIN}/v1/pass/start`, body: '{}', headers: { cookie: 'a' } }), { code: 'header_not_allowed' });
     await assert.rejects(prod.cloud({ method: 'POST', url: `${CLOUD_ORIGIN}/v1/pass/start`, body: 'not json' }), { code: 'path_not_allowed' });
@@ -147,8 +162,9 @@ describe('계정 화면 경로(#224 계정 경로가 실제 앱에서 net.path�
   it('대조: main 계정·릴레이 클라이언트가 부르는 모든 (메서드, 경로)가 CLOUD_ROUTES에 있다(메서드를 더하면 이 표도 채워야 통과)', async () => {
     const seen: Array<{ method: string; url: string; route: string }> = [];
     const recorder = {
-      cloud: async (req: { method: string; url: string }) => {
+      cloud: async (req: { method: string; url: string; body?: string }) => {
         const c = cloudRequestCheck(req.method, req.url);
+        assert.equal(req.body !== undefined, req.method === 'POST' || req.method === 'PUT', `${req.method} ${req.url}: Egress는 POST·PUT에 본문이 없으면 보내지 않는다`);
         seen.push({ method: req.method, url: req.url, route: typeof c === 'object' ? c.route : c });
         return { status: 599, json: null };
       },
@@ -239,7 +255,7 @@ describe('cloudPorts(개발 스택 모양, 실제 계정·릴레이 서비스)',
     await account.enrollDesktop(session, pc);
     const tok = await account.deviceToken(deviceId, vd);
     assert.match(tok.token, /^sxd1\./);
-    await assert.rejects(account.deviceToken(deviceId, softSigner(ed25519Keygen().secretKey, VD_PURPOSES)), (e: Error & { code: string }) => /^account\./.test(e.code));
+    await assert.rejects(account.deviceToken(deviceId, softSigner(ed25519Keygen().secretKey, VD_PURPOSES)), { code: 'account.device_key_replaced' });
     const auth: DeviceAuth = async (htm, htu) => deviceAuthHeaders(tok.token, vd, htm, htu);
     await assert.rejects(account.devices(async (htm, htu) => ({ ...(await auth(htm, htu)), cookie: 'x' })), { code: 'net.header_not_allowed' });
 

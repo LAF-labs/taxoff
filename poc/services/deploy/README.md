@@ -23,10 +23,11 @@ Phase 1 클라우드 배포 구성이다. 근거는 다음과 같다.
 | `/api/registry-cron` | Vercel 함수 `api/registry-cron`(`Bearer <CRON_SECRET>`) | 타임스탬프 자동 재서명(매시 15분). 7절 |
 | `/api/internal/internal/v1/devices/:id`(GET 하나) | Vercel 함수 `api/internal`(`INTERNAL_CALL_KEY` 서명) | 룸 호스트의 기기 상태 조회 전용. 아래 6절 ① |
 | `/api/cron` | Vercel 함수 `api/cron`(`Bearer <CRON_SECRET>`) | 네 서비스 정리 |
+| `/api/charge-cron` | Vercel 함수 `api/charge-cron`(`Bearer <CRON_SECRET>`) | 구독 청구(10분마다). 계정 서비스만 조립한다 |
 | `/internal/*`, `/healthz` | 공개 경로로 닿지 않음. `api/sax`는 `/internal/*`을 점 구간·인코딩 우회까지 모두 404 | 시험이 확인 |
 
 - **Vercel 프로젝트 루트**: [`vercel/`](vercel/)(`vercel.json`·`api/*.js`·`public/`).
-  - 함수는 여섯이다: 백오피스 `api/admin`은 `services/admin/dist/index.js`를 쓴다. 공개 `api/sax`, 내부 `api/internal`, 정리 `api/cron`은 `pnpm build`가 만든 `services/cloud/dist/index.js`를 쓴다. 레지스트리 `api/registry`·`api/registry-cron`은 `services/registry/dist/index.js`를 쓴다(실패 영역 분리: 레지스트리 구성이 틀려도 로그인·게이트웨이는 돈다).
+  - 함수는 일곱이다: 백오피스 `api/admin`은 `services/admin/dist/index.js`를 쓴다. 공개 `api/sax`, 내부 `api/internal`, 정리 `api/cron`, 청구 `api/charge-cron`은 `pnpm build`가 만든 `services/cloud/dist/index.js`를 쓴다. 레지스트리 `api/registry`·`api/registry-cron`은 `services/registry/dist/index.js`를 쓴다(실패 영역 분리: 레지스트리 구성이 틀려도 로그인·게이트웨이는 돈다).
   - 조립은 `services/cloud/src/index.ts`(`@sax/svc-cloud`)다. 네 서비스를 한 프로세스에서 조립하고, 서비스 사이 호출(기기 상태·자동 정지·정지 알림)은 **HTTP 없이 함수로** 부른다(팀장 결정 2026-11-06 #135 (1)). 서비스마다 자기 DB 역할·키를 따로 쓰고, 상시 서버의 `build*`와 같은 코드다.
 - **경로 복원**: 재작성 규칙이 원래 경로를 `__p`로 넘기고 진입점이 되살린다(`services/shared/src/deploy.ts`). DPoP `htu`는 공개 origin에 원래 경로를 붙인 값이다.
   - Vercel은 재작성 소스의 이름 붙은 매개변수(`:path*`의 `path`, `:id`의 `id`)를 목적지에서 이미 썼어도 쿼리에 다시 붙인다(2026-11-06 운영 확인: `/registry/log/head.json` → `?__p=/registry/log/head.json&path=head.json`, 레지스트리 로그의 엄격한 쿼리 검사가 400을 냈다).
@@ -307,3 +308,27 @@ cd poc && node --conditions=development services/deploy/check-vercel-output.ts <
 - **패키지 게시 크기**: 게시 PUT 본문은 base64 JSON이라 함수 요청 상한(4.5MB) 때문에 원본 약 3.3MB를 넘는 `.sxp`는 함수로 올릴 수 없다. 그 크기가 생기면 관문 검증 뒤 서명된 업로드 URL로 바로 올리는 경로를 더한다(후속).
 - Supabase 공개 객체가 S3로 넣은 `Cache-Control`·`Content-Type`을 그대로 돌려주는지는 배포 뒤 스모크로 확인한다.
 - 게시 PUT의 직렬화(`serial`)는 인스턴스 안에서만이다. 운영자 게시 둘이 다른 인스턴스에서 겹치면 나중 쓰기가 이긴다(기존 상시 서버와 같은 한계, 게시는 운영자 한 명이 한다). 재서명과 게시가 겹치는 경우는 위 `changed`로 막는다.
+
+## 8. 출시(서버와 앱)
+
+0.1.57부터 적용한다.
+
+1. 기능 브랜치에서 일하고 PR로 `main`에 합친다. 개발용 브랜치는 두지 않는다.
+2. `main`은 언제나 배포할 수 있어야 한다. 아직 나가면 안 되는 것은 합치지 않거나 꺼 둔 채로 합친다.
+3. `main`의 커밋 하나를 골라 배포하고 그 커밋에 태그를 단다(`v0.1.57`).
+4. 서버와 앱은 같은 커밋이다. 순서는 DB, 서버, 앱이다.
+5. `release/*` 브랜치는 급한 수정에만 쓰고, 그 수정은 바로 `main`에도 넣는다. 지금 운영 서버에 있는 것이 빠진 커밋으로는 서버를 배포하지 않는다(`release/0.1.55`, `release/0.1.56`에는 백오피스가 없다).
+6. 배포하기 전에 두 사람이 서로 버전과 내용을 알린다. 둘 다 자기 Mac에서 배포할 수 있다.
+
+`<커밋>`은 모든 단계에서 같은 전체 SHA다. Mac 앱과 Windows 설치본은 서버를 배포하기 전에 만들어 둔다.
+
+| 순서 | 할 일 |
+|---|---|
+| 준비 | 서명 신원이 있는 Mac: `bash poc/scripts/release-mac.sh <판> <커밋>`. Windows: `gh workflow run ci.yml -R LAF-labs/taxoff --ref main -f windows_installer=true -f version=<판>`. 실행의 커밋이 `<커밋>`인지 확인하고 `gh run download`로 받는다 |
+| DB | [4절](#4-마이그레이션-적용-절차)에서 이 판에 새로 생긴 파일만 넣는다. 운영에는 `supabase db push`를 돌리지 않는다. 직접 넣은 파일은 Supabase 기록에 없어 다시 실행될 수 있다. "새 계정 코드를 배포한 뒤에"라고 적힌 단계만 서버 다음에 넣는다 |
+| 서버 | `git archive <커밋>`으로 푼 깨끗한 사본에 `.vercel/project.json`(`publish-update.sh`의 `VERCEL_PROJECT`)을 두고 4절의 함수 묶음 점검을 한 뒤 `vercel deploy --prod --yes`. 이전 배포 주소를 먼저 적어 둔다. [5절](#5-배포-뒤-스모크사용자-또는-팀장)이 틀리면 `vercel rollback <이전 배포>` |
+| 앱 | `bash poc/scripts/publish-update.sh <release-mac.sh 결과 out> --win <Windows 폴더>`. 서버가 새 앱의 대화 판을 모르면 스스로 멈춘다 |
+| 홈택스·정부24 패키지 | 실제 통과가 기록된 것만 [PUBLISH-H01.md](../registry/PUBLISH-H01.md)대로 올린다. 이번 앱부터 되는 패키지는 `--min-app-version <판>`을 붙인다 |
+| 태그 | `git tag -a v<판> <커밋> -m "<판>" && git push origin v<판>` |
+
+폰의 [chat-core](../../packages/chat-core/)는 새 서버가 나간 뒤에 맞춘다.

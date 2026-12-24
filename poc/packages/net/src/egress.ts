@@ -154,6 +154,8 @@ function record<T>(list: T[], entry: T): void {
 export interface EgressResponse {
   status: number;
   json: unknown;
+  /** 서버가 답한 시각(Date 헤더, ms). cloud()만 채운다. 헤더가 없거나 틀리면 없다. */
+  serverTime?: number;
 }
 
 /** 레지스트리 바이트 응답(getRegistryBytes). 304면 body 없음. 본문·ETag는 비신뢰 값이다(검증은 엔진 수용 함수·로더). */
@@ -416,7 +418,8 @@ export class Egress {
       } catch {
         if (res.ok) throw new EgressError('bad_response', res.status);
       }
-      return { status: res.status, json };
+      const serverTime = Date.parse(res.headers.get('date') ?? '');
+      return { status: res.status, json, ...(Number.isFinite(serverTime) ? { serverTime } : {}) };
     } catch (e) {
       if (e instanceof EgressError) throw e;
       record(this.audit, { dest: 'cloud', path: check.route, status: 'error' });

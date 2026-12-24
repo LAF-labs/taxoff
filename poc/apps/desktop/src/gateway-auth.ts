@@ -1,6 +1,6 @@
 import { GATEWAY_ORIGIN, GATEWAY_PATHS } from '@sax/net';
 
-export type GwAuthCode = 'auth.denied' | 'auth.bad_request' | 'account.signed_out' | 'account.scope_unavailable' | 'account.subscription_required' | 'auth.unavailable' | 'consent.model_declined';
+export type GwAuthCode = 'auth.denied' | 'auth.bad_request' | 'account.signed_out' | 'account.relogin_required' | 'account.scope_unavailable' | 'account.subscription_required' | 'auth.unavailable' | 'consent.model_declined';
 
 export type GwAuthResult = { t: 'gw.auth.result'; id: number; headers: { authorization: string; dpop: string } } | { t: 'gw.auth.result'; id: number; code: GwAuthCode };
 
@@ -21,7 +21,9 @@ export const GATEWAY_AUTH_HTU: ReadonlySet<string> = new Set(Object.values(GATEW
 
 export const GW_INVALIDATE_PER_MIN = 6;
 
-const SIGNED_OUT = new Set(['account.keys_unavailable', 'account.cert_invalid']);
+const SIGNED_OUT = new Set(['account.keys_unavailable']);
+/** 서버의 기기 목록이 이 PC를 받지 않는다. 다시 보내도 같고, 다시 로그인하면 풀린다. */
+const RELOGIN = new Set(['account.cert_invalid', 'account.device_suspended', 'account.device_key_replaced']);
 
 const ID_MAX = 2 ** 31;
 
@@ -82,6 +84,7 @@ export class GatewayAuthHost {
     } catch (e) {
       const code = (e as { code?: unknown }).code;
       if (code === 'account.scope_unavailable' || code === 'account.subscription_required') return this.#fail(id, code);
+      if (typeof code === 'string' && RELOGIN.has(code)) return this.#fail(id, 'account.relogin_required');
       return this.#fail(id, typeof code === 'string' && SIGNED_OUT.has(code) ? 'account.signed_out' : 'auth.unavailable');
     }
   }

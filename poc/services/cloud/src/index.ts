@@ -58,12 +58,29 @@ export function internalFunction(env: NodeJS.ProcessEnv = process.env): Listener
   });
 }
 
+/** 청구 함수(`api/charge-cron.js`): 10분마다 정리와 따로 돈다. 계정 서비스만 조립한다 */
+export function chargeCronFunction(env: NodeJS.ProcessEnv = process.env): Listener {
+  let built: ReturnType<typeof buildAccount> | null = null;
+  return cronEntry({
+    cronSecret: env.CRON_SECRET,
+    run: async () => {
+      const startedAt = Date.now();
+      built ??= buildAccount(serviceEnv('ACCOUNT', env), {}, { migrate: false });
+      const b = await built.catch((e: unknown) => {
+        built = null;
+        throw e;
+      });
+      await b.charge(startedAt);
+    },
+  });
+}
+
 /** 정리 함수(`api/cron.js`): 플랫폼 cron이 `Authorization: Bearer <CRON_SECRET>`으로 부른다 */
 export function cronFunction(env: NodeJS.ProcessEnv = process.env): Listener {
   let built: ReturnType<typeof buildCloud> | null = null;
   return cronEntry({
     cronSecret: env.CRON_SECRET,
-    sweep: async () => {
+    run: async () => {
       built ??= buildCloud(env);
       const b = await built.catch((e: unknown) => {
         built = null;

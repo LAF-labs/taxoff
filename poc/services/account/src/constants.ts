@@ -91,6 +91,9 @@ export const PROFILE = {
 
 /** 카드 정기결제(빌링키 PG, 토스페이먼츠 자동결제) */
 export const BILLING = {
+  /** 청구 함수(60초) 안에서 새 청구를 시작하는 시간. 마지막 한 건이 토스 응답 제한 두 번(15초씩)을 다 써도 끝난다 */
+  chargeRunMs: 25_000,
+  chargeBatch: 200,
   chargeLeaseMs: 15 * 60_000,
   retryAfterMs: D,
   maxFailedCharges: 3,
