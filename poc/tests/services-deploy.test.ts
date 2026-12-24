@@ -87,7 +87,7 @@ describe('함수 진입점 공용(serviceEnv·restorePath·functionEntry·cronEn
     assert.match(all['strict-transport-security'] ?? '', /^max-age=\d{8,}/);
     assert.equal(all['x-content-type-options'], 'nosniff');
     assert.equal(all['x-frame-options'], 'DENY');
-    for (const source of ['/', '/(download|guide|pricing|signup|terms|privacy)(.*)']) {
+    for (const source of ['/', '/(download|guide|pricing|signup|login|terms|privacy)(.*)']) {
       const page = of(source);
       assert.equal(page['referrer-policy'], 'no-referrer', source);
       assert.match(page['permissions-policy'] ?? '', /camera=\(\), microphone=\(\), geolocation=\(\)/, source);

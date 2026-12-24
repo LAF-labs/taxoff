@@ -18,6 +18,7 @@
 | `SOLAPI_API_KEY` | `sms`일 때 | 영문·숫자 | 솔라피 API 키(v3, 문자 발송·잔액 조회 권한). 솔라피 문자 키는 등록한 고정 IP에서만 쓰여서 룸 호스트 고정 IP만 허용하고, 계정 서버는 `RELAY_INTERNAL_URL`의 `/internal/v1/solapi`로 보낸다. 30일 안 쓰면 꺼져서 정리 작업이 하루 한 번 잔액을 묻는다(`account.solapi.balance_ok`·`balance_low`) |
 | `SOLAPI_API_SECRET` ⚿ | `sms`일 때 | 영문·숫자 | 위 키의 비밀. 계정 서버에만 둔다(룸 호스트는 서명된 요청만 넘긴다) |
 | `SOLAPI_SENDER` | `sms`일 때 | 숫자(`-` 허용) | 솔라피에 등록한 발신번호. 등록이 만료되기 전에 솔라피에서 다시 인증한다 |
+| `REVIEW_LOGIN_SHA256` | 아니오(없으면 아이디 로그인 꺼짐) | hex 64자 | 결제 심사자용 계정 하나의 `SHA-256(아이디 ‖ 0x00 ‖ 비밀번호)`(ADR-080 개정 2026-12-24). `sms`일 때만 쓴다. 비밀번호는 무작위 80비트 이상으로 만들고 원문은 서버에 두지 않는다. 심사가 끝나면 지우고 재배포한다 |
 | `LIMIT_ID_KEY` ⚿ | 예 | hex 64자 | 한도 키(계정·기기 ID) HMAC 비밀. DB에 없다(DB를 읽어도 한도 키를 다시 계산할 수 없음, [CONTRACT §10](../shared/CONTRACT.md)). 바꾸면 진행 중인 한도 창(≤ 1시간)만 처음부터 센다 |
 | `ACCOUNT_PUBLIC_ORIGIN` | 예 | `https://…` | DPoP `htu` 검증에 쓰는 공개 origin |
 | `BILLING_RETURN_URL` | 예 | URL | 결제 창이 돌아올 주소 |

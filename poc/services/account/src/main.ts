@@ -58,13 +58,15 @@ export async function buildAccount(env: NodeJS.ProcessEnv = process.env, deps: A
   const internalKey = key32(env.INTERNAL_CALL_KEY, 'INTERNAL_CALL_KEY');
   if (env.INTERNAL_CALL_KEY === env.TOKEN_SIGNING_SEED) fail('INTERNAL_CALL_KEY');
   if (env.PASS_PROVIDER !== undefined && env.PASS_PROVIDER !== 'mock' && env.PASS_PROVIDER !== 'sms') fail('PASS_PROVIDER');
+  const reviewLogin = env.REVIEW_LOGIN_SHA256 || undefined;
+  if (reviewLogin && (env.PASS_PROVIDER !== 'sms' || !/^[0-9a-f]{64}$/.test(reviewLogin))) fail('REVIEW_LOGIN_SHA256');
   const limits = sqlLimits(db, Date.now, key32(env.LIMIT_ID_KEY, 'LIMIT_ID_KEY'));
   const sms = env.PASS_PROVIDER === 'sms' && !deps.pass ? SolapiSms.fromEnv(env, internalKey, { onEvent: (n) => logger.event(n) }) : undefined;
   let pass: { provider: PassProvider; ciKey: Buffer } | undefined;
   if (deps.pass || env.PASS_PROVIDER) {
     const ciKey = key32(env.PASS_CI_KEY, 'PASS_CI_KEY');
     if ([env.TOKEN_SIGNING_SEED, env.INTERNAL_CALL_KEY, env.LIMIT_ID_KEY, env.BILLING_KEY_SEAL_KEY].includes(env.PASS_CI_KEY)) fail('PASS_CI_KEY');
-    const provider = deps.pass ?? (sms ? new SmsPassProvider({ sms, limiter: limits.limiter, ciKey, onEvent: (n) => logger.event(n) }) : new MockPassProvider());
+    const provider = deps.pass ?? (sms ? new SmsPassProvider({ sms, limiter: limits.limiter, ciKey, ...(reviewLogin ? { reviewLogin } : {}), onEvent: (n) => logger.event(n) }) : new MockPassProvider());
     pass = { provider, ciKey };
     logger.event(`account.pass_mode.${provider.mode}`);
   }
