@@ -584,11 +584,13 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
 
   const VAT_UNKNOWN = '확인 못 함';
   const vatWhy = (v) => (v.waiting.length ? `${v.waiting.map((m) => `${monthNo(m)}월`).join(', ')} 세금계산서를 아직 다 받지 못했어요` : '홈택스에서 아직 못 받은 자료가 있어요');
-  const vatRow = (label, complete, amount) => (complete ? [label, won(amount)] : amount === null ? null : [label, `지금까지 ${won(amount)}`]);
+  const vatRow = (label, complete, amount) => (complete ? [label, won(amount)] : amount === null ? [label, '일부만 받았어요', { state: 'unknown' }] : [label, `지금까지 ${won(amount)}`]);
 
   function vatCard(d) {
     const v = d.vat;
     const due = v.due;
+    const sale = v.saleComplete ? v.saleAll : v.soFar.sale;
+    const purchase = v.purchaseComplete ? v.purchaseAll : v.soFar.purchase;
     const fill = v.saleAll && due !== null ? sized(h('i'), 'width', `${Math.round((Math.max(0, due) / v.saleAll) * 100)}%`) : null;
     const left = dayDiff(d.today, v.deadline);
     const info = hover(h('button', { type: 'button', class: 'rp-info', 'aria-label': `부가세 ${v.half}기가 뭔지 보기` }, icon('info')), () => tipBox(`부가세 ${v.half}기`, [[`${monthNo(v.from)}월부터 ${monthNo(v.periodTo)}월`, `${md(v.deadline)} 신고`]]), 'is-below');
@@ -598,8 +600,8 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
       ...(due === null
         ? [h('div', { class: 'rp-total-l' }, ...(v.nextArrival ? [h('span', { class: 'rp-strong rp-figure' }, `${md(v.nextArrival)}쯤 나와요`)] : [h('span', { class: 'rp-strong rp-figure is-unknown' }, VAT_UNKNOWN), h('span', { class: 'rp-trend' }, vatWhy(v))]))]
         : [h('div', { class: 'rp-total-l' }, h('span', { class: 'rp-strong rp-figure' }, won(Math.abs(due))), h('span', { class: 'rp-trend' }, due >= 0 ? '낼 것 같아요' : '돌려받을 것 같아요')), h('div', { class: 'rp-meter', 'aria-hidden': 'true' }, fill)]),
+      sale === null && purchase === null ? null : kv([vatRow('매출 부가세', v.saleComplete, sale), vatRow('매입 부가세', v.purchaseComplete, purchase)]),
       due === null && !v.nextArrival && !s.sync ? h('div', { class: 'sx-actions' }, btn('홈택스 자료 받기', syncNow, 'sx-btn-quiet', { 'data-act': 'report-vat-sync', disabled: s.syncing ? true : null })) : null,
-      kv([vatRow('매출 부가세', v.saleComplete, v.saleComplete ? v.saleAll : v.soFar.sale), vatRow('매입 부가세', v.purchaseComplete, v.purchaseComplete ? v.purchaseAll : v.soFar.purchase)].filter(Boolean)),
     );
   }
 
