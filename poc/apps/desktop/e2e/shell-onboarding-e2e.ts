@@ -103,7 +103,7 @@ async function main() {
   await press('[data-onb=try]');
   await until('done', async () => (await js<boolean>(`!document.querySelector('[data-onb-step]')`)) === true);
   check('첫 작업 [지금 해 보기] → 요청을 바로 보낸다(입력창은 비고, 카드는 아직 없다)', (await until('sent', async () => (await js<string>(`[...document.querySelectorAll('.sx-me')].at(-1)?.textContent ?? ''`)) === '세금계산서 발급해 줘')) && (await js<string>(`document.querySelector('#composer').value`)) === '' && (await js<number>(`document.querySelectorAll('.sx-me').length`)) === meBefore + 1 && S.runs.list().length === 0);
-  check('끝나면 알림함이 열려 있다', await until('inbox', () => js<boolean>(`!!document.querySelector('#panel > [data-board-panel]')`)));
+  check('끝나도 알림함은 닫혀 있고 벨이 보인다', await until('inbox', () => js<boolean>(`!!document.querySelector('[data-act=inbox-toggle][aria-pressed=false]') && !document.querySelector('#panel > [data-board-panel]')`)));
   S.win.webContents.sendInputEvent({ type: 'mouseUp', x: 1, y: 1, button: 'left', clickCount: 1 });
   await sleep(30);
   check('온보딩이 끝난 뒤 답은 받지 않는다(실제 입력이 있어도 onboarding_done)', (await callErr('onboarding.reply', { step: 'first', choice: 'try' })) === 'onboarding_done');

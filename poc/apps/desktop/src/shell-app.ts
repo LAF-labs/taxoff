@@ -27,7 +27,7 @@ import { batchAllowed, issueLocalApproval, kstToday, verifyLocalApproval, verify
 import { CERT_DOCS_SHOWN, CHAT_TEXT_MAX, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, isSoleProprietor, type CertCode, type CertDocDef, type CertPickKey } from '@sax/chat-core';
 import { normalizeForRedaction, numericSpans } from '@sax/redaction';
 import { certRows, keepIssuedOn, nextToRun, refreshEndKey, refreshEndOf, settleRefresh, type DocRefresh, type RefreshEnd } from './doc-refresh.ts';
-import { ACTIVE_RUN, againCps, againDraft, againFor, boardIds, buildBoard, dismissSeen, groupAgain, issuedFromSales, lastMonthIssued, stampSeen, type Board, type BoardItem, type BoardKind, type BoardSeen, type PartnerSale } from './board.ts';
+import { ACTIVE_RUN, againCps, againDraft, againFor, boardIds, buildBoard, dismissSeen, groupAgain, issuedFromSales, lastMonthIssued, readSeen, stampSeen, type Board, type BoardItem, type BoardKind, type BoardSeen, type BoardSetup, type PartnerSale } from './board.ts';
 import { BankHost, bankShellHandlers, type PickKind } from './bank-host.ts';
 import { bulkTemplate, TEMPLATE_NAME } from './bulk-template.ts';
 import { againRows, bulkRoute, EACH_MAX, issueRowsFrom, mappingFrom, readBulkFile, readBulkText, statusMap, statusTargets, type BizStatusCode, type BulkRead, type IssueRow } from './bulk-issue.ts';
@@ -642,6 +642,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let boardDay = '';
   let phoneSess: PhoneSessionHook | null = null;
   let boardShown: BoardItem[] = [];
+  let boardSetup: BoardSetup[] = [];
   let boardKnown = false;
   let boardDocs: Array<{ id: string; kind?: string; code?: CertCode; issuedOn?: string | null }> = [];
   let boardAll: BoardItem[] = [];
@@ -706,6 +707,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     }
     for (const [key, x] of newest) noteShown(key, x.detail);
     boardShown = items;
+    boardSetup = stamped.setup;
     boardKnown = true;
     boardDocs = docsNow;
     const was = boardAll;
@@ -3099,6 +3101,10 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     },
     'board.clear': async () => {
       await withSeen((s) => ({ seen: dismissSeen(s, profile, boardShown, boardShown.map((x) => x.id)), out: null }));
+      return bootBoard();
+    },
+    'board.read': async () => {
+      await withSeen((s) => ({ seen: readSeen(s, profile, boardShown, boardSetup), out: null }));
       return bootBoard();
     },
     'run.redraft': (p) => {

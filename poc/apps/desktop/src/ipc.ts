@@ -81,6 +81,7 @@ export const SHELL_METHODS = {
   'board.againAll': {},
   'board.dismiss': { id: { t: 'string', max: 200, required: true } },
   'board.clear': {},
+  'board.read': {},
   'run.redraft': { id: ID },
   'issue.check': { id: ID },
   'draft.update': { id: ID, vat: { t: 'enum', of: ['separate', 'included'] }, amount: { t: 'number' }, amountText: { t: 'string', max: 200 }, item: { t: 'string', max: 200 }, email: { t: 'string', max: 320 }, remark: { t: 'string', max: 300 }, counterpartyId: { t: 'string', max: 128 } },

@@ -46,7 +46,7 @@ const state = {
   load: { cps: null, docs: null },
   panel: null,
   runWatch: null,
-  inboxOpen: true,
+  inboxOpen: false,
   menu: false,
   editing: null,
   editingFields: null,
@@ -606,9 +606,11 @@ function paintWeb() {
   pane.querySelector('.run-screen').replaceChildren(...webScreen(t));
 }
 
+const hasUnread = () => [...(state.board?.items ?? []), ...(state.board?.setup ?? [])].some((x) => x.unread);
+
 function inboxButton() {
   const open = state.view === 'chat' && state.panel?.kind === 'board';
-  const any = !!state.board?.items.length || !!state.board?.setup?.length;
+  const any = hasUnread();
   return h('button', { type: 'button', class: 'tb-browser tb-inbox', 'data-act': 'inbox-toggle', 'aria-label': any && !open ? '알림함, 새 알림' : '알림함', title: '알림함', 'aria-pressed': String(open), onclick: () => void toggleInbox() }, icon('bell'), any && !open ? h('i', { class: 'tb-inbox-dot' }) : null);
 }
 
@@ -1700,8 +1702,10 @@ function renderToday() {
   const sums = [sum?.sales ? sumBtn('매출', sum.sales, 'board-report', () => openReport(sum.month)) : null, sum?.left ? sumBtn('받을 돈', sum.left, 'board-bank', () => (bankUi.show(), go('bank'))) : null];
   chat.today.hidden = !sums.some(Boolean);
   chat.today.replaceChildren(h('div', { class: 'board-top' }, ...sums));
-  if (state.view === 'chat' && state.inboxOpen && !state.panel && state.board) openPanel({ kind: 'board' });
-  else if (state.panel?.kind === 'board') renderPanel();
+  if (state.panel?.kind === 'board') {
+    renderPanel();
+    void readBoard();
+  }
   renderTitlebar();
 }
 
@@ -1738,6 +1742,20 @@ function boardPanel() {
       items.length ? h('ul', { class: 'board-inbox' }, ...items.map(boardRow)) : h('p', { class: 'board-empty' }, '알림이 없어요'),
     ),
   );
+}
+
+let boardReading = false;
+async function readBoard() {
+  if (boardReading || !hasUnread()) return;
+  boardReading = true;
+  try {
+    state.board = await call('board.read');
+  } catch (e) {
+    return toast(COMMON_ERR[errText(e)] ?? COMMON_ERR.throttled);
+  } finally {
+    boardReading = false;
+  }
+  renderToday();
 }
 
 async function boardDismiss(id) {
@@ -1835,6 +1853,7 @@ function openPanel(p) {
   for (const b of document.querySelectorAll('[data-watch-run]')) setWatch(b, act.runShown(b.dataset.watchRun));
   renderPanel();
   renderTitlebar();
+  if (p?.kind === 'board') void readBoard();
 }
 
 const modBits = (e) => (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
@@ -4103,7 +4122,10 @@ window.addEventListener('keydown', (e) => {
     togglePop(null);
     return;
   }
-  if (e.key === 'Escape' && state.panel && document.activeElement?.tagName !== 'INPUT') openPanel(null);
+  if (e.key === 'Escape' && state.panel && document.activeElement?.tagName !== 'INPUT') {
+    if (state.panel.kind === 'board') state.inboxOpen = false;
+    openPanel(null);
+  }
 });
 document.addEventListener('mousedown', (e) => {
   if (state.menu && !e.target.closest('.tb-profile')) toggleMenu(false);
