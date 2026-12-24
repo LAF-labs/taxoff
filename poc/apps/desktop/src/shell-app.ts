@@ -668,15 +668,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const setNotify = async (key: NotifyKey, on: boolean) => {
     await changeNotify((n) => {
       const off = n.off.filter((k) => k !== key);
-      return { ...n, off: on ? off : [...off, key] };
+      return { off: on ? off : [...off, key] };
     });
     pushBoard();
   };
   const notifyOn = (key: NotifyKey) => !notify.off.includes(key);
-  const noteShown = (key: NotifyKey, text: string) => {
-    if (notify.last[key] === text) return;
-    changeNotify((n) => ({ ...n, last: { ...n.last, [key]: text } })).catch((e: Error) => log.event('main.notify_save_failed', { key, error: e.message.slice(0, 60) }));
-  };
   const boardNow = async (): Promise<Board> => {
     const today = kstToday(Date.now());
     const docsNow = await listDocs().catch((e: unknown) => {
@@ -699,13 +695,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       return { seen: r.seen, out: r.board };
     });
     const items = stamped.items.filter((x) => notifyOn(INBOX_NOTIFY[x.kind]));
-    const newest = new Map<NotifyKey, BoardItem>();
-    for (const x of items) {
-      const key = INBOX_NOTIFY[x.kind];
-      const had = newest.get(key);
-      if (!had || (x.at ?? '') > (had.at ?? '')) newest.set(key, x);
-    }
-    for (const [key, x] of newest) noteShown(key, x.detail);
     boardShown = items;
     boardSetup = stamped.setup;
     boardKnown = true;
@@ -895,11 +884,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const bind: OneShotInputBind = { runId: r.runId, kind: r.kind, scope: r.scope };
     secretAsk = { reqId: randomUUID().slice(0, 18), bind };
     const label = SECRET_LABELS[r.kind];
-    const note = r.kind !== 'cert_password'
-      ? '이번 실행에서 한 번만 쓰고 저장하지 않아요.'
-      : certPwWrongRun === r.runId
-        ? '방금 넣은 비밀번호가 홈택스에서 맞지 않았어요. 여러 번 틀리면 인증서가 잠길 수 있어요.'
-        : '처음 한 번만 넣으면 이 PC 금고에 두고 다음부터 묻지 않아요.';
+    const note = r.kind === 'cert_password' && certPwWrongRun === r.runId ? '방금 넣은 비밀번호가 홈택스에서 맞지 않았어요. 여러 번 틀리면 인증서가 잠길 수 있어요.' : undefined;
     send({ type: 'secretAsk', reqId: secretAsk.reqId, state: 'open', runId: r.runId, kind: r.kind, label, note, wrong: certPwWrongRun === r.runId, report: !!reportSync?.runId && reportSync.runId === r.runId, find: !!bizFind.runId && bizFind.runId === r.runId });
     if (win.isMinimized()) win.restore();
     if (!win.isVisible()) win.show();
@@ -1401,7 +1386,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         win.focus();
         send({ type: 'open', to: 'run', id: runId });
       });
-      noteShown(key, shown ? `${title}, ${shown}` : title);
       log.event('main.run_notify', { kind });
     } catch (e) {
       log.event('main.run_notify_failed', { error: (e as Error).message.slice(0, 60) });

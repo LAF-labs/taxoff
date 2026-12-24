@@ -220,7 +220,7 @@ async function main() {
   check('다른 계정으로 PASS → "다른 계정이 쓰던 PC예요"(지워지는 것 다섯, 남는 것 공동인증서)', await until('wipe warn', async () => (await wipeStep()) === 'warn' && js<boolean>(`(() => { const t = document.querySelector('[data-wipe]').innerText; return t.includes('로그인하면 이 PC의 기록이 지워져요') && (t.match(/지워져요/g) ?? []).length === 6 && t.includes('남아요') && !!document.querySelector('[data-act=account-wipe]') && !!document.querySelector('[data-act=account-wipe-cancel]'); })()`), 20_000));
   await shot('w1-wipe-warn');
   await press('[data-act=account-wipe-cancel]');
-  check('[그만두기] → 잠금 화면으로, 지우지 않는다', await until('wipe cancel', async () => (await wipeStep()) === null && (await lockStep()) !== null) && relaunched === 0);
+  check('[취소] → 잠금 화면으로, 지우지 않는다', await until('wipe cancel', async () => (await wipeStep()) === null && (await lockStep()) !== null) && relaunched === 0);
   await js(`window.sax.call('lock.step', { step: 'pass' })`);
   await until('pass step again', async () => (await lockStep()) === 'pass');
   await press('[data-act=lock-pass]');

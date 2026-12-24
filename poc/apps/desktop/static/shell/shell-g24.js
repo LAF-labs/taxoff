@@ -13,7 +13,7 @@ export function g24Card(g, act) {
     card.addEventListener('click', (e) => {
       if (!e.target.closest('button')) act.openG24(g.id);
     });
-  const stop = () => btn('그만두기', () => act.g24Stop(g.id), 'sx-btn-quiet');
+  const stop = () => btn('취소', () => act.g24Stop(g.id), 'sx-btn-quiet');
   const body = {
     guide: [p('정부24에서 직접 발급해 주세요.'), row(btn('안내 보기', () => act.openG24(g.id), 'sx-btn-primary'), stop())],
     pick: [p('받은 PDF를 문서함에 넣어 주세요.'), row(btn('파일 고르기', () => act.openG24(g.id), 'sx-btn-primary'), stop())],

@@ -244,7 +244,6 @@ const SCREEN = {
     return {
       left: [
         title('사업자번호를', '알려 주세요'),
-        o.step === 'welcome' ? line('등록증 PDF를 업로드할 수도 있어요') : null,
         noteGroup([o.notice]),
         form,
         cta(
@@ -300,7 +299,7 @@ const SCREEN = {
   },
 
   find: (o, u, act) => ({
-    left: [title('홈택스에서', '사업자번호를 찾고 있어요'), h('div', { class: 'onb-cps-wait', role: 'status' }, spinner(), h('span', {}, '잠시만 기다려 주세요')), cta(btn('그만두기', () => act.findStop(), 'sx-btn-quiet', { 'data-onb': 'stop' }))],
+    left: [title('홈택스에서', '사업자번호를 찾고 있어요'), h('div', { class: 'onb-cps-wait', role: 'status' }, spinner(), h('span', {}, '잠시만 기다려 주세요')), cta(btn('취소', () => act.findStop(), 'sx-btn-quiet', { 'data-onb': 'stop' }))],
     right: art('홈택스에서 사업자번호를 찾는 중', h('div', { class: 'onb-mock is-biz' }, mcard('is-roomy', h('div', { class: 'sx-card-hd' }, ic('biz'), h('span', { class: 'sx-card-title is-empty' }, '상호')), h('div', { class: 'onb-pairs' }, h('div', {}, h('span', { class: 'k' }, '사업자번호'), h('span', { class: 'v is-empty' }, '000-00-00000'))), h('i', { class: 'onb-skel k-shimmer' }), h('i', { class: 'onb-skel is-short k-shimmer' })))),
   }),
 
@@ -354,14 +353,13 @@ const SCREEN = {
     return {
       left: [
         find ? title('사업자번호를 찾을', '공동인증서를 골라 주세요') : title('홈택스에 들어갈', '방법을 골라 주세요'),
-        line(find ? '비밀번호는 이 PC 금고에만 둬요' : picked ? '비밀번호는 한 번만 물어요' : '발급할 때마다 휴대폰 앱에서 승인해요'),
         sec,
         noCert,
         h('div', { class: 'onb-opts', role: 'group', 'aria-label': '홈택스 인증', 'data-onb-certs': '' }, ...certs, find ? null : opt('simple', AUTH_NAME.simple, '발급할 때마다 휴대폰 앱에서 승인해요', false, { 'data-auth': 'simple' })),
         find ? field({ label: '공동인증서 비밀번호', input: u.pw, error: CPS_PW_ERR[f.error] ?? null }) : null,
         cta(
           find ? goBtn('찾기', '찾는 중', !!f.busy, go, { 'data-onb': 'find' }) : btn('다음', go, 'sx-btn-primary', { 'data-onb': 'next-auth' }),
-          find ? btn('그만두기', () => act.findStop(), 'sx-btn-quiet', { 'data-onb': 'stop' }) : btn(keep ? '그대로 둘게요' : '나중에', () => reply('later'), 'sx-btn-quiet', { 'data-onb': 'later' }),
+          find ? btn('취소', () => act.findStop(), 'sx-btn-quiet', { 'data-onb': 'stop' }) : btn(keep ? '그대로 둘게요' : '나중에', () => reply('later'), 'sx-btn-quiet', { 'data-onb': 'later' }),
         ),
       ],
       right: art(

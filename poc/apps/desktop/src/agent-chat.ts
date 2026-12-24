@@ -57,7 +57,7 @@ export const AGENT_SETUP_TEXT = '대화로 일을 맡기려면 내 사업장 정
 export const AGENT_CASH_MISSING_TEXT = '계좌 거래내역을 더 가져오면 그 값을 알려 드릴게요.';
 export const AGENT_SLOT_MISSING_TEXT = '정확한 값은 아래 표에 있어요.';
 
-export const AGENT_UNAVAILABLE_TEXT = '답을 받지 못했어요. 잠시 뒤 [다시 시도]를 눌러 주세요.';
+export const AGENT_UNAVAILABLE_TEXT = '답을 받지 못했어요.';
 
 export const AGENT_ERROR_TEXT: Record<string, { text: string; retry: boolean; relogin?: true }> = {
   ...CHAT_ERROR_TEXT,
