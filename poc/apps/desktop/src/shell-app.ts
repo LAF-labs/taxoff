@@ -1949,7 +1949,9 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const same = [...sameAs];
     sameAs.clear();
     for (const id of same) runs.unsay(id, SAME_NOTE);
-    if (!nextUp) return;
+  });
+  runs.on('update', () => {
+    if (!nextUp || runs.anyActive()) return;
     const id = nextUp;
     nextUp = null;
     runs.unsay(id, QUEUED_NOTE);
