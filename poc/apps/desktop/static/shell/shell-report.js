@@ -530,7 +530,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
     if (text)
       out.push(h('div', { class: 'sx-note is-attention', 'data-note': 'report-missing' }, icon('warn'), h('div', {}, text), btn('홈택스 자료 받기', syncNow, '', { 'data-act': 'report-sync', disabled: s.syncing ? true : null })));
     if (!d.bank.hasAccounts) out.push(h('div', { class: 'sx-note is-attention', 'data-note': 'report-bank' }, icon('warn'), h('div', {}, '통장을 연결하면 들어오고 나간 돈이 보여요'), btn('계좌 연결', connectBank, '', { 'data-act': 'report-bank' })));
-    else if (gap) out.push(h('div', { class: 'sx-note is-attention', 'data-note': 'report-gap' }, icon('warn'), h('div', {}, `${gap.bank} ${gap.last4} 거래내역이 ${gap.coverTo ? `${md(gap.coverTo)}까지만 있어요` : '아직 없어요'}`), btn('계좌 보기', goBank, '', { 'data-act': 'report-bank' })));
+    else if (gap) out.push(h('div', { class: 'sx-note is-attention', 'data-note': 'report-gap' }, icon('warn'), h('div', {}, `${gap.bank} ${gap.last4} 거래내역이 ${gap.until ? `${md(gap.until)}까지만 있어요` : gap.since ? `${md(gap.since)}부터 있어요` : '아직 없어요'}`), btn('계좌 보기', goBank, '', { 'data-act': 'report-bank' })));
     if (s.saved)
       out.push(
         h(
@@ -569,7 +569,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
 
   // 제목 옆 꺾은선은 없다(2026-11-28 대표: 아래 달마다 차트와 겹쳐 의미가 없다)
   const waitText = (d, kinds) => (notArrived(d, kinds) ? '내일부터 들어와요' : s.sync ? '홈택스에서 받는 중' : '홈택스에서 받으면 보여요');
-  const prevRow = (d, prev, comparable, cardless) => (comparable === false && !prevWhole(prev) ? [prevName(d), '일부만 받았어요', { state: 'unknown' }] : [`${prevName(d)}${cardless ? ', 카드\u00a0빼고' : ''}`, amountText(prev), prev.amount === null ? { state: 'unknown' } : {}]);
+  const prevRow = (d, prev, comparable, cardless) => (prev.amount === null ? null : comparable === false && !prevWhole(prev) ? [prevName(d), '일부만 받았어요', { state: 'unknown' }] : [`${prevName(d)}${cardless ? ', 카드\u00a0빼고' : ''}`, amountText(prev), {}]);
   const totalCard = (d, title, key, kinds) => {
     const { [key]: { total }, prev: { [key]: prev, comparable, cardless }, change } = d;
     return known(total)
@@ -577,9 +577,9 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
           title,
           null,
           h('div', { class: 'rp-total-l' }, h('span', { class: 'rp-strong rp-figure' }, amountText(total)), h('span', { class: 'rp-trend' }, trendText(d, total, prev, change[key]))),
-          kv([prevRow(d, prev, comparable?.[key], cardless?.[key]), average(d, total, key)]),
+          kv([prevRow(d, prev, comparable?.[key], cardless?.[key]), average(d, total, key)].filter(Boolean)),
         )
-      : cardWith(title, null, h('div', { class: 'rp-total-l' }, h('span', { class: 'rp-strong' }, waitText(d, kinds))), kv([[prevName(d), amountText(prev), prev.amount === null ? { state: 'unknown' } : {}]]));
+      : cardWith(title, null, h('div', { class: 'rp-total-l' }, h('span', { class: 'rp-strong' }, waitText(d, kinds))), prev.amount === null ? null : kv([[prevName(d), amountText(prev)]]));
   };
 
   const VAT_UNKNOWN = '확인 못 함';
@@ -631,11 +631,17 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
     const ly = (m) => m.lastYear?.sales.amount ?? null;
     const lyOk = d.series.some((m) => ly(m));
     const compare = s.compare && lyOk;
-    const most = Math.max(1, ...d.series.flatMap((m) => [m.sales.total.amount ?? 0, m.purchase.total.amount ?? 0, compare ? (ly(m) ?? 0) : 0]));
-    const step = niceStep(most);
+    const values = d.series.flatMap((m) => [m.sales.total.amount ?? 0, m.purchase.total.amount ?? 0, compare ? (ly(m) ?? 0) : 0]);
+    const most = Math.max(1, ...values);
+    const least = Math.min(0, ...values);
+    const step = niceStep(most - least);
     const top = step * Math.ceil(most / step);
-    const px = (v) => (v > 0 ? Math.max(2, Math.round((v / top) * H)) : 0);
-    const ticks = Array.from({ length: Math.round(top / step) + 1 }, (_, i) => i * step);
+    const low = step * Math.floor(least / step);
+    const zero = Math.round((-low / (top - low)) * H);
+    const px = (v) => (v ? Math.max(2, Math.round((Math.abs(v) / (top - low)) * H)) : 0);
+    const at = (v) => (v < 0 ? zero - px(v) : zero + px(v));
+    const rise = (v) => (v > 0 ? px(v) : 0);
+    const ticks = Array.from({ length: Math.round((top - low) / step) + 1 }, (_, i) => low + i * step);
     const half = d.series.length / 2;
     const tipRows = (m) => {
       const L = (label, l) => (known(l) && l.amount ? [label, won(l.amount)] : null);
@@ -659,16 +665,17 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
     };
     const cur = d.series.at(-1);
     const label = `${monthNo(d.series[0].month)}월부터 ${monthNo(cur.month)}월까지 달마다 매출과 매입. ${monthNo(cur.month)}월 매출 ${amountText(cur.sales.total)}, 매입 ${amountText(cur.purchase.total)}`;
-    const line = (v) => sized(h('i', {}), 'bottom', `${px(v)}px`);
+    const line = (v) => sized(h('i', {}), 'bottom', `${at(v)}px`);
     const n = d.series.length;
     const overlay = compare
       ? svg(
           'svg',
           { class: 'rp-ly', viewBox: `0 0 100 ${H}`, preserveAspectRatio: 'none', 'aria-hidden': 'true' },
-          ...lySegments(d.series).map((seg) => svg('polyline', { points: seg.map(([i, v]) => `${(((i + 0.5) / n) * 100).toFixed(2)},${(H - px(v)).toFixed(1)}`).join(' '), 'vector-effect': 'non-scaling-stroke' })),
+          ...lySegments(d.series).map((seg) => svg('polyline', { points: seg.map(([i, v]) => `${(((i + 0.5) / n) * 100).toFixed(2)},${(H - at(v)).toFixed(1)}`).join(' '), 'vector-effect': 'non-scaling-stroke' })),
         )
       : null;
     const partial = (l) => l.partial || l.amount === null;
+    const bar = (cls, v, busy) => sized(sized(h('i', { class: `${cls}${busy ? ' is-busy' : ''}${v < 0 ? ' is-below' : ''}` }), 'height', `${px(v)}px`), 'marginBottom', `${v < 0 ? at(v) : zero}px`);
     // 이번 기간의 남은 달(오늘 뒤)은 막대 없이 달 이름만. 고른 달 표시는 오늘이 든 달
     const nowM = d.today.slice(0, 7);
     const future = (m) => m.month > nowM;
@@ -698,7 +705,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
       h(
         'div',
         { class: `rp-plot${d.series.length > 8 ? ' is-dense' : ''}`, role: 'img', 'aria-label': label },
-        h('div', { class: 'rp-axis', 'aria-hidden': 'true' }, ...ticks.map((v) => sized(h('span', {}, tickText(v)), 'bottom', `${px(v)}px`))),
+        h('div', { class: 'rp-axis', 'aria-hidden': 'true' }, ...ticks.map((v) => sized(h('span', {}, tickText(v)), 'bottom', `${at(v)}px`))),
         h(
           'div',
           { class: 'rp-chart' },
@@ -707,7 +714,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
           ...d.series.map((m, i) => {
             const sale = amt(m, m.sales.total);
             const buy = amt(m, m.purchase.total);
-            const tall = Math.max(px(sale), px(buy));
+            const tall = zero + Math.max(rise(sale), rise(buy));
             const busy = m.month === onM && (partial(m.sales.total) || partial(m.purchase.total));
             return hover(
               h(
@@ -717,8 +724,8 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
                   'div',
                   { class: 'rp-bars' },
                   sale ? sized(h('span', { class: 'rp-amt' }, shortWon(sale)), 'bottom', `${tall + (busy ? 20 : 6)}px`) : null,
-                  sized(h('i', { class: `is-sale${busy && partial(m.sales.total) ? ' is-busy' : ''}` }), 'height', `${px(sale)}px`),
-                  sized(h('i', { class: `is-buy${busy && partial(m.purchase.total) ? ' is-busy' : ''}` }), 'height', `${px(buy)}px`),
+                  bar('is-sale', sale, busy && partial(m.sales.total)),
+                  bar('is-buy', buy, busy && partial(m.purchase.total)),
                 ),
                 h('span', { class: 'm' }, `${monthNo(m.month)}월`, busy ? h('span', { class: 'rp-wait', role: 'img', 'aria-label': '아직 다 안 들어왔어요' }, icon('clock')) : null),
               ),
@@ -789,13 +796,13 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
     const top = r.top.slice(0, 3);
     const restN = r.top.length - top.length + (r.rest?.n ?? 0);
     const restAmount = r.top.slice(3).reduce((a, x) => a + x.amount, 0) + (r.rest?.amount ?? 0);
-    const other = others.reduce((a, l) => a + Math.max(0, l?.amount ?? 0), 0);
+    const other = others.reduce((a, l) => a + (l?.amount ?? 0), 0);
     const parts = [
       ...top.map((x, i) => [x.name ?? '이름 없음', x.amount, i]),
-      ...(restAmount > 0 ? [[`그 밖에 ${num(restN)}곳`, restAmount, 3]] : []),
-      ...(other > 0 ? [[otherLabel, other, 4]] : []),
-    ].filter(([, v]) => v > 0);
-    return { parts, restN, total: parts.reduce((a, [, v]) => a + v, 0) };
+      ...(restAmount ? [[`그 밖에 ${num(restN)}곳`, restAmount, 3]] : []),
+      ...(other ? [[otherLabel, other, 4]] : []),
+    ].filter(([, v]) => v);
+    return { parts, restN, total: parts.reduce((a, [, v]) => a + Math.max(0, v), 0) };
   }
 
   // 매출은 어디서, 매입은 어디로: 거래처별(2026-11-28 대표: 계산서인지 카드인지보다 어디인지가 궁금하다). 위 세 곳, 그 밖에, 계산서가 없는 몫
@@ -881,9 +888,12 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
   function bankCard(d) {
     if (!d.bank.hasAccounts)
       return card('통장', h('p', {}, '계좌를 연결하면 들어온 돈과 나간 돈이 보여요'), h('div', { class: 'sx-actions' }, btn('계좌 연결', connectBank, 'sx-btn-quiet', { 'data-act': 'report-bank' })));
+    const acc = d.balance.accounts;
+    const balanceKnown = d.balance.total !== null && !d.balance.partial;
+    const balance = [`지금 잔액 ${num(acc.length)}곳`, balanceKnown ? won(d.balance.total) : '확인 못 함', balanceKnown ? {} : { state: 'unknown' }];
     const gaps = d.notes.filter((n) => n.kind === 'account_gap');
-    if (gaps.length && gaps.length >= d.balance.accounts.length && gaps.every((g) => !g.coverTo))
-      return card('통장', kv([['들어온 돈', '확인 못 함', { state: 'unknown' }], ['나간 돈', '확인 못 함', { state: 'unknown' }], ['늘어난 돈', '확인 못 함', { total: true, state: 'unknown' }]]));
+    if (gaps.length && gaps.length >= acc.length && gaps.every((g) => !g.known))
+      return card('통장', kv([['들어온 돈', '-'], ['나간 돈', '-'], ['늘어난 돈', '-', { total: true }], ...(balanceKnown ? [balance] : [])]));
     const most = Math.max(1, d.bank.in, d.bank.out);
     const bar = (side, list, total, tone) => {
       const shown = list.filter(([k]) => d.bankLines[side][k]?.amount);
@@ -896,14 +906,13 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
       });
       return h('div', { class: 'rp-bank-row' }, h('span', {}, side === 'in' ? '들어온 돈' : '나간 돈'), h('div', { class: 'rp-bank-bar' }, wrap), h('span', { class: 'v' }, won(total)));
     };
-    const acc = d.balance.accounts;
     return card(
       '통장',
       h('div', { class: 'rp-bank' }, bar('in', IN, d.bank.in, 'sale'), bar('out', OUT, d.bank.out, 'buy')),
       kv([
         [d.bank.net < 0 ? '줄어든 돈' : '늘어난 돈', won(Math.abs(d.bank.net)), { total: true }],
         ...(d.bank.ownOut ? [[d.bank.ownOut > 0 ? '내 다른 계좌로 보낸 돈' : '내 다른 계좌에서 받은 돈', won(Math.abs(d.bank.ownOut))]] : []),
-        [`지금 잔액 ${num(acc.length)}곳`, d.balance.total === null || d.balance.partial ? '확인 못 함' : won(d.balance.total), d.balance.total === null || d.balance.partial ? { state: 'unknown' } : {}],
+        balance,
       ]),
     );
   }
