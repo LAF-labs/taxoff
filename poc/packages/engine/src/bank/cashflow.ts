@@ -391,9 +391,30 @@ export function rangesCover(ranges: ReadonlyArray<{ from: string; to: string }>,
   return to < from || coveredThrough(ranges, from, to) === to;
 }
 
+const neededThrough = (to: string, today: string) => (to >= today ? addDays(today, -7) : to);
+
+export interface BankGap {
+  known: boolean;
+  since: string | null;
+  until: string | null;
+}
+
+export function bankGap(ranges: ReadonlyArray<{ from: string; to: string }>, from: string, to: string, today: string): BankGap {
+  const blocks: Array<{ from: string; to: string }> = [];
+  for (const r of [...ranges].sort((a, b) => (a.from < b.from ? -1 : 1))) {
+    const last = blocks.at(-1);
+    if (last && r.from <= addDays(last.to, 1)) last.to = r.to > last.to ? r.to : last.to;
+    else blocks.push({ ...r });
+  }
+  const held = blocks.filter((b) => b.from <= to).at(-1);
+  const known = !!held && held.to >= from;
+  if (!held) return { known, since: blocks[0]?.from ?? null, until: null };
+  return held.to < neededThrough(to, today) ? { known, since: null, until: held.to } : { known, since: held.from, until: null };
+}
+
 const covers = (a: CfAccount, from: string, to: string, today: string) => {
   if (from > today) return false;
-  const need = to >= today ? addDays(today, -7) : to;
+  const need = neededThrough(to, today);
   return rangesCover(a.ranges, from, need < from ? from : need) || (need < from && a.ranges.some((r) => r.from <= from && r.to >= need));
 };
 

@@ -112,7 +112,7 @@ function summaryRows(r: ReportResult, key: 'sales' | 'purchase'): ReportDocLine[
   const received = r.series.filter((m) => m.inWindow && m.month <= r.today.slice(0, 7) && m[key].total.amount !== null).length;
   const avg = total.amount === null ? null : r.months === 1 ? total.amount / days : received ? total.amount / received : null;
   return [
-    r.prev.comparable[key] || whole(prev) ? { label: `${prevName}${r.prev.cardless[key] ? ', 카드\u00a0빼고' : ''}`, amount: prev.amount } : { label: prevName, amount: null, note: '일부만 받았어요' },
+    ...(prev.amount === null ? [] : [r.prev.comparable[key] || whole(prev) ? { label: `${prevName}${r.prev.cardless[key] ? ', 카드\u00a0빼고' : ''}`, amount: prev.amount } : { label: prevName, amount: null, note: '일부만 받았어요' }]),
     { label: total.amount === null ? '평균' : r.months === 1 ? '하루 평균' : '한 달 평균', amount: avg },
   ];
 }
@@ -170,14 +170,16 @@ export function reportDoc(r: ReportResult, biz: { name: string; bizNo: string | 
   const order = (side: 'in' | 'out') =>
     (side === 'out' ? OUT_ORDER : IN_ORDER).filter((k) => r.bankLines[side][k]?.amount).map((k) => ({ label: (side === 'out' ? OUT_LABEL : IN_LABEL)[k]!, amount: r.bankLines[side][k]!.amount }));
   const gapNotes = r.notes.filter((n): n is Extract<typeof n, { kind: 'account_gap' }> => n.kind === 'account_gap');
-  const gapTexts = gapNotes.map((g) => `${g.bank} ${g.last4} 거래내역이 ${g.coverTo ? `${md(g.coverTo)}까지만 있어요` : '아직 없어요'}`);
+  const gapTexts = gapNotes.map((g) => `${g.bank} ${g.last4} 거래내역이 ${g.until ? `${md(g.until)}까지만 있어요` : g.since ? `${md(g.since)}부터 있어요` : '아직 없어요'}`);
   const days = r.balance.accounts.map((a) => a.day).filter((d): d is string => !!d).sort();
+  const lastMonth = r.month > r.today.slice(0, 7) ? r.today.slice(0, 7) : r.month;
+  const stillComing = (l: Amount) => l.partial || l.amount === null;
   return {
     bizName: biz.name, bizNo: biz.bizNo, period: periodText(r.month, r.months), made: kstText(nowMs), bankTo: biz.bankTo, hometaxTo: biz.hometaxTo,
     sales, salesTotal: { label: '합계', amount: r.sales.total.amount, partial: r.sales.total.partial },
     purchase, purchaseTotal: { label: '합계', amount: r.purchase.total.amount, partial: r.purchase.total.partial },
     bank: { in: r.bank.in, out: r.bank.out, net: r.bank.net, ownOut: r.bank.ownOut },
-    months: r.series.map((m) => (m.month > r.today.slice(0, 7) ? { label: `${Number(m.month.slice(5, 7))}월`, on: m.inWindow, sales: null, purchase: null, in: 0, out: 0 } : { label: `${Number(m.month.slice(5, 7))}월`, on: m.inWindow, sales: m.sales.total.amount, purchase: m.purchase.total.amount, in: m.bank.in, out: m.bank.out })),
+    months: r.series.map((m) => (m.month > r.today.slice(0, 7) ? { label: `${Number(m.month.slice(5, 7))}월`, on: m.inWindow, sales: null, purchase: null, in: 0, out: 0 } : { label: `${Number(m.month.slice(5, 7))}월`, on: m.inWindow, sales: m.sales.total.amount, purchase: m.purchase.total.amount, in: m.bank.in, out: m.bank.out, ...(m.month === lastMonth ? { busy: { sales: stillComing(m.sales.total), purchase: stillComing(m.purchase.total) } } : {}) })),
     partnersSale: r.sales.invoices.amount === null ? null : rank(r.partners.sale), partnersPurchase: r.purchase.invoices.amount === null ? null : rank(r.partners.purchase),
     itemsSale: r.sales.invoices.amount === null ? null : r.items.sale.top.map((x) => ({ name: x.name ?? '품목 없음', count: x.count, amount: x.amount, share: x.share })),
     bankOut: order('out'), bankIn: order('in'),
@@ -193,7 +195,7 @@ export function reportDoc(r: ReportResult, biz: { name: string; bizNo: string | 
     receivable: r.sales.invoices.amount === null ? null : { waiting: r.receivable.left - r.receivable.late.amount, late: r.receivable.late.amount, lateCount: r.receivable.late.count, unconfirmed: r.receivable.unconfirmed },
     bankLinked: r.bank.hasAccounts,
     bankGaps: gapTexts,
-    bankKnown: !(gapNotes.length > 0 && gapNotes.length >= r.balance.accounts.length && gapNotes.every((g) => g.coverTo === null)),
+    bankKnown: !(gapNotes.length > 0 && gapNotes.length >= r.balance.accounts.length && gapNotes.every((g) => !g.known)),
     sources: sources(r),
   };
 }

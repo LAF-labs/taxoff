@@ -1,4 +1,4 @@
-import { balanceOf, cashFlowMonths, classifyTxns, creditOf, shiftMonth, weightedDays, type CashFlowMonth, type CashFlowSnapshot, type CfAccount, type CfInput, type CfInvoice, type HometaxKind } from './cashflow.ts';
+import { balanceOf, bankGap, cashFlowMonths, classifyTxns, creditOf, shiftMonth, weightedDays, type BankGap, type CashFlowMonth, type CashFlowSnapshot, type CfAccount, type CfInput, type CfInvoice, type HometaxKind } from './cashflow.ts';
 import { kstDayOf, settledThrough, SYNC_KINDS, type SyncKind } from './hometax-sync.ts';
 import { dueDay } from '@sax/chat-core';
 
@@ -151,7 +151,7 @@ export interface ReportVat {
 }
 
 export type ReportNote =
-  | { kind: 'account_gap'; accountId: string; bank: string; last4: string; coverTo: string | null }
+  | ({ kind: 'account_gap'; accountId: string; bank: string; last4: string } & BankGap)
   | { kind: 'no_accounts' }
   | { kind: 'hometax_stale'; lastAt: string | null; days: number | null };
 
@@ -515,7 +515,7 @@ function vatEstimate(input: ReportInput, cfMonth: (m: string) => CashFlowMonth, 
 }
 
 const bankThrough = (accounts: CfAccount[], to: string): string | null => {
-  if (!accounts.length || accounts.some((x) => !x.coverTo)) return null;
+  if (!accounts.length || accounts.some((x) => !x.coverTo || x.ranges.every((r) => r.from > to))) return null;
   const first = accounts.map((x) => x.coverTo!).sort()[0]!;
   return first < to ? first : to;
 };
@@ -686,9 +686,8 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
   const last = results.get(now) ?? cfMonth(now);
   const balance = balanceOf(input.accounts);
   if (!last.hasAccounts) notes.push({ kind: 'no_accounts' });
-  const gaps = new Map<string, ReportNote>();
-  for (const m of inWin) for (const g of m.missing) gaps.set(g.accountId, { kind: 'account_gap', accountId: g.accountId, bank: g.bank, last4: g.last4, coverTo: g.coverTo });
-  notes.push(...gaps.values());
+  const short = new Set(inWin.flatMap((m) => m.missing.map((g) => g.accountId)));
+  for (const a of input.accounts) if (short.has(a.id)) notes.push({ kind: 'account_gap', accountId: a.id, bank: a.bank, last4: a.last4, ...bankGap(a.ranges, from, to, today) });
   const hometaxDay = input.hometaxLastAt ? kstDayOf(input.hometaxLastAt) : null;
   const days = hometaxDay ? daysBetween(hometaxDay, today) : null;
   if (days === null || days >= HOMETAX_STALE_DAYS) notes.push({ kind: 'hometax_stale', lastAt: input.hometaxLastAt, days });

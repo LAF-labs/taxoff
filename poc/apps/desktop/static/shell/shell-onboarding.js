@@ -60,7 +60,9 @@ const cta = (...kids) => h('div', { class: 'onb-cta' }, ...kids);
 const goBtn = (label, busyLabel, busy, onclick, attrs) => btn(busy ? [spinner(), busyLabel] : label, onclick, `sx-btn-primary${busy ? ' is-busy' : ''}`, { ...attrs, disabled: busy, 'aria-busy': busy ? 'true' : null });
 const hd = (name, text, cls) => h('div', { class: 'sx-card-hd' }, ic(name, cls), h('span', { class: 'sx-card-title' }, text));
 const mcard = (cls, ...kids) => h('div', { class: `onb-mcard${cls ? ` ${cls}` : ''}` }, ...kids);
-const art = (label, ...kids) => h('div', { class: 'onb-art', role: 'img', 'aria-label': label }, h('i', { class: 'onb-glow' }), h('i', { class: 'onb-glow is-b' }), ...kids);
+const artWith = (cls, label, kids) => h('div', { class: `onb-art${cls}`, role: 'img', 'aria-label': label }, h('i', { class: 'onb-glow' }), h('i', { class: 'onb-glow is-b' }), ...kids);
+const art = (label, ...kids) => artWith('', label, kids);
+const factArt = (label, ...kids) => artWith(' is-fact', label, kids);
 const CPS_PW_ERR = { empty: '공동인증서 비밀번호를 넣어 주세요.', password: '비밀번호가 맞지 않아요. 다시 넣어 주세요.' };
 const FLOW = ['talk', 'money', 'docs', 'pass', 'pin', 'biz', 'cert', 'cps', 'phone', 'ready'];
 const FLOW_AT = { confirm: 'biz', find: 'biz', pin2: 'pin' };
@@ -70,7 +72,7 @@ export const flowDots = (key, signup) => {
   return h('div', { class: 'onb-dots', 'aria-hidden': 'true' }, ...flow.map((_, n) => h('i', { class: `${n === at ? 'is-at' : ''}${n <= at ? ' is-past' : ''}`.trim() || null })));
 };
 const tile = (name, cls = '') => h('span', { class: `onb-tile ${cls}`.trim() }, ic(name));
-export const stage = { draw, mark, spinner, ic, title, line, cta, hd, mcard, art, tile };
+export const stage = { draw, mark, spinner, ic, title, line, cta, hd, mcard, art, factArt, tile };
 
 export function onboardingView(o, act) {
   const key = o.step === 'terms' ? SCREENS[Math.min(intro, 3)] : o.step === 'biz-find' && act.find().state === 'working' ? 'find' : (STEP_SCREEN[o.step] ?? 'ready');
@@ -275,7 +277,7 @@ const SCREEN = {
     const status = o.check ? STATUS[o.check.status] : null;
     return {
       left: [title('이 사업자가', '맞나요?'), noteGroup([o.notice, stop]), cta(...picks.map((x, i) => btn(x.label, x.onPick, i === 0 ? 'sx-btn-primary' : x.quiet ? 'sx-btn-quiet' : '', x.attrs)))],
-      right: art(
+      right: factArt(
         [b.name, fmtBiz(b.bizNo), o.check?.taxType, status].filter(Boolean).join(', '),
         h(
           'div',
@@ -477,7 +479,7 @@ const SCREEN = {
       ],
       right: h(
         'div',
-        { class: 'onb-art is-form', 'data-pair': v?.step ?? 'idle' },
+        { class: 'onb-art is-form is-qr', 'data-pair': v?.step ?? 'idle' },
         ...glow,
         h(
           'div',

@@ -104,6 +104,7 @@ body.browser-big .frame { grid-template-columns: var(--l-rail) minmax(320px, 1fr
 
 body.browser-live.browser-embedded .frame { grid-template-columns: var(--l-rail) minmax(0, 1fr) min(var(--l-browser, 720px), max(0px, calc(100% - var(--l-rail) - var(--l-chat-min, 380px)))); }
 body.browser-live.browser-embedded #panel { display: flex; flex-direction: column; overflow: hidden; position: relative; }
+body.browser-live.browser-no-room #panel { display: none; }
 body.browser-live.browser-embedded #panel > .bp { flex: 1 1 auto; min-height: 0; }
 body.browser-live.browser-embedded #panel > .bp .run-screen { flex: 1 1 auto; min-height: 0; margin: 0 var(--space-3); }
 body.browser-live.browser-embedded #panel > .bp[data-pane='web'] .run-screen { margin-bottom: var(--space-3); }
@@ -429,9 +430,13 @@ body[data-platform='darwin'] .onb-top { padding-left: 92px; }
 }
 @media (max-width: 960px) {
   .onb-stage { grid-template-columns: minmax(0, 440px); gap: var(--space-6); }
-  .onb-art:not(.is-form) { display: none; }
-  .onb-art.is-form { width: 100%; height: auto; padding: var(--space-5) 0; }
-  .onb-mock.is-edit { width: calc(100% - 32px); }
+  .onb-stage:has(> .is-form, > .is-fact) { grid-template-columns: minmax(0, 1fr) minmax(0, 440px); }
+  .onb-stage:has(> .is-qr) { grid-template-columns: minmax(0, 1fr) auto; }
+  .onb-art:not(.is-form, .is-fact) { display: none; }
+  .onb-art:is(.is-form, .is-fact) { width: auto; height: auto; overflow: visible; background: none; }
+  .onb-art:is(.is-form, .is-fact) > .onb-glow { display: none; }
+  .onb-stage > .onb-art:is(.is-form, .is-fact) > :is(.onb-mock, .onb-mcard) { width: 100%; transform: none; }
+  .onb-stamp { right: 0; }
 }
 @media (max-height: 700px) {
   .onb-art { height: min(440px, calc(100vh - 136px)); }
@@ -1402,6 +1407,7 @@ section[data-view="report"] .rs-col { gap: var(--space-4); }
 .rp-col.is-future > .m { color: var(--ink-4); }
 .rp-bars > i.is-busy { position: relative; border-top-left-radius: 0; border-top-right-radius: 0; }
 .rp-bars > i.is-busy::before { content: ''; position: absolute; left: 0; right: 0; bottom: 100%; height: 12px; border: 1.5px dashed var(--data-sale); border-bottom: 0; border-radius: var(--radius-xs) var(--radius-xs) 0 0; box-sizing: border-box; }
+.rp-bars > i.is-below { border-radius: 0 0 var(--radius-xs) var(--radius-xs); }
 .rp-bars > i.is-buy.is-busy::before { border-color: var(--data-buy); }
 .rp-col > .m { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1); }
 .rp-ly { position: absolute; left: 0; right: 0; bottom: 28px; width: 100%; height: var(--plot-h); overflow: visible; pointer-events: none; z-index: 1; }

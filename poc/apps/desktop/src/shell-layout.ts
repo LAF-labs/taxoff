@@ -24,7 +24,10 @@ export const WINDOW_MIN = { width: SHELL.rail + SHELL.chatMin + SHELL.browserMin
 export function browserPanelWidth(contentWidth: number, want: number | null, big: boolean, barActive: boolean): number {
   const room = contentWidth - SHELL.rail;
   const share = Math.round(room * SHELL.browserShare);
-  if (barActive) return Math.max(0, Math.min(share, room - (SHELL.chatMax + SHELL.gutter * 2)));
+  if (barActive) {
+    const left = Math.min(share, room - (SHELL.chatMax + SHELL.gutter * 2));
+    return left < SHELL.panel ? 0 : left;
+  }
   const max = room - SHELL.chatMin;
   const w = big ? max : (want ?? share);
   return Math.max(0, Math.round(Math.max(Math.min(w, max), Math.min(SHELL.browserMin, max))));

@@ -49,7 +49,7 @@ export interface ReportDoc {
   purchaseTotal: ReportDocLine;
   bank: { in: number; out: number; net: number; ownOut: number };
   /** 달마다(오래된 달이 앞). on = 고른 기간 안 */
-  months: Array<{ label: string; on: boolean; sales: DocAmount; purchase: DocAmount; in: number; out: number }>;
+  months: Array<{ label: string; on: boolean; sales: DocAmount; purchase: DocAmount; in: number; out: number; busy?: { sales: boolean; purchase: boolean } }>;
   /** 순위. null이면 이 기간 순위를 받지 못했다(폰 사본은 마지막 달에서 끝나는 기간만 싣는다). 그 묶음을 그리지 않는다 */
   partnersSale: ReportDocPartners | null;
   partnersPurchase: ReportDocPartners | null;
@@ -185,6 +185,7 @@ dt.t,dd.t{color:${C.ink};font-weight:700}
 .legend{display:flex;gap:12px;color:${C.ink2}}
 .legend span{display:flex;align-items:center;gap:6px}
 .mix{display:grid;grid-template-columns:96px 1fr;gap:16px;align-items:center}
+.mix .e{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal}
 .ranks{display:flex;flex-direction:column;gap:8px}
 .rank{display:grid;grid-template-columns:minmax(0,1fr) auto 42px;column-gap:8px;row-gap:4px;align-items:center}
 .e{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -212,7 +213,8 @@ dt.t,dd.t{color:${C.ink};font-weight:700}
 .why>div{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border-radius:10px;background:${C.canvas}}
 .why .k{color:${C.ink2};overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .why .v{font-weight:700}
-.foot{margin-top:4px;break-inside:avoid;display:flex;justify-content:space-between;color:${C.ink3};padding-top:4px}`;
+.end{display:flex;flex-direction:column;gap:12px;break-inside:avoid}
+.foot{margin-top:4px;display:flex;justify-content:space-between;color:${C.ink3};padding-top:4px}`;
 
 const card = (title: string, body: string, side = '') => `<section class="card"><div class="hd"><h2>${title.startsWith('<') ? title : esc(title)}</h2>${side}</div>${body}</section>`;
 const dot = (color: string) => `<i class="dot" style="background:${color}"></i>`;
@@ -250,22 +252,30 @@ function niceStep(max: number): number {
 
 function chart(d: ReportDoc): string {
   const ms = d.months;
-  const most = Math.max(1, ...ms.flatMap((m) => [m.sales ?? 0, m.purchase ?? 0]));
-  const step = niceStep(most);
+  const values = ms.flatMap((m) => [m.sales ?? 0, m.purchase ?? 0]);
+  const most = Math.max(1, ...values);
+  const least = Math.min(0, ...values);
+  const step = niceStep(most - least);
   const topV = step * Math.ceil(most / step);
+  const lowV = step * Math.floor(least / step);
   const W = 738 - 32;
   const AX = 46;
-  const H = 168;
-  const top = 18;
+  const BUSY = 9;
+  const H = 156;
+  const top = 30;
   const base = top + H;
   const col = (W - AX) / Math.max(1, ms.length);
   const bw = ms.length > 8 ? 12 : 20;
-  const y = (v: number) => base - (v / topV) * H;
-  const h = (v: DocAmount) => (v !== null && v > 0 ? Math.max(2, (v / topV) * H) : 0);
+  const y = (v: number) => base - ((v - lowV) / (topV - lowV)) * H;
+  const zero = y(0);
+  const h = (v: DocAmount) => (v ? Math.max(2, Math.abs(y(v) - zero)) : 0);
+  const rise = (v: DocAmount) => (v !== null && v > 0 ? h(v) : 0);
+  const bar = (v: DocAmount, x: number, t: Tone, busy = false) =>
+    `<rect x="${x.toFixed(1)}" y="${(zero - rise(v)).toFixed(1)}" width="${bw}" height="${h(v).toFixed(1)}" rx="3" fill="${tone(t, 0)}"/>${busy ? `<rect x="${(x + 0.5).toFixed(1)}" y="${(zero - rise(v) - BUSY).toFixed(1)}" width="${bw - 1}" height="${BUSY}" rx="3" fill="none" stroke="${tone(t, 0)}" stroke-dasharray="2.5 2"/>` : ''}`;
   // 이번 기간의 남은 달(값 없음) 앞, 마지막으로 값이 있는 달을 굵게
   const known = ms.map((m) => m.sales !== null || m.purchase !== null);
   const cur = known.lastIndexOf(true) >= 0 ? known.lastIndexOf(true) : ms.length - 1;
-  const ticks = Array.from({ length: Math.round(topV / step) + 1 }, (_, i) => i * step);
+  const ticks = Array.from({ length: Math.round((topV - lowV) / step) + 1 }, (_, i) => lowV + i * step);
   const grid = ticks
     .map((v) => `<line x1="${AX}" x2="${W}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="${C.sunken}" stroke-width="1"/><text x="${AX - 8}" y="${(y(v) + 3.5).toFixed(1)}" text-anchor="end" font-size="9" fill="${C.ink3}">${v ? esc(shortWon(v).replace(/([만억조])원$/, '$1')) : '0'}</text>`)
     .join('');
@@ -274,11 +284,10 @@ function chart(d: ReportDoc): string {
       const on = i === cur;
       const cx = AX + col * i + col / 2;
       const op = m.on ? '' : ' opacity="0.45"';
-      const hs = h(m.sales);
-      const hb = h(m.purchase);
-      return `<g><g${op}><rect x="${(cx - bw - 2).toFixed(1)}" y="${(base - hs).toFixed(1)}" width="${bw}" height="${hs.toFixed(1)}" rx="3" fill="${tone('sale', 0)}"/><rect x="${(cx + 2).toFixed(1)}" y="${(base - hb).toFixed(1)}" width="${bw}" height="${hb.toFixed(1)}" rx="3" fill="${tone('buy', 0)}"/></g>`
+      const lift = Math.max(rise(m.sales), rise(m.purchase)) + (m.busy?.sales || m.busy?.purchase ? BUSY : 0);
+      return `<g><g${op}>${bar(m.sales, cx - bw - 2, 'sale', m.busy?.sales)}${bar(m.purchase, cx + 2, 'buy', m.busy?.purchase)}</g>`
         + `<text x="${cx.toFixed(1)}" y="${base + 16}" text-anchor="middle" font-size="10" fill="${on ? C.ink : m.on ? C.ink2 : C.ink3}"${on ? ' font-weight="700"' : ''}>${esc(m.label)}</text>`
-        + (m.sales ? `<text x="${cx.toFixed(1)}" y="${(base - Math.max(hs, hb) - 5).toFixed(1)}" text-anchor="middle" font-size="9"${on ? ' font-weight="700"' : ''} fill="${on ? C.ink : m.on ? C.ink2 : C.ink3}">${esc(shortWon(m.sales))}</text>` : '')
+        + (m.sales ? `<text x="${cx.toFixed(1)}" y="${(zero - lift - 5).toFixed(1)}" text-anchor="middle" font-size="9"${on ? ' font-weight="700"' : ''} fill="${on ? C.ink : m.on ? C.ink2 : C.ink3}">${esc(shortWon(m.sales))}</text>` : '')
         + '</g>';
     })
     .join('');
@@ -316,14 +325,14 @@ function whereCard(title: string, t: Tone, partners: ReportDocPartners | null, r
   const folded = partners.rows.slice(3);
   const restN = folded.length + (partners.rest?.n ?? 0);
   const restAmount = folded.reduce((a, x) => a + x.amount, 0) + (partners.rest?.amount ?? 0);
-  const other = rows.filter((l) => l.label !== '세금계산서').reduce((a, l) => a + Math.max(0, l.amount ?? 0), 0);
+  const other = rows.filter((l) => l.label !== '세금계산서').reduce((a, l) => a + (l.amount ?? 0), 0);
   const parts: Array<[string, number, number]> = [
     ...top.map((x, i): [string, number, number] => [x.name, x.amount, i]),
-    ...(restAmount > 0 ? [[`그 밖에 ${num(restN)}곳`, restAmount, 3] as [string, number, number]] : []),
-    ...(other > 0 ? [[otherLabel, other, 4] as [string, number, number]] : []),
-  ].filter(([, v]) => v > 0);
+    ...(restAmount ? [[`그 밖에 ${num(restN)}곳`, restAmount, 3] as [string, number, number]] : []),
+    ...(other ? [[otherLabel, other, 4] as [string, number, number]] : []),
+  ].filter(([, v]) => v);
   if (!parts.length) return '';
-  const sum = parts.reduce((a, [, v]) => a + v, 0);
+  const sum = parts.reduce((a, [, v]) => a + Math.max(0, v), 0);
   const kv = parts.map(([label, v, c]) => `<dt>${dot(WHERE[t][c]!)}<span class="e">${esc(label)}</span> <span class="nw">${pct(v / sum)}</span></dt><dd>${bigWon(v)}</dd>`).join('');
   return card(title, `<div class="mix">${ring(parts.map(([, v]) => v), t, (i) => WHERE[t][parts[i]![2]]!)}<dl>${kv}</dl></div>`);
 }
@@ -352,6 +361,8 @@ function netRows(b: ReportDoc['bank']): string {
   return `<dt class="t">${b.net < 0 ? '줄어든 돈' : '늘어난 돈'}</dt><dd class="t">${bigWon(Math.abs(b.net))}</dd>${own}`;
 }
 
+const BANK_EMPTY = '<dl><dt>들어온 돈</dt><dd>-</dd><dt>나간 돈</dt><dd>-</dd><dt class="t">늘어난 돈</dt><dd class="t">-</dd></dl>';
+
 function bankCard(d: ReportDoc): string {
   if (d.bankLinked === false) return card('통장', '<span class="sub">계좌를 연결하면 들어온 돈과 나간 돈이 보여요</span>');
   const most = Math.max(1, d.bank.in, d.bank.out);
@@ -363,7 +374,7 @@ function bankCard(d: ReportDoc): string {
   const balTotal = d.balances.length && d.balances.every((b) => b.amount !== null) ? d.balances.reduce((s, b) => s + (b.amount ?? 0), 0) : null;
   const bal = d.balances.length ? `<dt>지금 잔액 ${num(d.balances.length)}곳${d.balanceDay ? ` ${esc(d.balanceDay)}` : ''}</dt><dd${balTotal === null ? ' class="u"' : ''}>${won(balTotal)}</dd>` : '';
   const gaps = (d.bankGaps ?? []).map((g) => `<div class="sub">${esc(g)}</div>`).join('');
-  if (d.bankKnown === false) return card('통장', `<dl><dt>들어온 돈</dt><dd class="u">확인 못 함</dd><dt>나간 돈</dt><dd class="u">확인 못 함</dd><dt class="t">늘어난 돈</dt><dd class="t u">확인 못 함</dd></dl>${gaps}`);
+  if (d.bankKnown === false) return card('통장', `${BANK_EMPTY}${gaps}`);
   return card(
     '통장',
     `${gaps}<div class="bank">${bar('들어온 돈', d.bankIn, d.bank.in, 'sale')}${bar('나간 돈', d.bankOut, d.bank.out, 'buy')}</div><dl>${legend(d.bankIn, 'sale')}${legend(d.bankOut, 'buy')}${netRows(d.bank)}${bal}</dl>`,
@@ -383,7 +394,7 @@ export function reportDocHtml(d: ReportDoc, opts: { fonts?: ReportDocFonts } = {
   const third = d.vat
     ? vatCard(d.vat)
     : d.bankKnown === false || d.bankLinked === false
-      ? card('통장', `<dl><dt>들어온 돈</dt><dd class="u">확인 못 함</dd><dt>나간 돈</dt><dd class="u">확인 못 함</dd><dt class="t">늘어난 돈</dt><dd class="t u">확인 못 함</dd></dl>`)
+      ? card('통장', BANK_EMPTY)
       : card('통장', `<dl><dt>들어온 돈</dt><dd>${bigWon(d.bank.in)}</dd><dt>나간 돈</dt><dd>${bigWon(d.bank.out)}</dd>${netRows(d.bank)}</dl>`);
   const pairs = [
     `<div class="g2">${rankCard('많이 판 품목', 'sale', d.itemsSale, '이 기간 품목이 없어요', (x) => [x.name, `${num(x.count)}건`])}${d.receivable ? (d.bankLinked === false ? card('받을 돈', '<span class="sub">통장을 연결하면 보여요</span>') : receivableCard(d.receivable)) : ''}</div>`,
@@ -395,7 +406,8 @@ export function reportDocHtml(d: ReportDoc, opts: { fonts?: ReportDocFonts } = {
 ${chart(d)}
 ${d.why ? card(d.why.title, `<div class="why">${d.why.rows.map((x) => `<div><span class="k">${esc(x.label)}</span><span class="v">${x.delta > 0 ? '+' : '−'}${esc(shortWon(Math.abs(x.delta)))}</span></div>`).join('')}</div>`) : ''}
 <div class="g2">${whereCard('매출은 어디서', 'sale', d.partnersSale, d.sales, '카드와 현금 손님')}${whereCard('매입은 어디로', 'buy', d.partnersPurchase, d.purchase, '카드, 영수증, 급여')}</div>
-${pairs.join('\n')}
-<div class="foot"><span>택스오프</span><span>${esc(d.period)}</span></div>
+${pairs[0]}
+<div class="end">${pairs[1]}
+<div class="foot"><span>택스오프</span><span>${esc(d.period)}</span></div></div>
 </div></body></html>`;
 }
