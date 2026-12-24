@@ -884,11 +884,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const bind: OneShotInputBind = { runId: r.runId, kind: r.kind, scope: r.scope };
     secretAsk = { reqId: randomUUID().slice(0, 18), bind };
     const label = SECRET_LABELS[r.kind];
-    const note = r.kind !== 'cert_password'
-      ? '이번 실행에서 한 번만 쓰고 저장하지 않아요.'
-      : certPwWrongRun === r.runId
-        ? '방금 넣은 비밀번호가 홈택스에서 맞지 않았어요. 여러 번 틀리면 인증서가 잠길 수 있어요.'
-        : '처음 한 번만 넣으면 이 PC 금고에 두고 다음부터 묻지 않아요.';
+    const note = r.kind === 'cert_password' && certPwWrongRun === r.runId ? '방금 넣은 비밀번호가 홈택스에서 맞지 않았어요. 여러 번 틀리면 인증서가 잠길 수 있어요.' : undefined;
     send({ type: 'secretAsk', reqId: secretAsk.reqId, state: 'open', runId: r.runId, kind: r.kind, label, note, wrong: certPwWrongRun === r.runId, report: !!reportSync?.runId && reportSync.runId === r.runId, find: !!bizFind.runId && bizFind.runId === r.runId });
     if (win.isMinimized()) win.restore();
     if (!win.isVisible()) win.show();

@@ -1,4 +1,4 @@
-import { digitsOnly, selectArrow } from './fields.js';
+import { digitsOnly, field, selectInput, textInput } from './fields.js';
 import { btn, h } from './shell-views.js';
 import { actions, pickModal } from './shell-ui.js';
 
@@ -38,22 +38,32 @@ export const simpleDraft = () => ({ provider: 'kakao', name: '', birth: '', phon
 export const simpleIdentity = (d) => ({ provider: d.provider, name: d.name.trim(), birth: digitsOnly(d.birth), phone: digitsOnly(d.phone), ...(d.provider === 'pass' ? { carrier: d.carrier } : {}) });
 
 export function simpleForm({ id, attrs, draft: d, busy, onRequest, onCancel, rerender }) {
-  const box = (label, input) => h('label', { class: 'modal-field' }, h('span', { class: 'sx-meta' }, label), h('span', { class: 'pw-box' }, input, input.tagName === 'SELECT' ? selectArrow() : null));
-  const text = (k, label, placeholder, max, more = {}) => {
-    const input = h('input', { type: 'text', class: 'modal-input', autocomplete: 'off', spellcheck: 'false', maxlength: max, placeholder, 'data-auth': k, ...more });
-    input.value = d[k];
-    input.addEventListener('input', () => (d[k] = input.value));
-    input.addEventListener('keydown', (e) => e.key === 'Enter' && !e.isComposing && e.keyCode !== 229 && onRequest());
-    return box(label, input);
-  };
-  const pick = (k, options, label) => {
-    const sel = h('select', { class: 'modal-input', 'data-auth': k }, ...options.map(([v, t]) => h('option', { value: v, selected: v === d[k] ? true : null }, t)));
-    sel.addEventListener('change', () => {
-      d[k] = sel.value;
-      rerender();
+  const text = (k, label, placeholder, max, more = {}) =>
+    field({
+      label,
+      input: textInput({
+        value: d[k],
+        max,
+        placeholder,
+        spellcheck: 'false',
+        'data-auth': k,
+        ...more,
+        oninput: (e) => (d[k] = e.target.value),
+        onkeydown: (e) => e.key === 'Enter' && !e.isComposing && e.keyCode !== 229 && onRequest(),
+      }),
     });
-    return box(label, sel);
-  };
+  const pick = (k, options, label) =>
+    field({
+      label,
+      input: selectInput(options, {
+        value: d[k],
+        'data-auth': k,
+        onchange: (e) => {
+          d[k] = e.target.value;
+          rerender();
+        },
+      }),
+    });
   return pickModal(
     { id, title: '간편인증에 쓸 정보를 넣어 주세요', attrs: { tabindex: null, ...attrs } },
     h(

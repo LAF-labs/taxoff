@@ -5,7 +5,7 @@
 import { atText, bigWon, btn, clockText, cpGroup, dayText, detailHead, emptyState, h, icon, iconBtn, josa, kstToday, listGroup, listRow, monthStep, note, num, pageBack, pageHero, pageTabs, replyOptions, shortWon, won as exactWon } from './shell-views.js';
 import { actions, modal } from './shell-ui.js';
 import { findBox, findIn } from './shell-lists.js';
-import { accountInput, amountInput, amountOf, checkFields, dateInput, field, keys, LIMITS, selectInput, textInput } from './fields.js';
+import { accountInput, amountInput, amountOf, checkFields, dateInput, field, fieldBox, keys, LIMITS, selectInput, textInput } from './fields.js';
 
 const won = bigWon;
 const md = (iso) => dayText(iso) ?? '—';
@@ -1287,10 +1287,10 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     };
     const roleSel = (i, name) => {
       const cur = Object.entries(s.cols).find(([r, v]) => r !== 'headerRow' && v === i)?.[0] ?? '';
-      return h(
-        'select',
-        {
-          class: 'doc-in',
+      return fieldBox(
+        selectInput([['', '쓰지 않음'], ...Object.entries(ROLE_LABEL)], {
+          value: cur,
+          compact: true,
           'data-col': String(i),
           'aria-label': `${name} 열은 무엇인가요`,
           onchange: async (e) => {
@@ -1298,9 +1298,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
             if (e.target.value) s.cols[e.target.value] = i;
             await repreview();
           },
-        },
-        h('option', { value: '' }, '쓰지 않음'),
-        ...Object.entries(ROLE_LABEL).map(([r, label]) => h('option', { value: r, selected: cur === r }, label)),
+        }),
       );
     };
     return h(

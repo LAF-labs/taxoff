@@ -1096,14 +1096,14 @@ function onSecretAsk(ev) {
   if (state.view !== 'chat') void go('chat');
   const input = vaultSecret({ ask: ev.reqId, 'aria-label': ev.label || '비밀번호' });
   const msg = h('p', { class: 'sx-meta secret-ask-msg', role: 'status' });
-  const send = h('button', { type: 'submit', class: 'sx-btn sx-btn-primary' }, '넘기기');
+  const send = h('button', { type: 'submit', class: 'sx-btn sx-btn-primary' }, '넣기');
   const cancel = h('button', { type: 'button', class: 'sx-btn sx-btn-quiet', 'data-act': 'secret-cancel' }, '취소');
   const form = h('form', { class: 'secret-ask-form', autocomplete: 'off' }, fieldBox(input), send, cancel);
   const box = h(
     'div',
     { class: 'sx-app secret-ask', 'data-secret-ask': ev.reqId, 'data-label': ev.label || '비밀번호' },
-    h('p', { class: 'secret-ask-q' }, ev.kind === 'cert_password' ? '공동인증서 비밀번호를 입력해 주세요' : `${ev.label || '비밀번호'}를 입력해 주세요`),
-    h('p', { class: 'sx-meta' }, ev.note || ''),
+    h('p', { class: 'secret-ask-q' }, ev.kind === 'cert_password' ? '공동인증서 비밀번호를 넣어 주세요' : `${ev.label || '비밀번호'}를 넣어 주세요`),
+    ev.note ? h('p', { class: 'sx-meta' }, ev.note) : null,
     form,
     msg,
   );
@@ -2723,7 +2723,7 @@ function bizView() {
 }
 
 const PAST = {
-  issued: { status: 'done', result: '완료', hometax: '전자세금계산서 1건 발급' },
+  issued: { status: 'done', result: '발급 완료', hometax: '전자세금계산서 1건 발급' },
   unsure: { status: 'attention', result: '확인 필요', hometax: '발급됐는지 확인하지 못함' },
   not_issued: { status: 'stopped', result: '발급 안 함', hometax: '발급하지 않음' },
   stopped_before_gate: { status: 'stopped', result: '승인 전에 멈춤', hometax: '발급하지 않음(승인 전에 앱이 꺼짐)' },
@@ -2747,7 +2747,7 @@ function activityRows() {
   }
   for (const p of state.boot.past ?? []) {
     if (state.runs.has(p.runId)) continue;
-    rows.push({ id: `past-${p.runId}`, past: p, day: p.day, hm: p.time, what: `${p.amendOf ? '수정세금계산서' : '세금계산서'} ${p.who ?? '거래처 정보 없음'}`, portal: '홈택스', status: PAST[p.kind].status, result: p.amend ?? PAST[p.kind].result });
+    rows.push({ id: `past-${p.runId}`, past: p, day: p.day, hm: p.time, what: [p.who, p.amendOf ? '수정세금계산서' : '세금계산서'].filter(Boolean).join(' '), portal: '홈택스', status: PAST[p.kind].status, result: p.amend ?? PAST[p.kind].result });
   }
   return rows.sort((a, b) => `${b.day ?? ''} ${b.hm ?? ''}`.localeCompare(`${a.day ?? ''} ${a.hm ?? ''}`));
 }
@@ -3610,12 +3610,10 @@ function passwordModal() {
       id: 'pw',
       title: '열기 암호 넣기',
       onClose: cancelPassword,
-      subtitle: h('p', { class: 'sx-body-sm' }, '이 PDF에 열기 암호가 걸려 있어요. 암호는 이번에 열 때만 쓰고 저장하지 않아요.'),
       attrs: { tabindex: null, 'data-doc-password': '' },
     },
     field({ label: 'PDF 열기 암호', input }),
     imp.wrong ? note('암호가 맞지 않아요. 다시 넣어 주세요.', true) : null,
-    h('div', { class: 'modal-note' }, icon('lock'), h('span', {}, '이 PC 안에서만 열어요. 암호와 파일 내용은 모델과 우리 서버로 보내지 않아요.')),
     actions(btn('열기', submit, 'sx-btn-primary', { 'data-act': 'doc-password' }), btn('취소', cancelPassword, 'sx-btn-quiet', { 'data-act': 'doc-password-cancel' })),
   );
 }

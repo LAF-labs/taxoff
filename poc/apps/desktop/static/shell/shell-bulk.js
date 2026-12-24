@@ -303,7 +303,7 @@ export function createBulk(ctx) {
       h(
         'article',
         { class: 'sx-card bk-appr' },
-        h('div', { class: 'sx-card-hd' }, titleWithIcon('doc', `세금계산서 ${s.ready}건`, 'wait'), h('span', { class: 'bk-state' }, '승인 대기')),
+        h('div', { class: 'sx-card-hd' }, titleWithIcon('doc', `세금계산서 ${s.ready}건`, 'wait')),
         h('p', { class: 'bk-sum' }, won(s.total)),
         h(
           'div',
@@ -320,7 +320,7 @@ export function createBulk(ctx) {
           { class: 'sx-actions' },
           btn('승인하고 발급', () => approve(b), 'sx-btn-approve', { 'data-act': 'bulk-approve' }),
           btn('자세히 보기', () => openDetail(b), '', { 'data-act': 'bulk-detail' }),
-          btn('중지', () => stop(b), '', { 'data-act': 'bulk-stop' }),
+          btn('취소', () => stop(b), '', { 'data-act': 'bulk-stop' }),
         ),
       ),
     );

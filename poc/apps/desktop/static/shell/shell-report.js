@@ -818,12 +818,8 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
   }
 
   function mix(d) {
-    return h(
-      'div',
-      { class: 'rp-grid2' },
-      mixCard(d, '매출은 어디서', 'sale'),
-      mixCard(d, '매입은 어디로', 'purchase'),
-    );
+    const cards = [mixCard(d, '매출은 어디서', 'sale'), mixCard(d, '매입은 어디로', 'purchase')].filter(Boolean);
+    return cards.length ? h('div', { class: 'rp-grid2' }, ...cards) : null;
   }
 
   const pct = (share) => `${Math.round(share * 100)}%`;
