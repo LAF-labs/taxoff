@@ -825,7 +825,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     bar.close(reason, reqId);
   });
 
-  const secrets = new SecretWindowCoordinator((runId) => runs.isActive(runId) || bankWebRuns.isOpen(runId));
+  const secrets = new SecretWindowCoordinator((runId) => runs.isActive(runId) || bankWebRuns.isOpen(runId) || bizFind.runId === runId || reportSync?.runId === runId);
   let runChromePid = 0;
   const appToFront = () => {
     if (win.isDestroyed()) return;
@@ -1253,7 +1253,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       return;
     }
     if (name === 'keypad.read_needed') return void answerKeypadRead(data);
-    if (name === 'secret.needed') return openSecret(data);
+    if (name === 'secret.needed') return reportSync?.passwordNeeded((data as { runId?: unknown } | null)?.runId) ? undefined : openSecret(data);
     if (name === 'secret.ask_closed') {
       const d = data as { runId?: unknown; kind?: unknown } | null;
       if (secretAsk && secretAsk.bind.runId === d?.runId && secretAsk.bind.kind === d?.kind) {
@@ -1270,7 +1270,9 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (secrets.open?.runId === run.id && !runs.isActive(run.id)) closeSecret();
   });
   host.on('exit', (who: string) => {
-    if (who === 'engine') bar.close('engine_exit');
+    if (who !== 'engine') return;
+    bar.close('engine_exit');
+    closeSecret();
   });
   runs.on('gate', (runId: string, req) => {
     if (runs.get(runId)?.rehearsal) {
@@ -1908,12 +1910,14 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     });
   };
   let nextUp: string | null = null;
+  const sameAs = new Set<string>();
   const queueIfBusy = (id: string): boolean => {
     const active = runs.activeRun();
     const d = runs.get(id);
     if (!active || !d || active.id === id) return false;
     if (!active.cert && !d.cert && active.counterparty.id === d.counterparty.id && active.supply === d.supply && active.item === d.item && active.vat === d.vat && active.email.value === d.email.value) {
       log.event('main.prepare_same', {});
+      sameAs.add(id);
       runs.say(id, SAME_NOTE);
       return true;
     }
@@ -1940,6 +1944,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     }
     return true;
   };
+  runs.on('update', () => {
+    if (runs.anyActive()) return;
+    const same = [...sameAs];
+    sameAs.clear();
+    for (const id of same) runs.unsay(id, SAME_NOTE);
+  });
   runs.on('update', () => {
     if (!nextUp || runs.anyActive()) return;
     const id = nextUp;
@@ -2786,6 +2796,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   };
   host.on('run', (e: { runId?: string; type?: string; code?: string; why?: string }) => {
     if (e.type === 'secret' && typeof e.runId === 'string' && typeof e.why === 'string') certPwWrongRun = e.why === 'password_wrong' || e.why === 'retry_limit' ? e.runId : null;
+    if (e.type === 'end' && e.runId && secrets.open?.runId === e.runId) closeSecret();
     if ((e.type === 'handoff' || e.type === 'end') && (e.code === 'sign.password_wrong' || e.code === 'sign.password_retry_limit')) void certMemory.forget(e.code);
   });
   const myCerts = async () => {

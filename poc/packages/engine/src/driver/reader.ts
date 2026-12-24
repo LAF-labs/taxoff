@@ -97,16 +97,9 @@ export class PlaywrightPageReader implements PageReader {
     const after = c.kind === 'role' && c.after ? await this.onlyVisible(f.getByTitle(c.after, { exact: true }).or(f.getByLabel(c.after, { exact: true }))) : null;
     if (c.kind === 'role' && c.after && !after) return [];
     const out: ElementRef[] = [];
-    let n: number;
-    try {
-      n = await loc.count();
-    } catch {
-      return [];
-    }
-    for (let i = 0; i < n; i++) {
+    const found = await loc.elementHandles().catch(() => []);
+    for (const [i, h] of found.entries()) {
       const nth = loc.nth(i);
-      const h = await nth.elementHandle({ timeout: this.timeoutMs }).catch(() => null);
-      if (!h) continue;
       if (scope) {
         const inside = await scope.evaluate((w, e) => w !== e && w.contains(e), h).catch(() => false);
         if (!inside) {
@@ -121,7 +114,10 @@ export class PlaywrightPageReader implements PageReader {
       const ref = `e${this.next++}`;
       this.held.set(ref, { handle: h, loc: nth });
       out.push({ ref });
-      if (after) break;
+      if (after) {
+        await Promise.all(found.slice(i + 1).map((x) => x.dispose().catch(() => {})));
+        break;
+      }
     }
     await after?.dispose().catch(() => {});
     return out;
@@ -212,19 +208,18 @@ export class PlaywrightPageReader implements PageReader {
   }
 
   private current(h: Held): Promise<boolean> {
-    return h.loc.evaluate((a, b) => a === b, h.handle).catch(() => false);
+    return h.loc.evaluateAll(([a], b) => a === b, h.handle).catch(() => false);
   }
 
   async listRole(frame: string, role: string): Promise<Array<{ el: ElementRef; name: string; id: string | null; visible: boolean; enabled: boolean }>> {
     const f = this.frame(frame);
     if (!f) return [];
     const loc = f.getByRole(role as Parameters<Frame['getByRole']>[0]);
-    const n = await loc.count().catch(() => 0);
+    const found = await loc.elementHandles().catch(() => []);
+    await Promise.all(found.splice(200).map((x) => x.dispose().catch(() => {})));
     const out: Array<{ el: ElementRef; name: string; id: string | null; visible: boolean; enabled: boolean }> = [];
-    for (let i = 0; i < Math.min(n, 200); i++) {
+    for (const [i, h] of found.entries()) {
       const nth = loc.nth(i);
-      const h = await nth.elementHandle({ timeout: this.timeoutMs }).catch(() => null);
-      if (!h) continue;
       const meta = await h.evaluate((e) => ({ id: (e as Element).id || null, password: (e as HTMLInputElement).type === 'password' })).catch(() => null);
       if (!meta || meta.password) {
         await h.dispose().catch(() => {});

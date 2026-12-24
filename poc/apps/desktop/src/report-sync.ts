@@ -42,7 +42,7 @@ export interface ReportSimpleIdentity {
   carrier?: string;
 }
 export type ReportSyncResult = 'done' | 'failed' | 'not_due' | 'busy' | 'setup' | 'no_password' | 'password_wrong' | 'password_locked' | 'cert_expired' | 'simple_auth' | 'stopped' | 'yielded' | 'not_live';
-const HANDOFF_RESULT: Readonly<Record<string, ReportSyncResult>> = { 'sign.password_wrong': 'password_wrong', 'sign.password_retry_limit': 'password_locked' };
+const HANDOFF_RESULT: Readonly<Record<string, ReportSyncResult>> = { 'sign.password_needed': 'no_password', 'sign.password_wrong': 'password_wrong', 'sign.password_retry_limit': 'password_locked' };
 
 export interface ReportSyncPorts {
   /** 엔진이 준비될 때까지 기다린다. */
@@ -74,6 +74,7 @@ export class ReportSync {
   #why: ReportSyncWhy | null = null;
   #runId: string | null = null;
   #yield = false;
+  #handedOff = '';
   #unlocks = 0;
   #progress: ReportSyncProgress | null = null;
   #base: ReportSyncProgress | null = null;
@@ -170,6 +171,18 @@ export class ReportSync {
     this.#turn(null);
   }
 
+  /** 스스로 시작한 받기가 비밀번호를 물으면 답할 사람이 없으니 멈춘다. 멈췄으면 true. */
+  passwordNeeded(runId: unknown): boolean {
+    if (!this.#runId || runId !== this.#runId || this.#why === 'human') return false;
+    this.#handOff('sign.password_needed');
+    return true;
+  }
+
+  #handOff(code: string): void {
+    this.#handedOff ||= code;
+    void this.#o.rpc('run.stop', { runId: this.#runId }).catch(() => {});
+  }
+
   /** 사람이 홈택스 일을 시작한다. 돌고 있는 받기를 멈추고 끝날 때까지 기다린다. 남은 구간은 다음 받기가 이어 받는다. */
   async stop(): Promise<void> {
     const p = this.#running;
@@ -198,6 +211,7 @@ export class ReportSync {
   #start(why: ReportSyncWhy, always: boolean, read: PlanStep[] | null, consent: boolean, signIn = false): Promise<ReportSyncResult> {
     if (this.#running) return Promise.resolve('busy');
     this.#yield = false;
+    this.#handedOff = '';
     this.#why = why;
     const p = this.#run(why, always, read, consent, signIn).finally(() => {
       if (this.#running === p) {
@@ -254,7 +268,6 @@ export class ReportSync {
     });
     let off = () => {};
     let cap: ReturnType<typeof setTimeout> | undefined;
-    let handedOff = '';
     try {
       // unlock 실행은 금고가 풀기 뒤 120초 안, 풀기 한 번에 한 번만 연다(unlock_expired면 이번 풀기로는 받지 않는다)
       await o.control('run.begin', why === 'unlock' ? { runId, trigger: 'unlock', playbook: REPORT_PLAYBOOK } : { runId, trigger: 'local' });
@@ -267,13 +280,8 @@ export class ReportSync {
         cap.unref?.();
         off = o.onRun((e) => {
           if (e.runId !== undefined && e.runId !== runId) return;
-          if (e.type === 'handoff' && why === 'human' && e.code === SIMPLE_AUTH_TURN && !handedOff) return void this.#simpleTurn(runId);
-          if (e.type === 'handoff' && !handedOff) {
-            // 사람 손이 필요한 곳(간편인증 등)이다. 카드가 없어 아무도 답하지 못하니, 실행 자리를 잡고 기다리지 않고 멈춘다.
-            handedOff = e.code || 'handoff';
-            void o.rpc('run.stop', { runId }).catch(() => {});
-            return;
-          }
+          if (e.type === 'handoff' && why === 'human' && e.code === SIMPLE_AUTH_TURN && !this.#handedOff) return void this.#simpleTurn(runId);
+          if (e.type === 'handoff' && !this.#handedOff) return this.#handOff(e.code || 'handoff');
           if (e.type === 'progress' && typeof e.done === 'number') {
             if (e.ok === false) failedAt.add(e.done - 1);
             this.#proven();
@@ -290,7 +298,7 @@ export class ReportSync {
       await o.rpc('run.startReport', { runId, plan: plan.steps, trigger: read ? 'run' : why });
       if (this.#yield) void o.rpc('run.stop', { runId }).catch(() => {});
       const e = await ended;
-      if (handedOff) return out(HANDOFF_RESULT[handedOff] ?? 'failed', { steps: plan.steps.length, code: handedOff.slice(0, 60) });
+      if (this.#handedOff) return out(HANDOFF_RESULT[this.#handedOff] ?? 'failed', { steps: plan.steps.length, code: this.#handedOff.slice(0, 60) });
       return out(this.#yield ? 'yielded' : e.status === 'success' || e.status === 'completed_with_issues' ? 'done' : e.status === 'stopped' ? 'stopped' : 'failed', { steps: plan.steps.length, ...(e.code ? { code: e.code.slice(0, 60) } : {}) });
     } catch (e) {
       return out('failed', { code: String((e as Error)?.message ?? 'error').slice(0, 60) });
