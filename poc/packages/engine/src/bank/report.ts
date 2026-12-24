@@ -137,7 +137,7 @@ export interface ReportVat {
   soFar: { sale: number | null; purchase: number | null };
   /** 낼 부가세 어림(vatNet). 음수면 돌려받는다. 매출 쪽과 매입 쪽 자료를 다 받았을 때만 있고, 하나라도 못 받았으면 null. 금액으로 말해도 되는 것은 이 칸뿐이다 */
   due: number | null;
-  /** 매출 쪽(세금계산서, 카드 매출, 현금영수증)과 매입 쪽(세금계산서, 사업용 카드, 현금영수증) 자료를 기간 끝까지 다 받았나. saleAll, purchaseAll은 받은 것만 더한 값이다 */
+  /** 매출 쪽(세금계산서, 카드 매출, 현금영수증)과 매입 쪽(세금계산서, 사업용 카드, 현금영수증) 자료를 신고 기간 끝까지 다 받았나. saleAll, purchaseAll은 받은 것만 더한 값이다 */
   saleComplete: boolean;
   purchaseComplete: boolean;
   /** 신고 기간 끝까지의 자료가 다 들어오는 날. 날짜로 말할 수 없으면(받기를 못 했다 등) null */
@@ -173,7 +173,7 @@ export interface ReportResult {
   sales: ReportSales;
   purchase: ReportPurchase;
   bank: ReportBank;
-  /** 바로 앞 같은 길이 기간의 합계(지난달보다). comparable이 false면 두 기간에 받은 자료가 달라 늘고 줄었다고 말하지 않는다. cardless면 이번 기간에 카드 자료가 아직 없는 달만큼 앞 기간에서도 카드 금액을 뺐다. sameDays는 이번 기간이 아직 끝나지 않아 앞 기간에서 같은 날수만 센 날들이고, 앞 기간 전체를 세면 null이다 */
+  /** 바로 앞 같은 길이 기간의 합계(지난달보다). comparable이 false면 두 기간에 받은 자료가 달라 늘고 줄었다고 말하지 않는다. cardless면 이번 기간에 카드 자료가 아직 없어 앞 기간에서도 카드 금액을 모두 뺐다. 앞 기간 일부 달의 카드만 빼야 하면 비교하지 않는다. sameDays는 이번 기간이 아직 끝나지 않아 앞 기간에서 같은 날수만 센 날들이고, 앞 기간 전체를 세면 null이다 */
   prev: { sales: Line; purchase: Line; comparable: { sales: boolean; purchase: boolean }; cardless: { sales: boolean; purchase: boolean }; sameDays: { from: string; to: string } | null };
   /** 앞 기간(lastYearSales는 작년 같은 달들)보다 얼마나 바뀌었나. 비교할 수 없으면 null */
   change: { sales: Change | null; purchase: Change | null; lastYearSales: Change | null };
@@ -389,7 +389,7 @@ function vatOf(input: ReportInput, cfMonth: (m: string) => CashFlowMonth, month:
  * 첫 달부터 받지 못했거나 공제여부를 모르는 줄이 있으면 null이다.
  * cardSales·cashReceiptsIn은 카드 매출과 현금영수증 매출의 부가세다. 카드 매출은 합계만 오니 부가세가 든 금액의 11분의 1로 어림한다.
  * cashSales는 사장님이 넣은 현금 매출의 11분의 1이고, 넣은 것이 없으면 null이다.
- * saleComplete, purchaseComplete: 매출 쪽(세금계산서, 카드 매출, 현금영수증)과 매입 쪽(세금계산서, 사업용 카드, 현금영수증)을 기간 끝(through)까지 다 받았다. 아니면 낼 금액도 돌려받을 금액도 말할 수 없다.
+ * saleComplete, purchaseComplete: 매출 쪽(세금계산서, 카드 매출, 현금영수증)과 매입 쪽(세금계산서, 사업용 카드, 현금영수증)을 신고 기간 끝까지 다 받았다. 신고 기간이 끝나고 자료가 다 들어온 뒤에 지난 달을 고르면 그 달(through)까지 다 받았다. 아니면 낼 금액도 돌려받을 금액도 말할 수 없다.
  * saleSummed, purchaseSummed: 그 쪽에서 받은 줄을 모두 더했다.
  * nextArrival: 신고 기간 끝까지의 자료가 다 들어오는 날. 날짜로 말할 수 없는 것이 있으면 null이다.
  * prepaid: 개인이 그 기간 가운데 달(4월, 10월)에 예정고지로 냈을 수 있는 세액이 빠졌다.
@@ -492,21 +492,19 @@ function vatEstimate(input: ReportInput, cfMonth: (m: string) => CashFlowMonth, 
     channel('business_card', card.through === through, (a) => a.card !== null),
     channel('cash_receipt_out', cashReceipts.through === through, (a) => a.cashReceiptsOut !== null),
   ];
-  const arrivals = [...saleSide, ...purchaseSide].filter((c) => !c.have).flatMap((c) => (c.unknown.length ? c.unknown.map((m) => ({ kind: c.kind, day: arrivalOn(c.kind, m, input.today) })) : [{ kind: c.kind, day: null }]));
-  if (arrivals.length && through === input.today && through < to) {
-    for (const { kind } of [...saleSide, ...purchaseSide]) {
-      const day = arrivalOn(kind, p.lastM, input.today);
-      if (day) arrivals.push({ kind, day });
-    }
-  }
+  const periodEndArrivals = (side: typeof saleSide) =>
+    through < to ? side.map(({ kind }) => ({ kind, day: arrivalOn(kind, p.lastM, input.today) })).filter((a) => a.day !== null) : [];
+  const complete = (side: typeof saleSide) => side.every((c) => c.have) && !periodEndArrivals(side).length;
+  const missing = [...saleSide, ...purchaseSide].filter((c) => !c.have).flatMap((c) => (c.unknown.length ? c.unknown.map((m) => ({ kind: c.kind, day: arrivalOn(c.kind, m, input.today) })) : [{ kind: c.kind, day: null }]));
+  const arrivals = [...missing, ...periodEndArrivals(saleSide), ...periodEndArrivals(purchaseSide)];
   const latest = arrivals.length && arrivals.every((a) => a.day !== null) ? arrivals.sort((a, b) => a.day!.localeCompare(b.day!)).at(-1)! : null;
   return {
     half: p.half, final: p.final, corporate, from, to, through, deadline: p.deadline, sale, purchase,
     card: card.tax, cardThrough: card.through, cashReceipts: cashReceipts.tax, cashReceiptsThrough: cashReceipts.through,
     cardSales: cardSales.tax, cardSalesThrough: cardSales.through, cashReceiptsIn: cashReceiptsIn.tax, cashReceiptsInThrough: cashReceiptsIn.through,
     cashSales: cash.length ? Math.round(cash.reduce((t, c) => t + c.amount, 0) / 11) : null,
-    saleComplete: saleSide.every((c) => c.have),
-    purchaseComplete: purchaseSide.every((c) => c.have),
+    saleComplete: complete(saleSide),
+    purchaseComplete: complete(purchaseSide),
     saleSummed: cardSales.summed && cashReceiptsIn.summed,
     purchaseSummed: card.summed && cashReceipts.summed,
     nextArrival: latest?.day ?? null,
@@ -643,9 +641,11 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
     const cf = prevCf.map((m) => cut(m.month));
     if (side === 'sales' && sameDays && cardSalesCannotBeCut(cut, prevTo)) return { total: full, comparable: false, cardless: false };
     const total = monthLines(cf, input.regime === 'exempt')[side].total;
-    const dropped = total.amount !== full.amount;
-    if (dropped && !prevCf.some((m) => DAILY_KNOWN[side].some((known) => known(m.accrual)))) return { total: full, comparable: false, cardless: false };
-    return { total, comparable, cardless: dropped };
+    if (total.amount === full.amount) return { total, comparable, cardless: false };
+    const cardRemains = cf.some((m) => CARD[side].amount(m.accrual));
+    const onlyCardKnown = !prevCf.some((m) => DAILY_KNOWN[side].some((known) => known(m.accrual)));
+    if (cardRemains || onlyCardKnown) return { total: full, comparable: false, cardless: false };
+    return { total, comparable, cardless: true };
   };
   const prev = { sales: prevSide('sales'), purchase: prevSide('purchase') };
   const comparable = { sales: prev.sales.comparable, purchase: prev.purchase.comparable };
