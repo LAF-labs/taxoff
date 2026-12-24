@@ -515,8 +515,9 @@ function vatEstimate(input: ReportInput, cfMonth: (m: string) => CashFlowMonth, 
 }
 
 const bankThrough = (accounts: CfAccount[], to: string): string | null => {
-  if (!accounts.length || accounts.some((x) => !x.coverTo || x.ranges.every((r) => r.from > to))) return null;
-  const first = accounts.map((x) => x.coverTo!).sort()[0]!;
+  const begun = accounts.filter((x) => !x.coverTo || x.ranges.some((r) => r.from <= to));
+  if (!begun.length || begun.some((x) => !x.coverTo)) return null;
+  const first = begun.map((x) => x.coverTo!).sort()[0]!;
   return first < to ? first : to;
 };
 

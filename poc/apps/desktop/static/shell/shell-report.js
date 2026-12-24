@@ -888,9 +888,12 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
   function bankCard(d) {
     if (!d.bank.hasAccounts)
       return card('통장', h('p', {}, '계좌를 연결하면 들어온 돈과 나간 돈이 보여요'), h('div', { class: 'sx-actions' }, btn('계좌 연결', connectBank, 'sx-btn-quiet', { 'data-act': 'report-bank' })));
+    const acc = d.balance.accounts;
+    const balanceKnown = d.balance.total !== null && !d.balance.partial;
+    const balance = [`지금 잔액 ${num(acc.length)}곳`, balanceKnown ? won(d.balance.total) : '확인 못 함', balanceKnown ? {} : { state: 'unknown' }];
     const gaps = d.notes.filter((n) => n.kind === 'account_gap');
-    if (gaps.length && gaps.length >= d.balance.accounts.length && gaps.every((g) => !g.known))
-      return card('통장', kv([['들어온 돈', '-'], ['나간 돈', '-'], ['늘어난 돈', '-', { total: true }]]));
+    if (gaps.length && gaps.length >= acc.length && gaps.every((g) => !g.known))
+      return card('통장', kv([['들어온 돈', '-'], ['나간 돈', '-'], ['늘어난 돈', '-', { total: true }], ...(balanceKnown ? [balance] : [])]));
     const most = Math.max(1, d.bank.in, d.bank.out);
     const bar = (side, list, total, tone) => {
       const shown = list.filter(([k]) => d.bankLines[side][k]?.amount);
@@ -903,14 +906,13 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
       });
       return h('div', { class: 'rp-bank-row' }, h('span', {}, side === 'in' ? '들어온 돈' : '나간 돈'), h('div', { class: 'rp-bank-bar' }, wrap), h('span', { class: 'v' }, won(total)));
     };
-    const acc = d.balance.accounts;
     return card(
       '통장',
       h('div', { class: 'rp-bank' }, bar('in', IN, d.bank.in, 'sale'), bar('out', OUT, d.bank.out, 'buy')),
       kv([
         [d.bank.net < 0 ? '줄어든 돈' : '늘어난 돈', won(Math.abs(d.bank.net)), { total: true }],
         ...(d.bank.ownOut ? [[d.bank.ownOut > 0 ? '내 다른 계좌로 보낸 돈' : '내 다른 계좌에서 받은 돈', won(Math.abs(d.bank.ownOut))]] : []),
-        [`지금 잔액 ${num(acc.length)}곳`, d.balance.total === null || d.balance.partial ? '확인 못 함' : won(d.balance.total), d.balance.total === null || d.balance.partial ? { state: 'unknown' } : {}],
+        balance,
       ]),
     );
   }

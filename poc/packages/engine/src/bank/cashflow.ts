@@ -409,7 +409,7 @@ export function bankGap(ranges: ReadonlyArray<{ from: string; to: string }>, fro
   const held = blocks.filter((b) => b.from <= to).at(-1);
   const known = !!held && held.to >= from;
   if (!held) return { known, since: blocks[0]?.from ?? null, until: null };
-  return held.to < neededThrough(to, today) ? { known, since: null, until: held.to } : { known, since: held.from, until: null };
+  return held.from <= from || held.to < neededThrough(to, today) ? { known, since: null, until: held.to } : { known, since: held.from, until: null };
 }
 
 const covers = (a: CfAccount, from: string, to: string, today: string) => {

@@ -361,7 +361,7 @@ function netRows(b: ReportDoc['bank']): string {
   return `<dt class="t">${b.net < 0 ? '줄어든 돈' : '늘어난 돈'}</dt><dd class="t">${bigWon(Math.abs(b.net))}</dd>${own}`;
 }
 
-const BANK_EMPTY = '<dl><dt>들어온 돈</dt><dd>-</dd><dt>나간 돈</dt><dd>-</dd><dt class="t">늘어난 돈</dt><dd class="t">-</dd></dl>';
+const bankEmpty = (more = '') => `<dl><dt>들어온 돈</dt><dd>-</dd><dt>나간 돈</dt><dd>-</dd><dt class="t">늘어난 돈</dt><dd class="t">-</dd>${more}</dl>`;
 
 function bankCard(d: ReportDoc): string {
   if (d.bankLinked === false) return card('통장', '<span class="sub">계좌를 연결하면 들어온 돈과 나간 돈이 보여요</span>');
@@ -374,7 +374,7 @@ function bankCard(d: ReportDoc): string {
   const balTotal = d.balances.length && d.balances.every((b) => b.amount !== null) ? d.balances.reduce((s, b) => s + (b.amount ?? 0), 0) : null;
   const bal = d.balances.length ? `<dt>지금 잔액 ${num(d.balances.length)}곳${d.balanceDay ? ` ${esc(d.balanceDay)}` : ''}</dt><dd${balTotal === null ? ' class="u"' : ''}>${won(balTotal)}</dd>` : '';
   const gaps = (d.bankGaps ?? []).map((g) => `<div class="sub">${esc(g)}</div>`).join('');
-  if (d.bankKnown === false) return card('통장', `${BANK_EMPTY}${gaps}`);
+  if (d.bankKnown === false) return card('통장', `${bankEmpty(balTotal === null ? '' : bal)}${gaps}`);
   return card(
     '통장',
     `${gaps}<div class="bank">${bar('들어온 돈', d.bankIn, d.bank.in, 'sale')}${bar('나간 돈', d.bankOut, d.bank.out, 'buy')}</div><dl>${legend(d.bankIn, 'sale')}${legend(d.bankOut, 'buy')}${netRows(d.bank)}${bal}</dl>`,
@@ -394,7 +394,7 @@ export function reportDocHtml(d: ReportDoc, opts: { fonts?: ReportDocFonts } = {
   const third = d.vat
     ? vatCard(d.vat)
     : d.bankKnown === false || d.bankLinked === false
-      ? card('통장', BANK_EMPTY)
+      ? card('통장', bankEmpty())
       : card('통장', `<dl><dt>들어온 돈</dt><dd>${bigWon(d.bank.in)}</dd><dt>나간 돈</dt><dd>${bigWon(d.bank.out)}</dd>${netRows(d.bank)}</dl>`);
   const pairs = [
     `<div class="g2">${rankCard('많이 판 품목', 'sale', d.itemsSale, '이 기간 품목이 없어요', (x) => [x.name, `${num(x.count)}건`])}${d.receivable ? (d.bankLinked === false ? card('받을 돈', '<span class="sub">통장을 연결하면 보여요</span>') : receivableCard(d.receivable)) : ''}</div>`,
