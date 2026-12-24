@@ -369,7 +369,7 @@ html:has(> body.home) { scroll-snap-type: y mandatory; }
 .top-in:hover { color: var(--ink); }
 .field[data-pw] { margin-top: 10px; }
 .field[disabled] { background: var(--surface-tint); }
-.join-alt { display: flex; justify-content: center; gap: 28px; margin-top: 12px; }
+.join-alt { display: flex; justify-content: center; gap: 28px; min-height: 44px; margin-top: 12px; }
 .join-alt a, .join-alt button { display: inline-flex; align-items: center; min-height: 44px; padding: 0; border: 0; background: none; font: inherit; font-size: 15px; color: var(--ink-3); text-decoration: none; cursor: pointer; }
 .join-alt a:hover, .join-alt button:hover { color: var(--ink); }
 .my-plan { display: grid; grid-template-columns: auto 1fr; gap: 0 24px; align-content: start; min-height: 168px; margin-top: 28px; padding: 6px 20px; border-radius: 14px; background: var(--card); font-size: 16px; line-height: 52px; }

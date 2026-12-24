@@ -10,6 +10,7 @@ const swap = $('[data-swap]');
 const main = $('[data-main]');
 const quiet = $('[data-quiet]');
 const note = $('[data-note]');
+const back = $('[data-back]');
 let byId = location.hash === '#id';
 
 const day = (ms) => {
@@ -20,8 +21,8 @@ const won = (n) => `${n.toLocaleString('ko-KR')}원`;
 
 const form = passForm({
   idMode: () => byId,
-  onVerified: async (passId) => {
-    const r = await post('/v1/pass/redeem', byId ? { passId } : { passId, login: true });
+  onVerified: async (passId, id) => {
+    const r = await post('/v1/pass/redeem', id ? { passId } : { passId, login: true });
     if (r.status === 404) return form.fail('가입하지 않은 번호예요');
     if (r.status !== 200) return form.fail();
     sessionStorage.setItem(KEY, r.body.session);
@@ -52,6 +53,7 @@ async function load() {
 }
 
 function rowsOf({ subscription: sub, entitlement: e }) {
+  if (sub?.checking) return [['상태', '결제 확인 중']];
   if (sub?.status === 'past_due') return [['상태', '결제 실패']];
   if (sub?.status === 'active') return [['상태', '구독 중'], ['다음 결제', `${day(sub.renewAt)}, ${won(sub.amountKrw)}`]];
   if (e.state === 'trial') return [['상태', '무료 체험 중'], ['체험 끝', day(e.until)]];
@@ -75,21 +77,30 @@ function show(v) {
 }
 
 function buttons(v) {
-  const failed = v.subscription?.status === 'past_due';
-  const live = failed || v.subscription?.status === 'active';
+  const sub = v.subscription;
+  const failed = sub?.status === 'past_due' && !sub.checking;
+  const live = failed || sub?.status === 'active' || (sub?.checking && sub.status !== 'canceled');
   note.textContent = '';
-  main.hidden = live && !failed;
+  main.hidden = !!sub?.checking || (live && !failed);
   main.textContent = failed ? '다른 카드로 등록' : v.entitlement.state === 'paid' ? '다시 구독하기' : '구독하기';
   main.onclick = subscribe;
   quiet.hidden = !live;
   quiet.textContent = '해지하기';
-  quiet.onclick = () => {
-    note.textContent = failed ? '해지하면 더 결제되지 않아요.' : `해지해도 ${day(v.subscription.renewAt)}까지 쓸 수 있어요.`;
-    main.hidden = false;
-    main.textContent = '그대로 둘게요';
-    main.onclick = () => buttons(v);
-    quiet.onclick = (e) => e.detail < 2 && cancel();
-  };
+  quiet.onclick = () => ask(v, '해지하기', failed || sub.checking ? '해지하면 다음 결제가 없어요.' : `해지해도 ${day(sub.renewAt)}까지 쓸 수 있어요.`, cancel);
+  back.hidden = !sub?.refund;
+  if (!sub?.refund) return;
+  back.textContent = `청약철회(${day(sub.refund.refundableUntil)}까지)`;
+  back.onclick = () => ask(v, '환불받고 끝내기', `구독이 바로 끝나고 ${won(sub.refund.amountKrw)}을 돌려받아요.`, refund);
+}
+
+function ask(v, label, text, run) {
+  note.textContent = text;
+  back.hidden = true;
+  main.hidden = quiet.hidden = false;
+  main.textContent = '그대로 둘게요';
+  main.onclick = () => buttons(v);
+  quiet.textContent = label;
+  quiet.onclick = (e) => e.detail < 2 && run();
 }
 
 async function act(path, done) {
@@ -105,10 +116,18 @@ async function act(path, done) {
   }
 }
 const subscribe = () => act('/v1/billing/checkout', openCardPage);
+const reload = () => load().catch(() => location.reload());
 const cancel = () =>
   act('/v1/billing/cancel', async (r) => {
     if (r.status !== 204) return false;
-    await load();
+    await reload();
+    return true;
+  });
+const refund = () =>
+  act('/v1/billing/refund', async (r) => {
+    if (r.status !== 200) return false;
+    await reload();
+    note.textContent = `${won(r.body.amountKrw)} 환불을 요청했어요.`;
     return true;
   });
 

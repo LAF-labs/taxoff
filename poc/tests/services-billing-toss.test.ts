@@ -133,12 +133,14 @@ describe('카드 정기결제(빌링키 PG)', () => {
     const { ref, done } = await subscribe(e, s);
     assert.equal(done.status, 202);
     assert.equal((await st(e, ref)).status, 'pending');
+    assert.equal((await sub(e, s)).checking, true);
     const first = e.pg.charges.at(-1)!.orderId;
     assert.deepEqual(await e.svc.chargeDue(), { paid: 0, declined: 0, uncertain: 0 });
     e.clock.advance(BILLING.chargeLeaseMs + 1);
     assert.deepEqual(await e.svc.chargeDue(), { paid: 1, declined: 0, uncertain: 0 });
     assert.equal(e.pg.charges.at(-1)!.orderId, first);
     assert.equal((await st(e, ref)).status, 'active');
+    assert.ok(!('checking' in (await sub(e, s))));
   });
 
   it('답을 못 받은 결제는 해지한 뒤에도 주문번호로 물어 기록에 남기고 환불할 수 있다', async () => {

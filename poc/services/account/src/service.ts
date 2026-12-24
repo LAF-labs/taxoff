@@ -788,6 +788,7 @@ export class AccountService {
     const out: Record<string, unknown> = { plan: sub.plan, status: sub.status, renewAt: sub.renew_at, amountKrw: PLAN.amountKrw, period: PLAN.period };
     const q = this.d.payments.billing ? this.refundQuote(sub, this.now()) : null;
     if (q) out.refund = q;
+    if (await this.chargeOpen(this.db, s.accountId)) out.checking = true;
     return out;
   }
 

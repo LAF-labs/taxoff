@@ -22,6 +22,7 @@ export function passForm({ ready = () => true, idMode = () => false, onVerified 
   const pw = $('[data-pw]');
   const warn = $('[data-warn]');
   const go = $('[data-go]');
+  const swap = $('[data-swap]');
   const tucked = code.hidden;
   let pass = null;
   let sent = null;
@@ -34,6 +35,7 @@ export function passForm({ ready = () => true, idMode = () => false, onVerified 
   const sync = () => {
     send.disabled = busy || !ready() || !phone.value.trim();
     go.disabled = busy || !ready() || !filled();
+    if (swap) swap.disabled = busy;
   };
   const fail = (text = LATER) => {
     busy = false;
@@ -92,8 +94,9 @@ export function passForm({ ready = () => true, idMode = () => false, onVerified 
 
   go.addEventListener('click', () =>
     run(async () => {
+      const byId = idMode();
       if (!(await start())) return fail();
-      const v = idMode()
+      const v = byId
         ? await post('/v1/pass/web/id', { txn: pass.txn, id: id.value.trim(), password: pw.value })
         : await post('/v1/pass/web/verify', { txn: pass.txn, phone: sent.phone, st: sent.st, exp: sent.exp, code: code.value });
       if (v.status !== 200) {
@@ -106,7 +109,7 @@ export function passForm({ ready = () => true, idMode = () => false, onVerified 
       }
       const { passId } = pass;
       restart();
-      await onVerified(passId);
+      await onVerified(passId, byId);
     }),
   );
 
