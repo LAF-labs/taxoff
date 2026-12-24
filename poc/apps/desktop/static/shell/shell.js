@@ -886,8 +886,12 @@ async function findStart(certId) {
     setFind({ busy: true });
     try {
       await call('secret.answer', { reqId: f.reqId });
-    } catch {
-      return setFind({ error: 'empty', busy: false });
+    } catch (e) {
+      const code = errText(e);
+      setFind({ error: code === 'empty' ? code : null, busy: false });
+      if (code === 'empty') return;
+      showOnbError('biz-find', ONB_ERR[code] ?? '다시 해 주세요', code);
+      return renderOnboarding();
     }
     return setFind({ state: 'working', error: null, reqId: null, busy: false });
   }

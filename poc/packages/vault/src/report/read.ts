@@ -345,7 +345,7 @@ class RunEnded extends Error {}
  */
 export class ReportReader {
   private readonly o: ReportReaderOptions;
-  private current: { runId: string; ended: boolean; done: Promise<void> } | null = null;
+  private current: { runId: string; stop: AbortController; done: Promise<void> } | null = null;
 
   constructor(o: ReportReaderOptions) {
     this.o = o;
@@ -371,7 +371,7 @@ export class ReportReader {
     if (t.win) return this.refuse('secret_window_open', screen);
     if (this.current) return this.refuse('busy', screen);
     let finish = () => {};
-    this.current = { runId: p.runId, ended: false, done: new Promise((r) => (finish = r)) };
+    this.current = { runId: p.runId, stop: new AbortController(), done: new Promise((r) => (finish = r)) };
     try {
       const r = screen === MY_BIZ_SCREEN ? await this.readMyBiz(t.vaultSession, from) : await this.run(t.vaultSession, screen, SCREENS[screen], from, to);
       if (!r.ok) return this.refuse(r.reason, screen);
@@ -388,21 +388,28 @@ export class ReportReader {
 
   async endRun(runId: string): Promise<void> {
     if (this.current?.runId !== runId) return;
-    this.current.ended = true;
+    this.current.stop.abort();
     await this.current.done;
   }
 
   private async ev<T extends Json>(sid: string, fn: string, args: Json): Promise<T | null> {
-    if (this.current?.ended) throw new RunEnded();
+    const stop = this.current?.stop.signal;
+    if (stop?.aborted) throw new RunEnded();
+    let ended = () => {};
+    const stopped = new Promise<never>((_, reject) => stop?.addEventListener('abort', (ended = () => reject(new RunEnded())), { once: true }));
     try {
-      const r = await this.o.send<{ result?: { value?: unknown }; exceptionDetails?: unknown }>('Runtime.evaluate', {
+      const send = this.o.send<{ result?: { value?: unknown }; exceptionDetails?: unknown }>('Runtime.evaluate', {
         expression: `${fn}(${JSON.stringify({ P: WFRAME, ...args })})`, returnByValue: true, userGesture: false, timeout: 10_000,
       }, sid);
+      const r = await Promise.race([send, stopped]);
       const v = r.exceptionDetails ? null : r.result?.value;
       return v && typeof v === 'object' ? (v as T) : null;
-    } catch {
+    } catch (e) {
+      if (e instanceof RunEnded) throw e;
       // 메뉴를 누른 뒤 문서가 바뀌는 동안은 평가가 실패할 수 있다. 다음 폴링에서 다시 본다.
       return null;
+    } finally {
+      stop?.removeEventListener('abort', ended);
     }
   }
 

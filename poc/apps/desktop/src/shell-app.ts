@@ -1253,7 +1253,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       return;
     }
     if (name === 'keypad.read_needed') return void answerKeypadRead(data);
-    if (name === 'secret.needed') return openSecret(data);
+    if (name === 'secret.needed') return reportSync?.passwordNeeded((data as { runId?: unknown } | null)?.runId) ? undefined : openSecret(data);
     if (name === 'secret.ask_closed') {
       const d = data as { runId?: unknown; kind?: unknown } | null;
       if (secretAsk && secretAsk.bind.runId === d?.runId && secretAsk.bind.kind === d?.kind) {
