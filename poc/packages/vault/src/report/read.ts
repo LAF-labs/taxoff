@@ -336,6 +336,8 @@ export function mapRows(screen: ReportScreenId, grids: readonly Cells[][]): Mapp
   return { ok: true, rows: out };
 }
 
+class RunEnded extends Error {}
+
 /**
  * 월 리포트 홈택스 자동 받기의 화면 읽기(ADR-068 결정 6). `report.readScreen {runId, targetId, popup?, screen, period:{from,to}}`. popup이면 targetId가 마지막에 연 창에서 읽는다.
  * 금고가 고정 스크립트로 메뉴를 눌러 화면에 들어가고, 기간을 고르고, alert를 가로챈 채 [조회]를 누르고, 쪽을 넘기며 표를 읽는다.
@@ -343,7 +345,7 @@ export function mapRows(screen: ReportScreenId, grids: readonly Cells[][]): Mapp
  */
 export class ReportReader {
   private readonly o: ReportReaderOptions;
-  private busy = false;
+  private current: { runId: string; ended: boolean; done: Promise<void> } | null = null;
 
   constructor(o: ReportReaderOptions) {
     this.o = o;
@@ -367,19 +369,31 @@ export class ReportReader {
     if (!t) return this.refuse('target_not_exposed', screen);
     if (t.win?.phase === 'tainted') await this.o.scrub(t);
     if (t.win) return this.refuse('secret_window_open', screen);
-    if (this.busy) return this.refuse('busy', screen);
-    this.busy = true;
+    if (this.current) return this.refuse('busy', screen);
+    let finish = () => {};
+    this.current = { runId: p.runId, ended: false, done: new Promise((r) => (finish = r)) };
     try {
       const r = screen === MY_BIZ_SCREEN ? await this.readMyBiz(t.vaultSession, from) : await this.run(t.vaultSession, screen, SCREENS[screen], from, to);
       if (!r.ok) return this.refuse(r.reason, screen);
       this.o.log.event('vault.report_read', { screen, rows: r.rows.length });
       return r;
+    } catch (e) {
+      if (e instanceof RunEnded) return this.refuse('run_ended', screen);
+      throw e;
     } finally {
-      this.busy = false;
+      this.current = null;
+      finish();
     }
   }
 
+  async endRun(runId: string): Promise<void> {
+    if (this.current?.runId !== runId) return;
+    this.current.ended = true;
+    await this.current.done;
+  }
+
   private async ev<T extends Json>(sid: string, fn: string, args: Json): Promise<T | null> {
+    if (this.current?.ended) throw new RunEnded();
     try {
       const r = await this.o.send<{ result?: { value?: unknown }; exceptionDetails?: unknown }>('Runtime.evaluate', {
         expression: `${fn}(${JSON.stringify({ P: WFRAME, ...args })})`, returnByValue: true, userGesture: false, timeout: 10_000,

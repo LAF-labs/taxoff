@@ -1678,8 +1678,8 @@ export class RunService extends EventEmitter {
   private settlingSink(sink: ReportSink): ReportSink {
     return {
       put: async (runId, item) => {
-        await sink.put(runId, item);
         if (item.kind === 'sale_invoice' && item.rows) this.settleFromSaleList(item.from, item.to, item.rows, !!item.mine);
+        await sink.put(runId, item);
       },
       ...(sink.done ? { done: (runId: string) => sink.done!(runId) } : {}),
     };

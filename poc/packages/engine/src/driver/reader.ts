@@ -105,7 +105,7 @@ export class PlaywrightPageReader implements PageReader {
     }
     for (let i = 0; i < n; i++) {
       const nth = loc.nth(i);
-      const h = await nth.elementHandle({ timeout: this.timeoutMs }).catch(() => null);
+      const [h] = await nth.elementHandles().catch(() => []);
       if (!h) continue;
       if (scope) {
         const inside = await scope.evaluate((w, e) => w !== e && w.contains(e), h).catch(() => false);
@@ -212,7 +212,7 @@ export class PlaywrightPageReader implements PageReader {
   }
 
   private current(h: Held): Promise<boolean> {
-    return h.loc.evaluate((a, b) => a === b, h.handle).catch(() => false);
+    return h.loc.evaluateAll(([a], b) => a === b, h.handle).catch(() => false);
   }
 
   async listRole(frame: string, role: string): Promise<Array<{ el: ElementRef; name: string; id: string | null; visible: boolean; enabled: boolean }>> {
@@ -223,7 +223,7 @@ export class PlaywrightPageReader implements PageReader {
     const out: Array<{ el: ElementRef; name: string; id: string | null; visible: boolean; enabled: boolean }> = [];
     for (let i = 0; i < Math.min(n, 200); i++) {
       const nth = loc.nth(i);
-      const h = await nth.elementHandle({ timeout: this.timeoutMs }).catch(() => null);
+      const [h] = await nth.elementHandles().catch(() => []);
       if (!h) continue;
       const meta = await h.evaluate((e) => ({ id: (e as Element).id || null, password: (e as HTMLInputElement).type === 'password' })).catch(() => null);
       if (!meta || meta.password) {

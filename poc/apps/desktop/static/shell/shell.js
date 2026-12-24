@@ -886,8 +886,8 @@ async function findStart(certId) {
     setFind({ busy: true });
     try {
       await call('secret.answer', { reqId: f.reqId });
-    } catch (e) {
-      return errText(e) === 'empty' ? setFind({ error: 'empty', busy: false }) : findFailed(e);
+    } catch {
+      return setFind({ error: 'empty', busy: false });
     }
     return setFind({ state: 'working', error: null, reqId: null, busy: false });
   }
@@ -4129,6 +4129,20 @@ window.addEventListener('keydown', (e) => {
     openPanel(null);
   }
 });
+const nameOf = (b) => `${b.getAttribute('aria-label') ?? ''}|${b.textContent}`;
+let firstPress = null;
+document.addEventListener(
+  'click',
+  (e) => {
+    const b = e.target instanceof Element ? e.target.closest('button') : null;
+    if (e.detail < 2) firstPress = b && { b, name: nameOf(b) };
+    else if (b && b !== firstPress?.b && nameOf(b) !== firstPress?.name) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  },
+  { capture: true },
+);
 document.addEventListener('mousedown', (e) => {
   if (state.menu && !e.target.closest('.tb-profile')) toggleMenu(false);
   if (state.pop && !e.target.closest('.ls-pop')) togglePop(null);
