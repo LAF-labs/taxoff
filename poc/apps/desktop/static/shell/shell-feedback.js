@@ -33,7 +33,7 @@ export function createFeedback({ call, toast, rerender }) {
 
   function build() {
     const input = h('textarea', { class: 'fb-note', maxlength: String(NOTE_MAX), 'aria-label': '의견', placeholder: '불편한 점이나 바라는 점을 적어 주세요', 'data-focus': '' });
-    const sendBtn = btn('보내기', () => void send(), 'sx-btn-primary sx-btn-lg', { 'data-act': 'feedback-send' });
+    const sendBtn = btn('보내기', () => void send(), 'sx-btn-primary', { 'data-act': 'feedback-send' });
     s = { input, sendBtn, shot: false, logs: true, busy: false, el: null };
     s.el = pickModal(
       { id: 'feedback', title: '의견 보내기', onClose: close, attrs: { class: 'is-md', 'data-feedback': '' }, trap: true },
@@ -44,7 +44,7 @@ export function createFeedback({ call, toast, rerender }) {
         preview ? checkRow('보던 화면 같이 보내기', false, (v) => (s.shot = v), h('img', { class: 'fb-shot', src: preview, alt: '' }), { 'data-feedback-opt': 'shot' }) : null,
         checkRow('앱 기록 같이 보내기', true, (v) => (s.logs = v), null, { 'data-feedback-opt': 'logs' }),
       ),
-      actions(sendBtn, btn('취소', close, 'sx-btn-lg', { 'data-act': 'feedback-cancel' })),
+      actions(sendBtn, btn('취소', close, 'sx-btn-quiet', { 'data-act': 'feedback-cancel' })),
     );
   }
 

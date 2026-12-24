@@ -237,7 +237,7 @@ describe('사업자번호는 처음 설정에서 건너뛸 수 없다, 기억이
     assert.deepEqual([saved[0]?.bizNo, saved[0]?.signMethod, saved[0]?.certId], [MOCK_BIZ_CERT.bizNo, 'cert', 'npki-1']);
   });
 
-  it('못 찾거나 실패하면 사업자번호 화면에 안내 한 줄, 비밀번호가 틀리면 그 화면 그대로, [그만두기]는 사업자번호 화면으로', async () => {
+  it('못 찾거나 실패하면 사업자번호 화면에 안내 한 줄, 비밀번호가 틀리면 그 화면 그대로, [취소]는 사업자번호 화면으로', async () => {
     for (const r of [{ result: 'none' }, { result: 'failed', code: 'busy' }] as const) {
       const { flow } = make();
       await walk(flow, [{ step: 'terms', choice: 'agree' }, { step: 'welcome', choice: 'forgot' }]);

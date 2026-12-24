@@ -16,7 +16,7 @@ export function resolveTokens(t) {
   for (const m of [light, dark]) for (const [k, v] of Object.entries(m)) m[k] = v.replace(/^\{(.+)\}$/, (_s, ref) => m[ref] ?? v);
   const common = {};
   for (const [k, v] of Object.entries(t.type.families)) common[`font-${k}`] = v;
-  for (const g of [t.spacing.tokens, t.radius.tokens, t.layout.tokens]) for (const x of g) common[x.name] = x.value;
+  for (const g of [t.type.tokens, t.spacing.tokens, t.radius.tokens, t.layout.tokens]) for (const x of g) common[x.name] = x.value;
   return { light, dark, common };
 }
 

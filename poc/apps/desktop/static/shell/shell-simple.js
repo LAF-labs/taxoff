@@ -65,6 +65,6 @@ export function simpleForm({ id, attrs, draft: d, busy, onRequest, onCancel, rer
       text('birth', '생년월일', '19800101', 8, { inputmode: 'numeric' }),
       text('phone', '휴대폰 번호', '01012345678', 13, { inputmode: 'numeric' }),
     ),
-    actions(btn('인증 요청', onRequest, 'sx-btn-primary sx-btn-lg', { 'data-act': `${id}-request`, disabled: busy ? true : null }), btn('취소', onCancel, 'sx-btn-lg', { 'data-act': `${id}-cancel` })),
+    actions(btn('인증 요청', onRequest, 'sx-btn-primary', { 'data-act': `${id}-request`, disabled: busy ? true : null }), btn('취소', onCancel, 'sx-btn-quiet', { 'data-act': `${id}-cancel` })),
   );
 }
