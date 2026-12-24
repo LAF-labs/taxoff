@@ -1729,6 +1729,7 @@ section[data-view="report"] .rs-col { max-width: 960px; gap: 16px; justify-self:
 .rp-card > .sx-actions { margin-top: auto; }
 .rp-card > .sx-seg { align-self: flex-start; }
 .rp-card .sx-kv { grid-template-columns: minmax(0, 1fr) auto; }
+.rp-card > .rp-total-l + .sx-kv { grid-template-columns: minmax(0, 1fr) auto; word-break: keep-all; }
 .rp-card .sx-kv dd { justify-content: flex-end; text-align: right; position: relative; }
 .rp-card .sx-kv dd.is-unknown .sx-val { display: inline-flex; align-items: center; gap: 6px; color: var(--attention); }
 .rp-card .sx-kv dd.is-unknown .sx-val::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }

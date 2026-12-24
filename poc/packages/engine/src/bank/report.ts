@@ -171,8 +171,8 @@ export interface ReportResult {
   sales: ReportSales;
   purchase: ReportPurchase;
   bank: ReportBank;
-  /** 바로 앞 같은 길이 기간의 합계(지난달보다). comparable이 false면 앞 기간에 받은 자료가 지금 기간보다 적어서 늘고 줄었다고 말하지 않는다. sameDays는 이번 기간이 아직 끝나지 않아 앞 기간에서 같은 날수만 센 날들이고, 앞 기간 전체를 세면 null이다 */
-  prev: { sales: Line; purchase: Line; comparable: { sales: boolean; purchase: boolean }; sameDays: { from: string; to: string } | null };
+  /** 바로 앞 같은 길이 기간의 합계(지난달보다). comparable이 false면 두 기간에 받은 자료가 달라 늘고 줄었다고 말하지 않는다. cardless면 이번 기간에 카드 자료가 아직 없는 달만큼 앞 기간에서도 카드 금액을 뺐다. sameDays는 이번 기간이 아직 끝나지 않아 앞 기간에서 같은 날수만 센 날들이고, 앞 기간 전체를 세면 null이다 */
+  prev: { sales: Line; purchase: Line; comparable: { sales: boolean; purchase: boolean }; cardless: { sales: boolean; purchase: boolean }; sameDays: { from: string; to: string } | null };
   /** 앞 기간(lastYearSales는 작년 같은 달들)보다 얼마나 바뀌었나. 비교할 수 없으면 null */
   change: { sales: Change | null; purchase: Change | null; lastYearSales: Change | null };
   receivable: ReportReceivable;
@@ -271,15 +271,31 @@ function monthLines(ms: CashFlowMonth[], exempt: boolean): { sales: ReportSales;
   };
 }
 
-/** 자료 종류마다 받은 달 수. 매출은 세금계산서, 현금영수증, 카드 매출, 매입은 세금계산서, 사업용 카드, 현금영수증 */
-function coverage(ms: CashFlowMonth[]): { sales: number[]; purchase: number[] } {
-  const n = (f: (a: CashFlowMonth['accrual']) => boolean) => ms.filter((m) => f(m.accrual)).length;
+type Side = 'sales' | 'purchase';
+
+const DAILY_KNOWN: Record<Side, Array<(a: CashFlowMonth['accrual']) => boolean>> = {
+  sales: [(a) => a.invoicesKnown.sale, (a) => a.cashReceiptsIn !== null],
+  purchase: [(a) => a.invoicesKnown.purchase, (a) => a.cashReceiptsOut !== null],
+};
+const CARD: Record<Side, { known: (a: CashFlowMonth['accrual']) => boolean; amount: (a: CashFlowMonth['accrual']) => number | null }> = {
+  sales: { known: (a) => a.cardSalesKnown, amount: (a) => a.cardSales },
+  purchase: { known: (a) => a.card !== null, amount: (a) => a.card },
+};
+
+function pairMonths(prev: CashFlowMonth[], cur: CashFlowMonth[]): Array<{ prev: CashFlowMonth; cur: CashFlowMonth }> {
+  const at = (ms: CashFlowMonth[], i: number) => ms[Math.min(i, ms.length - 1)]!;
+  return Array.from({ length: Math.max(prev.length, cur.length) }, (_, i) => ({ prev: at(prev, i), cur: at(cur, i) }));
+}
+
+function comparison(pairs: ReturnType<typeof pairMonths>, side: Side): { comparable: boolean; cardless: Set<string> } {
+  const card = CARD[side];
+  const cardless = pairs.filter((p) => !card.known(p.cur.accrual) && !card.amount(p.cur.accrual));
+  const rest = pairs.filter((p) => !cardless.includes(p));
   return {
-    sales: [n((a) => a.invoicesKnown.sale), n((a) => a.cashReceiptsIn !== null), n((a) => a.cardSalesKnown)],
-    purchase: [n((a) => a.invoicesKnown.purchase), n((a) => a.card !== null), n((a) => a.cashReceiptsOut !== null)],
+    cardless: new Set(cardless.map((p) => p.prev.month)),
+    comparable: pairs.every((p) => DAILY_KNOWN[side].every((known) => known(p.prev.accrual) === known(p.cur.accrual))) && rest.every((p) => card.known(p.prev.accrual) === card.known(p.cur.accrual)),
   };
 }
-const sameCoverage = (prev: number[], cur: number[]) => cur.every((c, i) => prev[i]! === c);
 
 function linesOf(ms: CashFlowMonth[]): BankLines {
   const out: BankLines = { in: {}, out: {} };
@@ -600,10 +616,21 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
   const prevTo = sameDays?.to ?? prevEnd;
   const prevCfMonth = sameDays ? cashFlowMonths(input, prevTo) : cfMonth;
   const prevCf = monthsFrom(prevFrom.slice(0, 7), prevTo.slice(0, 7)).map(prevCfMonth);
-  const prevTotals = monthLines(prevCf, input.regime === 'exempt');
-  const prevCover = coverage(prevCf);
-  const curCover = coverage(inWin);
   const cardSalesCannotBeCut = (cf: (m: string) => CashFlowMonth, cutTo: string) => cutTo < lastDay(cutTo.slice(0, 7)) && !!cf(cutTo.slice(0, 7)).accrual.cardSales;
+  const pairs = pairMonths(prevCf, inWin);
+  const prevSide = (side: Side) => {
+    const full = monthLines(prevCf, input.regime === 'exempt')[side].total;
+    const { comparable, cardless } = comparison(pairs, side);
+    if (!comparable) return { total: full, comparable, cardless: false };
+    const inCardless = (day: string) => cardless.has(day.slice(0, 7));
+    const cut = cashFlowMonths({ ...input, cardTxns: input.cardTxns.filter((c) => !inCardless(c.day)), cardSales: (input.cardSales ?? []).filter((c) => !inCardless(c.month)) }, prevTo);
+    const cf = prevCf.map((m) => cut(m.month));
+    if (side === 'sales' && sameDays && cardSalesCannotBeCut(cut, prevTo)) return { total: full, comparable: false, cardless: false };
+    const total = monthLines(cf, input.regime === 'exempt')[side].total;
+    return { total, comparable, cardless: total.amount !== full.amount };
+  };
+  const prev = { sales: prevSide('sales'), purchase: prevSide('purchase') };
+  const comparable = { sales: prev.sales.comparable, purchase: prev.purchase.comparable };
   // 왜 늘었을까: 앞 기간과 같은 길이, 매출 세금계산서만. 거래처와 품목을 함께 보고 차이가 큰 것부터 열둘(보이는 쪽이 늘어난 것만 또는 줄어든 것만 셋을 고른다)
   // 거래처 순위와 같이 낸 계산서 전부로 센다(받을 돈에서 뺀 건도 매출, F8)
   const prevSales = input.invoices.filter((v) => v.kind === 'sale' && v.writtenOn >= prevFrom && v.writtenOn <= prevTo);
@@ -648,15 +675,14 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
   const days = hometaxDay ? daysBetween(hometaxDay, today) : null;
   if (days === null || days >= HOMETAX_STALE_DAYS) notes.push({ kind: 'hometax_stale', lastAt: input.hometaxLastAt, days });
 
-  const comparable = { sales: sameCoverage(prevCover.sales, curCover.sales) && !(sameDays && cardSalesCannotBeCut(prevCfMonth, prevTo)), purchase: sameCoverage(prevCover.purchase, curCover.purchase) };
   const lastYearTo = end > today ? yearAgo(to) : null;
   const lastYearCfMonth = lastYearTo ? cashFlowMonths(input, lastYearTo) : cfMonth;
   const lastYearSales = lastYearTo && cardSalesCannotBeCut(lastYearCfMonth, lastYearTo) ? null : lastYearSalesChange(totals.sales.total, inWinMonths.map((m) => lastYearOf(m, lastYearCfMonth).sales));
   return {
     today, month, months, from, to,
     ...totals,
-    prev: { sales: prevTotals.sales.total, purchase: prevTotals.purchase.total, comparable, sameDays },
-    change: { sales: changeOf(totals.sales.total, prevTotals.sales.total, comparable.sales), purchase: changeOf(totals.purchase.total, prevTotals.purchase.total, comparable.purchase), lastYearSales },
+    prev: { sales: prev.sales.total, purchase: prev.purchase.total, comparable, cardless: { sales: prev.sales.cardless, purchase: prev.purchase.cardless }, sameDays },
+    change: { sales: changeOf(totals.sales.total, prev.sales.total, comparable.sales), purchase: changeOf(totals.purchase.total, prev.purchase.total, comparable.purchase), lastYearSales },
     receivable,
     why: comparable.sales ? why : [],
     vat: vatOf(input, cfMonth, now === today.slice(0, 7) ? filingPeriod(input).lastM : now, to, invoicesKnown),
