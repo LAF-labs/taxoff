@@ -473,7 +473,7 @@ export interface PdfOriginalParams {
   runId: string;
   targetId: string;
 }
-export type PdfRefuseReason = 'bad_params' | 'target_not_exposed' | 'secret_window_open' | 'busy' | 'print_failed' | 'too_large' | 'not_pdf' | 'viewer_not_found' | 'viewer_not_ready' | 'viewer_failed';
+export type PdfRefuseReason = 'bad_params' | 'target_not_exposed' | 'secret_window_open' | 'busy' | 'print_failed' | 'too_large' | 'not_pdf' | 'viewer_not_found' | 'viewer_not_ready' | 'viewer_not_printed' | 'viewer_failed';
 export type PdfPrintResult = { ok: true; fileId: string } | { ok: false; reason: PdfRefuseReason };
 export interface DownloadArmParams {
   runId: string;

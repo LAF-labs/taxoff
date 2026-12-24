@@ -72,12 +72,12 @@ export function functionEntry(o: FunctionEntryOpts): (req: http.IncomingMessage,
   };
 }
 
-/** 정리 함수(플랫폼 cron). `GET` + `Authorization: Bearer <CRON_SECRET>`(32자 이상)만. 다른 일은 하지 않는다. */
-export function cronEntry(o: { cronSecret: string | undefined; sweep(): Promise<void> }): (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void> {
+/** 플랫폼 cron 함수. `GET` + `Authorization: Bearer <CRON_SECRET>`(32자 이상)만. 다른 일은 하지 않는다. */
+export function cronEntry(o: { cronSecret: string | undefined; run(): Promise<void> }): (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void> {
   return async (req, res) => {
     const auth = String(req.headers.authorization ?? '');
     if (req.method !== 'GET' || !o.cronSecret || o.cronSecret.length < 32 || !safeEqual(auth, `Bearer ${o.cronSecret}`)) return reply(res, 401, { error: 'account.unauthorized' });
-    await o.sweep();
+    await o.run();
     return reply(res, 200, { ok: true });
   };
 }

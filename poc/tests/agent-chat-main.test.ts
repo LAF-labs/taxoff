@@ -37,7 +37,7 @@ const ISSUED: IssuedRow[] = [
   { counterpartyId: null, counterparty: 'C테크', date: '2026-11-02', total: null },
 ];
 const PORT_KEYS = ['step', 'profileId', 'drafts', 'issued', 'receivables', 'payables', 'invoices', 'cashFlow', 'vat', 'counterparties', 'today', 'onProgress', 'now', 'route', 'onReaction', 'onEvent', 'newId', 'board', 'documents', 'bundle', 'setting', 'promise', 'reportSync', 'lockAfterTurn', 'again', 'retry', 'checkBiz', 'report', 'reportPdf', 'bizStatus', 'myBusiness', 'depositMatch', 'canChangePin', 'authChoices', 'canPair', 'setRemarks'];
-const DRAFT_KEYS = ['list', 'setupMissing', 'create', 'update', 'redraft', 'discard', 'amend', 'amendReady', 'openAmends'];
+const DRAFT_KEYS = ['list', 'setupMissing', 'create', 'update', 'redraft', 'discard', 'amend', 'amendReady', 'openAmends', 'openCerts'];
 
 type Handler = (p: StepParams) => StepResult;
 const reply = (r: Partial<ShownReply>): StepResult => ({ kind: 'reply', reply: { kind: 'answer', text: '확인했어요.', show: [], ask: null, filtered: null, values: {}, unknownName: null, ...r } });
@@ -94,6 +94,9 @@ class FakeDrafts {
     return true;
   }
   openAmends() {
+    return [];
+  }
+  openCerts() {
     return [];
   }
 }

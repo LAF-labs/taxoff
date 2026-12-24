@@ -199,7 +199,7 @@
    "rows": {
     "item": "tbody > tr",
     "name": "td:first-child",
-    "button": "button.btn.xsm:not(.secondary)"
+    "button": "button[title=\"새 창 열림\"]"
    },
    "reviewNote": {
     "by": "gov24-docs",

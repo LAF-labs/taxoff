@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<title>택스오프 로그인</title>
+<meta name="description" content="택스오프 로그인">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="택스오프">
+<meta property="og:title" content="택스오프 로그인">
+<meta property="og:description" content="로그인하고 구독을 확인해요.">
+<meta property="og:url" content="https://tax.laf-co.com/login">
+<meta property="og:image" content="https://tax.laf-co.com/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:locale" content="ko_KR">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/site.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="/"><img src="/mark.svg" alt="" width="28" height="28">택스오프</a>
+    <nav class="top-nav"><a class="top-in" href="/login" data-out>로그인</a><a class="top-dl" href="/">내려받기</a></nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="join" data-login>
+    <h1>로그인</h1>
+    <div class="field-row" data-by="phone">
+      <input class="field" data-phone inputmode="numeric" autocomplete="tel" maxlength="13" placeholder="휴대폰 번호" aria-label="휴대폰 번호">
+      <button class="ghost" type="button" data-send disabled>인증번호 받기</button>
+    </div>
+    <input class="field" data-by="phone" data-code inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="인증번호 6자리" aria-label="인증번호" disabled>
+    <div class="field-row" data-by="id" hidden>
+      <input class="field" data-id autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40" placeholder="아이디" aria-label="아이디">
+    </div>
+    <input class="field" data-by="id" data-pw type="password" autocomplete="current-password" maxlength="80" placeholder="비밀번호" aria-label="비밀번호" hidden>
+    <p class="warn" data-warn role="alert"></p>
+    <button class="dl join-go" type="button" data-go disabled>로그인</button>
+    <nav class="join-alt"><a href="/signup">가입하기</a><button type="button" data-swap>아이디로 로그인</button></nav>
+  </section>
+  <section class="join" data-plan hidden>
+    <h1>내 구독</h1>
+    <dl class="my-plan" data-rows></dl>
+    <p class="note" data-note role="status"></p>
+    <div class="my-go">
+      <button class="ghost" type="button" data-quiet hidden>해지하기</button>
+      <button class="dl" type="button" data-main>구독하기</button>
+    </div>
+    <nav class="join-alt"><button type="button" data-back hidden></button></nav>
+  </section>
+</main>
+<footer class="foot">
+  <div class="wrap">
+    <nav><a href="/pricing">요금</a><a href="/terms">이용약관</a><a href="/privacy"><strong>개인정보 처리방침</strong></a><a href="/guide">설치 도움말</a></nav>
+    <span>라프가 만든 민간 앱이에요. 국세청과 관계가 없어요.</span>
+    <p class="biz">상호 라프 · 대표 김양균 · 사업자등록번호 604-16-31024 · 통신판매업 신고 제2026-대전대덕-0171호<br>대전광역시 대덕구 한남로18번길 11, 60동 2층 3호 한남대학교 창업존 왕돈까스 맞은편(오정동, 대전국제학교) · 전화 010-6285-4282 · contact@laf-co.com</p>
+  </div>
+</footer>
+<script type="module" src="/login.js"></script>
+</body>
+</html>

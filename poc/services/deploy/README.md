@@ -23,10 +23,11 @@ Phase 1 클라우드 배포 구성이다. 근거는 다음과 같다.
 | `/api/registry-cron` | Vercel 함수 `api/registry-cron`(`Bearer <CRON_SECRET>`) | 타임스탬프 자동 재서명(매시 15분). 7절 |
 | `/api/internal/internal/v1/devices/:id`(GET 하나) | Vercel 함수 `api/internal`(`INTERNAL_CALL_KEY` 서명) | 룸 호스트의 기기 상태 조회 전용. 아래 6절 ① |
 | `/api/cron` | Vercel 함수 `api/cron`(`Bearer <CRON_SECRET>`) | 네 서비스 정리 |
+| `/api/charge-cron` | Vercel 함수 `api/charge-cron`(`Bearer <CRON_SECRET>`) | 구독 청구(10분마다). 계정 서비스만 조립한다 |
 | `/internal/*`, `/healthz` | 공개 경로로 닿지 않음. `api/sax`는 `/internal/*`을 점 구간·인코딩 우회까지 모두 404 | 시험이 확인 |
 
 - **Vercel 프로젝트 루트**: [`vercel/`](vercel/)(`vercel.json`·`api/*.js`·`public/`).
-  - 함수는 여섯이다: 백오피스 `api/admin`은 `services/admin/dist/index.js`를 쓴다. 공개 `api/sax`, 내부 `api/internal`, 정리 `api/cron`은 `pnpm build`가 만든 `services/cloud/dist/index.js`를 쓴다. 레지스트리 `api/registry`·`api/registry-cron`은 `services/registry/dist/index.js`를 쓴다(실패 영역 분리: 레지스트리 구성이 틀려도 로그인·게이트웨이는 돈다).
+  - 함수는 일곱이다: 백오피스 `api/admin`은 `services/admin/dist/index.js`를 쓴다. 공개 `api/sax`, 내부 `api/internal`, 정리 `api/cron`, 청구 `api/charge-cron`은 `pnpm build`가 만든 `services/cloud/dist/index.js`를 쓴다. 레지스트리 `api/registry`·`api/registry-cron`은 `services/registry/dist/index.js`를 쓴다(실패 영역 분리: 레지스트리 구성이 틀려도 로그인·게이트웨이는 돈다).
   - 조립은 `services/cloud/src/index.ts`(`@sax/svc-cloud`)다. 네 서비스를 한 프로세스에서 조립하고, 서비스 사이 호출(기기 상태·자동 정지·정지 알림)은 **HTTP 없이 함수로** 부른다(팀장 결정 2026-11-06 #135 (1)). 서비스마다 자기 DB 역할·키를 따로 쓰고, 상시 서버의 `build*`와 같은 코드다.
 - **경로 복원**: 재작성 규칙이 원래 경로를 `__p`로 넘기고 진입점이 되살린다(`services/shared/src/deploy.ts`). DPoP `htu`는 공개 origin에 원래 경로를 붙인 값이다.
   - Vercel은 재작성 소스의 이름 붙은 매개변수(`:path*`의 `path`, `:id`의 `id`)를 목적지에서 이미 썼어도 쿼리에 다시 붙인다(2026-11-06 운영 확인: `/registry/log/head.json` → `?__p=/registry/log/head.json&path=head.json`, 레지스트리 로그의 엄격한 쿼리 검사가 400을 냈다).
@@ -52,7 +53,7 @@ Phase 1 클라우드 배포 구성이다. 근거는 다음과 같다.
 
 | 서비스 | 이름(`<서비스>__` 접두) |
 |---|---|
-| 계정 `ACCOUNT__` | `DATABASE_URL` ⚿, `TOKEN_SIGNING_SEED` ⚿, `TOKEN_KID`, `LIMIT_ID_KEY` ⚿, `ACCOUNT_PUBLIC_ORIGIN`, `BILLING_RETURN_URL`, `PG_PROVIDER`(`mock`, 토스를 켤 때만 `toss`), `MOCK_PG_SECRET` ⚿, `TOSS_CLIENT_KEY`·`TOSS_SECRET_KEY` ⚿·`BILLING_KEY_SEAL_KEY` ⚿(`PG_PROVIDER=toss`일 때만), `MAIL_PROVIDER`(`mock`, SES를 켤 때만 `ses`, 3절 6번·아래 ⑤), `SES_FROM_ADDRESS`·`SES_ACCESS_KEY_ID` ⚿·`SES_SECRET_ACCESS_KEY` ⚿(`MAIL_PROVIDER=ses`일 때만), `PASS_PROVIDER`(`mock`·`sms`, 대행사 계약 뒤 그 값), `PASS_CI_KEY` ⚿, `SOLAPI_API_KEY`·`SOLAPI_API_SECRET` ⚿·`SOLAPI_SENDER`(`PASS_PROVIDER=sms`일 때만), `STOP_HOOK_URLS`, `RELAY_INTERNAL_URL`, `DOCS_S3_ENDPOINT`·`DOCS_S3_REGION`·`DOCS_S3_BUCKET`·`DOCS_S3_ACCESS_KEY_ID` ⚿·`DOCS_S3_SECRET_ACCESS_KEY` ⚿(문서함, 없으면 문서함 경로만 404, 아래 3절 3.12) |
+| 계정 `ACCOUNT__` | `DATABASE_URL` ⚿, `TOKEN_SIGNING_SEED` ⚿, `TOKEN_KID`, `LIMIT_ID_KEY` ⚿, `ACCOUNT_PUBLIC_ORIGIN`, `BILLING_RETURN_URL`, `PG_PROVIDER`(`mock`, 토스를 켤 때만 `toss`), `MOCK_PG_SECRET` ⚿, `TOSS_CLIENT_KEY`·`TOSS_SECRET_KEY` ⚿·`BILLING_KEY_SEAL_KEY` ⚿(`PG_PROVIDER=toss`일 때만), `MAIL_PROVIDER`(`mock`, SES를 켤 때만 `ses`, 3절 6번·아래 ⑤), `SES_FROM_ADDRESS`·`SES_ACCESS_KEY_ID` ⚿·`SES_SECRET_ACCESS_KEY` ⚿(`MAIL_PROVIDER=ses`일 때만), `PASS_PROVIDER`(`mock`·`sms`, 대행사 계약 뒤 그 값), `PASS_CI_KEY` ⚿, `SOLAPI_API_KEY`·`SOLAPI_API_SECRET` ⚿·`SOLAPI_SENDER`(`PASS_PROVIDER=sms`일 때만), `REVIEW_LOGIN_SHA256`(결제 심사 동안만), `STOP_HOOK_URLS`, `RELAY_INTERNAL_URL`, `DOCS_S3_ENDPOINT`·`DOCS_S3_REGION`·`DOCS_S3_BUCKET`·`DOCS_S3_ACCESS_KEY_ID` ⚿·`DOCS_S3_SECRET_ACCESS_KEY` ⚿(문서함, 없으면 문서함 경로만 404, 아래 3절 3.12) |
 | 게이트웨이 `GATEWAY__` | `DATABASE_URL` ⚿, `GATEWAY_PUBLIC_ORIGIN`, `RUN_TOKEN_SEED` ⚿, `LIMIT_ID_KEY` ⚿, `CACHE_KEY_SECRET` ⚿, `SAFETY_ID_KEY` ⚿, `REPLAY_TAG_KEY` ⚿, `RUN_SCOPE_KEY` ⚿, `GW_PROVIDER`(`openai+openrouter`), `OPENAI_API_KEY` ⚿, `OPENROUTER_API_KEY` ⚿, `OPENROUTER_ZDR`, `OPENROUTER_DATA_COLLECTION`, `OPENROUTER_PROVIDERS`, `MODEL_DECIDE`, `MODEL_RESPOND`, `MODEL_AGENT`(선택), `GW_RESPOND_PROVIDER`(선택, 시험 중 `anthropic`), `ANTHROPIC_API_KEY` ⚿(`anthropic`일 때), `GW_MONTHLY_TOKENS`, `GW_PRICES_JSON`, `NTS_PROVIDER`(`odcloud`), `NTS_BIZ_API_KEY` ⚿, `NTS_BIZ_API_BASE` |
 | 릴레이 `RELAY__` | `DATABASE_URL` ⚿, `QUEUE_KEY` ⚿, `LIMIT_ID_KEY` ⚿, `RELAY_PUBLIC_ORIGIN` |
 | 푸시 `PUSH__` | `DATABASE_URL` ⚿, `PUSH_TOKEN_KEY` ⚿, `LIMIT_ID_KEY` ⚿, `PUSH_PUBLIC_ORIGIN`, `PUSH_PROVIDER`(`mock`, 깨우기를 켤 때 `apns`), `APNS_TEAM_ID`·`APNS_KEY_ID`·`APNS_TOPIC`·`APNS_P8` ⚿(`apns`·`sandbox`일 때만, ADR-053) |
@@ -126,7 +127,7 @@ Phase 1 클라우드 배포 구성이다. 근거는 다음과 같다.
       - `ACCOUNT__BILLING_KEY_SEAL_KEY` ⚿: `openssl rand -hex 32`로 새로 만든 값(다른 비밀과 다르게). 한 번 정하면 바꾸지 않는다(바꾸면 등록된 카드를 다시 받아야 한다).
       - 마지막에 `ACCOUNT__PG_PROVIDER`를 `toss`로 바꾸고 재배포한다. 키 형식이 틀리거나 테스트/라이브가 섞이면 기동하지 않는다(`config_TOSS_…`). 로그에 `account.pg_mode.test`(또는 `live`)가 남는다.
    4. 테스트 키로 결제 창(`/v1/billing/card?ref=…`, 앱의 구독하기가 연다)에서 토스 테스트 카드로 등록해 본다. 실제 청구는 없다. 로그에 `account.billing_charged.test`가 남는다.
-   5. 라이브 전환: 같은 두 env를 `live_` 키로 바꾸고 재배포한다. 테스트 때 등록된 빌링키는 라이브에서 쓸 수 없으니 시험 구독은 해지해 둔다.
+   5. 라이브 전환: 같은 두 env를 `live_` 키로 바꾸고 재배포한다. 테스트 때 등록된 빌링키는 라이브에서 쓸 수 없으니 시험 구독은 해지해 둔다. `ACCOUNT__REVIEW_LOGIN_SHA256`이 있으면 먼저 지운다.
 8. **문자 본인 확인 켜기**(ADR-080 개정 2026-12-21). 코드(`services/account/src/pass-sms.ts`·`sms-solapi.ts`, 릴레이 `/internal/v1/solapi`)는 저장소에 있다.
    1. 솔라피 콘솔 → API Key에서 v3 키를 만든다: 권한은 문자 발송·잔액 조회, 허용 IP는 룸 호스트 고정 IP 하나(문자 키는 고정 IP가 필수다). 발신번호는 솔라피에 등록돼 있어야 한다.
    2. Vercel Production env: `ACCOUNT__SOLAPI_API_KEY`, `ACCOUNT__SOLAPI_API_SECRET` ⚿, `ACCOUNT__SOLAPI_SENDER`. `ACCOUNT__RELAY_INTERNAL_URL`은 룸 호스트다.

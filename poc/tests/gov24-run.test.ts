@@ -19,8 +19,41 @@ import type { Page } from 'playwright-core';
 import { GOV24_DOCS, gov24HistoryPackage, gov24Package } from '../scripts/playbooks/gov24-certificate.ts';
 import { bundleOutcomes, signPackage, testKeys } from './core-fixtures.ts';
 import { vaultSimpleAuth } from '../packages/engine/src/run/simple-auth.ts';
+import { VaultPdfPort } from '../packages/engine/src/driver/pdf.ts';
 import { startHarness, testPolicy, type Harness } from './harness.ts';
 
+const viewer = (button: boolean) => `<!doctype html><title>문서출력</title><style>html { overflow: hidden } body { margin: 40px } img { max-width: 20px }</style><header>정부24 <a href="#none" id="btnPrint" style="display:none"><img alt="인쇄" src="/paper.svg"></a><input id="tbTotalPages" value="0"></header><iframe id="viewerFrame" src="/ezpdfwebviewer/viewer" width="800" height="600"></iframe><script>
+let printCnt = -1;
+onload = () => setTimeout(() => {
+  const view = document.getElementById('viewerFrame').contentWindow;
+  for (const w of [window, view]) w.addEventListener('afterprint', () => { if (printCnt < 0) { printCnt = 0; fetch('/prdocOtptHstryReg', { method: 'PUT' }).then(() => { printCnt = 1; }); } });
+  document.getElementById('btnPrint').onclick = () => view.print();
+  document.getElementById('btnPrint').style.display = '${button ? '' : 'none'}';
+  document.getElementById('tbTotalPages').value = '2';
+}, 500);</script>`;
+const viewerFrame = `<!doctype html><style>#printContainer { display: none } @media print { #screen { display: none } #printContainer { display: block } }</style><div id="screen">열람용<canvas></canvas></div><div id="printContainer"></div><script>
+const print = window.print;
+const pdfViewer = { pageViewsReady: false };
+window.PDFViewerApplication = { pdfViewer };
+setTimeout(() => { pdfViewer.pageViewsReady = true; }, 1500);
+const box = document.getElementById('printContainer');
+const image = (src) => new Promise((done) => { const i = new Image(); i.onload = () => done(i); i.src = src; });
+window.print = async () => {
+  if (!pdfViewer.pageViewsReady) return;
+  for (const n of [1, 2]) {
+    const c = Object.assign(document.createElement('canvas'), { width: 595, height: 842 });
+    Object.assign(c.getContext('2d'), { font: '60px serif' }).fillText('PAPER ' + n, 100, 100);
+    const page = Object.assign(document.createElement('div'), { style: 'width:793px;height:1122px;overflow:hidden' });
+    page.append(await image(URL.createObjectURL(await new Promise((done) => c.toBlob(done)))), Object.assign(document.createElement('div'), { style: 'position:absolute;left:300px;top:1000px;width:99pt' }));
+    page.firstChild.style = 'width:793px;height:1122px';
+    page.lastChild.append(await image('/paper.svg'));
+    box.append(page);
+  }
+  setTimeout(() => {
+    print.call(window);
+    setTimeout(() => { box.textContent = ''; dispatchEvent(new CustomEvent('afterprint', { detail: 'custom' })); }, 20);
+  }, 0);
+};</script>`;
 const ADDRESS = '대전광역시 대덕구 신탄진로 12';
 const HISTORY = '온라인 신청민원 내역은 접수번호[신청일시], 민원 사무명, 부수, 처리상태 정보를 제공합니다.';
 const radios = (id: string, labels: string[]) => labels.map((l, i) => `<div class="mw_radio"><input type="radio" name="${id}" id="${id}_${i}" required${i ? '' : ' checked'}><label for="${id}_${i}">${l}</label></div>`).join('');
@@ -76,7 +109,8 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
   let listDelay = 0;
   let rename = '';
   let listFails = false;
-  let noViewer = false;
+  let noPrint = false;
+  let prints = 0;
   let lastNo = 1000;
   const fakeNow = () => Date.now() + daysLater * 86_400_000;
   const receipt = (at = fakeNow()) => {
@@ -129,6 +163,13 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
       }
       if (u.pathname === '/nlogin/simple') return void r.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(simpleWindow);
       if (u.pathname === '/nlogin') return void send(`<button onclick="document.body.append(Object.assign(document.createElement('iframe'), { src: '/nlogin/simple', width: 600, height: 400 }))"><span>간편인증</span></button>`);
+      if (u.pathname === '/ezpdfwv/viewer') return void r.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(viewer(!noPrint));
+      if (u.pathname === '/ezpdfwebviewer/viewer') return void r.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(viewerFrame);
+      if (u.pathname === '/prdocOtptHstryReg') {
+        prints++;
+        return void r.writeHead(200).end();
+      }
+      if (u.pathname === '/paper.svg') return void r.writeHead(200, { 'content-type': 'image/svg+xml' }).end('<svg xmlns="http://www.w3.org/2000/svg" width="99" height="99"><circle r="40" cx="50" cy="50"/></svg>');
       if (q.method === 'POST') {
         applied.unshift({ no: receipt(), name: rename || u.searchParams.get('name')! });
         return void r.writeHead(200).end('{}');
@@ -144,7 +185,7 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
           document.querySelector('#requestBtn').onclick = () => fetch('${commit}?name=' + encodeURIComponent('${name}'), { method: 'POST' });</script>`);
       }
       if (u.pathname.startsWith('/mypage/')) {
-        const rows = (listFails ? [] : listDelay > 0 ? applied.slice(1) : applied).filter((a) => recent(a.no)).map((a) => `<tr><td>${a.no}</td><td>${a.name}</td><td>1</td><td>${a.status ?? `처리완료<br><button class="btn xsm" onclick="window.open('/doc')">문서출력</button>`}</td></tr>`).join('');
+        const rows = (listFails ? [] : listDelay > 0 ? applied.slice(1) : applied).filter((a) => recent(a.no)).map((a) => `<tr><td>${a.no}</td><td>${a.name}</td><td>1</td><td>${a.status ?? `처리완료<br><button type="button" title="새 창 열림" class="btn xsm" onclick="window.open('/ezpdfwv/viewer')">문서출력</button>`}</td></tr>`).join('');
         const list = `<table><caption>${HISTORY}</caption><colgroup><col></colgroup>${rows && `<thead><tr><th>접수번호[신청일시]</th><th>민원 사무명</th><th>부수</th><th>처리상태 <div><button><span>툴팁 열기</span></button></div></th></tr></thead><tbody>${rows}</tbody>`}</table>${rows ? '' : '<div class="no-data">민원신청내역이 없습니다.</div>'}`;
         if (u.pathname === '/mypage/search') {
           listDelay--;
@@ -156,7 +197,7 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
     });
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    h = await startHarness({ policy: testPolicy({ humanOnlyPages: [{ host: '127.0.0.1', pathPrefix: '/nlogin' }] }) });
+    h = await startHarness({ pdf: { viewerWaitMs: 5_000 }, policy: testPolicy({ humanOnlyPages: [{ host: '127.0.0.1', pathPrefix: '/nlogin' }] }) });
 
     const keys = testKeys();
     const two = keys.pkg.slice(0, 2);
@@ -178,9 +219,11 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
     const signed = new Map([[history.files.manifest.id, history]]);
     const lookups = new Map([[history.files.manifest.id, local(history)]]);
     const portal = fixturePortal(origin);
+    const vaultPdf = new VaultPdfPort({ vault: h.client, targetId: () => browser.targetId, staging: h.paths.staging, documents: { import: () => assert.fail('쓰지 않는다') } });
     const pdf: PdfPort = {
-      print: async () => ({ ok: true, fileId: 'b'.repeat(32) }), original: async () => (noViewer ? { ok: false, reason: 'viewer_not_found' } : { ok: true, fileId: 'c'.repeat(32) }), armDownload: async () => ({ armed: true }),
-      awaitDownload: async () => ({ ok: true, fileId: 'b'.repeat(32) }), disarmDownload: async () => {}, store: async () => ({ ok: true, documentId: 'doc' }),
+      print: async () => assert.fail('화면을 인쇄하지 않는다'), original: (r) => vaultPdf.original(r), armDownload: async () => ({ armed: true }),
+      awaitDownload: async () => assert.fail('내려받지 않는다'), disarmDownload: async () => {},
+      store: async () => ({ ok: true, documentId: 'doc' }),
     };
     const pkgs = new Map(GOV24_DOCS.map((d) => {
       const pkg = local(load(gov24Package(d), signed));
@@ -463,18 +506,24 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
     });
   }
 
-  it('G-03: 신청이 확인된 뒤 서류를 못 받았으면 다시 눌러도 새로 신청하지 않고 그 서류를 받는다', async () => {
+  it('G-03: 출력 단추가 안 보이면 출력 횟수를 쓰지 않고 멈추고, 다시 시작하면 새로 신청하지 않고 그 서류를 받는다. 사장님이 직접 출력해 [열람문서]로 바뀐 신청은 끝난 것으로 본다', async () => {
     signedIn = true;
     daysLater = 20;
     const before = applied.length;
     const shown = gates.length;
-    noViewer = true;
+    prints = 0;
+    noPrint = true;
     const runId = start('gov24.localtax.cert');
-    const req = await next(() => gates.find((g) => g.runId === runId));
-    assert.deepEqual(runs.answer(approval(req)), { ok: true });
+    assert.deepEqual(runs.answer(approval(await next(() => gates.find((g) => g.runId === runId)))), { ok: true });
     const first = await find(runId, 'end');
-    noViewer = false;
+    noPrint = false;
+    assert.deepEqual([first.documentId, applied.length - before, prints], [undefined, 1, 0], JSON.stringify(first));
     const again = await find(start('gov24.localtax.cert'), 'end');
-    assert.deepEqual([first.documentId, again.status, again.documentId, again.approvalNo, applied.length - before, gates.length - shown], [undefined, 'success', 'doc', applied[0]!.no, 1, 1], JSON.stringify([first, again]));
+    assert.deepEqual([again.status, again.documentId, again.approvalNo, applied.length - before, gates.length - shown, prints], ['success', 'doc', applied[0]!.no, 1, 1, 1], JSON.stringify(again));
+    applied[0]!.status = `처리완료<br><button type="button" title="새 창 열림" class="btn secondary xsm" onclick="window.open('/ezpdfwv/viewer')">열람문서</button>`;
+    const fresh = start('gov24.localtax.cert');
+    await next(() => gates.find((g) => g.runId === fresh));
+    runs.stop(fresh);
+    assert.deepEqual([(await find(fresh, 'end')).documentId, applied.length - before, prints], [undefined, 1, 1]);
   });
 });

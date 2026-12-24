@@ -5,7 +5,7 @@ import { SesMailSender } from './mail-ses.ts';
 import { MockPassProvider, type PassProvider } from './pass.ts';
 import { SmsPassProvider } from './pass-sms.ts';
 import { SolapiSms } from './sms-solapi.ts';
-import { MS, SMS } from './constants.ts';
+import { BILLING, MS, SMS } from './constants.ts';
 import { TossPaymentGateway } from './pg-toss.ts';
 import { accountRouter } from './app.ts';
 import { AccountService } from './service.ts';
@@ -58,13 +58,15 @@ export async function buildAccount(env: NodeJS.ProcessEnv = process.env, deps: A
   const internalKey = key32(env.INTERNAL_CALL_KEY, 'INTERNAL_CALL_KEY');
   if (env.INTERNAL_CALL_KEY === env.TOKEN_SIGNING_SEED) fail('INTERNAL_CALL_KEY');
   if (env.PASS_PROVIDER !== undefined && env.PASS_PROVIDER !== 'mock' && env.PASS_PROVIDER !== 'sms') fail('PASS_PROVIDER');
+  const reviewLogin = env.REVIEW_LOGIN_SHA256 || undefined;
+  if (reviewLogin && (env.PASS_PROVIDER !== 'sms' || !/^[0-9a-f]{64}$/.test(reviewLogin))) fail('REVIEW_LOGIN_SHA256');
   const limits = sqlLimits(db, Date.now, key32(env.LIMIT_ID_KEY, 'LIMIT_ID_KEY'));
   const sms = env.PASS_PROVIDER === 'sms' && !deps.pass ? SolapiSms.fromEnv(env, internalKey, { onEvent: (n) => logger.event(n) }) : undefined;
   let pass: { provider: PassProvider; ciKey: Buffer } | undefined;
   if (deps.pass || env.PASS_PROVIDER) {
     const ciKey = key32(env.PASS_CI_KEY, 'PASS_CI_KEY');
     if ([env.TOKEN_SIGNING_SEED, env.INTERNAL_CALL_KEY, env.LIMIT_ID_KEY, env.BILLING_KEY_SEAL_KEY].includes(env.PASS_CI_KEY)) fail('PASS_CI_KEY');
-    const provider = deps.pass ?? (sms ? new SmsPassProvider({ sms, limiter: limits.limiter, ciKey, onEvent: (n) => logger.event(n) }) : new MockPassProvider());
+    const provider = deps.pass ?? (sms ? new SmsPassProvider({ sms, limiter: limits.limiter, ciKey, ...(reviewLogin ? { reviewLogin } : {}), onEvent: (n) => logger.event(n) }) : new MockPassProvider());
     pass = { provider, ciKey };
     logger.event(`account.pass_mode.${provider.mode}`);
   }
@@ -96,17 +98,18 @@ export async function buildAccount(env: NodeJS.ProcessEnv = process.env, deps: A
     await limits.limiter.hit('solapi:balance', 1, MS.D);
     logger.event(won < SMS.lowBalanceWon ? 'account.solapi.balance_low' : 'account.solapi.balance_ok');
   };
+  const charge = async (startedAt: number) => void (await svc.runCharges(startedAt + BILLING.chargeRunMs));
   const sweep = async () => void (await Promise.all([svc.sweep(), limits.limiter.sweep(), keepSolapiKey()]));
-  return { db, svc, router, sweep, logger, limits, smsBalance: sms ? () => sms.balance() : null };
+  return { db, svc, router, sweep, charge, logger, limits, smsBalance: sms ? () => sms.balance() : null };
 }
 
 export async function startAccount(env: NodeJS.ProcessEnv = process.env, deps: AccountBuildDeps = {}) {
-  const { db, svc, router, sweep, logger } = await buildAccount(env, deps, { migrate: env.MIGRATE_ON_START !== '0' });
+  const { db, svc, router, sweep, charge, logger } = await buildAccount(env, deps, { migrate: env.MIGRATE_ON_START !== '0' });
   const server = createServer(router, { logger, trustProxy: env.TRUST_PROXY === '1' });
   const url = await listen(server, Number(env.PORT ?? 8080), env.HOST ?? '0.0.0.0');
-  const timer = setInterval(() => void sweep().catch(() => undefined), 60_000);
-  timer.unref();
-  return { svc, server, url, close: async () => (clearInterval(timer), server.close(), await db.close()) };
+  const timers = [sweep, () => charge(Date.now())].map((run) => setInterval(() => void run().catch(() => undefined), 60_000));
+  for (const t of timers) t.unref();
+  return { svc, server, url, close: async () => (timers.forEach((t) => clearInterval(t)), server.close(), await db.close()) };
 }
 
 function fail(name: string): never {
