@@ -10,6 +10,16 @@
    "effect": "issue_document",
    "maxRequests": 1,
    "encoding": "opaque"
+  },
+  {
+   "match": {
+    "method": "POST",
+    "host": "plus.gov.kr",
+    "pathPattern": "^/minwon/apply/jumin/api/iwcas/apply/aplyPrcs$"
+   },
+   "effect": "issue_document",
+   "maxRequests": 1,
+   "encoding": "opaque"
   }
  ],
  "knownEndpoints": [

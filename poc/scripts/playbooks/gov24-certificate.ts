@@ -2,7 +2,7 @@ import type { PackageFiles, SelectorEntry, Step } from '@sax/engine/core';
 import { fixJosa } from '../../packages/chat-core/src/fill.ts';
 import { LOCALTAX_PURPOSE } from '../../packages/chat-core/src/cert-docs.ts';
 import { withPriorCheck } from './hometax-certificate.ts';
-import { ADDRESS_ASK, ADDRESS_ROWS, GOV24_CERTS } from '@sax/engine';
+import { ADDRESS_ASK, ADDRESS_ROWS, GOV24_CERTS, GOV24_SIGNED_BASELINE } from '@sax/engine';
 
 export const GOV24_VERSION = '1.0.2';
 export const GOV24_LOOKUP_ID = 'gov24.apply.history';
@@ -35,6 +35,8 @@ export interface Gov24Doc {
 }
 
 const COMMIT_PATH = '^(/minwon/apply/[a-z]+)?/api/iwcas/apply(/v1\\.0)?/(aplyPrcs(Async|Kupload)?|stlmCvlcptAplyPrcs(Kupload)?)$';
+/** 게시된 등본 1.0.0의 신청 주소. 새 판은 게시본의 신청 주소를 빼지 못한다(weakerThanSigned). 넓은 주소가 먼저라 한 신청은 한 항목에만 걸린다. */
+const SIGNED_COPY_PATH = '^/minwon/apply/jumin/api/iwcas/apply/aplyPrcs$';
 const FORMS: Readonly<Record<string, Pick<Gov24Doc, 'serviceName' | 'seq' | 'form'>>> = {
   'G-01': {
     serviceName: '주민등록표 등본 발급',
@@ -152,9 +154,9 @@ const historyEntries = (): Record<string, Entry> => ({
   },
 });
 
-const dict = (entries: Record<string, Entry>, commit: string | null) => ({
+const dict = (entries: Record<string, Entry>, commits: readonly string[]) => ({
   portal: 'gov24',
-  commitEndpoints: commit ? [{ match: { method: 'POST', host: 'plus.gov.kr', pathPattern: commit }, effect: 'issue_document', maxRequests: 1, encoding: 'opaque' }] : [],
+  commitEndpoints: commits.map((pathPattern) => ({ match: { method: 'POST', host: 'plus.gov.kr', pathPattern }, effect: 'issue_document', maxRequests: 1, encoding: 'opaque' })),
   knownEndpoints: [{ method: 'POST', host: 'plus.gov.kr', pathPattern: '^/(minwon/apply/.*|api/iwcas/.*)$' }],
   entries: Object.fromEntries(Object.entries(entries).map(([k, v]) => [k, { ...v, frame: 'main', lastVerified: VERIFIED }])),
 });
@@ -288,7 +290,7 @@ export function gov24Package(doc: Gov24Doc): PackageFiles {
       postconditions: [{ varSet: 'issueNo' }, { artifact: 'pdf' }],
       pacing: { profile: 'interactive' },
     },
-    selectors: dict({ ...pageEntries(), ...formEntries(doc), ...historyEntries() }, COMMIT_PATH),
+    selectors: dict({ ...pageEntries(), ...formEntries(doc), ...historyEntries() }, doc.id === GOV24_SIGNED_BASELINE ? [COMMIT_PATH, SIGNED_COPY_PATH] : [COMMIT_PATH]),
     strings: {
       'cert.title': `${doc.name} 발급`,
       'gov24.confirm': `${doc.name}${fixJosa(doc.name, '을 발급할까요?')}`,
@@ -326,7 +328,7 @@ export function gov24HistoryPackage(): PackageFiles {
       ],
       postconditions: [],
     },
-    selectors: dict(entries, null),
+    selectors: dict(entries, []),
     strings: {
       'history.title': '서비스 신청 내역',
       'lookup.column.certDoc': '민원 사무명',
