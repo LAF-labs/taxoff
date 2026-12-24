@@ -187,7 +187,7 @@ export function reportDoc(r: ReportResult, biz: { name: string; bizNo: string | 
     purchaseRows: summaryRows(r, 'purchase'),
     salesTrend: trendText(r.months, r.sales.total, r.prev.sales, r.change.sales, r.prev.sameDays),
     purchaseTrend: trendText(r.months, r.purchase.total, r.prev.purchase, r.change.purchase, r.prev.sameDays),
-    vat: r.vat.regime !== 'general' ? null : { title: `부가세 ${r.vat.half}기${r.vat.final === false ? ' 예정' : ''}`, deadline: `${md(r.vat.deadline)}${dday(r.today, r.vat.deadline)}`, sale: r.vat.saleComplete ? r.vat.saleAll : null, purchase: r.vat.purchaseComplete ? r.vat.purchaseAll : null, soFar: { sale: r.vat.saleAll, purchase: r.vat.purchaseAll }, due: r.vat.due, waiting: r.vat.waiting, ...(r.vat.nextArrival ? { arrival: `${md(r.vat.nextArrival)}쯤 나와요` } : {}) },
+    vat: r.vat.regime !== 'general' ? null : { title: `부가세 ${r.vat.half}기${r.vat.final === false ? ' 예정' : ''}`, deadline: `${md(r.vat.deadline)}${dday(r.today, r.vat.deadline)}`, sale: r.vat.saleComplete ? r.vat.saleAll : null, purchase: r.vat.purchaseComplete ? r.vat.purchaseAll : null, soFar: r.vat.soFar, due: r.vat.due, waiting: r.vat.waiting, ...(r.vat.nextArrival ? { arrival: `${md(r.vat.nextArrival)}쯤 나와요` } : {}) },
     headline: headlineText(r),
     why: whyOf(r),
     receivable: r.sales.invoices.amount === null ? null : { waiting: r.receivable.left - r.receivable.late.amount, late: r.receivable.late.amount, lateCount: r.receivable.late.count, unconfirmed: r.receivable.unconfirmed },
