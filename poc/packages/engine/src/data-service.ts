@@ -50,13 +50,13 @@ function docRefreshList(v: unknown): DocRefresh[] | null {
   return out;
 }
 
-type BoardSeenEntry = { at: string; gone?: true; about?: string[] };
+type BoardSeenEntry = { at: string; gone?: true; read?: true; about?: string[] };
 const isIds = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string' && x.length <= 100);
 function boardSeen(v: unknown): Record<string, BoardSeenEntry> | null {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
-  const e = Object.entries(v as Record<string, { at?: unknown; gone?: unknown; about?: unknown } | null>);
-  if (e.length > BOARD_SEEN_MAX || e.some(([k, x]) => k.length > 300 || !x || typeof x.at !== 'string' || !Number.isFinite(Date.parse(x.at)) || (x.gone !== undefined && x.gone !== true) || (x.about !== undefined && !isIds(x.about)))) return null;
-  return Object.fromEntries(e.map(([k, x]) => [k, { at: x!.at as string, ...(x!.gone ? { gone: true as const } : {}), ...(x!.about ? { about: x!.about as string[] } : {}) }]));
+  const e = Object.entries(v as Record<string, { at?: unknown; gone?: unknown; read?: unknown; about?: unknown } | null>);
+  if (e.length > BOARD_SEEN_MAX || e.some(([k, x]) => k.length > 300 || !x || typeof x.at !== 'string' || !Number.isFinite(Date.parse(x.at)) || (x.gone !== undefined && x.gone !== true) || (x.read !== undefined && x.read !== true) || (x.about !== undefined && !isIds(x.about)))) return null;
+  return Object.fromEntries(e.map(([k, x]) => [k, { at: x!.at as string, ...(x!.gone ? { gone: true as const } : {}), ...(x!.read ? { read: true as const } : {}), ...(x!.about ? { about: x!.about as string[] } : {}) }]));
 }
 
 export type DataMethod = (typeof READ_QUERIES)[number] | (typeof COMMANDS)[number];
