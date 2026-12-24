@@ -133,12 +133,14 @@ export interface ReportVat {
   /** 카드, 현금영수증, 현금 매출까지 더한 매출 세액과, 공제받는 카드, 현금영수증까지 더한 매입 세액(vatTotals) */
   saleAll: number | null;
   purchaseAll: number | null;
+  /** 지금까지 받은 세액. 받은 자료 가운데 세액을 못 더한 것이 있으면 null */
+  soFar: { sale: number | null; purchase: number | null };
   /** 낼 부가세 어림(vatNet). 음수면 돌려받는다. 매출 쪽과 매입 쪽 자료를 다 받았을 때만 있고, 하나라도 못 받았으면 null. 금액으로 말해도 되는 것은 이 칸뿐이다 */
   due: number | null;
-  /** 매출 쪽(세금계산서, 카드 매출, 현금영수증)과 매입 쪽(세금계산서, 사업용 카드, 현금영수증) 자료를 기간 끝까지 다 받았나. saleAll, purchaseAll은 받은 것만 더한 값이다 */
+  /** 매출 쪽(세금계산서, 카드 매출, 현금영수증)과 매입 쪽(세금계산서, 사업용 카드, 현금영수증) 자료를 신고 기간 끝까지 다 받았나. saleAll, purchaseAll은 받은 것만 더한 값이다 */
   saleComplete: boolean;
   purchaseComplete: boolean;
-  /** 못 받은 자료가 다 들어오는 날. 날짜로 말할 수 없으면(받기를 못 했다 등) null */
+  /** 신고 기간 끝까지의 자료가 다 들어오는 날. 날짜로 말할 수 없으면(받기를 못 했다 등) null */
   nextArrival: string | null;
   /** nextArrival이 가리키는, 가장 늦게 들어오는 자료의 받기 종류. nextArrival이 null이면 null */
   nextArrivalKind: SyncKind | null;
@@ -171,8 +173,8 @@ export interface ReportResult {
   sales: ReportSales;
   purchase: ReportPurchase;
   bank: ReportBank;
-  /** 바로 앞 같은 길이 기간의 합계(지난달보다). comparable이 false면 앞 기간에 받은 자료가 지금 기간보다 적어서 늘고 줄었다고 말하지 않는다. sameDays는 이번 기간이 아직 끝나지 않아 앞 기간에서 같은 날수만 센 날들이고, 앞 기간 전체를 세면 null이다 */
-  prev: { sales: Line; purchase: Line; comparable: { sales: boolean; purchase: boolean }; sameDays: { from: string; to: string } | null };
+  /** 바로 앞 같은 길이 기간의 합계(지난달보다). comparable이 false면 두 기간에 받은 자료가 달라 늘고 줄었다고 말하지 않는다. cardless면 이번 기간에 카드 자료가 아직 없어 앞 기간에서도 카드 금액을 모두 뺐다. 앞 기간 일부 달의 카드만 빼야 하면 비교하지 않는다. sameDays는 이번 기간이 아직 끝나지 않아 앞 기간에서 같은 날수만 센 날들이고, 앞 기간 전체를 세면 null이다 */
+  prev: { sales: Line; purchase: Line; comparable: { sales: boolean; purchase: boolean }; cardless: { sales: boolean; purchase: boolean }; sameDays: { from: string; to: string } | null };
   /** 앞 기간(lastYearSales는 작년 같은 달들)보다 얼마나 바뀌었나. 비교할 수 없으면 null */
   change: { sales: Change | null; purchase: Change | null; lastYearSales: Change | null };
   receivable: ReportReceivable;
@@ -271,15 +273,31 @@ function monthLines(ms: CashFlowMonth[], exempt: boolean): { sales: ReportSales;
   };
 }
 
-/** 자료 종류마다 받은 달 수. 매출은 세금계산서, 현금영수증, 카드 매출, 매입은 세금계산서, 사업용 카드, 현금영수증 */
-function coverage(ms: CashFlowMonth[]): { sales: number[]; purchase: number[] } {
-  const n = (f: (a: CashFlowMonth['accrual']) => boolean) => ms.filter((m) => f(m.accrual)).length;
+type Side = 'sales' | 'purchase';
+
+const DAILY_KNOWN: Record<Side, Array<(a: CashFlowMonth['accrual']) => boolean>> = {
+  sales: [(a) => a.invoicesKnown.sale, (a) => a.cashReceiptsIn !== null],
+  purchase: [(a) => a.invoicesKnown.purchase, (a) => a.cashReceiptsOut !== null],
+};
+const CARD: Record<Side, { known: (a: CashFlowMonth['accrual']) => boolean; amount: (a: CashFlowMonth['accrual']) => number | null }> = {
+  sales: { known: (a) => a.cardSalesKnown, amount: (a) => a.cardSales },
+  purchase: { known: (a) => a.card !== null, amount: (a) => a.card },
+};
+
+function pairMonths(prev: CashFlowMonth[], cur: CashFlowMonth[]): Array<{ prev: CashFlowMonth; cur: CashFlowMonth }> {
+  const at = (ms: CashFlowMonth[], i: number) => ms[Math.min(i, ms.length - 1)]!;
+  return Array.from({ length: Math.max(prev.length, cur.length) }, (_, i) => ({ prev: at(prev, i), cur: at(cur, i) }));
+}
+
+function comparison(pairs: ReturnType<typeof pairMonths>, side: Side): { comparable: boolean; cardless: Set<string> } {
+  const card = CARD[side];
+  const cardless = pairs.filter((p) => !card.known(p.cur.accrual) && !card.amount(p.cur.accrual));
+  const rest = pairs.filter((p) => !cardless.includes(p));
   return {
-    sales: [n((a) => a.invoicesKnown.sale), n((a) => a.cashReceiptsIn !== null), n((a) => a.cardSalesKnown)],
-    purchase: [n((a) => a.invoicesKnown.purchase), n((a) => a.card !== null), n((a) => a.cashReceiptsOut !== null)],
+    cardless: new Set(cardless.map((p) => p.prev.month)),
+    comparable: pairs.every((p) => DAILY_KNOWN[side].every((known) => known(p.prev.accrual) === known(p.cur.accrual))) && rest.every((p) => card.known(p.prev.accrual) === card.known(p.cur.accrual)),
   };
 }
-const sameCoverage = (prev: number[], cur: number[]) => cur.every((c, i) => prev[i]! === c);
 
 function linesOf(ms: CashFlowMonth[]): BankLines {
   const out: BankLines = { in: {}, out: {} };
@@ -359,7 +377,8 @@ function vatOf(input: ReportInput, cfMonth: (m: string) => CashFlowMonth, month:
   const end = [to, lastDay(p.lastM)].sort()[0]!;
   const waiting = monthsFrom(p.fromM, end.slice(0, 7)).filter((m) => !known(m).sale || !known(m).purchase);
   const estimate = vatEstimate(input, cfMonth, p, end);
-  return { half: p.half, final: p.final, from, to: end, periodTo: lastDay(p.lastM), ...invoiceTax(input, from, end, (m) => known(m).purchase), deadline: p.deadline, ...vatTotals(estimate), saleComplete: estimate.saleComplete, purchaseComplete: estimate.purchaseComplete, nextArrival: estimate.nextArrival, nextArrivalKind: estimate.nextArrivalKind, regime: input.regime ?? 'general', waiting };
+  const totals = vatTotals(estimate);
+  return { half: p.half, final: p.final, from, to: end, periodTo: lastDay(p.lastM), ...invoiceTax(input, from, end, (m) => known(m).purchase), deadline: p.deadline, ...totals, soFar: { sale: estimate.saleSummed ? totals.saleAll : null, purchase: estimate.purchaseSummed ? totals.purchaseAll : null }, saleComplete: estimate.saleComplete, purchaseComplete: estimate.purchaseComplete, nextArrival: estimate.nextArrival, nextArrivalKind: estimate.nextArrivalKind, regime: input.regime ?? 'general', waiting };
 }
 
 /**
@@ -370,8 +389,9 @@ function vatOf(input: ReportInput, cfMonth: (m: string) => CashFlowMonth, month:
  * 첫 달부터 받지 못했거나 공제여부를 모르는 줄이 있으면 null이다.
  * cardSales·cashReceiptsIn은 카드 매출과 현금영수증 매출의 부가세다. 카드 매출은 합계만 오니 부가세가 든 금액의 11분의 1로 어림한다.
  * cashSales는 사장님이 넣은 현금 매출의 11분의 1이고, 넣은 것이 없으면 null이다.
- * saleComplete, purchaseComplete: 매출 쪽(세금계산서, 카드 매출, 현금영수증)과 매입 쪽(세금계산서, 사업용 카드, 현금영수증)을 기간 끝(through)까지 다 받았다. 아니면 낼 금액도 돌려받을 금액도 말할 수 없다.
- * nextArrival: 못 받은 자료가 다 들어오는 날. 날짜로 말할 수 없는 것이 있으면 null이다.
+ * saleComplete, purchaseComplete: 매출 쪽(세금계산서, 카드 매출, 현금영수증)과 매입 쪽(세금계산서, 사업용 카드, 현금영수증)을 신고 기간 끝까지 다 받았다. 신고 기간이 끝나고 자료가 다 들어온 뒤에 지난 달을 고르면 그 달(through)까지 다 받았다. 아니면 낼 금액도 돌려받을 금액도 말할 수 없다.
+ * saleSummed, purchaseSummed: 그 쪽에서 받은 줄을 모두 더했다.
+ * nextArrival: 신고 기간 끝까지의 자료가 다 들어오는 날. 날짜로 말할 수 없는 것이 있으면 null이다.
  * prepaid: 개인이 그 기간 가운데 달(4월, 10월)에 예정고지로 냈을 수 있는 세액이 빠졌다.
  */
 export interface VatDue {
@@ -395,6 +415,8 @@ export interface VatDue {
   cashSales: number | null;
   saleComplete: boolean;
   purchaseComplete: boolean;
+  saleSummed: boolean;
+  purchaseSummed: boolean;
   nextArrival: string | null;
   nextArrivalKind: SyncKind | null;
   prepaid: boolean;
@@ -445,10 +467,11 @@ function vatEstimate(input: ReportInput, cfMonth: (m: string) => CashFlowMonth, 
     return upTo ? [lastDay(months[upTo - 1]!), through].sort()[0]! : null;
   };
   const taxOf = (end: string | null, xs: Array<{ day: string; vat?: number | null; deductible?: boolean | null }>, all = false) => {
-    if (!end) return { tax: null, through: null };
-    const rows = xs.filter((x) => x.day >= from && x.day <= end);
-    if (rows.some((x) => x.vat == null || (!all && x.deductible == null))) return { tax: null, through: null };
-    return { tax: rows.reduce((t, x) => t + (all || x.deductible ? x.vat! : 0), 0), through: end };
+    const got = xs.filter((x) => within(x.day));
+    if (!end) return { tax: null, through: null, summed: !got.length };
+    const rows = got.filter((x) => x.day <= end);
+    if (rows.some((x) => x.vat == null || (!all && x.deductible == null))) return { tax: null, through: null, summed: false };
+    return { tax: rows.reduce((t, x) => t + (all || x.deductible ? x.vat! : 0), 0), through: end, summed: rows.length === got.length };
   };
   const receipts = (side: 'in' | 'out') => (input.cashReceipts ?? []).filter((c) => c.side === side).map((c) => ({ ...c, vat: c.tax }));
   const card = taxOf(knownUpTo((a) => a.card !== null), input.cardTxns.filter((c) => !c.onInvoice));
@@ -469,15 +492,21 @@ function vatEstimate(input: ReportInput, cfMonth: (m: string) => CashFlowMonth, 
     channel('business_card', card.through === through, (a) => a.card !== null),
     channel('cash_receipt_out', cashReceipts.through === through, (a) => a.cashReceiptsOut !== null),
   ];
-  const arrivals = [...saleSide, ...purchaseSide].filter((c) => !c.have).flatMap((c) => (c.unknown.length ? c.unknown.map((m) => ({ kind: c.kind, day: arrivalOn(c.kind, m, input.today) })) : [{ kind: c.kind, day: null }]));
+  const periodEndArrivals = (side: typeof saleSide) =>
+    through < to ? side.map(({ kind }) => ({ kind, day: arrivalOn(kind, p.lastM, input.today) })).filter((a) => a.day !== null) : [];
+  const complete = (side: typeof saleSide) => side.every((c) => c.have) && !periodEndArrivals(side).length;
+  const missing = [...saleSide, ...purchaseSide].filter((c) => !c.have).flatMap((c) => (c.unknown.length ? c.unknown.map((m) => ({ kind: c.kind, day: arrivalOn(c.kind, m, input.today) })) : [{ kind: c.kind, day: null }]));
+  const arrivals = [...missing, ...periodEndArrivals(saleSide), ...periodEndArrivals(purchaseSide)];
   const latest = arrivals.length && arrivals.every((a) => a.day !== null) ? arrivals.sort((a, b) => a.day!.localeCompare(b.day!)).at(-1)! : null;
   return {
     half: p.half, final: p.final, corporate, from, to, through, deadline: p.deadline, sale, purchase,
     card: card.tax, cardThrough: card.through, cashReceipts: cashReceipts.tax, cashReceiptsThrough: cashReceipts.through,
     cardSales: cardSales.tax, cardSalesThrough: cardSales.through, cashReceiptsIn: cashReceiptsIn.tax, cashReceiptsInThrough: cashReceiptsIn.through,
     cashSales: cash.length ? Math.round(cash.reduce((t, c) => t + c.amount, 0) / 11) : null,
-    saleComplete: saleSide.every((c) => c.have),
-    purchaseComplete: purchaseSide.every((c) => c.have),
+    saleComplete: complete(saleSide),
+    purchaseComplete: complete(purchaseSide),
+    saleSummed: cardSales.summed && cashReceiptsIn.summed,
+    purchaseSummed: card.summed && cashReceipts.summed,
     nextArrival: latest?.day ?? null,
     nextArrivalKind: latest?.kind ?? null,
     prepaid: !corporate && through > middle,
@@ -509,7 +538,7 @@ const LINE_OF: Record<SyncKind, (t: { sales: ReportSales; purchase: ReportPurcha
 export function arrivalOn(kind: SyncKind, month: string, today: string): string | null {
   if (settledThrough(kind, today) >= `${month}-01`) return null;
   const end = lastDay(month);
-  for (let d = addDay(today, 1), i = 0; i < 200; d = addDay(d, 1), i++) if (settledThrough(kind, d) >= end) return d;
+  for (let d = addDay(today, 1), i = 0; i < 400; d = addDay(d, 1), i++) if (settledThrough(kind, d) >= end) return d;
   return null;
 }
 
@@ -600,10 +629,26 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
   const prevTo = sameDays?.to ?? prevEnd;
   const prevCfMonth = sameDays ? cashFlowMonths(input, prevTo) : cfMonth;
   const prevCf = monthsFrom(prevFrom.slice(0, 7), prevTo.slice(0, 7)).map(prevCfMonth);
-  const prevTotals = monthLines(prevCf, input.regime === 'exempt');
-  const prevCover = coverage(prevCf);
-  const curCover = coverage(inWin);
   const cardSalesCannotBeCut = (cf: (m: string) => CashFlowMonth, cutTo: string) => cutTo < lastDay(cutTo.slice(0, 7)) && !!cf(cutTo.slice(0, 7)).accrual.cardSales;
+  const pairs = pairMonths(prevCf, inWin);
+  const prevSide = (side: Side) => {
+    const all = monthLines(prevCf, input.regime === 'exempt')[side].total;
+    const full = side === 'sales' && sameDays && cardSalesCannotBeCut(prevCfMonth, prevTo) ? { ...all, partial: true } : all;
+    const { comparable, cardless } = comparison(pairs, side);
+    if (!comparable) return { total: full, comparable, cardless: false };
+    const inCardless = (day: string) => cardless.has(day.slice(0, 7));
+    const cut = cashFlowMonths({ ...input, cardTxns: input.cardTxns.filter((c) => !inCardless(c.day)), cardSales: (input.cardSales ?? []).filter((c) => !inCardless(c.month)) }, prevTo);
+    const cf = prevCf.map((m) => cut(m.month));
+    if (side === 'sales' && sameDays && cardSalesCannotBeCut(cut, prevTo)) return { total: full, comparable: false, cardless: false };
+    const total = monthLines(cf, input.regime === 'exempt')[side].total;
+    if (total.amount === full.amount) return { total, comparable, cardless: false };
+    const cardRemains = cf.some((m) => CARD[side].amount(m.accrual));
+    const onlyCardKnown = !prevCf.some((m) => DAILY_KNOWN[side].some((known) => known(m.accrual)));
+    if (cardRemains || onlyCardKnown) return { total: full, comparable: false, cardless: false };
+    return { total, comparable, cardless: true };
+  };
+  const prev = { sales: prevSide('sales'), purchase: prevSide('purchase') };
+  const comparable = { sales: prev.sales.comparable, purchase: prev.purchase.comparable };
   // 왜 늘었을까: 앞 기간과 같은 길이, 매출 세금계산서만. 거래처와 품목을 함께 보고 차이가 큰 것부터 열둘(보이는 쪽이 늘어난 것만 또는 줄어든 것만 셋을 고른다)
   // 거래처 순위와 같이 낸 계산서 전부로 센다(받을 돈에서 뺀 건도 매출, F8)
   const prevSales = input.invoices.filter((v) => v.kind === 'sale' && v.writtenOn >= prevFrom && v.writtenOn <= prevTo);
@@ -648,15 +693,14 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
   const days = hometaxDay ? daysBetween(hometaxDay, today) : null;
   if (days === null || days >= HOMETAX_STALE_DAYS) notes.push({ kind: 'hometax_stale', lastAt: input.hometaxLastAt, days });
 
-  const comparable = { sales: sameCoverage(prevCover.sales, curCover.sales) && !(sameDays && cardSalesCannotBeCut(prevCfMonth, prevTo)), purchase: sameCoverage(prevCover.purchase, curCover.purchase) };
   const lastYearTo = end > today ? yearAgo(to) : null;
   const lastYearCfMonth = lastYearTo ? cashFlowMonths(input, lastYearTo) : cfMonth;
   const lastYearSales = lastYearTo && cardSalesCannotBeCut(lastYearCfMonth, lastYearTo) ? null : lastYearSalesChange(totals.sales.total, inWinMonths.map((m) => lastYearOf(m, lastYearCfMonth).sales));
   return {
     today, month, months, from, to,
     ...totals,
-    prev: { sales: prevTotals.sales.total, purchase: prevTotals.purchase.total, comparable, sameDays },
-    change: { sales: changeOf(totals.sales.total, prevTotals.sales.total, comparable.sales), purchase: changeOf(totals.purchase.total, prevTotals.purchase.total, comparable.purchase), lastYearSales },
+    prev: { sales: prev.sales.total, purchase: prev.purchase.total, comparable, cardless: { sales: prev.sales.cardless, purchase: prev.purchase.cardless }, sameDays },
+    change: { sales: changeOf(totals.sales.total, prev.sales.total, comparable.sales), purchase: changeOf(totals.purchase.total, prev.purchase.total, comparable.purchase), lastYearSales },
     receivable,
     why: comparable.sales ? why : [],
     vat: vatOf(input, cfMonth, now === today.slice(0, 7) ? filingPeriod(input).lastM : now, to, invoicesKnown),

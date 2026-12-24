@@ -105,7 +105,6 @@ const prevNames = ({ months, prev }) => {
   }
   return { bare: SAME_DAY_PREV[months], row: `${SAME_DAY_PREV[months]} 같은 날까지`, than: `${SAME_DAY_PREV[months]} 같은 날` };
 };
-const KIND_LABEL = { sale_invoice: '세금계산서', purchase_invoice: '세금계산서', cash_receipt_in: '현금영수증', cash_receipt_out: '현금영수증', card_sales: '카드 매출', business_card: '사업용 카드' };
 /** 기간 끝 달(엔진 periodEnd와 같다) */
 const periodEnd = (month, months) => (months === 1 ? month : `${month.slice(0, 4)}-${String(Math.ceil(monthNo(month) / months) * months).padStart(2, '0')}`);
 
@@ -572,9 +571,10 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
   const prevLabel = (d) => `${prevNames(d).than}보다`;
   const sameAs = (name) => `${josa(name, '과')} 같아요`;
 
-  const trendText = (d, cur, change) => {
+  const prevWhole = (prev) => prev.amount !== null && !prev.partial;
+  const trendText = (d, cur, prev, change) => {
     if (cur.amount === null) return null;
-    if (!change) return `비교할 ${prevNames(d).bare} 자료가 없어요`;
+    if (!change) return prevWhole(prev) ? null : `비교할 ${prevNames(d).bare} 자료가 없어요`;
     if (!change.diff) return sameAs(prevNames(d).than);
     const sign = change.diff > 0 ? '+' : '−';
     return h('span', {}, `${prevLabel(d)} `, h('b', { class: 'rp-change' }, `${sign}${won(Math.abs(change.diff))}${change.pct === null ? '' : ` (${sign}${Math.abs(change.pct)}%)`}`));
@@ -591,20 +591,22 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
 
   // 제목 옆 꺾은선은 없다(2026-11-28 대표: 아래 달마다 차트와 겹쳐 의미가 없다)
   const waitText = (d, kinds) => (notArrived(d, kinds) ? '내일부터 들어와요' : s.sync ? '홈택스에서 받는 중' : '홈택스에서 받으면 보여요');
-  const prevRow = (d, prev, comparable) => (comparable === false ? [prevName(d), '일부만 받았어요', { state: 'unknown' }] : [prevName(d), amountText(prev), prev.amount === null ? { state: 'unknown' } : {}]);
-  const totalCard = (d, title, key, kinds, total, prev, comparable, change) =>
-    known(total)
+  const prevRow = (d, prev, comparable, cardless) => (comparable === false && !prevWhole(prev) ? [prevName(d), '일부만 받았어요', { state: 'unknown' }] : [`${prevName(d)}${cardless ? ', 카드\u00a0빼고' : ''}`, amountText(prev), prev.amount === null ? { state: 'unknown' } : {}]);
+  const totalCard = (d, title, key, kinds) => {
+    const { [key]: { total }, prev: { [key]: prev, comparable, cardless }, change } = d;
+    return known(total)
       ? cardWith(
           title,
           null,
-          h('div', { class: 'rp-total-l' }, h('span', { class: 'rp-strong rp-figure' }, amountText(total)), h('span', { class: 'rp-trend' }, trendText(d, total, change))),
-          kv([prevRow(d, prev, comparable), average(d, total, key)]),
+          h('div', { class: 'rp-total-l' }, h('span', { class: 'rp-strong rp-figure' }, amountText(total)), h('span', { class: 'rp-trend' }, trendText(d, total, prev, change[key]))),
+          kv([prevRow(d, prev, comparable?.[key], cardless?.[key]), average(d, total, key)]),
         )
       : cardWith(title, null, h('div', { class: 'rp-total-l' }, h('span', { class: 'rp-strong' }, waitText(d, kinds))), kv([[prevName(d), amountText(prev), prev.amount === null ? { state: 'unknown' } : {}]]));
+  };
 
   const VAT_UNKNOWN = '확인 못 함';
-  const vatWhy = (v) => (v.nextArrival ? `${josa(KIND_LABEL[v.nextArrivalKind], '은')} ${md(v.nextArrival)}쯤 들어와요` : v.waiting.length ? `${v.waiting.map((m) => `${monthNo(m)}월`).join(', ')} 세금계산서를 아직 다 받지 못했어요` : '홈택스에서 아직 못 받은 자료가 있어요');
-  const vatRow = (label, complete, amount) => (complete ? [label, won(amount)] : [label, '일부만 받았어요', { state: 'unknown' }]);
+  const vatWhy = (v) => (v.waiting.length ? `${v.waiting.map((m) => `${monthNo(m)}월`).join(', ')} 세금계산서를 아직 다 받지 못했어요` : '홈택스에서 아직 못 받은 자료가 있어요');
+  const vatRow = (label, complete, amount) => (complete ? [label, won(amount)] : amount === null ? [label, '일부만 받았어요', { state: 'unknown' }] : [label, `지금까지 ${won(amount)}`]);
 
   function vatCard(d) {
     const v = d.vat;
@@ -616,10 +618,10 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
       h('span', { class: 'rp-title-i' }, `부가세 ${v.half}기${v.final === false ? ' 예정' : ''}`, info),
       h('span', { class: 'rp-due' }, md(v.deadline), left >= 0 ? h('span', { class: `rp-dday${left <= 14 ? ' is-near' : ''}` }, left ? `D-${left}` : 'D-DAY') : null),
       ...(due === null
-        ? [h('div', { class: 'rp-total-l' }, h('span', { class: 'rp-strong rp-figure is-unknown' }, VAT_UNKNOWN), h('span', { class: 'rp-trend' }, vatWhy(v)))]
+        ? [h('div', { class: 'rp-total-l' }, ...(v.nextArrival ? [h('span', { class: 'rp-strong rp-figure' }, `${md(v.nextArrival)}쯤 나와요`)] : [h('span', { class: 'rp-strong rp-figure is-unknown' }, VAT_UNKNOWN), h('span', { class: 'rp-trend' }, vatWhy(v))]))]
         : [h('div', { class: 'rp-total-l' }, h('span', { class: 'rp-strong rp-figure' }, won(Math.abs(due))), h('span', { class: 'rp-trend' }, due >= 0 ? '낼 것 같아요' : '돌려받을 것 같아요')), h('div', { class: 'rp-meter', 'aria-hidden': 'true' }, fill)]),
       due === null && !v.nextArrival && !s.sync ? h('div', { class: 'sx-actions' }, btn('홈택스 자료 받기', syncNow, '', { 'data-act': 'report-vat-sync', disabled: s.syncing ? true : null })) : null,
-      kv([vatRow('매출 부가세', v.saleComplete, v.saleAll), vatRow('매입 부가세', v.purchaseComplete, v.purchaseAll)]),
+      kv([vatRow('매출 부가세', v.saleComplete, v.saleComplete ? v.saleAll : v.soFar.sale), vatRow('매입 부가세', v.purchaseComplete, v.purchaseComplete ? v.purchaseAll : v.soFar.purchase)]),
     );
   }
 
@@ -629,8 +631,8 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
     return h(
       'div',
       { class: general ? 'rp-grid3' : 'rp-grid2' },
-      totalCard(d, '매출', 'sales', SALE_KINDS, d.sales.total, d.prev.sales, d.prev.comparable?.sales, d.change.sales),
-      totalCard(d, '매입', 'purchase', PURCHASE_KINDS, d.purchase.total, d.prev.purchase, d.prev.comparable?.purchase, d.change.purchase),
+      totalCard(d, '매출', 'sales', SALE_KINDS),
+      totalCard(d, '매입', 'purchase', PURCHASE_KINDS),
       general ? vatCard(d) : null,
     );
   }
@@ -771,7 +773,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
     const total = d.sales.total.amount;
     if (total === null) return null;
     const what = `${period(d)} 매출은 ${shortWon(total)}`;
-    const change = compare ? d.change.lastYearSales : d.change.sales;
+    const change = compare ? d.change.lastYearSales : d.prev.cardless?.sales ? null : d.change.sales;
     if (!change) return `${what}이에요`;
     const unfinished = dayDiff(d.today, `${shift(d.month, 1)}-01`) > 1;
     const name = compare ? (d.months === 12 ? `작년 ${unfinished ? '같은 날' : '같은 때'}` : `작년 ${span(d.month, d.months)}${unfinished ? ' 같은 날' : ''}`) : prevNames(d).than;
@@ -986,7 +988,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
       today, month, months: 1, from: `${month}-01`, to: today,
       sales: { total: line(sales[5]), invoices: line(25_200_000), cardSales: line(6_300_000), cashReceipts: line(0), cashSales: line(0) },
       purchase: { total: line(purchase[5]), invoices: line(11_900_000), card: line(2_300_000), cashReceipts: line(0), receipts: line(0), payroll: line(0) },
-      prev: { sales: line(sales[4]), purchase: line(purchase[4]), comparable: { sales: true, purchase: true }, sameDays: null },
+      prev: { sales: line(sales[4]), purchase: line(purchase[4]), comparable: { sales: true, purchase: true }, cardless: { sales: false, purchase: false }, sameDays: null },
       change: { sales: { diff: 3_600_000, pct: 13 }, purchase: { diff: -400_000, pct: -3 }, lastYearSales: null },
       vat: { half: monthNo(month) <= 6 ? 1 : 2, regime: 'general', from: `${month}-01`, periodTo: today, deadline: shift(month, 1) + '-25', due: 1_570_000, saleAll: 2_860_000, purchaseAll: 1_290_000, saleComplete: true, purchaseComplete: true, waiting: [], nextArrival: null },
       series: sales.map((v, i) => ({ month: shift(month, i - 5), inWindow: i === 5, sales: { total: line(v) }, purchase: { total: line(purchase[i]) }, lastYear: null })),
