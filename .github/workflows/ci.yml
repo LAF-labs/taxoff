@@ -74,6 +74,9 @@ jobs:
         run: |
           tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha)
           run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=green-$tree" --jq '[.artifacts[] | select(.expired | not) | .workflow_run | select(.head_repository_id == .repository_id) | .id][0] // empty')
+          if [ -n "$run" ]; then
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq 'select(.conclusion == "success" and .event == "pull_request" and .path == ".github/workflows/ci.yml") | .id')
+          fi
           echo "same=$([ -n "$run" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           echo "${run:+같은 코드가 PR에서 통과해 시험을 건너뛴다: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run}" >> "$GITHUB_STEP_SUMMARY"
 
@@ -137,8 +140,6 @@ jobs:
 
   lint:
     name: 린트
-    needs: verified
-    if: ${{ !cancelled() && needs.verified.outputs.same != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
