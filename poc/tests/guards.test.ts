@@ -150,9 +150,11 @@ describe('정적·구성 경계', () => {
   });
 
   it('승인 카드 치수: 높이는 서류 종류별 값 줄 수로만, [중지] 112 · 간격 48 · [동작] 남은 폭, 판정 영역 = 그린 자리', () => {
+    assert.equal(CARD_ROWS['H-01'], 4);
     const H = cardHeight(4);
     assert.equal(H, CARD.padY * 2 + CARD.head + CARD.headGap + CARD.total + CARD.sub + CARD.amountGap + 4 * CARD.row + CARD.irrGap + CARD.irr + CARD.btnGap + CARD.btn);
     assert.equal(SHELL.barHeight, H);
+    assert.deepEqual([CARD.stop, CARD.apart, CARD.btn], [112, 48, 44], '디자인 시스템 ApprovalCard 치수');
     for (const w of [520, 600, 1220]) {
       const t = cardTargets(w, H);
       assert.deepEqual(t.stop, { x: CARD.padX, y: H - CARD.padY - CARD.btn, width: 112, height: 44 }, '[중지]는 왼쪽 아래');
