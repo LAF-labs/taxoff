@@ -8,7 +8,7 @@ const show = (o: Outcome) => `end=${JSON.stringify(o.end)} steps=${o.steps.join(
 const commits = (o: Outcome) => o.actions.filter((a) => /^ATEETBAA002C0[458]$/.test(a));
 const amends = (o: Outcome) => o.fx.state.invoices.filter((i) => i.amendOf === AMEND_ORIGINAL.etan);
 
-describe('수정세금계산서 패키지: 가짜 홈택스 건조 실행(ADR-058 결정 6, 9)', () => {
+describe('수정세금계산서 패키지: 가짜 홈택스 건조 실행(ADR-058 결정 6, 9)', { concurrency: 2 }, () => {
   it('금액 바뀜(330만 → 300만): 메뉴 → 승인번호 → 사유 → [감소] → 작성 → 미리보기 대조 → 게이트 → 서명 → 목록에서 음(-) 1장 확정', async () => {
     let rows: unknown[] = [];
     const o = await realDryRun({ loggedIn: true, knobs: { renderDelayMs: 600 }, amend: { what: 'amount_changed', values: { supply: 3_000_000, tax: 300_000 } }, afterRun: (db) => (rows = new AmendRepo(db).all()) });

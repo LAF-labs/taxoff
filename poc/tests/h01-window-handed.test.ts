@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import { dropButton } from './h01-real-dryrun.ts';
 import { issueByHand, loginTurn, read, type Row, show, tomorrow, turn } from './h01-window-handed.ts';
 
-describe('승인 전에 홈택스 창을 맡긴 사이 사장님이 직접 발급했을 수 있다(ADR-042 결정 8)', () => {
+describe('승인 전에 홈택스 창을 맡긴 사이 사장님이 직접 발급했을 수 있다(ADR-042 결정 8)', { concurrency: 2 }, () => {
   for (const [how, press] of [['[중지]', 'stop'], ['[이어서]', 'resume'], ['[직접 발급함]', 'manualDone']] as const) {
     it(`직접 발급하고 ${how}: 발급목록에서 그 건을 찾아 그 승인번호로 끝낸다. 승인 카드는 뜨지 않는다`, async () => {
       let etan = '';

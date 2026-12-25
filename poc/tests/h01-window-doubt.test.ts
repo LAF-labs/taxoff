@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import type { Scenario } from './h01-real-dryrun.ts';
 import { issueByHand, loginTurn, openIssueScreen, show, tomorrow, turn } from './h01-window-handed.ts';
 
-describe('승인 전에 홈택스 창을 맡긴 사이 사장님이 직접 발급했을 수 있다: 확인할 수 없으면 결과 모름(ADR-042 결정 8)', () => {
+describe('승인 전에 홈택스 창을 맡긴 사이 사장님이 직접 발급했을 수 있다: 확인할 수 없으면 결과 모름(ADR-042 결정 8)', { concurrency: 2 }, () => {
   for (const [what, act, more, baseline] of [
     ['거래처 번호가 틀린 채로 직접 발급하면', ({ fx, runs }) => (void issueByHand(fx, { dmnrTxprDscmNo: '214-86-51234' }), runs.stop('r1')), {}, '[]'],
     ['금액과 작성일자를 둘 다 고쳐 직접 발급하면', ({ fx, runs }) => (void issueByHand(fx, { sumSplCftStr: '2,000', sumTxamtStr: '200', totaAmtStr: '2,200', wrtDt: '2026-12-01' }), runs.stop('r1')), {}, '[]'],

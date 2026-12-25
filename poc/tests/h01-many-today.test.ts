@@ -18,7 +18,7 @@ const show = (o: Outcome) => `end=${JSON.stringify(o.end)} steps=${o.steps.join(
 const issues = (o: Outcome) => o.actions.filter((a) => a === 'ATEETBAA002C05').length;
 const run = (listed: number, sc: Scenario = {}) => realDryRun({ loggedIn: true, listed: issuedToday(listed), maxMs: 120_000, ...sc });
 
-describe('하루에 여러 건 발급한 날: 오늘 발급 목록을 끝까지 읽고 한 번만 발급한다', () => {
+describe('하루에 여러 건 발급한 날: 오늘 발급 목록을 끝까지 읽고 한 번만 발급한다', { concurrency: 2 }, () => {
   for (const nth of [10, 11, 50, 51]) {
     it(`그날 ${nth}번째 건: 발급 요청 1번, 새 계산서 1장, 승인번호는 새 계산서 것`, async () => {
       const o = await run(nth - 1);

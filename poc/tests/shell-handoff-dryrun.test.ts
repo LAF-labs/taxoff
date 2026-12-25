@@ -124,7 +124,7 @@ function approve(x: Rig, runId: string): void {
   assert.deepEqual(x.host.runs.answer({ v: 2, runId: q.runId, gateStepId: q.gateStepId, reqId: q.reqId, approvalNonce: q.approvalNonce, actionHash: q.actionHash, exp: Date.now() + 120_000, presence: 'click', mac: 'not-verified-in-phase1' }), { ok: true });
 }
 
-describe('사람 차례 → 셸 카드(게시본 건조 실행, 실제 엔진)', () => {
+describe('사람 차례 → 셸 카드(게시본 건조 실행, 실제 엔진)', { concurrency: 2 }, () => {
   it('로그인 대기 → [이어서] → 승인 → 서명 차례 → 엔진이 스스로 넘어가 발급 완료. 사람 차례 동안 카드는 끝나지 않는다', { timeout: 120_000 }, async () => {
     const x = await rig({ loggedIn: false });
     try {

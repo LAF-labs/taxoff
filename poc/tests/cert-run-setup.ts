@@ -175,6 +175,7 @@ export function certRuns() {
   const patient = (maxMs: number) => svc({ portal: { ...fixturePortal(fx.origin), verify: { ...fixturePortal(fx.origin).verify, maxMs } } });
   const listTabs = () => page!.context().pages().filter((p) => p !== page && p.url().includes(LOOKUP_MENU)).length;
 
+  const docTypeOf = (c: CertCode) => pkgs.get(ID(c))!.pkg.files.playbook.steps.flatMap((x) => (x.type === 'save_pdf' ? [x.docType] : []))[0]!;
   const live = () => ({ fx, h, dir, db, data, pkgs, runs });
-  return { live, svc, start, next, gateFor, endOf, approval, card, diag, row, noApply, byHand, now, patient, listTabs, page: () => page!, events, gateMsgs, listsAtGate, traces, pdfCalls, others, papers };
+  return { live, svc, start, next, gateFor, endOf, approval, card, diag, row, noApply, byHand, now, patient, listTabs, docTypeOf, page: () => page!, events, gateMsgs, listsAtGate, traces, pdfCalls, others, papers };
 }

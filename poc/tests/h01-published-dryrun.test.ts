@@ -156,7 +156,7 @@ const show = (o: Outcome) => `end=${JSON.stringify(o.end)} turn=${o.turn.join(',
 const st = (o: Outcome) => (o.end as { status?: string; code?: string; mailConfirmed?: boolean } | undefined) ?? {};
 const login = (fx: LoginFixture) => void (fx.state.pending && setTimeout(() => fx.completeLogin(), 1000));
 
-describe('게시본 H-01 건조 실행: 지금 동작(사실 고정)', () => {
+describe('게시본 H-01 건조 실행: 지금 동작(사실 고정)', { concurrency: 2 }, () => {
   it('간편인증, 로그아웃에서 시작: s0 → 로그인(s2·s3·s4·s5·s6) → 폼 → 게이트 → 발급 확인창 → 서명 창 [서명] → 발급목록 → PDF → 메일 확인', async () => {
     const o = await dryRun({ signMethod: 'simple_auth', human: login });
     assert.equal(st(o).status, 'success', show(o));
@@ -195,7 +195,7 @@ const S5_SHORT: Record<string, StepPatch> = { s5: (s) => void (s.timeoutMs = 150
 const PUSH_SHORT: StepPatch = (s) => void ((s.signFlow as { maxWaitMs: number }).maxWaitMs = 10_000);
 const resume = (c: { runs: RunService }) => assert.deepEqual(c.runs.resume('r1'), { ok: true });
 
-describe('게시본 H-01 건조 실행: 사람 대기 재개(B3)', () => {
+describe('게시본 H-01 건조 실행: 사람 대기 재개(B3)', { concurrency: 2 }, () => {
   it('로그인 시간 초과(s5 step.timeout) → handoff login → 사람이 로그인을 마치고 [다 했어요] → s0부터 다시 → success', async () => {
     const o = await dryRun({ signMethod: 'simple_auth', patches: S5_SHORT, onHandoff: (_h, c) => (c.fx.completeLogin(), resume(c)) });
     assert.equal(st(o).status, 'success', show(o));
