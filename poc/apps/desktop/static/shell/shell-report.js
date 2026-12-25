@@ -153,6 +153,7 @@ const svg = (tag, attrs, ...kids) => {
   return el;
 };
 const amountText = (l) => (l.amount === null ? '확인 못 함' : won(l.amount));
+const monthOf = (d) => (d.month > d.today.slice(0, 7) ? d.today.slice(0, 7) : d.month);
 
 export function createReportScreen({ call, toast, rerender, errText, goBank, connectBank, goChat, fixSetup, setupTodo }) {
   const s = { month: null, months: 1, data: null, busy: false, failed: false, side: { partners: 'sale', items: 'sale' }, compare: false, saved: null, saving: false, syncing: false, sync: null, cert: null, certCancelled: false, needPassword: false, simpleAuth: false, modal: null, seq: 0, auth: { draft: simpleDraft(), form: false, busy: false, cancelled: false, key: '', node: null, timer: 0 } };
@@ -185,7 +186,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
       if (seq !== s.seq) return;
       s.data = r;
       // 이번 기간은 끝 달이 오늘 뒤일 수 있다. 고른 달은 오늘이 든 달로 둔다
-      s.month = r.month > r.today.slice(0, 7) ? r.today.slice(0, 7) : r.month;
+      s.month = monthOf(r);
     } catch (e) {
       if (seq !== s.seq) return;
       s.failed = errText(e) || true;
@@ -207,7 +208,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
     s.saving = true;
     rerender();
     try {
-      s.saved = await call('bank.reportPdf', { month: s.data.month, months: s.data.months });
+      s.saved = await call('bank.reportPdf', { month: monthOf(s.data), months: s.data.months });
     } catch (e) {
       toast(ERR[errText(e)] ?? 'PDF로 저장하지 못했어요. 다시 눌러 주세요.');
     } finally {
@@ -414,7 +415,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
   async function loadAll() {
     const m = s.modal;
     try {
-      const r = await call('bank.reportAll', { month: s.data.month, months: s.data.months });
+      const r = await call('bank.reportAll', { month: monthOf(s.data), months: s.data.months });
       if (s.modal !== m) return;
       m.data = r;
     } catch {
@@ -426,7 +427,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
   async function loadLines() {
     const m = s.modal;
     try {
-      const r = await call('bank.reportLines', { month: s.data.month, months: s.data.months, side: m.side, category: m.category });
+      const r = await call('bank.reportLines', { month: monthOf(s.data), months: s.data.months, side: m.side, category: m.category });
       if (s.modal !== m) return;
       m.rows = r.rows;
     } catch {
@@ -679,7 +680,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
     // 이번 기간의 남은 달(오늘 뒤)은 막대 없이 달 이름만. 고른 달 표시는 오늘이 든 달
     const nowM = d.today.slice(0, 7);
     const future = (m) => m.month > nowM;
-    const onM = d.month > nowM ? nowM : d.month;
+    const onM = monthOf(d);
     const amt = (m, l) => (future(m) ? null : l.amount);
     const row = (sw, label, vals) =>
       h('div', { class: 'rp-trow' }, h('span', { class: 'k' }, sw, label), ...vals.map((v, i) => h('span', { class: d.series[i].month === onM ? 'is-on' : null }, v)));
