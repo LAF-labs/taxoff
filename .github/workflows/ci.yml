@@ -81,7 +81,7 @@ jobs:
           echo "${run:+같은 코드가 PR에서 통과해 시험을 건너뛴다: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run}" >> "$GITHUB_STEP_SUMMARY"
 
   linux-unit:
-    name: Linux 단위 시험·타입 검사 (${{ matrix.shard }}/8)
+    name: Linux 단위 시험·타입 검사 (${{ matrix.shard }}/6)
     needs: verified
     if: ${{ !cancelled() && needs.verified.outputs.same != 'true' }}
     runs-on: ubuntu-latest
@@ -89,9 +89,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6]
     env:
-      SAX_TEST_SHARD: ${{ matrix.shard }}/8
+      SAX_TEST_SHARD: ${{ matrix.shard }}/6
       SAX_TEST_CONCURRENCY: '3'
       ELECTRON_DISABLE_SANDBOX: '1'
     steps:
