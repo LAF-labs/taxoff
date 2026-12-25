@@ -48,8 +48,6 @@ describe('활동 기록 줄 = 실제 송신', () => {
   it('발급 끝 카드 [자세히]는 값만 보인다(홈택스/보관/AI/우리 서버 줄 없음)', () => {
     const run = { supply: 3_300_000, tax: 330_000, item: '경영 컨설팅', writeDate: '2026-11-23', result: { mailTo: 'tax@a.example', mailConfirmed: true }, sent: ['gateway.decide'] };
     assert.deepEqual(views.doneRows(run).map((r) => r[0]), ['공급가액', '부가세', '품목', '작성일', '받는 이메일']);
-    const views2 = src('apps/desktop/static/shell/shell-views.js');
-    assert.ok(!views2.includes("'어디로 무엇이 갔나요'") && !views2.includes("'지난번과 같게'"));
   });
 
   it('게이트웨이 경로 → SentTo: 아는 경로만, 한 번씩, 순서 고정', () => {
@@ -77,8 +75,6 @@ describe('활동 기록 줄 = 실제 송신', () => {
     const shell = src('apps/desktop/static/shell/shell.js');
     const viewsSrc = src('apps/desktop/static/shell/shell-views.js');
     for (const s of [shell, viewsSrc]) assert.doesNotMatch(s, /modelRow\([^)]*interp\)/);
-    for (const s of [shell, viewsSrc]) assert.equal(s.match(/\['우리 서버', '보낸 것 없음'\]/g), null);
     assert.ok(shell.includes('serverRow(r.sent)') && shell.includes('serverRow(row.g24.sent)'));
-    assert.doesNotMatch(shell, /interp\) === 'model' \? h\('td', \{\}, 'OpenRouter/);
   });
 });

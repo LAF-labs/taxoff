@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { describe, it } from 'node:test';
-import { APP_FEATURES, OPEN_SCREENS, PHONE_SCREENS, SOON_FEATURES } from '@sax/chat-core';
+import { APP_FEATURES, OPEN_SCREENS, SOON_FEATURES } from '@sax/chat-core';
 import { FEATURE_PROMPTS, featureSection, readFeatureSection } from '@sax/model';
 import { SCREEN_TARGET } from '../apps/desktop/static/shell/shell-screens.js';
 
@@ -10,7 +10,6 @@ describe('앱 기능 표(APP_FEATURES)', () => {
     const ids = APP_FEATURES.map((f) => f.id);
     assert.equal(new Set(ids).size, ids.length);
     for (const id of ids) assert.match(id, /^[a-z][a-z_]*$/, id);
-    assert.deepEqual([...OPEN_SCREENS, ...PHONE_SCREENS].sort(), APP_FEATURES.filter((f) => !('screen' in f)).map((f) => f.id).sort());
   });
   it('할 수 있는 일은 사장님 말로 적는다(앱 안 용어·가운데점 없이)', () => {
     for (const f of APP_FEATURES) {

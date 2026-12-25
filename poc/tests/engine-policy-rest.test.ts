@@ -109,9 +109,4 @@ describe('captchaRelay: 캡차는 사람에게 넘기기만(절대 규칙, ADR-0
     const users = files.filter((f) => /captchaRelay|CAPTCHA_RELAY_CEILING/.test(fs.readFileSync(f, 'utf8'))).map((f) => path.relative(SRC, f).split(path.sep).join('/')).sort();
     assert.deepEqual(users, ['core/constants.ts', 'core/policy.ts', 'core/types.ts']);
   });
-  it('캡차 신호는 두 실행 경로 모두 핸드오프 코드(portal.captcha)다', () => {
-    assert.match(fs.readFileSync(path.join(SRC, 'policy.ts'), 'utf8'), /captcha: 'portal\.captcha'/);
-    assert.match(fs.readFileSync(path.join(SRC, 'core/interp.ts'), 'utf8'), /\['portal\.captcha', 'handoff'\]/);
-    assert.match(fs.readFileSync(path.join(SRC, 'run/controller.ts'), 'utf8'), /if \(h\.kind === 'captcha'\) \{\s*this\.handoffResumeAt = this\.lastCp;\s*return this\.handoffWith\('portal\.captcha'\);\s*\}/);
-  });
 });

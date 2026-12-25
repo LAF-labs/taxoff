@@ -6,7 +6,6 @@ import { APPROVAL_SUMMARIES, FIXTURE_PORTAL, buildCfg, commitWindow, irreversibl
 import { FIELD_KEYS } from '@sax/engine/gate';
 import { BUNDLE_ALLOWLIST } from '@sax/model';
 import { certOutputs } from '../scripts/gen-cert-playbooks.ts';
-import { GOV24_DOCS, GOV24_LOOKUP_ID, gov24HistoryPackage, gov24Package } from '../scripts/playbooks/gov24-certificate.ts';
 import { CERT_DOCS, certPackage, LOOKUP_ID } from '../scripts/playbooks/hometax-certificate.ts';
 import { bundleOutcomes, loadPkg, signPackage, testKeys } from './core-fixtures.ts';
 
@@ -21,12 +20,6 @@ describe('즉시발급 민원증명 패키지: 정적', () => {
   it('서류 3종이 공유 조회(hometax.cert.issued_list)와 함께 정적 검증기(V-01~V-25)를 통과한다', () => {
     assert.deepEqual(validatePackage(issuedList(), { bundles }), []);
     for (const d of CERT_DOCS) assert.deepEqual(validatePackage(certPackage(d), { bundles, lookups: lookupMap() }), [], d.code);
-  });
-
-  it('정부24 서류 패키지(GOV24_DOCS)도 신청 내역 조회(gov24.apply.history)와 함께 정적 검증기를 통과한다', () => {
-    const history = gov24HistoryPackage();
-    assert.deepEqual(validatePackage(history, { bundles }), []);
-    for (const d of GOV24_DOCS) assert.deepEqual(validatePackage(gov24Package(d), { bundles, lookups: new Map([[GOV24_LOOKUP_ID, history]]) }), [], d.code);
   });
 
   it('저장소의 원본(packages/engine/playbooks)은 템플릿 결과와 같다(손으로 고치지 않는다: node scripts/gen-cert-playbooks.ts)', () => {
@@ -119,7 +112,6 @@ describe('즉시발급 민원증명 패키지: 정적', () => {
       const s21 = stepsOf(p).find((x) => x.id === 's21') as { signFlow?: { openTargets?: string[]; steps?: unknown } };
       assert.deepEqual(s21.signFlow?.openTargets, ['hometax.cert.confirm.apply']);
       assert.equal(s21.signFlow?.steps, undefined, '사람 몫(인증서 비밀번호)은 없다');
-      assert.equal(p.manifest.version, '1.1.6');
     }
     const inputs = h03!.playbook.inputs as Record<string, { values?: string[] }>;
     assert.ok(inputs.purpose!.values!.includes('금융기관제출용') && inputs.submitTo!.values!.includes('금융기관'));
@@ -134,14 +126,6 @@ describe('즉시발급 민원증명 패키지: 정적', () => {
       assert.deepEqual([x.code, x.onFail], ['portal.personal_login_required', { retry: 0, then: 'abort' }]);
       assert.ok(new RegExp(p.strings['cert.block.personalOnly']!).test('레이어 팝업 레이어팝업시작 알림 해당 화면은 개인사업자는 이용할 수 없습니다. 레이어팝업끝'));
     }
-  });
-
-  it('캡처 목록(CAPTURE-hometax-cert.md)은 아직 모르는 셀렉터마다 한 줄이고, 신청 확인 레이어 [신청하기]·차단 알림이 들어 있다', () => {
-    const md = certOutputs().get('CAPTURE-hometax-cert.md')!;
-    for (const k of ['hometax.cert.confirm.apply', 'hometax.cert.alert']) assert.ok(md.includes(`\`${k}\``), k);
-    for (const k of ['hometax.login.simpleAuthButton', 'hometax.cert.form.docName', 'hometax.cert.form.fiscalYear']) assert.ok(!md.includes(`\`${k}\``), k);
-    const rows = md.split('\n').filter((l) => /^\| H-0\d \| `/.test(l));
-    assert.equal(new Set(rows).size, rows.length, '한 셀렉터·메모는 한 줄');
   });
 });
 

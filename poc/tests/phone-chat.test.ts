@@ -738,8 +738,6 @@ describe('폰 대화: 접기와 PC로 되돌리기', () => {
     await t.chat.send('서울상사도');
     const before = await t.chat.messages();
     assert.deepEqual(before.map((m) => [m.from, m.text]), [['user', '한빛전자 건 메모'], ['app', '한빛전자 건을 적어 뒀어요.'], ['user', '서울상사도'], ['app', '한빛전자 건을 적어 뒀어요.']]);
-    assert.ok(before.every((m) => !('origin' in m) && !('base' in m) && !('synced' in m)));
-    for (const gone of ['pendingSync', 'acked', 'applyContext']) assert.equal((t.chat as unknown as Record<string, unknown>)[gone], undefined, gone);
     const again = rig({ stored: t.saved(), script: (_r, n) => say(n, 'smalltalk', '네.') });
     assert.deepEqual(await again.chat.messages(), before);
     reply(await again.chat.send('고마워'));

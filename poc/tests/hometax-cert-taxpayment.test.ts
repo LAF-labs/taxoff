@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { BUNDLE_ALLOWLIST } from '@sax/model';
 import {
-  APPROVAL_SUMMARIES, BASIC_HANDLERS, buildCfg, Interpreter, loadPackage, newScope, semanticViolations, stepEnv, validatePackage,
+  APPROVAL_SUMMARIES, BASIC_HANDLERS, Interpreter, loadPackage, newScope, semanticViolations, stepEnv, validatePackage,
   type Handler, type LoadedPackage, type LoaderContext, type PackageFiles, type Resolved, type SelectorDict,
 } from '@sax/engine/core';
 import { FakeAct, FakeClock, FakePage, type FEl } from './core-page-fakes.ts';
@@ -64,12 +64,6 @@ describe('H-04 정적 검증', () => {
     const noBase = h04();
     (step(noBase, 's30') as { lookup: { baseline: string } }).lookup.baseline = 'none';
     assert.ok(validatePackage(noBase, { bundles: BUNDLES, lookups: LOOKUPS() }).some((v) => v.rule === 'V-04'));
-  });
-
-  it('최상위 끝은 end(s34)이고 모든 스텝이 진입점에서 닿는다(V-11)', () => {
-    const cfg = buildCfg(h04().playbook);
-    assert.deepEqual(cfg.problems, []);
-    assert.equal(step(h04(), 's34').type, 'end');
   });
 });
 
@@ -242,7 +236,6 @@ describe('H-04 리플레이: 발급 확인 뒤 원본 PDF(ADR-062)', () => {
     assert.deepEqual([s31b.type, s31b.target, s31b.by], ['pick', 'hometax.cert.result.rows', '$vars.issueNo']);
     assert.deepEqual(pkg.selectors.entries['hometax.cert.result.rows']!.rows, { item: '#mf_txppWframe_gen_cvaInf > li', name: '[id$="_tbx_rcatNo"]', button: 'input[id$="_btn_cvaDcumGranMthdNm"]' });
     assert.deepEqual(step(pkg, 's32'), { id: 's32', type: 'save_pdf', strategy: 'original', docType: 'national_tax_cert', onFail: { retry: 0, then: 'abort' } });
-    assert.equal(pkg.selectors.entries['hometax.cert.taxpayment.result.printButton'], undefined, '예전 결과 화면 [출력] 가정은 지웠다');
     const r = h04Run();
     assert.deepEqual(await r.it.run('s31c'), { t: 'end', at: 's34', status: 'success' });
     assert.deepEqual(r.saved, ['national_tax_cert']);

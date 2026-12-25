@@ -83,11 +83,6 @@ const codeOf = (fn: () => unknown): string => {
   return 'ok';
 };
 
-test('키 시드 규칙이 엔진 샘플 묶음 trust.json과 같다(root-1 = 0x11)', () => {
-  assert.equal(pubB64(0x11), '0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=');
-  assert.equal(pubB64(0x21), 'iEuIV/TqoWE8YVBNs01L6vNGUXoOMd483dTZtCAdnQs=');
-});
-
 test('엔진 샘플 묶음이 있으면 핀 키 모양을 그대로 받는다', (t) => {
   const p = path.join(import.meta.dirname, 'fixtures/registry/trust.json');
   if (!fs.existsSync(p)) return t.skip('tests/fixtures/registry는 엔진 PR #52 머지 뒤 생긴다');

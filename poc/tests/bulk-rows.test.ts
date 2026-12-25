@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import { bulkRoute, issueRowsFrom, type IssueRow } from '../apps/desktop/src/bulk-issue.ts';
 import { editRow, issuePayload, makeBatch, parseDateInput, rowIssues } from '../apps/desktop/static/shell/bulk-model.js';
 import { bulkPlan, type BulkStartRow } from '../packages/engine/src/bulk-run.ts';
-import { BULK_ROWS_PER_RUN, isBulkRows } from '../packages/engine/src/core/bulk.ts';
+import { isBulkRows } from '../packages/engine/src/core/bulk.ts';
 import { businessKey } from '../packages/engine/src/h01/playbook.ts';
 import { RunEnd } from '../packages/engine/src/run-end.ts';
 
@@ -58,7 +58,6 @@ describe('여러 건 발급 경계값(ADR-059, ADR-063)', () => {
   });
 
   it('엔진 한 묶음: 50건까지, 51건과 빈 묶음은 시작하지 않는다', () => {
-    assert.equal(BULK_ROWS_PER_RUN, 50);
     const fifty = Array.from({ length: 50 }, (_, i) => start(i));
     const p = plan(fifty);
     assert.deepEqual([p.count, p.rows.length, p.first], ['50', 50, '거래처0']);

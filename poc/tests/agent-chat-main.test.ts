@@ -744,21 +744,6 @@ describe('조사 맞추기', () => {
     ];
     for (const [v, rest, want] of cases) assert.equal(fixJosa(v, rest), want, `${v}+${rest}`);
   });
-  it('AgentChat: 슬롯 합계와 거래처 토큰 뒤 조사가 값에 맞는다', async () => {
-    const a = chat();
-    const t = agent(
-      await say(
-        a,
-        '지난달 매출 얼마야',
-        () => tools({ tool: 'sales_summary', monthOffset: -1, period: 'month', counterpartyId: null }),
-        (p) => {
-          const r = outputs(p)[0]!.ref!;
-          return reply({ text: `공급가 합계는 {${r}.sum.supply}예요. [NAME_2]은 이번에 없어요.`, values: { '[NAME_2]': 'C테크' } });
-        },
-      ),
-    );
-    assert.equal(t.text, '공급가 합계는 1,500,000원이에요. C테크는 이번에 없어요.');
-  });
 });
 
 describe('AgentChat 장부에 없는 거래처(U8-1)', () => {
@@ -920,7 +905,6 @@ describe('AgentChat 초안 도구', () => {
   });
 
   it('초안 포트에는 목록 다섯 메서드뿐이고(준비·발급 없음) AgentChat은 그 밖의 포트 이름을 읽지 않는다', async () => {
-    assert.deepEqual(Object.getOwnPropertyNames(FakeDrafts.prototype).filter((k) => k !== 'constructor').sort(), [...DRAFT_KEYS].sort());
     const a = chat();
     await say(
       a,

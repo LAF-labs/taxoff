@@ -89,8 +89,9 @@ describe('S6c~f 회귀·누출 스캐너 확장(금고 중계, 가짜 포털)', 
     m.e18 = { engineSawPosts: posts.map((p) => String((p.params!.request as { url: string }).url).replace(fx.origin, '')), sessions: [...new Set(posts.map((p) => p.sessionId === sid ? 'page' : p.sessionId ? 'child' : 'browser'))], methods: tap.methods() };
   });
 
+  let typed = '';
   it('S6f: 타이피스트 입력 도중 페이지가 글자마다 값을 주소·제목으로 흘려도 엔진에는 6자 이상 접두사가 없다', async () => {
-    const secret = testSecret('TEST-KEYS');
+    const secret = (typed = testSecret('TEST-KEYS'));
     secrets.push(secret);
     await h.control.rpc('run.begin', { runId: 's6k', trigger: 'local' });
     await eng.navigate(sid, `${fx.origin}/login`);
@@ -118,7 +119,7 @@ describe('S6c~f 회귀·누출 스캐너 확장(금고 중계, 가짜 포털)', 
   it('S6d: 오염 상태 Runtime.getProperties·DOM.resolveNode 경로로도 값이 나오지 않는다', async () => {
     const t = h.vault.relay!.targets.get(targetId)!;
     assert.equal(t.win?.phase, 'tainted');
-    const secret = secrets[0]!;
+    const secret = typed;
     const r = await eng.tryCall('Runtime.evaluate', { expression: `document.getElementById('pw')` }, sid);
     const ev = r.ok ? await eng.send<{ result: { objectId?: string } }>('Runtime.evaluate', { expression: `document.getElementById('pw')` }, sid) : null;
     const tried: Record<string, string> = {};

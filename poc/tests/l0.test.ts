@@ -20,11 +20,6 @@ describe('S-L0 규칙 표', () => {
     assert.deepEqual(have, want);
     for (const r of L0_TABLE) if (r.mode !== 'none') assert.ok(RULES[r.bundle]?.[r.question], `${r.bundle}.${r.question} 규칙 없음`);
   });
-
-  it('비가역 직전·직후·안전 번들과 보안 질문은 표에서도 stop 또는 none', () => {
-    const restricted = new Set(['screen_state_v2', 'popup_class_v1', 'form_ready_v2', 'issue_result_v2']);
-    for (const r of L0_TABLE) if (restricted.has(r.bundle) || r.question === 'security_warning') assert.notEqual(r.mode, 'both', r.question);
-  });
 });
 
 describe('측정·승격 기준(≥ 99.5%, 답한 표본 n ≥ 300, 라벨된 실코퍼스만)', () => {

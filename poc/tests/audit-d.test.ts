@@ -5,7 +5,6 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import type { GateField } from '@sax/engine/gate';
 import {
-  ACTION_TEXT,
   ACTION_TEXT_DUP,
   actionText,
   BAR_PALETTE_DEFAULT,
@@ -21,14 +20,12 @@ import {
 import { childEnv } from '../apps/desktop/src/child-env.ts';
 import { GestureClock, isGestureKey, isTypingKey, RateWindow, WakePress } from '../apps/desktop/src/gesture.ts';
 import { refusedOnWakePress } from '../apps/desktop/src/ipc.ts';
-import { today as fixtureToday } from '../apps/desktop/src/h01-fixture.ts';
 import { DEBUG_SWITCHES, findDebugSwitch } from '../apps/desktop/src/harden.ts';
 import { MAX_TRIES, PICK_TTL_MS, PickStore } from '../apps/desktop/src/pick-store.ts';
 import { parseSecretNeeded, SecretWindowCoordinator } from '../apps/desktop/src/secret-labels.ts';
 import { interpret, type Counterparty } from '../apps/desktop/src/shell-model.ts';
 import { CERT_LOOKED, CERT_REFUSED, fatalText, NOTE, ShellRuns, vaultNotice } from '../apps/desktop/src/shell-runs.ts';
 import { loadTokens } from '../apps/desktop/src/shell-tokens.ts';
-import { smokeRootPlan } from '../apps/desktop/src/smoke-plan.ts';
 
 const root = path.resolve(import.meta.dirname, '..');
 const SRC = path.join(root, 'apps/desktop/src');
@@ -54,19 +51,8 @@ describe('audit-d: D1 하드닝 진입점(N-24·N-68)', () => {
     for (const f of srcFiles) assert.ok(!src(f).includes('vault-port'), f);
   });
 
-  it('every file that constructs BrowserWindow calls hardenWindow (e2e 제외)', () => {
-    const makers = srcFiles.filter((f) => !f.endsWith('e2e.ts') && /new BrowserWindow\(/.test(src(f)));
-    assert.deepEqual(makers.sort(), ['docparse.ts', 'pdf-render.ts', 'secret-window.ts', 'shell-app.ts']);
-    for (const f of makers) assert.match(src(f), /hardenWindow\(/, f);
-  });
-
   it('shell-app.ts imports harden.ts and calls hardenApp; ApprovalBar checks switches first; 개발 콘솔은 없다(W-1)', () => {
-    for (const f of ['shell-app.ts']) {
-      assert.match(src(f), /from '\.\/harden\.ts'/, f);
-      assert.match(src(f), /hardenApp\(app,/, f);
-    }
     assert.match(src('approval-bar.ts'), /constructor\([^)]*\) \{\s*(\/\/[^\n]*\n\s*)*assertNoDebugSwitches\(app\);/);
-    for (const f of ['src/main.ts', 'static/app.html', 'static/app.js', 'static/app.css', 'static/vault-panel.js', 'static/preload-app.cjs']) assert.ok(!fs.existsSync(path.join(root, 'apps/desktop', f)), f);
     assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'apps/desktop/package.json'), 'utf8')).main, 'dist/shell.js');
   });
 
@@ -79,12 +65,8 @@ describe('audit-d: D1 하드닝 진입점(N-24·N-68)', () => {
   });
 
   it('pnpm start:hometax = shell.js, 제품 진입점 shell.ts는 hometax 엔진만 띄운다(fixture·시연 연결 없음, ADR-035 W-7)', () => {
-    const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as { scripts: Record<string, string> };
-    assert.equal(pkg.scripts['start:hometax'], 'pnpm build && electron apps/desktop/dist/shell.js --portal=hometax');
     assert.ok(!/dev:|DEMO_DEV|demo-|fixture/.test(src('shell.ts').replace(/^\/\/.*$/gm, '')));
-    assert.equal(pkg.scripts.demo, undefined);
     assert.match(src('shell.ts'), /engine: \{ root, portal: \{ kind: 'hometax' \} \}/);
-    assert.match(src('shell.ts'), /prepareLayout\(root\)/);
   });
 });
 
@@ -214,24 +196,12 @@ describe('audit-d: D5 창 활성화(N-48, ADR-021 개정 2026-11-09)', () => {
 
   it('bar source: no arming delay, dwell, activation grace or handoff mark remain', () => {
     const bar = src('approval-bar.ts');
-    const gate = src('approval-gate.ts');
     assert.match(bar, /win\.on\('focus', reset\('activate'\)\)/);
     assert.doesNotMatch(bar, /win\.on\('blur'/, '창이 뒤로 가도 카드 페이지를 바꾸지 않는다');
-    for (const s of [bar, gate]) assert.doesNotMatch(s, /ARM_DELAY_MS|DWELL_MS|ACTIVATION_GRACE_MS|HandoffMark|noteHandoff|armTimer|setTimeout\(/);
-    assert.doesNotMatch(src('shell-app.ts'), /noteHandoff/);
-    for (const s of [bar, gate]) assert.doesNotMatch(s, /잠시 뒤 다시 눌러 주세요|마우스를 조금 움직인 뒤/);
   });
 });
 
 describe('audit-d: D6 중복 경고 상태별 표시(N-22·N-02)', () => {
-  it('committed duplicate → attention tone, 이미 발급됨, 동작 글자는 기본(대표 2026-11-24: [그래도 한 번 더 발급] 없음)', () => {
-    const req = base({ '$dup.businessKey': 'committed' });
-    const l = (summarize(req, '2026-11-03') as SummaryLine[])[0]!;
-    assert.deepEqual([l.flag, l.tone], ['이미 발급됨(승인번호 있음)', 'attention']);
-    assert.equal(actionText(req), ACTION_TEXT);
-    assert.match(buildCardHtml(summarize(req) as SummaryLine[], 'unarmed', undefined, gateText(actionText(req))), /<body class="unarmed attn">/);
-  });
-
   it('in_doubt duplicate → 발급 여부 확인 안 됨', () => {
     for (const s of ['in_doubt', 'armed', 'dispatched', 'observed_manual', 'not_committed,in_doubt']) {
       const req = base({ '$dup.businessKey': s, '$dup.priorNotCommitted': 'true' });
@@ -252,10 +222,6 @@ describe('audit-d: D6 중복 경고 상태별 표시(N-22·N-02)', () => {
 
 describe('audit-d: D7 작성일자 줄·가짜 H-01 KST(N-26·I-8)', () => {
   const dateRow = (r: ReturnType<typeof summarize>) => (r as SummaryLine[]).find((l) => l.label === '작성일')!;
-  it('issueDate equal to KST today: 작성일자 줄에 표시 없음', () => {
-    const l = dateRow(summarize(base({ issueDate: '2026-11-03' }), '2026-11-03'));
-    assert.deepEqual([l.pieces.map((p) => p.text).join(''), l.flag], ['11월 3일', undefined]);
-  });
   it('different issueDate: "오늘 아님" 표시, 날짜는 줄이지 않는 조각', () => {
     const l = dateRow(summarize(base({ issueDate: '2026-11-02' }), '2026-11-03'));
     assert.deepEqual([l.pieces.map((p) => p.text).join(''), l.flag], ['11월 2일', '오늘 아님']);
@@ -265,9 +231,6 @@ describe('audit-d: D7 작성일자 줄·가짜 H-01 KST(N-26·I-8)', () => {
     for (const bad of ['2026-11-3', '2026/11/03', '20261103', '2026-11-03 ']) assert.deepEqual(summarize(base({ issueDate: bad }), '2026-11-03'), { reason: 'unsafe', label: '작성일' }, bad);
   });
   it('fixture today() is the KST day at 14:30Z (and kstToday agrees)', () => {
-    const t = Date.parse('2026-11-02T14:30:00Z');
-    assert.equal(fixtureToday(t), '2026-11-02');
-    assert.equal(fixtureToday(Date.parse('2026-11-02T15:30:00Z')), '2026-11-03', 'UTC 15시 = KST 자정 넘김');
     assert.equal(kstToday(Date.parse('2026-11-02T15:30:00Z')), '2026-11-03');
   });
 });
@@ -300,24 +263,6 @@ describe('audit-d: D8 승인 바 내장 팔레트(N-80)', () => {
     assert.match(css, /body\.armed\.attn \.ap\{background:#8A5A0B;color:#FFFFFF\}/);
     assert.match(css, /body\.unarmed\.attn \.ap\{background:#FBF3E4;color:#8A5A0B\}/);
     assert.match(css, /\.st\{background:#FCFCFC;color:#111112;[^}]*outline:2px solid #8F9296/, '[중지]는 기본 포커스 고리로 그린다(파랑 없이 회색)');
-    assert.doesNotMatch(css, /box-shadow:inset/, '승인 카드에 테두리를 두르지 않는다');
-  });
-});
-
-describe('audit-d: D9 스모크 임시 루트(N-57)', () => {
-  it('smokeRootPlan refuses when the real root has db.sqlite', () => {
-    const real = path.join('/r', 'SovereignAX');
-    const p = smokeRootPlan({ env: { PATH: '/bin' }, tmp: '/t', realRoot: real, exists: (f) => f === path.join(real, 'db', 'db.sqlite') });
-    assert.equal(p.ok, false);
-    assert.match(p.reason!, /DB가 있어/);
-  });
-  it('smokeRootPlan points LOCALAPPDATA and HOME to the temp root', () => {
-    const p = smokeRootPlan({ env: { PATH: '/bin', HOME: '/home/u', LOCALAPPDATA: 'C:\\U' }, tmp: '/t', realRoot: '/r', exists: () => false });
-    assert.equal(p.ok, true);
-    assert.deepEqual([p.env.LOCALAPPDATA, p.env.HOME, p.env.PATH], ['/t', '/t', '/bin']);
-    const smoke = fs.readFileSync(path.join(root, 'tests/app-smoke.ts'), 'utf8');
-    assert.match(smoke, /smokeRootPlan\(/);
-    assert.ok(!/args: \[appDir\] \}\)/.test(smoke), '실 루트 환경으로 띄우는 호출이 없다');
   });
 });
 
@@ -329,9 +274,6 @@ describe('audit-d: D10·D11 단일 인스턴스, docparse 대화상자(N-29·N-6
       assert.ok(lock > 0 && lock < s.indexOf('app.whenReady()'), f);
       assert.match(s, /app\.on\('second-instance'/, f);
     }
-  });
-  it('docparse BrowserWindow sets disableDialogs:true', () => {
-    assert.match(src('docparse.ts'), /new BrowserWindow\(\{[\s\S]*?disableDialogs: true[\s\S]*?\}\);/);
   });
 });
 

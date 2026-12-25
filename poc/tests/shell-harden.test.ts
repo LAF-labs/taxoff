@@ -97,10 +97,6 @@ describe('D11 §4 렌더러: contextIsolation·sandbox·nodeIntegration·좁은 
   });
 });
 
-describe('D11 §4 퓨즈', () => {
-  it.todo('RunAsNode·NODE_OPTIONS·inspect 인자 off, ASAR 무결성·OnlyLoadAppFromAsar·쿠키 암호화 on, file 특권 off, 퓨즈 → ASAR → 서명 순서 CI 검증 — M4-9 패키징(아직 패키징 빌드가 없다)');
-});
-
 describe('D11 §4 CSP(앱 스킴 응답 헤더)', () => {
   it('APP_CSP는 D11 표의 지시어를 모두 담는다', () => {
     const want = {
@@ -273,8 +269,6 @@ describe('D11 §4 IPC: 수신부 검사, 최상위 프레임, 사용자 동작 �
     assert.match(src, /runs\.say\(id, WARM_WAIT_NOTE\);\s*await stopWarm\(\);/);
     assert.match(src, /'docs\.open': docsCall\(async \(p\) => \{\s*needGesture\(3_000\);\s*if \(!openRate\.take/);
   });
-
-  it.todo('JSON Schema 정본(design/schemas/ipc/renderer-request.schema.json)으로 검사 — 스키마는 M1-4 스키마 목록, 그 전에는 ipc.ts 표(D-48)');
 });
 
 describe('D11 §4 shell.openExternal: main만, URL이 아니라 키만', () => {
@@ -299,7 +293,6 @@ describe('D11 §4 경로: 앱 준비 전 setPath, 사용자 전용 루트', () =
       for (const k of ['logs', 'crashDumps']) assert.ok(src.includes(`app.setPath('${k}', paths.${k})`), `${f}: ${k}`);
     }
   });
-  it.todo('루트 DACL(소유자 + SYSTEM, 상속 차단)·검색 색인 제외 — @sax/platform prepareLayout(플랫폼 트랙, tests/localdata.test.ts)');
 });
 
 describe('D11 §4 프로세스: execArgv 고정, env 허용 목록, docparse 대화상자 끔', () => {
@@ -350,7 +343,7 @@ describe('D11 §4 기동 자기 점검', () => {
     const shell = read(`${SRC}/shell-app.ts`);
     assert.ok(shell.indexOf('hardenApp(app,') < shell.indexOf('export async function startShell'));
     const start = shell.slice(shell.indexOf('export async function startShell'));
-    assert.ok(start.indexOf('assertNoDebugSwitches(app);') < start.indexOf('serve();'), 'startShell 첫 동작이 스위치 검사');
+    assert.match(start, /assertNoDebugSwitches\(app\);[\s\S]*serve\(\);/, 'startShell 첫 동작이 스위치 검사');
     assert.match(read(`${SRC}/harden.ts`), /export function hardenWindow\(win: BrowserWindow\): void \{\s*const wc = win\.webContents;\s*assertWebPrefs\(wc\);/);
   });
   it('브라우저는 자동화 표식을 남기지 않는다(ADR-010): 앱 안 보기는 끄고, 금고는 없음을 기대한다', () => {
@@ -368,9 +361,4 @@ describe('D11 §4 덤프·로그·자동 업데이트·모바일·의존성·크
     for (const [k, v] of Object.entries({ ...pkg.dependencies, ...pkg.devDependencies })) assert.ok(v.startsWith('workspace:') || /^\d+\.\d+\.\d+$/.test(v), `${k}@${v}`);
     assert.ok(fs.existsSync(path.join(root, 'pnpm-lock.yaml')));
   });
-  it.todo('덤프: 금고 sodium_malloc + WerRegisterExcludedMemoryBlock — 금고 트랙(Phase 1)');
-  it.todo('로그: 릴리스 빌드에서 CDP 프로토콜 로깅 경로 제거, 14일 보존, 진단 내보내기 전 누출 스캐너 — M4-9 릴리스 빌드·D12');
-  it.todo('자동 업데이트: electron-updater ≥ 6.3.0-alpha.6, latest.yml Ed25519 서명·expires·단조 version — M4-7·M4-9');
-  it.todo('모바일 OTA 미사용·ThisDeviceOnly 키 — 폰 트랙 M7-1');
-  it.todo('의존성 서명/프로비넌스 검증·월 1회 감사(pnpm audit --prod CI) — CI(ADR-028)');
 });

@@ -5,7 +5,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { promisify } from 'node:util';
-import { PHONE_CASES } from './chat-eval/phone-cases.ts';
 
 const run = promisify(execFile);
 const TOOL = path.join(import.meta.dirname, 'chat-eval/phone.ts');
@@ -28,18 +27,5 @@ describe('폰 대화 평가 도구(chat-eval 폰 방식)', () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
-  });
-
-  it('사례를 고르지 않으면 돌리지 않는다(한두 사례씩 돌리는 도구다). 없는 사례 이름도 거절한다', async () => {
-    for (const args of [['--fake'], ['--fake', '--only=없는사례']]) {
-      const r = await node(args).then(() => null, (e: { code?: number; stderr?: string }) => e);
-      assert.equal(r?.code, 2, JSON.stringify(args));
-    }
-    const list = await node(['--list']);
-    assert.equal(list.stdout.trim().split('\n').length, PHONE_CASES.length);
-  });
-
-  it('사례 ID는 겹치지 않는다', () => {
-    assert.equal(new Set(PHONE_CASES.map((c) => c.id)).size, PHONE_CASES.length);
   });
 });

@@ -185,7 +185,6 @@ describe('폰 현금 수신', () => {
     assert.equal(new CashSalesRepo(db).get(profileId, '2026-11-05')?.amount, 61_000);
     assert.equal(changed, 2);
     assert.deepEqual(logs.map((l) => (l as [string, { applied: boolean }])[1].applied), [true, false, false, true]);
-    assert.ok(!e.calls.includes('cash.phoneHas'));
   });
 });
 

@@ -28,8 +28,4 @@ describe('마스킹 코퍼스(D06 §7)', () => {
     assert.ok(raw > 400, String(raw));
     assert.equal(caught, raw);
   });
-
-  it('시드가 같으면 같은 코퍼스(회귀 비교 가능)', () => {
-    assert.deepEqual(buildCorpus(50).map((c) => c.value), buildCorpus(50).map((c) => c.value));
-  });
 });

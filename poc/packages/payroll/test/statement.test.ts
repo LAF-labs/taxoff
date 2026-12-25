@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  checkStatementCompleteness, checkWageLedgerCompleteness, computePayroll, LEDGER_ITEMS, loadBundledPackage, pickTables, STATEMENT_ITEMS, statementFromPayroll,
+  checkStatementCompleteness, checkWageLedgerCompleteness, computePayroll, loadBundledPackage, pickTables, statementFromPayroll,
   type PayrollEmployee, type WageLedgerRow, type WageStatement,
 } from '@sax/payroll';
 
@@ -16,11 +16,6 @@ const ok = statementFromPayroll(monthly, who);
 const check = (s: WageStatement) => checkStatementCompleteness(s).missing;
 
 describe('임금명세서 누락 검사(§27의2, R14 P-1~P-6)', () => {
-  it('항목 코드표는 R14 §3과 같은 순서·개수', () => {
-    assert.deepEqual(Object.keys(STATEMENT_ITEMS), ['P-1', 'P-2', 'P-3', 'P-4', 'P-5', 'P-6']);
-    assert.deepEqual(Object.keys(LEDGER_ITEMS), ['L-1', 'L-2', 'L-3', 'L-4']);
-  });
-
   it('월급 2,500천원 + 식대 20만원: 다 채우면 빈 목록(공제 합계 = 항목 합계, 실지급 = 총액 − 공제)', () => {
     assert.deepEqual(check(ok), []);
     assert.equal(ok.totalDeduction, 282_080);

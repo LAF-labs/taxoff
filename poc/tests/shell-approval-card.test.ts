@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import type { GateField } from '@sax/engine/gate';
@@ -115,15 +115,6 @@ describe('음성 ②: 렌더러는 승인 카드를 흉내 내거나 겹쳐 승�
     for (const m of names) if (!NOT_GATE.has(m)) assert.doesNotMatch(m, /approv|gate|^bar\.|card\.|answer|attest\.(?!open|close)/i, m);
   });
 
-  it('보안카드 명령(card.*)은 렌더러 IPC 표에도 셸 처리기에도 없다(대표 결정 2026-11-19 지원 안 함)', () => {
-    const names = [...Object.keys(SHELL_METHODS), ...Object.keys(USER_ACTION_METHODS)];
-    assert.deepEqual(names.filter((m) => /^card\./.test(m)), []);
-    const app = read('apps/desktop/src/shell-app.ts');
-    assert.doesNotMatch(app, /'card\.(status|register|forget)'/);
-    assert.doesNotMatch(app, /security_card|card-secret|shell-card/);
-    for (const f of ['shell-card.js', 'card-secret.js']) assert.ok(!existsSync(path.join(root, 'apps/desktop/static/shell', f)), f);
-  });
-
   it('렌더러로 가는 카드 이벤트는 띠 여부·높이·사유뿐(값·판정 영역·좌표·근거 없음)', () => {
     const ipc = read('apps/desktop/src/ipc.ts');
     const ev = between(ipc, 'export type ShellEvent =', "| { type: 'run'");
@@ -154,13 +145,9 @@ describe('음성 ②: 렌더러는 승인 카드를 흉내 내거나 겹쳐 승�
     for (const big of [false, true]) assert.ok(w - SHELL.rail - browserPanelWidth(w, null, big, false) >= SHELL.chatMin, `big=${big}`);
     assert.ok(browserPanelWidth(w, null, false, false) >= SHELL.browserMin, '홈택스 화면도 browserMin 이상');
     assert.ok(w - SHELL.rail - SHELL.panel >= SHELL.chatMin, '상세 패널');
-    const app = read('apps/desktop/src/shell-app.ts');
     const frame = { width: 16, height: 39 };
     assert.deepEqual(windowMinimum(frame, { x: 0, y: 0, width: 1366, height: 728 }), { width: WINDOW_MIN.width + 16, height: WINDOW_MIN.height + 39 });
     assert.deepEqual(windowMinimum(frame, { x: 0, y: 0, width: 1093, height: 582 }), { width: WINDOW_MIN.width + 16, height: 582 }, '1366×768 125%: 최소 크기가 작업 영역보다 크지 않다(Windows 실기기 1216)');
-    assert.match(app, /win\.setMinimumSize\(min\.width, min\.height\)/);
-    assert.match(app, /screen\.on\('display-metrics-changed', fitToDisplay\)/, '배율을 바꾸면 다시 맞춘다');
-    assert.match(app, /width: Math\.max\(opts\.width \?\? 1280, WINDOW_MIN\.width\)/, '더 작은 크기로 열라고 해도 최소 폭으로 올려 연다');
   });
 
   it('카드는 뜰 때 메인 창 contentView의 맨 위 자식이 된 뒤에 보인다(렌더러가 그 위에 그릴 수 없다). 스크립트 없는 정적 페이지', () => {

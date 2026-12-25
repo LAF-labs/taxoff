@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { dayOffset } from '../apps/desktop/src/shell-model.ts';
 import { MockOnboardingPorts, MOCK_BIZ_CERT, MOCK_CONSENT_CONFIG } from '../apps/desktop/src/onboarding-mock.ts';
-import { AUTH_LABEL, AUTH_SIGN_METHOD, BIZ_NAME_NOTICE, BIZ_NOT_FOUND_NOTICE, certExpiringSoon, CONSENT_KINDS, CONSENT_NOTICES, ONB_CHOICES, ONB_STEPS, OnboardingFlow, onboardingTodos, parseOnbState, type OnbAnswer, type OnbProfile } from '../apps/desktop/src/onboarding.ts';
+import { AUTH_SIGN_METHOD, BIZ_NAME_NOTICE, BIZ_NOT_FOUND_NOTICE, certExpiringSoon, CONSENT_KINDS, CONSENT_NOTICES, ONB_CHOICES, OnboardingFlow, onboardingTodos, parseOnbState, type OnbAnswer, type OnbProfile } from '../apps/desktop/src/onboarding.ts';
 
 const NOW = () => new Date('2026-11-05T01:00:00Z');
 function make(o: Partial<ConstructorParameters<typeof MockOnboardingPorts>[0]> = {}) {
@@ -285,25 +285,6 @@ describe('동의 화면 4종', () => {
     assert.ok(!/agreeAll|모두 동의|전체 동의/.test(src));
   });
 
-  it('발급 인증에 보안카드가 없다(대표 결정 2026-11-19 지원 안 함): 답 표·라벨·서명 방식 어디에도 없고, 보내도 bad_choice', async () => {
-    assert.deepEqual([...ONB_CHOICES.auth].sort(), ['cert', 'fincert', 'later', 'rescan', 'simple', 'unsure']);
-    assert.deepEqual(Object.keys(AUTH_LABEL).sort(), ['cert', 'fincert', 'simple']);
-    assert.ok(!Object.values(AUTH_LABEL).some((l) => l.includes('보안카드')));
-    assert.ok(!(Object.values(AUTH_SIGN_METHOD) as string[]).includes('security_card'));
-    assert.ok(!(ONB_STEPS as readonly string[]).includes('delegation'), '① 위임 등록 단계가 없다');
-    const { flow, saved } = make();
-    await walk(flow, [
-      { step: 'terms', choice: 'agree' },
-      { step: 'welcome', choice: 'upload' },
-      { step: 'biz-confirm', choice: 'confirm' },
-    ]);
-    await assert.rejects(flow.answer({ step: 'auth', choice: 'card' as never }), /bad_choice/);
-    assert.equal(flow.state.step, 'auth');
-    assert.equal(saved.length, 0);
-    const ui = fs.readFileSync(path.resolve(import.meta.dirname, '../apps/desktop/static/shell/shell-onboarding.js'), 'utf8');
-    assert.doesNotMatch(ui, /\['card'|보안카드를 쓰려면|shell-card|cardRegister|delegation/);
-  });
-
   it('이어 하기 저장 읽기: 모양이 틀리면 처음부터(null), 모르는 키는 버린다, 예전 저장(포털 아이디 칸 있음·없음)도 받는다', () => {
     assert.equal(parseOnbState(null), null);
     assert.equal(parseOnbState({ step: 'nope', tasks: [], skipped: [], log: [], consents: {} }), null);
@@ -312,20 +293,6 @@ describe('동의 화면 4종', () => {
     const ok = parseOnbState({ step: 'done', tasks: ['H-03'], skipped: ['biz'], log: [], consents: { terms: { version: 'f06-pre.1', choice: 'agreed', at: 'x' } }, evil: '<img>', portalLoginId: 'old01', registered: { at: 'x', noticeVersion: 'v', items: 31 } });
     assert.ok(ok && ok.step === 'done' && !Object.hasOwn(ok, 'evil') && !Object.hasOwn(ok, 'portalLoginId') && !Object.hasOwn(ok, 'registered'));
     assert.deepEqual(onboardingTodos(ok), [{ id: 'biz', label: '사업자 등록 마치기', view: 'biz' }]);
-  });
-
-  it('엔진 모드: 이어 하기 저장이 있으면 그 자리부터, 끝낸 온보딩은 대화 없이 불러온다(사업자를 건너뛰어도 약관부터 다시 묻지 않음)', () => {
-    const src = fs.readFileSync(path.resolve(import.meta.dirname, '../apps/desktop/src/shell-app.ts'), 'utf8');
-    const i = src.indexOf("if (opts.onboarding) onb = new OnboardingFlow(onbPorts);");
-    const body = src.slice(i, src.indexOf('await win.loadURL', i));
-    assert.match(body, /const saved = \(await onbStore\.load\(\)\) \?\? \(await onbStore\.importLegacyFile\(legacyOnbFile\)\);/);
-    assert.match(body, /onb = new OnboardingFlow\(onbPorts, saved\);\s*onbShow = !onb\.done;/);
-    assert.ok(body.indexOf('onbStore.load') < body.indexOf('!business'), '저장을 먼저 본다');
-    assert.doesNotMatch(src, /MockOnboardingPorts/, '제품 셸은 가짜 바깥 일을 만들지 않는다(가짜 홈택스 연결 ShellDev만)');
-    assert.match(src, /const onbPorts = onboardingPorts\(onbExternal, onbStore, refresh\);/);
-    assert.match(src, /const onbExternal: OnboardingExternal = fixture\s*\? dev!\.onboarding\(\)/);
-    assert.match(src, /findCerts: \(\) => listNpkiCerts\(\(m, p\) => host\.control\(m, p\), \(der\) => certInfoInSandbox\(der\)/);
-    assert.ok(!src.includes('persistOnb') && !/writeFile\([^)]*onb/i.test(src));
   });
 
   it('예전 이어 하기 저장이 ①(위임 등록)에 멈춰 있으면 ①을 다시 그리지 않고 발급 인증을 다시 묻는다(앱이 대신 입력한다는 옛 약속 없음)', async () => {

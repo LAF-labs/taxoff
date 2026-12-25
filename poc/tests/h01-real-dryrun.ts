@@ -10,7 +10,7 @@ import { Egress } from '@sax/net';
 import { FileEventLog } from '@sax/platform';
 import { bundleOutcomes, loadPkg, signPackage, testKeys } from './core-fixtures.ts';
 import { clearOfMidnight } from './day-end.ts';
-import { startHarness } from './harness.ts';
+import { startHarness, untilIdle } from './harness.ts';
 import { kstToday, startHometaxFake, type FakeInvoice, type FakeKnobs, type HometaxFake } from './hometax-fake.ts';
 import type { FakeReportData } from './hometax-fake-report.ts';
 import { amendStart, type AmendValues } from '@sax/chat-core';
@@ -164,7 +164,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
   if (sc.later || sc.onTurn) await clearOfMidnight(sc.maxMs ?? 90_000);
   const original = sc.amend ? { ...AMEND_ORIGINAL, ...sc.amend.original } : null;
-  const fx = await startHometaxFake({ renderDelayMs: 600, ...sc.knobs, loggedIn: sc.loggedIn ?? false, invoices: [...(sc.listed ?? []), ...(original ? [original] : [])], ...(sc.report ? { report: sc.report.data } : {}) });
+  const fx = await startHometaxFake({ renderDelayMs: 100, ...sc.knobs, loggedIn: sc.loggedIn ?? false, invoices: [...(sc.listed ?? []), ...(original ? [original] : [])], ...(sc.report ? { report: sc.report.data } : {}) });
   const teetHost = new URL(fx.teetOrigin).host;
   const h = await startHarness();
   const dir = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'sax-real-'));
@@ -288,6 +288,7 @@ export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
     } catch {
       /* 끝남 */
     }
+    await untilIdle(runs);
     await sc.later?.({ fx, db, restart });
     await rb.browser.close().catch(() => {});
     sc.afterRun?.(db);

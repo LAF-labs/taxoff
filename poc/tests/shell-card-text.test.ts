@@ -99,15 +99,18 @@ function emptied(run: unknown, path: string, v: null | undefined): unknown | nul
 }
 
 describe('발급 카드 글자에 빈 값이 새지 않는다', () => {
+  let made: ReturnType<typeof samples> | null = null;
+  const flows = () => (made ??= samples());
+
   it('작성부터 중지, 실패, 완료까지 실제 흐름의 카드와 패널', async () => {
-    const all = await samples();
+    const all = await flows();
     assert.ok(all.length > 40);
     const found = all.flatMap((r, i) => leaks(`#${i} ${(r as { status: string }).status}`, r));
     assert.deepEqual(found, []);
   });
 
   it('값 하나가 비어 들어와도 그 줄이나 조각만 빠진다(이름, 금액, 날짜, 시각, 안내)', async () => {
-    const all = await samples();
+    const all = await flows();
     const found: string[] = [];
     for (const s of all)
       for (const p of EMPTIABLE)

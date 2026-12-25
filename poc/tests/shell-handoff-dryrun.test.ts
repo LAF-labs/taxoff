@@ -12,7 +12,7 @@ import { Egress } from '@sax/net';
 import { FileEventLog } from '@sax/platform';
 import { HANDOFF_END_NEXT, HANDOFF_LOGIN, NOTE, ShellRuns, SIGN_BY_AUTH, STOP_AFTER_SIGN_NOTE } from '../apps/desktop/src/shell-runs.ts';
 import type { Counterparty, RunView } from '../apps/desktop/src/shell-model.ts';
-import { startHarness } from './harness.ts';
+import { startHarness, untilIdle } from './harness.ts';
 import { h01FixtureLookupDefs } from './h01-fixture-package.ts';
 import { loadPublishedDryRun, startLoginFixture, type StepPatch } from './h01-published-dryrun.ts';
 
@@ -106,7 +106,7 @@ async function rig(o: { loggedIn: boolean; deps?: Record<string, unknown>; verif
           /* 끝남 */
         }
       }
-      await sleep(300);
+      await untilIdle(host.runs);
       await rb.browser.close().catch(() => {});
       db.close();
       await h.close();

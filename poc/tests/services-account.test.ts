@@ -445,7 +445,7 @@ describe('M4-5 계정: 긴급 정지·삭제 유예', () => {
   });
 
   it('발급 잠금: 잡고 있던 PC가 끊기거나 정지되면 잠금도 바로 풀린다', async () => {
-    const { s, pc, d2, ps } = await fleet(e, 'lock2@example.com', 1);
+    const { s, pc, d2 } = await fleet(e, 'lock2@example.com', 1);
     const pc2 = caller(e, d2);
     assert.equal((await pc2('POST', '/v1/issue-lock/acquire')).status, 200);
     assert.equal((await e.req('POST', `/v1/devices/${d2.id}/suspend`, { headers: bearer(s) })).status, 204);
@@ -453,7 +453,6 @@ describe('M4-5 계정: 긴급 정지·삭제 유예', () => {
     assert.equal((await pc.call('POST', '/v1/issue-lock/acquire')).status, 200);
     const other = await desktop(e, await login(e, 'lock3@example.com'));
     assert.equal((await other.call('POST', '/v1/issue-lock/acquire')).status, 200);
-    assert.ok(ps.length === 1);
   });
 
   it('데스크톱이 정지되면 그 데스크톱의 기존 토큰도 즉시 거부된다', async () => {

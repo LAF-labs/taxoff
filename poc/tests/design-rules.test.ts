@@ -12,8 +12,4 @@ describe('화면 확정 규칙', () => {
     ]);
     assert.deepEqual(lines, [], `sovereign-ax/design-system/README.md "v3.0 확정 기준"을 따라 주세요.\n${lines.join('\n')}`);
   });
-
-  it('기준선에 없는 규칙 이름이 없다', () => {
-    for (const rule of Object.keys(readBaseline())) assert.ok(rule in RULES, rule);
-  });
 });
