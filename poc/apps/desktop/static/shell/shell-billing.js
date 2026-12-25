@@ -69,7 +69,7 @@ export function createBilling(ctx) {
     await act('billing.subscribe', () => '브라우저에서 카드를 등록하고 돌아오면 여기에 바로 보여요.');
     if (!s.err) s.paying = true;
   }
-  const subscribeOnce = (e) => void (e.detail < 2 && subscribe());
+  const subscribeOnce = (e) => void ((e.detail < 2 || !s.paying) && subscribe());
   window.addEventListener('focus', () => s.paying && void load());
   const cancel = () => act('billing.cancel', (r) => (r?.subscription?.renewAt && r.entitlement?.state === 'paid' ? `해지했어요. ${day(r.subscription.renewAt)}까지 쓸 수 있고 더 결제되지 않아요. 확인 메일을 보냈어요.` : '해지했어요. 더 결제되지 않아요. 확인 메일을 보냈어요.'));
   const refund = () => act('billing.refund', (r) => `${won(r.refundedKrw)}을 환불 요청했어요. 카드사에 따라 3~7일 걸려요. 접수 메일을 보냈어요.`);
