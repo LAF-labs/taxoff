@@ -62,15 +62,30 @@ export class PlaywrightPageReader implements PageReader {
     page.on('request', this.onRequest);
     page.on('requestfinished', this.onRequestDone);
     page.on('requestfailed', this.onRequestDone);
+    page.on('framenavigated', this.onNavigated);
+    page.on('framedetached', this.onDetached);
   }
 
   private readonly onRequest = (r: Request): void => void this.inflight.add(r);
   private readonly onRequestDone = (r: Request): void => void this.inflight.delete(r);
+  private readonly onNavigated = (f: Frame): void => {
+    if (f !== this.page.mainFrame()) return;
+    const url = f.url().split('#')[0];
+    const doc = [...this.inflight].find((r) => r.isNavigationRequest() && r.frame() === f && r.url().split('#')[0] === url);
+    if (doc) this.forget((r) => r !== doc);
+  };
+  private readonly onDetached = (f: Frame): void => this.forget((r) => r.frame() === f);
+
+  private forget(gone: (r: Request) => boolean): void {
+    for (const r of this.inflight) if (gone(r)) this.inflight.delete(r);
+  }
 
   async dispose(): Promise<void> {
     this.page.off('request', this.onRequest);
     this.page.off('requestfinished', this.onRequestDone);
     this.page.off('requestfailed', this.onRequestDone);
+    this.page.off('framenavigated', this.onNavigated);
+    this.page.off('framedetached', this.onDetached);
     await this.release();
   }
 
