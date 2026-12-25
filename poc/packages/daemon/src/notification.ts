@@ -35,7 +35,6 @@ interface NotificationBase<K extends NotificationKind> {
   dueOn: string;
   title: TitleKey;
   payload: PayloadOf[K];
-  target: { to: 'view'; view: 'bundle' | 'card' | 'payroll' };
 }
 
 export type DaemonNotification = { [K in NotificationKind]: NotificationBase<K> }[NotificationKind];

@@ -1,12 +1,10 @@
-import type { BundleAnswers, DecideRequest, DecideResult, ModelLayer, Provider, RespondRequest, RespondResult, UnknownReason, Usage } from './contract.ts';
+import type { BundleAnswers, DecideRequest, DecideResult, Provider, UnknownReason, Usage } from './contract.ts';
 import { ZERO_USAGE } from './contract.ts';
 import type { BundleCatalog } from './bundle/catalog.ts';
 import { evaluateMapping, resolveAnswer, type ResolvedState } from './bundle/evaluate.ts';
 import type { BundleDef, LoadedBundle } from './bundle/types.ts';
 import type { ThresholdProfiles } from './profiles.ts';
 import { AdapterError, incompatibilities, type DecideAdapter } from './adapters/types.ts';
-import type { OpenAIResponsesAdapter } from './adapters/openai-responses.ts';
-import type { ToolsetDef } from './toolsets.ts';
 import { decisionKey, type DecisionCache } from './cache.ts';
 
 export interface DecideOptions {
@@ -17,8 +15,6 @@ export interface LayerDeps {
   catalog: BundleCatalog;
   profiles: ThresholdProfiles;
   decider: DecideAdapter;
-  responder?: OpenAIResponsesAdapter;
-  toolsets?: Partial<Record<RespondRequest['toolset'], ToolsetDef>>;
   cache?: DecisionCache;
 }
 
@@ -36,7 +32,7 @@ export function statesOf(def: BundleDef, answers: BundleAnswers): Record<string,
   return s;
 }
 
-export class DefaultModelLayer implements ModelLayer {
+export class DefaultModelLayer {
   private readonly d: LayerDeps;
 
   constructor(deps: LayerDeps) {
@@ -108,11 +104,5 @@ export class DefaultModelLayer implements ModelLayer {
       l0Only: false,
       ...(hit ? { cached: true } : {}),
     };
-  }
-
-  async respond(req: RespondRequest): Promise<RespondResult> {
-    const t = this.d.toolsets?.[req.toolset];
-    if (!this.d.responder || !t) return { status: 'incomplete', toolCalls: [], replay: [], usage: ZERO_USAGE, reason: 'toolset_not_in_poc' };
-    return this.d.responder.respond(t, req);
   }
 }

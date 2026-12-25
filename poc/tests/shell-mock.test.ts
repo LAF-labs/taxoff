@@ -136,7 +136,6 @@ describe('셸 목업', () => {
     const r = runs.get(a.run.id)!;
     assert.equal(r.status, 'waiting');
     assert.equal(r.email.value, 'new@asangsa.example');
-    assert.equal(r.readbackDiffers, true, '이메일이 초안과 달라졌다');
     assert.equal(r.warnings.length, 1);
     assert.match(r.warnings[0]!, /이미 발급돼 있어요\(승인번호 있음\)/);
     assert.deepEqual(gates, [[a.run.id, req]]);

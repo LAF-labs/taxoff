@@ -36,20 +36,6 @@ export const PIV_ROLE_SLOT: Partial<Record<Role, PivSlot>> = { package: '82', po
 
 const SPKI_ED25519 = Buffer.from('302a300506032b6570032100', 'hex');
 
-/** PEM·DER SPKI → Ed25519 원시 공개키. Ed25519가 아니면 거부. */
-export function rawEd25519FromSpki(pemOrDer: string | Buffer): Buffer {
-  let k;
-  try {
-    k = createPublicKey(typeof pemOrDer === 'string' ? pemOrDer : { key: pemOrDer, format: 'der', type: 'spki' });
-  } catch {
-    throw new CeremonyError('ceremony.pubkey_invalid');
-  }
-  if (k.asymmetricKeyType !== 'ed25519') throw new CeremonyError('ceremony.pubkey_not_ed25519', String(k.asymmetricKeyType));
-  const der = k.export({ format: 'der', type: 'spki' });
-  if (der.length !== 44 || !der.subarray(0, 12).equals(SPKI_ED25519)) throw new CeremonyError('ceremony.pubkey_invalid');
-  return Buffer.from(der.subarray(12));
-}
-
 export function edVerifyRaw(pubRaw: Uint8Array, message: Uint8Array, sig: Uint8Array): boolean {
   try {
     return sig.length === 64 && edVerify(null, message, createPublicKey({ key: Buffer.concat([SPKI_ED25519, Buffer.from(pubRaw)]), format: 'der', type: 'spki' }), sig);

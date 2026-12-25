@@ -6,7 +6,7 @@ import path from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import { amendAmountSaid, draftDate, kstDate, ledgerFigures, parseQuantity, rememberedVat, saidAgain, vatSaid, type ChatBoard } from '@sax/chat-core';
 import { AgentMemoryRepo, CounterpartyRepo, openDatabase, ProfileRepo, syntheticBizNo, type Db, type TaxKind } from '@sax/db';
-import { CHAT_ADVICE_TEXT, CHAT_AGENT_ASK_TEXT, CHAT_AGENT_BLOCKED_TEXT, CHAT_AGENT_CANNOT_TEXT, CHAT_AGENT_DONE_TEXT, CHAT_AGENT_HINT, CHAT_AGENT_FALLBACK_TEXT, CHAT_AGENT_INPUT_MAX_BYTES, CHAT_AGENT_NUMBER_TEXT, CHAT_AGENT_THIS_MONTH_TEXT, CHAT_AGENT_TRANSCRIPT_TURNS, CHAT_AGENT_UNCHECKED_TEXT, ChatAgent, gatewayChatAgentModel, numberShaped, parseKrw, type DomainCall, type ScreenFrame, type StepResult, type ToolOutput } from '@sax/engine';
+import { CHAT_ADVICE_TEXT, CHAT_AGENT_ASK_TEXT, CHAT_AGENT_BLOCKED_TEXT, CHAT_AGENT_CANNOT_TEXT, CHAT_AGENT_DONE_TEXT, CHAT_AGENT_HINT, CHAT_AGENT_FALLBACK_TEXT, CHAT_AGENT_INPUT_MAX_BYTES, CHAT_AGENT_NUMBER_TEXT, CHAT_AGENT_THIS_MONTH_TEXT, CHAT_AGENT_TRANSCRIPT_TURNS, CHAT_AGENT_UNCHECKED_TEXT, ChatAgent, gatewayChatAgentModel, parseKrw, type DomainCall, type ScreenFrame, type StepResult, type ToolOutput } from '@sax/engine';
 import { CHAT_AGENT_COMMANDS, COMMANDS, MAIN_ONLY, READ_QUERIES } from '@sax/engine/protocol';
 import { BundleCatalog } from '@sax/model';
 import { Egress } from '@sax/net';
@@ -1287,13 +1287,6 @@ describe('PR #296 판정 반영', () => {
     cpId['한빛 전자'] = repo.create({ name: '한빛 전자', bizNo: syntheticBizNo(85) }).id;
   });
 
-  it('① 답 숫자 규칙: 전각·아랍-인도·원문자 숫자, 한글·한자 수, 고유어 건수, 달 이름도 숫자다. 낱말 속 글자는 아니다', () => {
-    for (const t of ['합계는 １，２１０，０００원이에요.', '합계는 ١٢١٠٠٠٠원이에요.', '합계는 ①②③원이에요.', '합계는 백이십일만 원이에요.', '합계는 일백이십일만원이에요.', '합계는 一百二十一万원이에요.', '합계는 百万원이에요.', '모두 두 건이에요.', '모두 열한 건이에요.', '마지막 발급은 시월 십오일이에요.', '오십만으로 만들었어요.', '이백만 원이에요.'])
-      assert.equal(numberShaped(t), true, t);
-    for (const t of ['카드를 만들었어요.', '천천히 확인해 주세요.', '이 건은 발급했어요.', '일정은 잡아 드리지 못해요.', '이번 달 매출이에요.', '한 장 더 만들었어요. 앞 카드와 따로예요.', '사업자 정보를 등록해 주세요.', '오늘 발급했어요.', '만약 다르면 말씀해 주세요.', '지난번과 같은 금액으로 카드를 만들었어요.', '방금 만든 카드를 취소했어요.', '부가세 별도로 확정했어요. 공급가에 세액을 더한 금액으로 바뀌었어요.', '화면에서 한 건씩 확인해 보세요.'])
-      assert.equal(numberShaped(t), false, t);
-  });
-
   it('① 우회 문장은 chat.step 답에서 filtered number가 되고 문장은 엔진 고정 문구, 표는 그대로', async () => {
     const a = agent();
     for (const text of ['합계는 １，２１０，０００원이에요.', '합계는 백이십일만 원이에요.', '합계는 一百二十一万원이에요.', '모두 두 건이에요.', '합계는 ①②③원이에요.']) {
@@ -1485,18 +1478,6 @@ describe('PR #296 r2 판정 반영', () => {
     assert.deepEqual(lines.slice(0, 5), ['사용자: 이만 끝낼게', '사용자: 천만에요', '사용자: 할 일만 적어 둬', '사용자: 그 일만 해 줘', '사용자: 이 일만 해 줘']);
     assert.ok(!lines[5]!.includes('이만') && !lines[6]!.includes('천만') && lines.slice(7).every((l) => !l.includes('일만')), lines.join(' / '));
     assert.deepEqual(['오늘 하기로 한 건 다 됐어요.', '할 일만 담아 둘 수 있어요.', '오늘은 이만 할게요.', '한 장 더 끊으려면 금액을 말씀해 주세요.', '일만 원이에요.', '모두 두 장이에요.', '일만이요.', '금액은 일만이에요.', '그 일만 원짜리로 할게요.'].map((t) => ledgerFigures(t).length > 0), [false, false, false, false, true, true, true, true, true]);
-  });
-
-  it('답 숫자 규칙: 한 글자 수 + 단위(만 원·천 원·십 원), 띄어 쓴 수(백 만 원·오 십 만), 달 이름(구월·팔월·일월·삼월·오월·십이월)', () => {
-    for (const t of ['합계는 만 원이에요.', '합계는 천 원이에요.', '합계는 천원이에요.', '합계는 백 만 원이에요.', '합계는 십 원이에요.', '합계는 오 십 만이에요.', '합계는 오십 만 원이에요.', '마지막 발급은 구월이에요.', '팔월에 발급했어요.', '일월 발급이에요.', '삼월이에요.', '오월에 만들었어요.', '십이월 발급이에요.'])
-      assert.equal(numberShaped(t), true, t);
-    for (const t of ['이 건은 발급했어요.', '사이에 있는 카드예요.', '일일이 확인할 필요는 없어요.', '만약 다르면 말씀해 주세요.', '카드를 만들었어요.', '천천히 확인해 주세요.', '잔액 이월은 장부에서 봐 주세요.', '월말에 다시 봐 주세요.'])
-      assert.equal(numberShaped(t), false, t);
-  });
-
-  it('답 숫자 규칙: 시월·유월은 따로 본다(N5)', () => {
-    for (const t of ['마지막 발급은 시월이에요.', '유월에 발급했어요.', '시월 십오일이에요.']) assert.equal(numberShaped(t), true, t);
-    for (const t of ['시월드 이야기는 몰라요.', '유월드컵은 몰라요.']) assert.equal(numberShaped(t), false, t);
   });
 
   it('parseKrw: 띄어 쓰거나 점으로 끊은 금액', () => {

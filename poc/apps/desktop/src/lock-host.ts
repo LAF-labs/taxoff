@@ -102,11 +102,6 @@ export class LockHost {
     return this.#repin || this.#change || (!!s && s.guarded && !(s.open && s.scope === 'screen'));
   }
 
-  /** 이 PC 잠금 열쇠에 PIN이 아직 없다(가입에서 만든다). */
-  get needsPin(): boolean {
-    return !!this.#s && !this.#s.pin;
-  }
-
   /** 잠금 사본이 묶인 기기 번호와 지금 잠겨 있는지. */
   async binding(): Promise<{ pc: string | null; locked: boolean }> {
     await this.refresh();

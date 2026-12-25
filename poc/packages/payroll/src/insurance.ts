@@ -23,7 +23,6 @@ export interface InsuranceResult {
   employee: InsuranceShare;
   employer: InsuranceShare & { industrialAccident: number | null };
   pensionBaseUsed: number | null;
-  healthBaseUsed: number | null;
   calc: Record<keyof InsuranceShare, string>;
 }
 
@@ -43,13 +42,11 @@ export function insurance(rates: RateTable<'insurance_rate'>, bounds: RateTable<
     calc.pension = `기준소득월액 ${won(pensionBaseUsed)} × ${ppmPct(r.pension.employeePpm)}${i.pensionBase === null ? '(예상)' : ''}`;
   }
 
-  let healthBaseUsed: number | null = null;
   if (i.healthApplies) {
     const h = r.health;
     let base = i.healthBase ?? i.monthlyTaxablePay;
     if (h.minBase !== undefined) base = Math.max(h.minBase, base);
     if (h.maxBase !== undefined) base = Math.min(h.maxBase, base);
-    healthBaseUsed = base;
     employee.health = applyPpm(base, h.employeePpm, h.rounding);
     employer.health = applyPpm(base, h.employerPpm, h.rounding);
     employee.ltc = applyRatio(employee.health, r.ltc.ratePpm, r.ltc.healthRatePpm, r.ltc.rounding);
@@ -67,5 +64,5 @@ export function insurance(rates: RateTable<'insurance_rate'>, bounds: RateTable<
 
   if (i.industrialAccidentPpm !== null) employer.industrialAccident = applyPpm(i.monthlyTaxablePay, i.industrialAccidentPpm, r.employment.rounding);
 
-  return { employee, employer, pensionBaseUsed, healthBaseUsed, calc };
+  return { employee, employer, pensionBaseUsed, calc };
 }

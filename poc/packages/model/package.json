@@ -16,8 +16,5 @@
     "@sax/redaction": "workspace:*",
     "ajv": "8.20.0",
     "openai": "7.45.1"
-  },
-  "devDependencies": {
-    "js-tiktoken": "1.0.21"
   }
 }

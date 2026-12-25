@@ -58,7 +58,7 @@ function mk(list: number | null, o: { client?: ReturnType<typeof server>['client
     client: o.client === undefined ? srv.client : o.client,
     device: async (): Promise<IssueLockDevice | null> => {
       if (dev.throws) throw new Error('identity');
-      return dev.list ? { deviceId: 'd1', desktops: dev.list, auth: async () => ({}), clearToken: () => void dev.cleared++ } : null;
+      return dev.list ? { desktops: dev.list, auth: async () => ({}), clearToken: () => void dev.cleared++ } : null;
     },
     now: () => now,
     timers: { every: (ms, fn) => (assert.equal(ms, ISSUE_LOCK_RENEW_MS), ticks.push(fn), () => void (stops++, ticks.splice(ticks.indexOf(fn), 1))) },

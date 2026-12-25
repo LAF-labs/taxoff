@@ -565,12 +565,7 @@ body.bar-active.bar-band #panel { align-self: start; height: calc(100% - var(--l
 :is(.sx-actions, .modal-acts, .pg-acts, .pg-tabs-r) > .sx-btn-quiet:last-child { margin-right: calc(var(--space-3) * -1); }
 .rs-head { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; min-height: var(--control-height); }
 .rs-right { margin-left: auto; display: flex; align-items: center; gap: var(--space-2); }
-.rs-back { display: inline-flex; align-items: center; gap: var(--space-0); height: var(--control-height); padding: 0 var(--space-3) 0 var(--space-2); margin-left: calc(var(--space-2) * -1); border: 0; border-radius: var(--radius-full); background: transparent; color: var(--ink-3); font-size: var(--text-body); line-height: var(--line-body); cursor: pointer; }
-.rs-back:hover { background: var(--surface-tint); color: var(--ink); }
-.rs-back svg { width: 14px; height: 14px; }
 .rs-col { width: 100%; max-width: var(--page-width); display: grid; gap: var(--space-5); justify-self: center; }
-.rs-sec { display: grid; gap: var(--space-2); }
-.rs-sec h2, .rs-sec p { margin: 0; }
 .filters { display: flex; flex-wrap: wrap; gap: var(--space-0); }
 .filters button { font-size: var(--text-sub); line-height: var(--line-sub); height: var(--control-height-sm); padding: 0 var(--space-3); border-radius: var(--radius-full); border: 0; background: transparent; color: var(--ink-3); cursor: pointer; transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out); }
 .filters button:hover { color: var(--ink); }

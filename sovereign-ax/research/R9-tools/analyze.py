@@ -200,11 +200,9 @@ order = sorted(STD, key=lambda k: -stdcnt[k]) + [k for k, _ in allkeys.most_comm
 P("| 순위 | 서류 | 요구 공고 수/전체(%) | 가점 | " + " | ".join(f"분류{k}" for k in sorted(cats)) + " | 신청 단계 | 선정후·협약·대출 단계 | 흔한 발급 기준일 조건(공고 수) | 공동이용 | 마이데이터 | 자동연동·시스템확인 |")
 P("|---|---|---|---|" + "---|" * len(cats) + "---|---|---|---|---|---|")
 rank = 0
-summary_rows = []
 for k in order:
     n = allkeys.get(k, 0)
     gcount = sum(1 for a in A if k in gadd[a["id"]] and k not in req[a["id"]])
-    if n == 0 and gcount == 0 and k not in STD: continue
     rank += 1
     bycat = []
     for c in sorted(cats):
@@ -224,7 +222,6 @@ for k in order:
     pct = f"{n}/{N} ({n/N*100:.0f}%)"
     name = k.replace("기타:", "기타-")
     P(f"| {rank} | {name} | {pct} | {gcount} | " + " | ".join(bycat) + f" | {s_app} | {s_post} | {ccs} | {nf['공동이용']}/{n} | {nf['마이데이터']}/{n} | {nf['자동연동']+nf['시스템확인']}/{n} |")
-    summary_rows.append((name, n, nf))
 P("")
 P("- 표준 목록 중 **소득금액증명**은 표본 36건 어디에서도 요구되지 않았음(0건).")
 P("- 신청 단계와 선정후 단계에 모두 등장하는 서류는 두 열에 모두 셈. 예: 사업자등록증명은 LIPS에서 신청과 대출 단계에 모두 나옴.")

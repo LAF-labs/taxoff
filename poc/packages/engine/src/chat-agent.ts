@@ -333,7 +333,7 @@ export const TOOL_STATUSES = ['ok', 'not_looked_up', 'gov24_guide', 'personal_lo
 export type ToolStatus = (typeof TOOL_STATUSES)[number];
 export { draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, shortDate, type IssueDateRule } from '@sax/chat-core';
 export { REACTIONS, TurnRecorder, turnSignal, type ReactionId, type ReplyMode, type TurnEvent, type TurnSignal } from '@sax/chat-core';
-export { TOOL_NEEDS, chatInput, chatMaskSpans, emailFragmentRes, gluedName, numberShaped, parseKrw, typoAliases, type ToolNeed } from '@sax/chat-core';
+export { TOOL_NEEDS, chatInput, chatMaskSpans, emailFragmentRes, gluedName, parseKrw, typoAliases, type ToolNeed } from '@sax/chat-core';
 
 /** main이 모델에 돌려주는 도구 결과. 값·행·개수가 없다(C-10). */
 export interface ToolOutput {

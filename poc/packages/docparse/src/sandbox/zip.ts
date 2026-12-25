@@ -25,10 +25,6 @@ export class ZipReader {
     this.entries = readCentralDirectory(bytes);
   }
 
-  has(name: string): boolean {
-    return this.entries.has(name);
-  }
-
   names(): string[] {
     return [...this.entries.keys()];
   }

@@ -527,10 +527,6 @@ export class EmbeddedBrowser {
     this.top()?.wc.focus();
   }
 
-  get hasPage(): boolean {
-    return this.order.length > 0;
-  }
-
   async keepSession(): Promise<'extended' | 'idle' | 'none'> {
     const tabs = this.order.filter((t) => !t.gone && /^https:\/\/([a-z0-9-]+\.)*hometax\.go\.kr\//i.test(t.wc.getURL()));
     if (!tabs.length) return 'none';

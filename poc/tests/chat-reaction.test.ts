@@ -88,7 +88,6 @@ describe('턴 이벤트와 운영 신호(ADR-054 결정 5)', () => {
     r.emit({ type: 'turn.end', status: 'completed' });
     r.emit({ type: 'turn.end', status: 'failed' });
     assert.deepEqual(seen.map((e) => e.seq), [0, 1, 2, 3, 4, 5]);
-    assert.ok(r.done);
     const sig = turnSignal(seen);
     assert.deepEqual(sig, { device: 'phone', mode: 'reaction_only', band: 'gte90', unsure: false, routeFailed: false, reaction: 'pray', path: null, tools: ['invoice_draft'], statuses: ['card_shown'], recall: false, filtered: null, end: 'completed', code: null, ms: 50 });
     const flat = JSON.stringify(sig);

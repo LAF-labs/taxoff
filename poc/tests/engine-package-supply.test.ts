@@ -6,7 +6,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { openDatabase, type Db } from '@sax/db';
 import {
-  appVersionAllows, egressRegistryFetch, registryPaths, fixturePortal, HOMETAX_PORTAL, installedIrSource, memoryRegistryStore, packagePath, portalLookupDefs, PRODUCT_PACKAGES, REGISTRY_PATHS, RegistrySync, settingsRegistryStore,
+  appVersionAllows, egressRegistryFetch, registryPaths, fixturePortal, HOMETAX_PORTAL, installedIrSource, memoryRegistryStore, packagePath, PRODUCT_PACKAGES, REGISTRY_PATHS, RegistrySync, settingsRegistryStore,
   type RegistryFetch, type StoredPackage, type TrustPin,
 } from '@sax/engine';
 import { decodeSxp, encodeSxp, manifestDigest, sha256Hex, type PackageFiles, type RevokedKeys } from '@sax/engine/core';
@@ -433,10 +433,6 @@ describe('installedIrSource(RunServiceDeps.irSource)', () => {
     assert.deepEqual(installedIrSource(s.sync, { id: ID, portal: fixturePortal('http://127.0.0.1:1') })(), { ok: false, code: 'package.portal_mismatch' });
   });
 
-  it('포털 조회 정의 이름 규칙(가짜 페이지 시험): <kind>.invoice.lookup·<kind>.invoice.email_status', () => {
-    const p = fixturePortal('http://127.0.0.1:1');
-    assert.deepEqual([...portalLookupDefs(p).keys()], ['fixture.invoice.lookup', 'fixture.invoice.email_status']);
-  });
 });
 
 describe('egressRegistryFetch(제품 fetch = @sax/net Egress 레지스트리 바이트 GET)', () => {
@@ -457,4 +453,3 @@ describe('egressRegistryFetch(제품 fetch = @sax/net Egress 레지스트리 바
     assert.equal(registryTargetAllowed('/registry/e1/registry/status.json'), false, '세대 1은 앞머리 없는 경로 하나뿐');
   });
 });
-

@@ -72,10 +72,6 @@ export class DecideRunner {
     return this.tokenP;
   }
 
-  last(): DecideRecord | null {
-    return this.lastRec;
-  }
-
   safeForGate(): ActResult {
     const r = this.lastRec;
     if (r && UNSAFE_BEFORE_GATE.has(r.outcome)) return { ok: false, code: r.outcome === 'logged_out_by_other_session' ? 'portal.logged_out_by_other_session' : 'portal.blocked' };

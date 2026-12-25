@@ -190,7 +190,6 @@ export class TurnRecorder {
   private ended = false;
   private readonly now: () => number;
   private readonly sink: ((e: TurnEvent) => void) | undefined;
-  readonly events: TurnEvent[] = [];
 
   constructor(turnId: string, now: () => number, sink?: (e: TurnEvent) => void) {
     this.turnId = turnId;
@@ -202,15 +201,10 @@ export class TurnRecorder {
     if (this.ended) return;
     const e = { ...body, turnId: this.turnId, seq: this.seq++, at: this.now() } as TurnEvent;
     if (e.type === 'turn.end') this.ended = true;
-    this.events.push(e);
     try {
       this.sink?.(e);
     } catch {
       // 화면 쪽 듣는 함수가 던져도 턴은 이어 간다
     }
-  }
-
-  get done(): boolean {
-    return this.ended;
   }
 }

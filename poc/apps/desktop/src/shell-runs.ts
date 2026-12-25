@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type { AddressTurn } from '@sax/engine';
 import { attestSelfCheck, gateSelfCheck, type AttestRequest, type GateRequest } from '@sax/engine/gate';
-import { actionText, ISSUED_OR_UNKNOWN, kstToday, summarize, type BatchLine } from './approval-gate.ts';
+import { ISSUED_OR_UNKNOWN, kstToday, summarize, type BatchLine } from './approval-gate.ts';
 import type { AttestAnswerResult, AttestWithdrawn, EngineHost, GateAnswerResult } from './engine-host.ts';
 import { certChoices, certDocByCode, needsPersonalLogin, PORTAL_NAME, type CertCode, type CertPickKey } from '@sax/chat-core';
 import { AMEND_TEXT, cleanItem, issueDateRule, splitVat, type Vat } from '@sax/chat-core';
@@ -35,7 +35,6 @@ export const STEP_NOW: Readonly<Record<RunView['doc'], readonly (string | null)[
   'H-01': [null, '세금계산서 화면 여는 중', '홈택스에 넣는 중', '넣은 값 확인 중', '승인 기다리는 중', null, VERIFY_NOW],
   cert: [null, '신청 화면 여는 중', '신청 내용 넣는 중', '넣은 값 확인 중', '승인 기다리는 중', '발급 신청 중', '발급 확인 중'],
 };
-const i6 = () => PHASES.indexOf('verify');
 const stepsOf = (r: Pick<RunView, 'doc' | 'cert'>) => STEP_LABELS[r.doc].map((label) => ({ label: portalText(r, label), state: 'todo' as StepState }));
 export const portalText = (r: Pick<RunView, 'cert'> | undefined, text: string): string => (r?.cert && r.cert.portal !== 'hometax' ? text.replaceAll(PORTAL_NAME.hometax, PORTAL_NAME[r.cert.portal]) : text);
 
@@ -795,10 +794,6 @@ export class ShellRuns extends EventEmitter implements Drafts {
     return r;
   }
 
-  startCert(code: CertCode, inputs: Record<string, string>, o: { rehearsal?: boolean } = {}): Promise<RunView> {
-    return this.prepare(this.createCertDraft(code, inputs, o).id);
-  }
-
   private markDate(r: RunView): void {
     const today = dayOffset(0);
     const set = !!r.writeDateSet && r.writeDate !== today;
@@ -890,7 +885,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     return r;
   }
 
-  private busy(): boolean {
+  anyActive(): boolean {
     return [...this.runs.values()].some((x) => ['preparing', 'turn', 'waiting', 'issuing'].includes(x.status) || x.settling === true);
   }
 
@@ -902,10 +897,6 @@ export class ShellRuns extends EventEmitter implements Drafts {
     const r = this.runs.get(id);
     if (!r || !['preparing', 'turn', 'waiting'].includes(r.status) || r.cert || r.batch || r.rehearsal) return false;
     return !maybeIssued(r) && !this.stopEarly.has(id);
-  }
-
-  anyActive(): boolean {
-    return this.busy();
   }
 
   isActive(runId: string): boolean {
@@ -1091,7 +1082,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       const t = setTimeout(() => void this.batchNext(batchId, tries + 1), ms);
       t.unref?.();
     };
-    if (this.busy()) return tries < BATCH_BUSY_TRIES ? later(BATCH_BUSY_RETRY_MS) : this.batchHalt(b, 'busy');
+    if (this.anyActive()) return tries < BATCH_BUSY_TRIES ? later(BATCH_BUSY_RETRY_MS) : this.batchHalt(b, 'busy');
     try {
       await (this.src.prepare ? this.src.prepare(next.id) : this.prepare(next.id));
     } catch (e) {
@@ -1214,7 +1205,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       const error = invoiceDraftError(r);
       if (error) throw new Error(error);
     }
-    if (this.busy()) throw new Error('busy');
+    if (this.anyActive()) throw new Error('busy');
     const noChrome = !!this.src.chromeReady && !this.src.chromeReady();
     if (noChrome || r.noChrome) {
       r.noChrome = noChrome;
@@ -1343,9 +1334,9 @@ export class ShellRuns extends EventEmitter implements Drafts {
     const t = setTimeout(() => {
       const r = this.runs.get(id);
       if (!r || r.discarded || this.nextOf.has(id) || this.clock() > until || !this.certOffered(r.cert!.code)) return;
-      if (this.busy()) return again();
+      if (this.anyActive()) return again();
       void Promise.resolve(this.src.certAlone?.() ?? 'ready').then(
-        (s) => (s === 'wait' || this.busy() ? again() : s === 'ready' && !this.nextOf.has(id) ? this.fetchCert(r, how) : undefined),
+        (s) => (s === 'wait' || this.anyActive() ? again() : s === 'ready' && !this.nextOf.has(id) ? this.fetchCert(r, how) : undefined),
         (e: Error) => this.src.log?.('main.cert_fetch_failed', { why: e.message.slice(0, 60) }),
       );
     }, ms);
@@ -1407,7 +1398,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     this.maintTimers.delete(id);
     const r = this.runs.get(id);
     if (!r?.maintenance || r.maintenance.restartedAs || r.status !== 'attention') return;
-    if (this.busy()) return this.maintenanceAfter(id, MAINTENANCE_BUSY_RETRY_MS);
+    if (this.anyActive()) return this.maintenanceAfter(id, MAINTENANCE_BUSY_RETRY_MS);
     let d: RunView | null = null;
     try {
       d = this.redraft(id);
@@ -1663,7 +1654,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     const r = this.runs.get(e.runId);
     if (!r) return;
     if (e.type === 'phase') {
-      if (e.state === 'now' && PHASES.indexOf(e.phase) <= PHASES.indexOf('gate') && (r.status === 'issuing' || r.status === 'waiting' || r.stopsNow || r.steps[i6()]?.state === 'done')) this.beforeGateAgain(r);
+      if (e.state === 'now' && PHASES.indexOf(e.phase) <= PHASES.indexOf('gate') && (r.status === 'issuing' || r.status === 'waiting' || r.stopsNow || r.steps[PHASES.indexOf('verify')]?.state === 'done')) this.beforeGateAgain(r);
       if (e.state === 'now' && e.phase === 'verify' && r.status === 'turn' && r.handoff) this.checkIssued(r);
       const n = e.phase === 'sign' && e.state === 'now' ? (r.cert ? undefined : (signFor(r.auth)?.now ?? SIGN_NOW_DEFAULT)) : e.phase === 'login' && e.state === 'now' ? LOGIN_NOW : e.code ? NOTE[e.code] : undefined;
       if (r.cert && e.phase === 'mail') this.step(r, 'verify', e.state, e.state === 'now' ? portalText(r, CERT_FETCH_NOW) : undefined);
@@ -1674,7 +1665,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       }
       if (e.phase === 'verify' && Number.isSafeInteger(e.attempt) && e.attempt! > 0) {
         r.verifyAttempt = e.attempt;
-        if (!r.cert && r.steps[i6()]?.state === 'now') r.steps[i6()]!.note = verifyNow(e.attempt);
+        if (!r.cert && r.steps[PHASES.indexOf('verify')]?.state === 'now') r.steps[PHASES.indexOf('verify')]!.note = verifyNow(e.attempt);
       }
       if (e.phase === 'verify' && e.state === 'done') r.handUnchecked = false;
       if (['sign', 'verify', 'mail'].includes(e.phase) && r.status === 'waiting') {
@@ -1935,7 +1926,6 @@ export class ShellRuns extends EventEmitter implements Drafts {
     }
     this.readbacks.set(r.id, new Map(req.fields.map((x) => [String(x.fieldKey), String(x.value)])));
     const num = (k: string) => Number(f.get(k as never) ?? NaN);
-    const before = { name: r.counterparty.name, bizNo: r.counterparty.bizNo, email: r.email.value, supply: r.supply, tax: r.tax, item: r.item, remark: r.remark ?? '' };
     r.counterparty = { ...r.counterparty, name: f.get('counterpartName') ?? '', bizNo: f.get('counterpartBizNo') ?? '' };
     r.email = { value: f.get('counterpartEmail') ?? '' };
     r.supply = num('supplyAmount');
@@ -1944,15 +1934,12 @@ export class ShellRuns extends EventEmitter implements Drafts {
     r.item = f.get('itemName') ?? '';
     r.writeDate = f.get('issueDate') ?? r.writeDate;
     r.remark = f.get('remark') ?? '';
-    const after = { name: r.counterparty.name, bizNo: r.counterparty.bizNo, email: r.email.value, supply: r.supply, tax: r.tax, item: r.item, remark: r.remark };
-    r.readbackDiffers = JSON.stringify(before) !== JSON.stringify(after);
     r.warnings = dupWarnings(req);
     this.gateOpened(r, req);
   }
 
   private gateOpened(r: RunView, req: GateRequest, note = '승인 카드에서 [승인하고 발급]을 눌러 주세요'): void {
     r.confirmed = true;
-    r.action = actionText(req);
     this.to(r, 'waiting');
     for (const p of ['login', 'form', 'input', 'readback'] as const) if (r.steps[PHASES.indexOf(p)]!.state !== 'done') this.step(r, p, 'done');
     this.step(r, 'gate', 'now', note);

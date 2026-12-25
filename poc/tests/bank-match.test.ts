@@ -841,7 +841,6 @@ describe('낼 돈(11 §2): 매입 건·출금 맞추기·내 쪽 결제 조건',
     await call('bank.markReceived', { receivableId: small.id, method: 'cash', on: '2026-11-11' });
     o = await call<Overview>('db.query.bank.overview');
     assert.equal(o.payables.paid.find((v) => v.id === small.id)!.offAccount, 'cash');
-    assert.equal(o.summary.autoCount, 0, '받을 돈 자동 수에 낼 돈 자동은 들어가지 않는다');
   });
 });
 

@@ -27,7 +27,6 @@ export interface TossConfig {
   secretKey: string;
   publicOrigin: string;
   fetchFn?: typeof fetch;
-  timeoutMs?: number;
   onEvent?: (name: string) => void;
 }
 
@@ -50,7 +49,7 @@ export class TossPaymentGateway implements PaymentGateway {
     if (ck[2] !== 'ck' || sk[2] !== 'sk') throw new Error('config_TOSS_KEY_KIND');
     if (ck[1] !== sk[1]) throw new Error('config_TOSS_KEY_MODE');
     this.mode = ck[1] as 'test' | 'live';
-    this.c = { fetchFn: fetch, timeoutMs: 15_000, ...c };
+    this.c = { fetchFn: fetch, ...c };
     this.billing = {
       kind: 'billing_key',
       mode: this.mode,
@@ -82,7 +81,7 @@ export class TossPaymentGateway implements PaymentGateway {
     const headers: Record<string, string> = { authorization: this.auth(), ...(body ? { 'content-type': 'application/json' } : {}) };
     if (idempotencyKey) headers['idempotency-key'] = idempotencyKey;
     try {
-      const res = await this.c.fetchFn(url, { method: body ? 'POST' : 'GET', headers, ...(body ? { body: JSON.stringify(body) } : {}), redirect: 'manual', signal: AbortSignal.timeout(this.c.timeoutMs) });
+      const res = await this.c.fetchFn(url, { method: body ? 'POST' : 'GET', headers, ...(body ? { body: JSON.stringify(body) } : {}), redirect: 'manual', signal: AbortSignal.timeout(15_000) });
       const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
       return { status: res.status, json: json && typeof json === 'object' ? json : {} };
     } catch {
@@ -135,7 +134,7 @@ function code(j: Record<string, unknown>): string {
   return typeof j.code === 'string' && /^[A-Z_]{1,64}$/.test(j.code) ? j.code : 'unknown';
 }
 
-const kstDate = (ms: number) => {
+export const kstDateLabel = (ms: number) => {
   const k = new Date(ms + 9 * 3600_000);
   return `${k.getUTCFullYear()}년 ${k.getUTCMonth() + 1}월 ${k.getUTCDate()}일`;
 };
@@ -145,7 +144,7 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};
 function cardPageHtml(clientKey: string, o: { customerKey: string; successUrl: string; failUrl: string; amountKrw: number; nonce: string; trialEndsAt?: number }): string {
   const data = JSON.stringify({ clientKey, customerKey: o.customerKey, successUrl: o.successUrl, failUrl: o.failUrl }).replace(/</g, '\\u003c');
   const won = `${o.amountKrw.toLocaleString('ko-KR')}원`;
-  const trial = o.trialEndsAt ? kstDate(o.trialEndsAt) : null;
+  const trial = o.trialEndsAt ? kstDateLabel(o.trialEndsAt) : null;
   return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>구독 결제</title><style nonce="${esc(o.nonce)}">${PAGE_CSS}</style></head><body><main>
 <h1>월 ${won} 구독</h1>

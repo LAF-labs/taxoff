@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  failSignalKeys, judgeReverify, judgeVerify, matchingIds, nearIds, priorHandler, rowVerdictOf, newScope, takeBaseline, verifyHandler, verifyOfIrreversible, VerifyBook, VERIFY_FAILS_IN_A_ROW,
+  failSignalKeys, judgeReverify, judgeVerify, matchingIds, nearIds, priorHandler, rowVerdictOf, newScope, takeBaseline, verifyOfIrreversible, VerifyBook, VERIFY_FAILS_IN_A_ROW,
   type LookupRequest, type LookupResult, type LookupRow, type PlaybookIR, type Policy, type PriorOptions, type StepOf, type VerifyDeps, type VerifyPass,
 } from '@sax/engine/core';
 import { FakeClock, FakePage, type FEl } from './core-page-fakes.ts';
@@ -377,19 +377,7 @@ describe('verify baseline:none·rowVerdict(D02 §4.4, 스키마 v1.3.4, 골든 s
   });
 });
 
-describe('verify 핸들러(실행 조율기 밖)', () => {
-  it('판정 → on[결과]. 판정이 예외면 unknown', async () => {
-    const h = mk([rows(), rows(row('B-7'))]);
-    await takeBaseline(h.d, IR, S20);
-    await h.dispatched();
-    assert.deepEqual(await verifyHandler(h.d)(S30, undefined as never), { t: 'jump', to: 's32' });
-    const bad = mk([rows()]);
-    bad.d.policy = () => {
-      throw new Error('boom');
-    };
-    assert.deepEqual(await verifyHandler(bad.d)(S30, undefined as never), { t: 'jump', to: 'handoff' });
-  });
-
+describe('발급 목록 대조', () => {
   it('matchingIds: match 키가 하나라도 다르면 빠지고, 승인번호 없는 행은 셀 수 없다', () => {
     assert.deepEqual([...matchingIds(DICT, [row('A'), row('B', { taxAmount: '1' }), row('  ')], RB)], ['A']);
   });

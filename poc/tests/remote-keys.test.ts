@@ -141,6 +141,5 @@ describe('vaultDesktopKeys(금고 control 포트)', () => {
     const methods = [...src.matchAll(/control\('([a-zA-Z.]+)'/g)].map((m) => m[1]).sort();
     assert.deepEqual([...new Set(methods)], ['crypto.hpkeOpen', 'crypto.noiseDH', 'crypto.publicKeys', 'crypto.signVd']);
     assert.doesNotMatch(src, /\bfetch\(|node:fs|writeFile|secretKey|privateKey/);
-    assert.match(src, /vaultDesktopKeys satisfies VaultKeysFactory/);
   });
 });

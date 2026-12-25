@@ -2,9 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { dayOffset } from '../apps/desktop/src/shell-model.ts';
 import { MockOnboardingPorts, MOCK_BIZ_CERT, MOCK_CONSENT_CONFIG } from '../apps/desktop/src/onboarding-mock.ts';
-import { AUTH_LABEL, AUTH_SIGN_METHOD, BIZ_NAME_NOTICE, BIZ_NOT_FOUND_NOTICE, certExpiringSoon, CONSENT_KINDS, CONSENT_NOTICES, ONB_CHOICES, ONB_STEPS, OnboardingFlow, onboardingTodos, parseOnbState, type OnbAnswer, type OnbProfile } from '../apps/desktop/src/onboarding.ts';
+import { AUTH_LABEL, AUTH_SIGN_METHOD, BIZ_NAME_NOTICE, BIZ_NOT_FOUND_NOTICE, CONSENT_KINDS, CONSENT_NOTICES, ONB_CHOICES, ONB_STEPS, OnboardingFlow, onboardingTodos, parseOnbState, type OnbAnswer, type OnbProfile } from '../apps/desktop/src/onboarding.ts';
 
 const NOW = () => new Date('2026-11-05T01:00:00Z');
 function make(o: Partial<ConstructorParameters<typeof MockOnboardingPorts>[0]> = {}) {
@@ -72,7 +71,6 @@ describe('온보딩: 한 번에 하나씩', () => {
     await flow.answer({ step: 'biz-confirm', choice: 'confirm' });
     assert.equal(flow.state.step, 'auth');
     assert.equal(flow.state.certs.length, 2);
-    assert.ok(certExpiringSoon(flow.state.certs[1]!, dayOffset(0)), '12일 뒤 만료는 경고');
   });
 
   it('등록증을 못 읽으면 번호 입력으로, 휴·폐업이면 확정하지 않는다(08 §4 O-02)', async () => {

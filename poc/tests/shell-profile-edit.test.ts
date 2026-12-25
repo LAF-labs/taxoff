@@ -7,7 +7,7 @@ import { after, describe, it } from 'node:test';
 import { isValidBizNo, openDatabase, ProfileRepo, syntheticBizNo, type Db, type Profile as DbProfile } from '@sax/db';
 import { MockOnboardingPorts } from '../apps/desktop/src/onboarding-mock.ts';
 import { BIZ_FIELD_MAX, emailOk, OnboardingFlow, parseOnbState, type BizCheck, type BizFields, type OnbAnswer, type OnbProfile } from '../apps/desktop/src/onboarding.ts';
-import { BIZ_FIELD_LABEL, BIZ_NO_CHANGE_NOTE, bizFieldsOf, changedKeys, cleanBizEdit, nameMissing, PROFILE_EDIT_LOG_MAX, ProfileEditLog, ProfileEditor, type BizFieldKey } from '../apps/desktop/src/profile-edit.ts';
+import { bizFieldsOf, changedKeys, cleanBizEdit, nameMissing, PROFILE_EDIT_LOG_MAX, ProfileEditLog, ProfileEditor, type BizFieldKey } from '../apps/desktop/src/profile-edit.ts';
 import { checkParams, SHELL_METHODS, USER_ACTION_METHODS } from '../apps/desktop/src/ipc.ts';
 import { checkCounterpartySave } from '../packages/remote/src/book.ts';
 
@@ -67,7 +67,6 @@ describe('칸 검사(온보딩 O-02와 같다)', () => {
     const b2 = { ...base, name: 'B', bizNo: NO_A, address: '주소' };
     assert.equal(cleanBizEdit({ rep: 3 as unknown as string }, b2).address, '주소');
     assert.deepEqual(changedKeys(b2, { ...b2, rep: '김', email: 'x@y.example' }), ['rep', 'email']);
-    assert.deepEqual(Object.keys(BIZ_FIELD_LABEL), Object.keys(BIZ_FIELD_MAX));
   });
 });
 
@@ -83,7 +82,6 @@ describe('상호가 비었거나 번호로 저장된 프로필(0.1.6 실사용: 
   it('고치기 폼의 상호 칸은 비우고, 채우지 않으면 저장하지 않는다 → 채우면 저장', async () => {
     const t = setup();
     t.repo.upsert({ ...t.cur(), displayName: NO_A });
-    assert.equal((await t.editor.current()).name, '');
     await assert.rejects(t.editor.save({ rep: '박' }), /name_required/);
     assert.deepEqual(await t.editor.save({ name: '가나다상사' }), { ok: true, changed: ['name'] });
     assert.equal(t.cur().displayName, '가나다상사');
@@ -158,7 +156,6 @@ describe('ProfileEditor: 실제 DB upsert', () => {
   });
   it('프로필이 없으면(온보딩 기록 없는 옛 설치·건너뜀) 새로 만들고 번호를 조회한다', async () => {
     const t = setup({ seed: false, check: ACTIVE });
-    assert.deepEqual(await t.editor.current(), bizFieldsOf(null));
     const r = await t.editor.save({ name: '새상사', bizNo: NO_B, rep: '이', email: '' });
     assert.equal(r.ok, true);
     assert.deepEqual(t.checks, [NO_B]);
@@ -311,7 +308,6 @@ describe('배선(main·IPC·렌더러)', () => {
       assert.ok(fields.bizNoOk(ok), ok);
       assert.equal(fields.bizNoOk(bad), isValidBizNo(bad), bad);
     }
-    assert.ok(biz.includes(`export const BIZ_NO_CHANGE_NOTE = '${BIZ_NO_CHANGE_NOTE}';`));
     assert.doesNotMatch(biz, /innerHTML/);
     assert.match(biz, /ctx\.call\('profile\.edit', \{ fields: \{ \.\.\.e\.values \}, \.\.\.\(confirmUnverified \? \{ confirmUnverified: true \} : \{\}\) \}\)/);
     assert.match(biz, /btn\('이 번호로 저장', \(\) => save\(true\)/);

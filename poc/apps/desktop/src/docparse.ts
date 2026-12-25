@@ -7,7 +7,6 @@ import { CERT_MAX_BYTES, DocparseError, MAX_INPUT_BYTES, parse, SANDBOX_ERRORS a
 import { hardenWindow } from './harden.ts';
 
 export { DocparseError };
-export type { PdfExtract };
 
 
 export const DOCPARSE_SCHEME = 'sax-docparse';
@@ -118,9 +117,7 @@ async function withSlot<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-
 const SANDBOX_ERRORS = new Set<string>(SANDBOX_ERROR_LIST);
-const MAX_INPUT = MAX_INPUT_BYTES;
 const MEMORY_LIMIT_KB = 1_500_000;
 
 interface JobRun {
@@ -184,7 +181,7 @@ const PNG_HEAD = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const isPng = (p: { png: Uint8Array }) => p.png instanceof Uint8Array && PNG_HEAD.every((b, i) => p.png[i] === b);
 
 export async function printPagesInSandbox(bytes: Uint8Array, format: 'image' | 'pdf', opts: { timeoutMs?: number } = {}): Promise<Uint8Array[]> {
-  if (bytes.length === 0 || bytes.length > MAX_INPUT) throw new DocparseError('input_size');
+  if (bytes.length === 0 || bytes.length > MAX_INPUT_BYTES) throw new DocparseError('input_size');
   const { out } = await runJob({ kind: 'printPages', bytes: bytes.slice(), format }, opts.timeoutMs ?? 60_000);
   const v = validateSandboxOutput('printPages', out);
   if (!v || !v.pages.every(isPng)) throw new DocparseError('schema');
@@ -192,7 +189,7 @@ export async function printPagesInSandbox(bytes: Uint8Array, format: 'image' | '
 }
 
 export async function previewPagesInSandbox(bytes: Uint8Array, format: 'image' | 'pdf', opts: { timeoutMs?: number } = {}): Promise<{ pngs: Uint8Array[]; totalPages: number }> {
-  if (bytes.length === 0 || bytes.length > MAX_INPUT) throw new DocparseError('input_size');
+  if (bytes.length === 0 || bytes.length > MAX_INPUT_BYTES) throw new DocparseError('input_size');
   const { out } = await runJob({ kind: 'previewPages', bytes: bytes.slice(), format }, opts.timeoutMs ?? 30_000);
   const v = validateSandboxOutput('previewPages', out);
   if (!v || !v.pages.every(isPng)) throw new DocparseError('schema');
@@ -206,7 +203,7 @@ interface OcrResult {
 }
 
 export async function ocrInSandbox(bytes: Uint8Array, timeoutMs = 60_000): Promise<OcrResult> {
-  if (bytes.length === 0 || bytes.length > MAX_INPUT) throw new Error('input_size');
+  if (bytes.length === 0 || bytes.length > MAX_INPUT_BYTES) throw new Error('input_size');
   const { out, ms } = await runJob({ bytes }, timeoutMs);
   const v = validateSandboxOutput('legacyOcr', out);
   if (!v) throw new Error('schema');
@@ -229,7 +226,7 @@ export interface PdfOptions {
 }
 
 export async function parsePdfInSandbox(bytes: Uint8Array, opts: PdfOptions = {}): Promise<PdfExtractRun> {
-  if (bytes.length === 0 || bytes.length > MAX_INPUT) throw new DocparseError('input_size');
+  if (bytes.length === 0 || bytes.length > MAX_INPUT_BYTES) throw new DocparseError('input_size');
   if (Buffer.from(bytes.subarray(0, 1024)).indexOf('%PDF-') < 0) throw new DocparseError('not_pdf');
   const ocrPages = Math.max(0, Math.min(opts.ocrPages ?? 2, PDF_MAX_PAGES));
   const timeoutMs = opts.timeoutMs ?? (ocrPages ? 90_000 : 20_000);
@@ -250,7 +247,7 @@ interface ImageOptions {
 }
 
 export async function ocrImageInSandbox(bytes: Uint8Array, opts: ImageOptions): Promise<ImageOcr & { ms: number; peakMemoryKb: number }> {
-  if (bytes.length === 0 || bytes.length > MAX_INPUT) throw new DocparseError('input_size');
+  if (bytes.length === 0 || bytes.length > MAX_INPUT_BYTES) throw new DocparseError('input_size');
   const model = opts.model ?? (opts.mode === 'photo' ? 'best_int' : 'tessdata');
   const { out, ms, peakMemoryKb } = await runJob({ kind: 'image', bytes: bytes.slice(), mode: opts.mode, model }, opts.timeoutMs ?? 60_000, opts.memoryLimitKb);
   const v = validateSandboxOutput('image', out);
@@ -259,7 +256,7 @@ export async function ocrImageInSandbox(bytes: Uint8Array, opts: ImageOptions): 
 }
 
 export async function readSheetInSandbox(bytes: Uint8Array, opts: { timeoutMs?: number; memoryLimitKb?: number } = {}): Promise<SheetOutput & { ms: number; peakMemoryKb: number }> {
-  if (bytes.length === 0 || bytes.length > MAX_INPUT) throw new DocparseError('input_size');
+  if (bytes.length === 0 || bytes.length > MAX_INPUT_BYTES) throw new DocparseError('input_size');
   const { out, ms, peakMemoryKb } = await runJob({ kind: 'sheet', bytes: bytes.slice() }, opts.timeoutMs ?? 20_000, opts.memoryLimitKb ?? 900_000);
   const v = validateSandboxOutput('sheet', out);
   if (!v) throw new DocparseError('schema');
@@ -279,7 +276,7 @@ export async function certInfoInSandbox(der: Uint8Array, opts: { timeoutMs?: num
  * 화소 길이가 width*height*3이 아니면 버린다(스키마는 Uint8Array 안을 보지 않는다).
  */
 export async function paperRasterInSandbox(bytes: Uint8Array, format: 'image' | 'pdf', opts: { timeoutMs?: number } = {}): Promise<PaperRaster> {
-  if (bytes.length === 0 || bytes.length > MAX_INPUT) throw new DocparseError('input_size');
+  if (bytes.length === 0 || bytes.length > MAX_INPUT_BYTES) throw new DocparseError('input_size');
   const { out } = await runJob({ kind: 'paperRaster', bytes: bytes.slice(), format }, opts.timeoutMs ?? 30_000);
   const v = validateSandboxOutput('paperRaster', out);
   if (!v || !(v.rgb instanceof Uint8Array) || v.rgb.length !== v.width * v.height * 3) throw new DocparseError('schema');
@@ -288,7 +285,7 @@ export async function paperRasterInSandbox(bytes: Uint8Array, format: 'image' | 
 
 /** OS 글자 읽기를 못 쓸 때: 샌드박스의 tesseract가 양식 선을 지우고 읽은 낱말(화소 위치) */
 export async function paperWordsInSandbox(bytes: Uint8Array, format: 'image' | 'pdf', opts: { timeoutMs?: number } = {}): Promise<PaperWords> {
-  if (bytes.length === 0 || bytes.length > MAX_INPUT) throw new DocparseError('input_size');
+  if (bytes.length === 0 || bytes.length > MAX_INPUT_BYTES) throw new DocparseError('input_size');
   const { out } = await runJob({ kind: 'paperWords', bytes: bytes.slice(), format }, opts.timeoutMs ?? 90_000);
   const v = validateSandboxOutput('paperWords', out);
   if (!v) throw new DocparseError('schema');

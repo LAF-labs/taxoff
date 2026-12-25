@@ -8,9 +8,6 @@ import { BIZ_FIELD_KEYS, BIZ_FIELD_MAX, ONB_ALL_CHOICES, ONB_STEPS, ONB_TASKS } 
 import { PANEL_KINDS, TOP_LAYERS } from './native-surfaces.ts';
 import { THEMES } from './theme-pref.ts';
 
-export type { GatePortMessage, GateRequest, LocalApproval } from '@sax/engine/gate';
-export type { EngineInit, EnginePortal } from '@sax/engine/protocol';
-export type { ConsentRecord, OneShotBind, ProfileScope, RunBeginParams, SecretInputBind, SecretStoreResult, StoreBind, VaultEventName } from '@sax/vault';
 import type { ProfileScope } from '@sax/vault';
 import type { ReportSyncProgress } from './report-sync.ts';
 import type { WebTab } from './web-browser.ts';
@@ -183,7 +180,6 @@ export const SHELL_METHODS = {
   'account.delete': {},
   'account.deleteCancel': {},
   'pair.open': {},
-  'pair.view': {},
   'pair.submit': { code: { t: 'string', max: 6, required: true } },
   'pair.retry': {},
   'pair.cancel': {},
@@ -191,7 +187,6 @@ export const SHELL_METHODS = {
   'lock.step': { step: { t: 'enum', of: ['start', 'pass'], required: true } },
   'lock.pin': {},
   'lock.pinCreate': {},
-  'lock.pinGone': {},
   'lock.pinChange': {},
   'lock.pinChangeCancel': {},
   'lock.idleSet': { min: { t: 'number', required: true } },
@@ -220,7 +215,7 @@ export const SHELL_METHODS = {
 
 export const SHELL_METHODS_WHILE_LOCKED: ReadonlySet<string> = new Set<keyof typeof SHELL_METHODS>([
   'shell.bootstrap', 'shell.surface', 'update.view', 'account.view', 'account.pass', 'account.wipe',
-  'lock.view', 'lock.step', 'lock.pin', 'lock.pinCreate', 'lock.pinGone', 'lock.pinChange', 'lock.pinChangeCancel', 'lock.idleSet', 'lock.now',
+  'lock.view', 'lock.step', 'lock.pin', 'lock.pinCreate', 'lock.pinChange', 'lock.pinChangeCancel', 'lock.idleSet', 'lock.now',
 ]);
 
 export type ShellMethod = keyof typeof SHELL_METHODS;

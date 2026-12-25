@@ -6,7 +6,6 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { consistencyPath, inclusionPath, leafHashOf, rootOf, treeHeadInput } from '../services/registry/src/log.ts';
 import {
-  checkBytes,
   checkReleaseLogged,
   decideUpdate,
   INITIAL_STATE,
@@ -16,7 +15,6 @@ import {
   needsStaleNotice,
   parseManifest,
   releaseContent,
-  renderLatestYml,
   rolloutBucket,
   rolloutId,
   rootChangeContent,
@@ -169,9 +167,6 @@ test('채널 불일치: beta 매니페스트를 stable 구독자가 받지 않�
 test('해시 불일치: 받은 파일 크기·sha512가 매니페스트와 다르면 설치하지 않는다', async () => {
   const doc = signRelease(unsigned());
   const file = verifyRelease(base(doc)).manifest.files[0]!;
-  checkBytes(INSTALLER, file);
-  assert.equal(codeOf(() => checkBytes(Buffer.from(INSTALLER).fill(0x41, 0, 1), file)), 'update.digest_mismatch');
-  assert.equal(codeOf(() => checkBytes(INSTALLER.subarray(1), file)), 'update.size_mismatch');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sax-updater-'));
   try {
     const ok = path.join(dir, 'ok.exe');
@@ -199,9 +194,6 @@ test('electron-updater 피드 대조: 검증한 매니페스트와 다른 latest
   assert.equal(matchFeed(v, { version: '1.2.0', files: [{ url: 'other.exe', sha512: f.sha512 }] }, f).ok, false);
   assert.equal(matchFeed(v, { version: '1.2.0', files: [{ url: f.url, sha512: f.sha512, size: f.size + 1 }] }, f).ok, false);
   assert.equal(matchFeed(v, { version: '1.2.0', files: [{ url: f.url, sha512: f.sha512 }], sha512: sha512(Buffer.from('y')) }, f).ok, false);
-  const yml = renderLatestYml(v.manifest);
-  assert.match(yml, /^version: 1\.2\.0\n/);
-  assert.ok(yml.includes(`path: ${f.url}\nsha512: ${f.sha512}\n`));
 });
 
 test('뿌리 변경 릴리스(ADR-028 결정 3)는 루트 2-of-3이 있어야 한다', () => {

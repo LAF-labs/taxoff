@@ -5,8 +5,6 @@ import { randomBytes, sha256Hash, xOpen, xSeal } from './crypto.ts';
 import { RECEIPT_CHUNK, RECEIPT_MAX_BYTES, type CashEntryBody, type Envelope, type ReceiptAckBody, type PaperInvoice, type ReceiptCandidates, type ReceiptChunkBody, type ReceiptOfferBody } from './envelope.ts';
 import { ulid } from './ulid.ts';
 
-export { RECEIPT_CHUNK, RECEIPT_MAX_BYTES };
-
 /** 큐로 보낸 기록(queue.ts). 라이브 ack가 오면 지우고, 큐 TTL이 지나면 다시 넣는다. */
 export interface QueuedMark {
   queuedAt?: number;
@@ -191,7 +189,6 @@ export class ReceiveQueue {
   #asm = new Map<string, Assembly>();
   #lim: Required<ReceiveLimits>;
   #now: () => number;
-  ignored = 0;
 
   constructor(sink: ReceiveSink, lim: ReceiveLimits = {}, now: () => number = Date.now) {
     this.#sink = sink;
@@ -265,7 +262,6 @@ export class ReceiveQueue {
   async #chunk(ch: Replier, b: ReceiptChunkBody): Promise<void> {
     const a = this.#asm.get(b.msgId);
     if (!a || b.index >= a.offer.chunkCount) {
-      this.ignored++;
       return;
     }
     a.touched = this.#now();
@@ -274,11 +270,9 @@ export class ReceiveQueue {
     const last = b.index === a.offer.chunkCount - 1;
     const want = last ? a.offer.bytes - (a.offer.chunkCount - 1) * a.offer.chunkSize : a.offer.chunkSize;
     if (data.length !== want) {
-      this.ignored++;
       return;
     }
     if (this.#buffered() + data.length > this.#lim.maxBufferedBytes) {
-      this.ignored++;
       return;
     }
     a.chunks[b.index] = data;

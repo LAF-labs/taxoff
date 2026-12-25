@@ -20,11 +20,6 @@ export class RateLimiter {
     return true;
   }
 
-  retryAfter(key: string, windowMs: number): number {
-    const w = this.windows.get(`${windowMs}|${key}`);
-    return w ? Math.max(1, Math.ceil((w.start + windowMs - this.now()) / 1000)) : 1;
-  }
-
   private sweep(now: number): void {
     for (const [k, w] of this.windows) {
       const ms = Number(k.slice(0, k.indexOf('|')));
