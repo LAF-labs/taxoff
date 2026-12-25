@@ -4119,7 +4119,7 @@ window.addEventListener('keydown', (e) => {
     openPanel(null);
   }
 });
-const nameOf = (b) => `${b.getAttribute('aria-label') ?? ''}|${b.textContent}`;
+const nameOf = (b) => (b.closest('.rp-month') ? b.dataset.act : `${b.getAttribute('aria-label') ?? ''}|${b.textContent}`);
 let firstPress = null;
 document.addEventListener(
   'click',
