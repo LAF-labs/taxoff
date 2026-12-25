@@ -339,6 +339,8 @@ const floorVat = (supply: number) => (supply < 0 ? -Math.floor(-supply / 10) : M
  * mapping이 있으면 그것을 쓰고, 없으면 머리글 사전으로 열을 찾고, 머리글이 없으면 칸 내용으로 짐작한다.
  * 문제가 있는 줄도 버리지 않고 issues를 붙여 돌려준다(목록의 "확인할 건"). 거래처 목록 대조와 휴폐업 조회는 엔진이 한다.
  */
+const LINE_AMOUNT = /^(?:(?:거래|매출|판매|품목)?금액원?|매출|amount)$/i;
+
 export function parseInvoiceBatch(out: SheetOutput, opts: InvoiceBatchOptions): InvoiceBatchParse {
   const KEEP: readonly string[] = ['sheet_truncated', 'encoding_euc_kr', 'hidden_rows_skipped', 'formula_cached_values'];
   const warnings = new Set<InvoiceBatchWarning>(sheetWarnings(out).filter((w) => KEEP.includes(w)) as InvoiceBatchWarning[]);
@@ -370,6 +372,7 @@ export function parseInvoiceBatch(out: SheetOutput, opts: InvoiceBatchOptions): 
   }
   const { sheet, headerRow, columns, lineCols } = found;
   const col = (r: InvoiceRole) => columns.find((c) => c.role === r)?.index;
+  const lineAmount = LINE_AMOUNT.test(compact(columns.find((c) => c.role === 'amount')?.header ?? ''));
   const head = headerRow >= 0 ? (sheet.rows[headerRow] ?? []) : [];
   const headers = head.map((c) => cellText(c).slice(0, 80));
   const lineNos = [...new Set(lineCols.map((l) => l.n))].sort((a, b) => a - b);
@@ -418,7 +421,7 @@ export function parseInvoiceBatch(out: SheetOutput, opts: InvoiceBatchOptions): 
     if (supply === null && lines.some((l) => l.supply !== null)) supply = lines.reduce((s, l) => s + (l.supply ?? 0), 0);
     if (supply === null && mainQty !== null && mainUnit !== null) {
       const product = mainQty * mainUnit;
-      const agrees = loose === null || loose === product || Math.abs(loose - product * 1.1) < 1;
+      const agrees = loose === null || !lineAmount || loose === product || Math.abs(loose - product * 1.1) < 1;
       supply = agrees ? product : loose;
       if (!agrees) issues.push('amount_mismatch');
     }

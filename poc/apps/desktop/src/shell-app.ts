@@ -1738,6 +1738,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     runs,
     setupMissing: setupBlocked,
     onCreated: (run) => agentCreated.push(run),
+    onReplaced: (id) => stopReplaced(id),
     receivables: () => bank.receivables(),
     payables: () => bank.payables(),
     invoices: (kind, month) => bank.invoices(kind, month),
@@ -1911,6 +1912,19 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   };
   let nextUp: string | null = null;
   const sameAs = new Set<string>();
+  const replacing = new Set<string>();
+  const stopReplaced = (id: string): void => {
+    if (replacing.has(id)) return;
+    replacing.add(id);
+    runs.stop(id).then(
+      () => {
+        const prev = runs.get(id);
+        if (prev) prev.replaced = true;
+        runs.say(id, REPLACED_NOTE);
+      },
+      (e: Error) => log.event('main.prepare_replace_failed', { code: e.message.slice(0, 60) }),
+    ).finally(() => replacing.delete(id));
+  };
   const queueIfBusy = (id: string): boolean => {
     const active = runs.activeRun();
     const d = runs.get(id);
@@ -1930,14 +1944,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (runs.replaceable(active.id) && active.counterparty.id === d.counterparty.id) {
       log.event('main.prepare_replace', {});
       runs.say(id, REPLACING_NOTE);
-      runs.stop(active.id).then(
-        () => {
-          const prev = runs.get(active.id);
-          if (prev) prev.replaced = true;
-          runs.say(active.id, REPLACED_NOTE);
-        },
-        (e: Error) => log.event('main.prepare_replace_failed', { code: e.message.slice(0, 60) }),
-      );
+      stopReplaced(active.id);
     } else {
       log.event('main.prepare_queued', {});
       runs.say(id, QUEUED_NOTE);
@@ -3018,7 +3025,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         }
         if (agentCreated.length) pushBoard();
         const batched = runs.makeBatch(agentCreated.map((x) => x.id));
-        if (sendByUser) for (const run of batched ? agentCreated.filter((x) => x.batch && (x.batch.id !== batched || x.batch.index === 0)) : agentCreated) if (!run.cert || certDocByCode(run.cert.code)?.match.test(text)) autoPrepare(run.id);
+        const corrected = agentCreated.filter((x) => x.batch && x.batch.id !== batched);
+        if (sendByUser) for (const run of corrected.length ? corrected : batched ? agentCreated.filter((x) => x.batch?.index === 0) : agentCreated) if (!run.cert || certDocByCode(run.cert.code)?.match.test(text)) autoPrepare(run.id);
         log.event('main.agent', r.kind === 'agent' ? { result: 'ok', filtered: r.filtered ?? 'none', show: r.show.length, ask: r.ask?.kind ?? 'none', ms: Math.round(performance.now() - t0) } : r.kind === 'reaction' ? { result: 'reaction', reaction: r.reaction, ms: Math.round(performance.now() - t0) } : { result: r.code, ...(r.cause ? { cause: r.cause } : {}), ms: Math.round(performance.now() - t0) });
         if (r.kind === 'unavailable') return { kind: 'unavailable', text: r.text, retry: r.retry, ...(r.relogin ? { relogin: true } : {}), via: 'model', note: null, sent };
         if (r.kind === 'reaction') return { kind: 'reaction', reaction: r.reaction, via: 'model', note: null, sent };

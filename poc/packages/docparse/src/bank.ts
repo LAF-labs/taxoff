@@ -185,9 +185,11 @@ function kindByCells({ sheet, headerRow, columns }: { sheet: SheetTable; headerR
   const paid = sheet.rows.slice(headerRow + 1).filter((row) => !isTotalRow(row) && !!parseWon(row[amount.index] ?? null));
   if (paid.some((row) => parseWon(row[amount.index] ?? null)! < 0)) return undefined;
   const told = (i: number) => paid.filter((row) => directionOfKind(row[i]) !== null).length;
+  const tellsOut = (i: number) => paid.some((row) => directionOfKind(row[i]) === 'out');
   const heads = (sheet.rows[headerRow] ?? []).map((c) => compact(cellText(c)));
-  const kinds = heads.flatMap((h, i) => (KIND_HEAD.test(h) && told(i) ? [i] : []));
-  if (kinds.length) return kinds.sort((a, b) => told(b) - told(a))[0];
+  const byName = columns.find((c) => c.role === 'kind')?.index;
+  const kinds = heads.flatMap((h, i) => (i === byName || (KIND_HEAD.test(h) && tellsOut(i)) ? [i] : []));
+  if (kinds.some(told)) return kinds.sort((a, b) => told(b) - told(a))[0];
   const note = heads.findIndex((h) => NOTE_HEAD.test(h));
   return note >= 0 && paid.length && told(note) === paid.length ? note : undefined;
 }
