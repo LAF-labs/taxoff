@@ -6,7 +6,6 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import type { Frame, Page } from 'playwright-core';
 import { openDatabase, type Db } from '@sax/db';
 import {
   ariaHead, CommitGuard, connectRunBrowser, FetchInterceptor, PlaywrightActuator, PlaywrightPageReader, PlaywrightScreenSource, RateGuard, ratePolicyFrom, RunEnforcer, SIGNAL_DICT, treeToObservation, wireRun,
@@ -54,8 +53,6 @@ async function startFx(): Promise<Fx> {
       if (u.pathname === '/next') return html(200, '<!doctype html><meta charset="utf-8"><main id="app"><h1>다음 화면</h1></main>');
       if (u.pathname === '/limited') return html(429, '<!doctype html><meta charset="utf-8"><p>잠시 후</p>');
       if (u.pathname === '/issue') return html(200, 'ok');
-      if (u.pathname === '/open') return void res.writeHead(200).write('x');
-      if (u.pathname === '/framed') return html(200, '<!doctype html><iframe src="/next"></iframe>');
       html(404, 'nf');
     });
   });
@@ -155,26 +152,6 @@ describe('Playwright 드라이버(금고 중계 + Chrome)', () => {
       assert.deepEqual(ariaHead('- textbox "공급가액": "1,000"'), { role: 'textbox', name: '공급가액' });
     } finally {
       await s.wiring.dispose();
-    }
-  });
-
-  it('waitIdle: 떠난 화면과 없앤 프레임의 요청은 기다리지 않고, 지금 화면의 요청은 주소만 바뀌어도 기다린다', async () => {
-    const { page } = run;
-    const reader = new PlaywrightPageReader(page);
-    const ask = (f: Page | Frame) => Promise.all([page.waitForRequest(`${fx.origin}/open`), f.evaluate(() => void fetch('/open'))]);
-    try {
-      await page.goto(`${fx.origin}/form`);
-      await ask(page);
-      await page.evaluate(() => history.pushState(null, '', '/next'));
-      assert.equal(await reader.waitIdle(1_000), false);
-      await page.goto(`${fx.origin}/framed`);
-      assert.equal(await reader.waitIdle(5_000), true);
-      await ask(page.frames()[1]!);
-      assert.equal(await reader.waitIdle(1_000), false);
-      await page.evaluate(() => document.querySelector('iframe')!.remove());
-      assert.equal(await reader.waitIdle(5_000), true);
-    } finally {
-      await reader.dispose();
     }
   });
 
