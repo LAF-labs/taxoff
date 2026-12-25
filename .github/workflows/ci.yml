@@ -1,6 +1,6 @@
 # CI(D14 M1-1, ADR-035 결정 1 (나)·W-11, RETRO B-01). 비밀·실계정·실 홈택스 접속 없음.
 # 공개 저장소라 GitHub 호스트 러너(Linux·macOS·Windows)가 무료다.
-# 보안: 권한은 contents: read뿐이고, pull_request_target은 쓰지 않는다(fork PR 코드가 쓰기 토큰·비밀과 함께 돌지 않게).
+# 보안: 권한은 contents: read뿐이고(main에서 통과 기록을 찾는 verified 잡만 actions: read도 쓴다), pull_request_target은 쓰지 않는다(fork PR 코드가 쓰기 토큰·비밀과 함께 돌지 않게).
 # secrets.*는 windows-installer 잡만, main에서 손으로 sign을 켠 실행에만, 보호 환경 production-signing 안에서 읽는다(서명 비밀 7개, apps/desktop/build/SIGNING-SETUP.md).
 # fork PR에는 GitHub이 비밀을 넘기지 않는다. self-hosted 러너는 쓰지 않는다(.github/RUNNER-WINDOWS.md).
 name: ci
@@ -55,8 +55,32 @@ env:
   CI: 'true'
 
 jobs:
+  verified:
+    name: 이미 통과한 코드인지
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      same: ${{ steps.look.outputs.same }}
+    steps:
+      - id: look
+        continue-on-error: true
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha)
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=green-$tree" --jq '[.artifacts[] | select(.expired | not) | .workflow_run | select(.head_repository_id == .repository_id) | .id][0] // empty')
+          echo "same=$([ -n "$run" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "${run:+같은 코드가 PR에서 통과해 시험을 건너뛴다: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run}" >> "$GITHUB_STEP_SUMMARY"
+
   linux-unit:
     name: Linux 단위 시험·타입 검사 (${{ matrix.shard }}/8)
+    needs: verified
+    if: ${{ !cancelled() && needs.verified.outputs.same != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -113,6 +137,8 @@ jobs:
 
   lint:
     name: 린트
+    needs: verified
+    if: ${{ !cancelled() && needs.verified.outputs.same != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -276,6 +302,8 @@ jobs:
 
   windows:
     name: Windows build·lint·test (${{ matrix.shard }}/12)
+    needs: verified
+    if: ${{ !cancelled() && needs.verified.outputs.same != 'true' }}
     # ADR-035 결정 1 (나): 두 OS. GitHub 호스트 러너(windows-latest). 공개 저장소에 self-hosted 러너는 붙이지 않는다
     # (fork PR 코드가 사용자 노트북에서 돈다). 실물 인증서·Hello·TPM 확인은 .github/RUNNER-WINDOWS.md의 수동 절차로.
     # 잡 12개는 파일별 실측 시간(tests/test-durations.json)으로 고르게 나눈다(scripts/run-tests.mjs, 새로 적기는 scripts/test-durations.mjs). 잡마다 파일 2개씩 함께 돈다:
@@ -334,6 +362,27 @@ jobs:
           path: ${{ runner.temp }}/ci-out/
           retention-days: 14
           if-no-files-found: ignore
+
+  green:
+    name: 통과한 코드 적기
+    needs: [linux-unit, lint, windows]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.linux-unit.result == 'success' && needs.lint.result == 'success' && needs.windows.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - id: tree
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "$sha" > "$RUNNER_TEMP/green"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: green-${{ steps.tree.outputs.sha }}
+          path: ${{ runner.temp }}/green
+          retention-days: 7
 
   windows-installer:
     name: Windows 설치본
