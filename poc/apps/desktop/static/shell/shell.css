@@ -555,7 +555,6 @@ body.bar-active .sx-input textarea { max-height: 66px; }
 .panel-x svg { width: 14px; height: 14px; }
 .panel-in > .sx-kv { grid-template-columns: auto minmax(0, 1fr); }
 .panel-in > .sx-kv dd { justify-content: flex-end; text-align: right; }
-.panel-in > .sx-kv :is(dt:has(+ dd > .is-long), dd:has(> .is-long)) { grid-column: 1 / -1; }
 .panel-x:hover { background: var(--surface-tint); color: var(--ink); }
 body.bar-active.bar-band #panel { align-self: start; height: calc(100% - var(--l-composer-reserve) - var(--l-gap) - var(--l-bar-h)); box-sizing: border-box; }
 .opt-main { display: grid; }
