@@ -1029,7 +1029,7 @@ export function batchCard(runs, act) {
   const total = runs.reduce((n, r) => n + (r.discarded ? 0 : Number(r.total) || 0), 0);
   const focus = runs.find(live) ?? runs.find((r) => r.status === 'draft' && !r.discarded) ?? null;
   const approved = runs.some((r) => r.batch?.approved);
-  const halted = runs.some((r) => r.batch?.halted);
+  const halted = runs.some((r) => r.batch?.halted) || (focus?.status === 'draft' && runs.every((r) => r.status !== 'draft' || r.discarded || r.batch?.skipped));
   const ended = !focus;
   const extra = runs.filter((r) => r !== focus && !r.discarded && (r.status === 'attention' || (r.status === 'stopped' && (r.redo || r.browserClosed))));
   const inRow = new Set([...(focus && live(focus) ? [focus] : []), ...extra]);
