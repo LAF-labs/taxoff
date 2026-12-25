@@ -26,6 +26,7 @@ import { parseSecretNeeded, SecretWindowCoordinator } from '../apps/desktop/src/
 import { interpret, type Counterparty } from '../apps/desktop/src/shell-model.ts';
 import { CERT_LOOKED, CERT_REFUSED, fatalText, NOTE, ShellRuns, vaultNotice } from '../apps/desktop/src/shell-runs.ts';
 import { loadTokens } from '../apps/desktop/src/shell-tokens.ts';
+import { smokeRootPlan } from '../apps/desktop/src/smoke-plan.ts';
 
 const root = path.resolve(import.meta.dirname, '..');
 const SRC = path.join(root, 'apps/desktop/src');
@@ -407,5 +408,19 @@ describe('audit-d: D13 셸 문구·이벤트 연결', () => {
     assert.ok(views.includes("btn('다시 시도', () => act.again(run), 'sx-btn-primary', { 'data-act': 'retry' })"));
     const shell = fs.readFileSync(path.join(root, 'apps/desktop/static/shell/shell.js'), 'utf8');
     assert.match(shell, /again: \(run\) => \{\n(?:\s+\/\/[^\n]*\n)?\s+if \(run\.cert\) return act\.restart\(run\.id\);\n\s+state\.vat = run\.vat;[^\n]*\n\s+sendPrompt\(/);
+  });
+});
+
+describe('audit-d: D9 스모크 임시 루트(N-57)', () => {
+  it('smokeRootPlan refuses when the real root has db.sqlite', () => {
+    const real = path.join('/r', 'SovereignAX');
+    const p = smokeRootPlan({ env: { PATH: '/bin' }, tmp: '/t', realRoot: real, exists: (f) => f === path.join(real, 'db', 'db.sqlite') });
+    assert.equal(p.ok, false);
+    assert.match(p.reason!, /DB가 있어/);
+  });
+  it('smokeRootPlan points LOCALAPPDATA and HOME to the temp root', () => {
+    const p = smokeRootPlan({ env: { PATH: '/bin', HOME: '/home/u', LOCALAPPDATA: 'C:\\U' }, tmp: '/t', realRoot: '/r', exists: () => false });
+    assert.equal(p.ok, true);
+    assert.deepEqual([p.env.LOCALAPPDATA, p.env.HOME, p.env.PATH], ['/t', '/t', '/bin']);
   });
 });

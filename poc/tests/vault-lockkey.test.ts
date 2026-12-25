@@ -18,6 +18,13 @@ function setup(opts: { wrapper?: MemoryWrapper; items?: MemoryItemStore } = {}) 
 }
 
 describe('잠금 열쇠(LockKeyStore)', () => {
+  it('사본이 하나도 없으면 잠그지 않는다', async () => {
+    const { s, create } = setup();
+    await create();
+    assert.equal(await s.lock(), false);
+    assert.equal(s.isOpen, true);
+  });
+
   it('PIN을 두다 꺼져 첫 사본이 남아도, PIN으로 연 뒤에는 지운다', async () => {
     const { s, create, items } = setup();
     await create();
