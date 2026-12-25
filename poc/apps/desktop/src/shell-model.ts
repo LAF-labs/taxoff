@@ -1,4 +1,4 @@
-import { amendKey, type AmendCard } from '@sax/chat-core';
+import { amendCardOriginal, type AmendCard } from '@sax/chat-core';
 import { BIZNO_OK_STATUS } from '@sax/db';
 import { cleanItem, fixJosa, type Vat } from '@sax/chat-core';
 import type { DraftExtraValues } from './agent-chat.ts';
@@ -445,10 +445,16 @@ export const draftExtraOf = (r: Pick<RunViewBase, 'writeDate' | 'writeDateSet' |
   ...(r.quantity && r.unitPrice ? { quantity: r.quantity, unitPrice: r.unitPrice } : {}),
 });
 
-const amendOf = (r: RunView): string | null => (r.amend ? JSON.stringify([amendKey(r.amend), r.amend.what, r.amend.values]) : null);
 export const sameInvoice = (a: RunView, b: RunView): boolean =>
-  !a.cert && !b.cert && a.counterparty.id === b.counterparty.id && a.supply === b.supply && a.vat === b.vat && a.item === b.item && a.email.value === b.email.value &&
-  a.writeDate === b.writeDate && a.quantity === b.quantity && a.unitPrice === b.unitPrice && (a.remark ?? '') === (b.remark ?? '') && amendOf(a) === amendOf(b);
+  !a.cert && !b.cert && a.counterparty.id === b.counterparty.id && a.supply === b.supply && a.item === b.item && a.vat === b.vat && a.email.value === b.email.value;
+
+export const sameDetail = (a: RunView, b: RunView): boolean => {
+  if (a.amend || b.amend) {
+    const of = (c: AmendCard | undefined) => c && JSON.stringify([amendCardOriginal(c)?.approvalNo, c.what, c.values]);
+    return of(a.amend) === of(b.amend);
+  }
+  return a.writeDate === b.writeDate && a.quantity === b.quantity && a.unitPrice === b.unitPrice && (a.remark ?? '') === (b.remark ?? '');
+};
 
 export interface DocStore {
   readonly docs: Doc[];
