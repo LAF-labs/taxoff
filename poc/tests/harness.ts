@@ -35,14 +35,18 @@ export interface Harness {
 
 /** 화면 프로세스를 모두 죽인다. Page.crash는 쓰지 않는다: CI 리눅스에서는 그렇게 죽은 탭을 Chrome이 4분 가까이 지나서야 알린다. */
 export async function untilIdle(runs: { readonly activeRunId: string | null }): Promise<void> {
-  for (const until = Date.now() + 30_000; runs.activeRunId && Date.now() < until;) await new Promise((r) => setTimeout(r, 20));
+  for (const until = Date.now() + 30_000; runs.activeRunId; await new Promise((r) => setTimeout(r, 20))) {
+    if (Date.now() > until) throw new Error(`실행이 끝나지 않음: ${runs.activeRunId}`);
+  }
 }
 
 export async function stopLeftover(runs: { readonly activeRunId: string | null; stop(runId: string): unknown }): Promise<void> {
   if (!runs.activeRunId) return;
   try {
     runs.stop(runs.activeRunId);
-  } catch { /* 커밋 구간 */ }
+  } catch (e) {
+    if ((e as { code?: string }).code !== 'already_issuing') throw e;
+  }
   await untilIdle(runs);
 }
 
