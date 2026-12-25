@@ -3,7 +3,7 @@ import { buildAccount } from '@sax/svc-account';
 import { buildGateway } from '@sax/svc-gateway';
 import { buildPush } from '@sax/svc-push';
 import { buildRelay } from '@sax/svc-relay';
-import { cronEntry, functionEntry, requestListener, serviceEnv, type DeviceDirectory, type Router } from '@sax/svc-shared';
+import { cronEntry, functionEntry, requestListener, requestUrl, serviceEnv, type DeviceDirectory, type Router } from '@sax/svc-shared';
 
 type Listener = (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void>;
 
@@ -29,7 +29,7 @@ export async function buildCloud(env: NodeJS.ProcessEnv = process.env) {
     { router: push.router, listener: requestListener(push.router, { logger: push.logger, trustProxy: trust(serviceEnv('PUSH', env)) }) },
   ];
   const listener: Listener = async (req, res) => {
-    const { pathname } = new URL(req.url ?? '/', 'http://fn.invalid');
+    const { pathname } = requestUrl(req.url);
     const s = services.find((x) => x.router.match(req.method ?? 'GET', pathname) !== null) ?? services[0]!;
     await s.listener(req, res);
   };

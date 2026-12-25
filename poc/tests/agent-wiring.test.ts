@@ -280,6 +280,19 @@ describe('agentPorts redraft(준비 중 카드 고치기)', () => {
     assert.throws(() => ports.drafts.redraft(old.id, { vat: 'separate' }), /not_draft/);
   });
 
+  it('묶음에서 승인을 기다리는 카드를 고치면 새 초안이 묶음의 그 자리를 이어받고, 앞 카드는 다른 카드처럼 바꿔 끼울 수 있다', () => {
+    const runs = new ShellRuns(new FakeHost() as never, { counterparties: () => [CP], auth: () => '' });
+    const ports = agentPorts({ rpc: async () => ({}), profileId: () => 'pf-1', runs, setupMissing: () => false, onCreated: () => {}, onProgress: () => {} });
+    const [first, second] = [500_000, 300_000].map((n) => runs.createDraft(CP, n, 'separate', '컨설팅'));
+    const batch = runs.makeBatch([first!.id, second!.id])!;
+    first!.status = 'waiting';
+    const offer = runs.batchOffer(first!.id)!;
+    const copy = ports.drafts.redraft(first!.id, { amount: 600_000 }).runId;
+    assert.equal(runs.replaceable(first!.id), true);
+    assert.equal(runs.batchApproved(first!.id, offer), false);
+    assert.deepEqual(runs.batchRuns(batch).map((r) => [r.id, r.supply, r.batch!.index]), [[copy, 600_000, 0], [second!.id, 300_000, 1]]);
+  });
+
   it('같은 계산서를 고치자는 말이 이어지면 열린 수정 카드 하나에 새로 말한 값만 더한다. 고른 사유와 카드에서 고친 날은 그대로고, 다른 계산서나 이미 시작한 카드에는 새 카드를 만든다', () => {
     const runs = new ShellRuns(new FakeHost() as never, { counterparties: () => [CP], auth: () => '' });
     const ports = agentPorts({ rpc: async () => ({}), profileId: () => 'pf-1', runs, setupMissing: () => false, onCreated: () => {}, onProgress: () => {} });

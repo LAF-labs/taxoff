@@ -46,6 +46,7 @@ export interface AgentRuns {
   soleProprietor?(): boolean;
   /** 카드의 [다시 준비]. 다시 할 수 없으면 not_redoable·no_counterparty를 던진다 */
   redraft?(id: string): RunView;
+  takeBatchPlace?(from: string, to: string): void;
 }
 
 interface AgentWiring {
@@ -287,6 +288,7 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
         if (emailOk(old.email.value)) copy.email = { value: old.email.value };
         copy.remark = old.remark;
         const run = w.runs.updateDraft(copy.id, patch);
+        w.runs.takeBatchPlace?.(old.id, run.id);
         w.onCreated(run);
         return { runId: run.id, card: summary(run) };
       },

@@ -416,7 +416,12 @@ export function parseInvoiceBatch(out: SheetOutput, opts: InvoiceBatchOptions): 
     const loose = amt('amount');
     const fileTotal = amountBasis === 'assumed_total' ? loose : amt('total');
     if (supply === null && lines.some((l) => l.supply !== null)) supply = lines.reduce((s, l) => s + (l.supply ?? 0), 0);
-    if (supply === null && mainQty !== null && mainUnit !== null) supply = mainQty * mainUnit;
+    if (supply === null && mainQty !== null && mainUnit !== null) {
+      const product = mainQty * mainUnit;
+      const agrees = loose === null || loose === product || Math.abs(loose - product * 1.1) < 1;
+      supply = agrees ? product : loose;
+      if (!agrees) issues.push('amount_mismatch');
+    }
     if (supply === null && col('supply') === undefined && loose !== null && amountBasis !== 'assumed_total') supply = loose;
     if (supply === null && col('supply') === undefined && mainUnit !== null && mainQty === null && col('qty') === undefined) supply = mainUnit;
     if (vat === null && lines.some((l) => l.vat !== null)) vat = lines.reduce((s, l) => s + (l.vat ?? 0), 0);
@@ -426,7 +431,7 @@ export function parseInvoiceBatch(out: SheetOutput, opts: InvoiceBatchOptions): 
     if (supply !== null) {
       if (vat === null) vat = total0 !== null ? total0 - supply : floorVat(supply);
       total = supply + vat;
-      if (total0 !== null && total0 !== total) issues.push('amount_mismatch');
+      if (total0 !== null && total0 !== total && !issues.includes('amount_mismatch')) issues.push('amount_mismatch');
     } else if (total0 !== null) {
       if (vat !== null) supply = total0 - vat;
       else {

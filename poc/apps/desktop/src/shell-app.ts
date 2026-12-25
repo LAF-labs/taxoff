@@ -3018,7 +3018,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         }
         if (agentCreated.length) pushBoard();
         const batched = runs.makeBatch(agentCreated.map((x) => x.id));
-        if (sendByUser) for (const run of batched ? agentCreated.filter((x) => x.batch?.index === 0) : agentCreated) if (!run.cert || certDocByCode(run.cert.code)?.match.test(text)) autoPrepare(run.id);
+        if (sendByUser) for (const run of batched ? agentCreated.filter((x) => x.batch && (x.batch.id !== batched || x.batch.index === 0)) : agentCreated) if (!run.cert || certDocByCode(run.cert.code)?.match.test(text)) autoPrepare(run.id);
         log.event('main.agent', r.kind === 'agent' ? { result: 'ok', filtered: r.filtered ?? 'none', show: r.show.length, ask: r.ask?.kind ?? 'none', ms: Math.round(performance.now() - t0) } : r.kind === 'reaction' ? { result: 'reaction', reaction: r.reaction, ms: Math.round(performance.now() - t0) } : { result: r.code, ...(r.cause ? { cause: r.cause } : {}), ms: Math.round(performance.now() - t0) });
         if (r.kind === 'unavailable') return { kind: 'unavailable', text: r.text, retry: r.retry, ...(r.relogin ? { relogin: true } : {}), via: 'model', note: null, sent };
         if (r.kind === 'reaction') return { kind: 'reaction', reaction: r.reaction, via: 'model', note: null, sent };

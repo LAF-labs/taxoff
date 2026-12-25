@@ -93,6 +93,11 @@ describe('여러 건 발급 표 읽기(ADR-059)', () => {
     assert.deepEqual(p.rows[0]!.lines[0], { item: '베어링', spec: 'B-12', qty: 40, unitPrice: 920000, supply: 36800000, vat: 3680000, memo: null });
   });
 
+  it('수량과 단가를 곱한 값이 금액 칸과 다르면 금액 칸을 쓰고 확인할 건으로 둔다. 부가세를 더한 금액이면 같은 값이다', async () => {
+    const p = parseInvoiceBatch(await xlsx([['거래처', '품목', '수량', '단가', '금액'], ['동서기계', '원두', 10, 10000, 90000], ['마루전자', '원두', 10, 10000, 100000], ['보람인쇄', '원두', 10, 10000, 110000]]), { today: TODAY });
+    assert.deepEqual(p.rows.map((r) => [r.supply, r.total, r.issues]), [[90000, 99000, ['amount_mismatch']], [100000, 110000, []], [100000, 110000, []]]);
+  });
+
   it('확인할 건: 틀린 사업자번호, 빈 금액, 안 맞는 합계, 미래 날짜, 같은 줄 두 번', async () => {
     const p = parseInvoiceBatch(await xlsx([
       ['거래처', '사업자번호', '일자', '품목', '공급가액', '부가세', '합계'],

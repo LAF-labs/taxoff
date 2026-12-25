@@ -1000,6 +1000,19 @@ export class ShellRuns extends EventEmitter implements Drafts {
     return (this.batches.get(batchId)?.runIds ?? []).map((id) => this.runs.get(id)).filter((r): r is RunView => !!r);
   }
 
+  takeBatchPlace(from: string, to: string): void {
+    const b = this.batchFor(from);
+    const old = this.runs.get(from);
+    const next = this.runs.get(to);
+    if (!b || !old?.batch || !next) return;
+    next.batch = { ...old.batch };
+    delete old.batch;
+    b.runIds = b.runIds.map((id) => (id === from ? to : id));
+    b.approval = null;
+    for (const x of this.batchRuns(b.id)) x.batch = { ...x.batch!, approved: false };
+    for (const x of [old, ...this.batchRuns(b.id)]) this.emit('update', x);
+  }
+
   private batchQueued(b: Batch, except?: string): RunView[] {
     return this.batchRuns(b.id).filter((x) => x.id !== except && x.status === 'draft' && !x.batch?.skipped);
   }
