@@ -589,7 +589,7 @@ export class AccountService {
     if (until !== null) {
       await this.db.run('INSERT INTO consents (account_id, version, at) VALUES ($1, $2, $3) ON CONFLICT (account_id, version) DO NOTHING', [sub.account_id, TERMS_VERSION, now]);
       this.d.onEvent?.(`account.billing_key_issued_trial.${b.mode}`);
-      if (ent!.state === 'paid') return this.subscribedPage(nonce);
+      if (ent!.state === 'paid') return { status: 200, html: this.resultPage('카드를 등록했어요', `${kstDateLabel(until).slice(6)}부터 매월 ${PLAN.amountKrw.toLocaleString('ko-KR')}원이 결제돼요.`, nonce) };
       return { status: 200, html: this.resultPage('카드를 등록했어요', `무료 체험은 그대로 이어져요. ${kstDateLabel(until)}부터 매월 ${PLAN.amountKrw.toLocaleString('ko-KR')}원이 자동 결제돼요. 그 전에 해지하면 결제되지 않아요.`, nonce) };
     }
     await this.db.run('INSERT INTO consents (account_id, version, at) SELECT account_id, $2, $3 FROM subscriptions WHERE pg_customer_ref = $1 ON CONFLICT (account_id, version) DO NOTHING', [customerKey, TERMS_VERSION, now]);
