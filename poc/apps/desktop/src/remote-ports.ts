@@ -41,7 +41,7 @@ export interface AccountClient {
   billing(auth: DeviceAuth): Promise<BillingView>;
   billingCheckout(auth: DeviceAuth): Promise<{ checkoutUrl: string }>;
   billingCancel(auth: DeviceAuth): Promise<void>;
-  billingRefund(auth: DeviceAuth): Promise<{ amountKrw: number }>;
+  billingRefund(auth: DeviceAuth): Promise<{ amountKrw: number; settled: boolean }>;
   enrollPhone(auth: DeviceAuth, b: { deviceId: string; role: 'mobile'; platform: 'ios' | 'android'; name: string; Sx: string; Vx: string; roomId: string }): Promise<void>;
   devices(auth: DeviceAuth): Promise<ServerDevice[]>;
   /** 이 계정의 다른 기기를 멈춘다. 정해진 날 뒤 목록에서 빠진다. */

@@ -72,7 +72,11 @@ export function createBilling(ctx) {
   const subscribeOnce = (e) => void ((e.detail < 2 || !s.paying) && subscribe());
   window.addEventListener('focus', () => s.paying && void load());
   const cancel = () => act('billing.cancel', (r) => (r?.subscription?.renewAt && r.entitlement?.state === 'paid' ? `해지했어요. ${day(r.subscription.renewAt)}까지 쓸 수 있고 더 결제되지 않아요. 확인 메일을 보냈어요.` : '해지했어요. 더 결제되지 않아요. 확인 메일을 보냈어요.'));
-  const refund = () => act('billing.refund', (r) => `${won(r.refundedKrw)}을 환불 요청했어요. 카드사에 따라 3~7일 걸려요. 접수 메일을 보냈어요.`);
+  const refund = () => act('billing.refund', (r) => (r.refundedKrw === null ? '환불을 확인하고 있어요.' : `${won(r.refundedKrw)}을 환불 요청했어요. 카드사에 따라 3~7일 걸려요. 접수 메일을 보냈어요.`));
+  const askRefund = async () => {
+    await load();
+    if (!s.err) set({ confirm: 'refund', msg: null });
+  };
 
   function status(v) {
     const e = v.entitlement;
@@ -99,7 +103,7 @@ export function createBilling(ctx) {
     if (!live) out.push(btn(sub?.status === 'canceled' && v.entitlement.state === 'paid' ? '다시 구독하기' : '구독하기', subscribeOnce, 'sx-btn-primary', { disabled: s.busy, 'data-billing': 'subscribe' }));
     if (sub?.status === 'past_due') out.push(btn('다른 카드로 등록', subscribeOnce, 'sx-btn-primary', { disabled: s.busy, 'data-billing': 'subscribe' }));
     if (live) out.push(btn('해지', () => set({ confirm: 'cancel', msg: null }), 'sx-btn-quiet', { 'data-billing': 'cancel' }));
-    if (sub?.refund) out.push(btn(`청약철회(${day(sub.refund.refundableUntil)}까지)`, () => set({ confirm: 'refund', msg: null }), 'sx-btn-quiet', { 'data-billing': 'refund' }));
+    if (sub?.refund) out.push(btn(`청약철회(${day(sub.refund.refundableUntil)}까지)`, () => void askRefund(), 'sx-btn-quiet', { 'data-billing': 'refund' }));
     return h('div', { class: 'sx-actions' }, out);
   }
 

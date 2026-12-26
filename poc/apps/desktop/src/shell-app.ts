@@ -3506,9 +3506,9 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     },
     'billing.refund': async () => {
       needGesture(3_000);
-      const r = await billingCall<{ amountKrw: number }>((c, a) => c.billingRefund(a));
-      log.event('main.billing_refunded');
-      return { ...(await billingCall<BillingView>((c, a) => c.billing(a))), refundedKrw: r.amountKrw };
+      const r = await billingCall<{ amountKrw: number; settled: boolean }>((c, a) => c.billingRefund(a));
+      log.event(r.settled ? 'main.billing_refunded' : 'main.billing_refund_checking');
+      return { ...(await billingCall<BillingView>((c, a) => c.billing(a))), refundedKrw: r.settled ? r.amountKrw : null };
     },
     'account.deletion': async () => {
       await accountInit();

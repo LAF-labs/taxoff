@@ -176,7 +176,7 @@ export function cloudPorts(o: CloudPortsOptions): CloudPorts {
       const url = `${accountOrigin}/v1/billing/refund`;
       const b = (await call('POST', url, [200], { headers: await authed(auth, 'POST', url), body: {} })) as Record<string, unknown> | null;
       if (!isObj(b) || !int(b.amountKrw)) shape();
-      return { amountKrw: (b as Record<string, unknown>).amountKrw as number };
+      return { amountKrw: (b as Record<string, unknown>).amountKrw as number, settled: (b as Record<string, unknown>).state !== 'refunding' };
     },
     async enrollPhone(auth, x) {
       const url = `${accountOrigin}/v1/devices/enroll`;

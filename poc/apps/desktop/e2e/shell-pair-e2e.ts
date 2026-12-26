@@ -89,7 +89,7 @@ function fakeCloud() {
     billing: async () => ({ entitlement: { state: 'trial' as const, until: null }, subscription: null }),
     billingCheckout: async () => ({ checkoutUrl: 'https://tax.laf-co.com/v1/billing/card?ref=cus_aaaaaaaaaaaaaaaaaaaaaaaa' }),
     billingCancel: async () => {},
-    billingRefund: async () => ({ amountKrw: 0 }),
+    billingRefund: async () => ({ amountKrw: 0, settled: true }),
     devices: async () => [...phones],
     stopDevice: async () => ({ deleteAfter: Date.now() + 30 * 86_400_000 }),
     leaveDevice: async () => {},

@@ -49,7 +49,9 @@ async function load() {
   const r = await fetch('/v1/billing/subscription', { headers: auth(), cache: 'no-store' });
   if (r.status === 401) return signedOut();
   if (!r.ok) throw new Error('subscription');
-  show(await r.json());
+  const v = await r.json();
+  show(v);
+  return v;
 }
 
 function rowsOf({ subscription: sub, entitlement: e }) {
@@ -90,7 +92,7 @@ function buttons(v) {
   back.hidden = !sub?.refund;
   if (!sub?.refund) return;
   back.textContent = `청약철회(${day(sub.refund.refundableUntil)}까지)`;
-  back.onclick = () => ask(v, '환불받고 끝내기', `구독이 바로 끝나고 ${won(sub.refund.amountKrw)}을 돌려받아요.`, refund);
+  back.onclick = () => void askRefund();
 }
 
 function ask(v, label, text, run) {
@@ -101,6 +103,15 @@ function ask(v, label, text, run) {
   main.onclick = () => buttons(v);
   quiet.textContent = label;
   quiet.onclick = (e) => e.detail < 2 && run();
+}
+
+async function askRefund() {
+  try {
+    const v = await load();
+    if (v?.subscription?.refund) ask(v, '환불받고 끝내기', `구독이 바로 끝나고 ${won(v.subscription.refund.amountKrw)}을 돌려받아요.`, refund);
+  } catch {
+    note.textContent = LATER;
+  }
 }
 
 async function act(path, done) {
@@ -127,7 +138,7 @@ const refund = () =>
   act('/v1/billing/refund', async (r) => {
     if (r.status !== 200) return false;
     await reload();
-    note.textContent = `${won(r.body.amountKrw)} 환불을 요청했어요.`;
+    note.textContent = r.body.state === 'refunding' ? '환불을 확인하고 있어요.' : `${won(r.body.amountKrw)} 환불을 요청했어요.`;
     return true;
   });
 
