@@ -3266,14 +3266,14 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       }
       const route = bulkRoute(rows, today);
       log.event('bulk.issue', { route, rows: rows.length });
+      if (route === 'sheet') return startBulkSheet(rows);
       const parties: Counterparty[] = [];
-      if (route !== 'sheet') for (const row of rows) parties.push(await bulkCounterparty(row));
+      for (const row of rows) parties.push(await bulkCounterparty(row));
       if (p.again === true) {
         const issued = await issuedInvoices();
         const due = new Set(againDue(issued).map((x) => x.cpId));
         if (parties.length !== rows.length || parties.some((c) => !due.has(c.id))) throw new Error('bulk.again_changed');
       }
-      if (route === 'sheet') return startBulkSheet(rows);
       const made: Array<{ key: string; runId: string }> = [];
       for (const [i, row] of rows.entries()) {
         const d = runs.createDraft(parties[i]!, row.supply, 'separate', row.item, { writeDate: row.date });

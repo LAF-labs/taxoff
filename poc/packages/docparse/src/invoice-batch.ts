@@ -125,7 +125,8 @@ export interface InvoiceBatchOptions {
 
 const MAX_ROWS = 5000;
 
-const UNIT: Record<string, number> = { 억: 1e8, 천만: 1e7, 백만: 1e6, 십만: 1e5, 만: 1e4, 천: 1e3, 백: 1e2 };
+const DIGIT_UNIT: Record<string, number> = { 천: 1e3, 백: 1e2, 십: 10 };
+const GROUP_UNIT: Record<string, number> = { 억: 1e8, 만: 1e4 };
 
 /** 금액 칸 → 원. 숫자, "2,400,000원", "(3,000)", "330만원", "1억 2천만", "1.5억" */
 export function parseAmountKo(raw: Cell | undefined): number | null {
@@ -139,20 +140,33 @@ export function parseAmountKo(raw: Cell | undefined): number | null {
     s = s.slice(1);
   }
   if (!s || !/[억만천백]/.test(s)) return null;
-  const re = /(\d+(?:\.\d+)?)(억|천만|백만|십만|만|천|백)?/y;
+  const re = /(\d+(?:\.\d+)?)([천백십])?([억만])?/y;
   let sum = 0;
+  let group = 0;
   let at = 0;
-  let lastUnit = Infinity;
+  let lastDigit = Infinity;
+  let lastGroup = Infinity;
+  let lowest = Infinity;
   while (at < s.length) {
     re.lastIndex = at;
     const m = re.exec(s);
     if (!m) return null;
-    const unit = m[2] ? UNIT[m[2]]! : 1;
-    if (unit >= lastUnit) return null;
-    lastUnit = unit;
-    sum += Number(m[1]) * unit;
+    const digit = m[2] ? DIGIT_UNIT[m[2]]! : 1;
+    if (digit >= lastDigit) return null;
+    lastDigit = digit;
+    group += Number(m[1]) * digit;
+    if (m[3]) {
+      const unit = GROUP_UNIT[m[3]]!;
+      if (unit > lastGroup || (unit === lastGroup && group >= lowest)) return null;
+      lastGroup = unit;
+      lowest = digit;
+      sum += group * unit;
+      group = 0;
+      lastDigit = Infinity;
+    }
     at = re.lastIndex;
   }
+  sum += group;
   const n = Math.round(sum);
   if (Math.abs(n - sum) > 1e-6 || !Number.isSafeInteger(n)) return null;
   return neg ? -n : n;

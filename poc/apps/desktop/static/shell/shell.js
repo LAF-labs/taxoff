@@ -1303,10 +1303,10 @@ async function send(said) {
   autoGrow();
   renderQuick();
   const me = h('div', { class: 'sx-me' }, text);
+  const was = { clock: { ...clock }, lastMe: state.lastMe };
   appendThread(me, true, true);
   state.lastMe = me;
   if (await ask(text, vat)) return;
-  const was = { clock: { ...clock }, lastMe: state.lastMe };
   unsend(me, was);
   state.vat ??= vat;
   if (!chat.input.value) {
@@ -2000,8 +2000,11 @@ function paintPanel() {
     const detail = run ? runPanel(run, act) : h('div');
     el.replaceChildren(...(pane ? [pane, runDock(run, detail, state.dockOpen, (o) => (state.dockOpen = o))] : [detail]));
     paintScreen();
-  } else if (p.kind === 'g24' || p.kind === 'cp-edit' || p.kind === 'board') {
-    const next = p.kind === 'g24' ? g24Panel(state.g24.get(p.id), act) : p.kind === 'cp-edit' ? cpEditPanel(p.id ? state.cps.find((x) => x.id === p.id) : null, p.id ? null : { name: p.name ?? '', ask: !!p.ask }) : boardPanel();
+  } else if (p.kind === 'cp-edit') {
+    p.form ??= cpEditPanel(p.id ? state.cps.find((x) => x.id === p.id) : null, p.id ? null : { name: p.name ?? '', ask: !!p.ask });
+    if (el.firstElementChild !== p.form) el.replaceChildren(p.form);
+  } else if (p.kind === 'g24' || p.kind === 'board') {
+    const next = p.kind === 'g24' ? g24Panel(state.g24.get(p.id), act) : boardPanel();
     if (!keepTyping(el.firstElementChild, next)) el.replaceChildren(next);
   } else if (p.kind === 'browser') {
     el.replaceChildren(state.web ? webPane(browserBits('web'), act) : '');

@@ -1631,6 +1631,13 @@ export class BankService {
     return r.total - this.repo.liveAllocs(pid, { receivableId: r.id }).reduce((s, a) => s + a.amount, 0);
   }
 
+  private owed(pid: string, r: Receivable): number {
+    const paid = new Map<string, number>();
+    for (const a of this.repo.liveAllocs(pid)) paid.set(a.receivableId, (paid.get(a.receivableId) ?? 0) + a.amount);
+    const credited = r.total > 0 ? (this.creditsOf(pid, this.repo.receivables(pid, r.kind), paid).get(r.id) ?? 0) : 0;
+    return r.total - (paid.get(r.id) ?? 0) - credited;
+  }
+
   private allocate(pid: string, txn: BankTxn, recvs: Receivable[], amounts: number[] | null, decidedBy: 'candidate' | 'manual', reason: string | null): number[] {
     if (recvs.some((r) => SIDE[r.kind] !== txn.direction)) return fail(txn.direction === 'in' ? 'not_outgoing' : 'not_incoming');
     const keys = new Set(recvs.map((r) => this.cpKeyOf(r)));
@@ -1678,7 +1685,7 @@ export class BankService {
     const recvs = p.receivableIds.map((id) => this.ownReceivable(pid, id));
     const seqs = this.allocate(pid, txn, recvs, null, 'candidate', 'confirmed');
     if (p.closeFee === true && recvs.length === 1) {
-      const gap = this.recvFree(pid, recvs[0]!);
+      const gap = this.owed(pid, recvs[0]!);
       if (gap > 0 && gap <= FEE_TOLERANCE) seqs.push(...this.closeFeeNow(pid, recvs[0]!, gap));
     }
     const cpId = this.ensureCounterparty(recvs[0]!);
@@ -1697,7 +1704,7 @@ export class BankService {
       for (const it of items) {
         seqs.push(...this.allocate(pid, it.txn, it.recvs, null, 'candidate', 'confirmed'));
         if (!it.closeFee || it.recvs.length !== 1) continue;
-        const gap = this.recvFree(pid, it.recvs[0]!);
+        const gap = this.owed(pid, it.recvs[0]!);
         if (gap > 0 && gap <= FEE_TOLERANCE) seqs.push(...this.closeFeeNow(pid, it.recvs[0]!, gap));
       }
     })();
@@ -1739,7 +1746,7 @@ export class BankService {
     const pid = this.profile(p.profileId);
     const r = this.ownReceivable(pid, p.receivableId);
     const method = METHODS.includes(p.method as AllocMethod) ? (p.method as AllocMethod) : fail('bad_method');
-    const free = this.recvFree(pid, r);
+    const free = this.owed(pid, r);
     if (free <= 0) return fail('already_received');
     const amount = p.amount === undefined || p.amount === null ? free : Number.isSafeInteger(p.amount) && (p.amount as number) > 0 && (p.amount as number) <= free ? (p.amount as number) : fail('bad_amount');
     const on = p.on === undefined || p.on === null ? this.today() : typeof p.on === 'string' && ISO.test(p.on) ? p.on : fail('bad_date');
@@ -1759,7 +1766,7 @@ export class BankService {
   private closeFee(p: Params) {
     const pid = this.profile(p.profileId);
     const r = this.ownReceivable(pid, p.receivableId);
-    const gap = this.recvFree(pid, r);
+    const gap = this.owed(pid, r);
     if (gap <= 0 || gap > FEE_TOLERANCE) return fail('gap_out_of_range');
     return { seqs: this.closeFeeNow(pid, r, gap) };
   }
@@ -1835,8 +1842,9 @@ export class BankService {
           if (!a || !a.removedAt) return fail('cannot_undo');
           if (a.txnId && this.txnFree(pid, a.txnId) < a.amount) return fail('txn_used_elsewhere');
           const r = this.repo.receivable(a.receivableId)!;
-          if (this.recvFree(pid, r) < a.amount) return fail('receivable_settled');
-          this.repo.restoreAlloc(a.id);
+          const taken = [a, ...this.repo.feesRemovedWith(a)];
+          if (this.recvFree(pid, r) < taken.reduce((n, x) => n + x.amount, 0)) return fail('receivable_settled');
+          for (const x of taken) this.repo.restoreAlloc(x.id);
           if (a.txnId) this.repo.removeReject(a.receivableId, a.txnId);
           break;
         }

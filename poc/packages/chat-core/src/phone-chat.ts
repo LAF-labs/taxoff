@@ -1176,7 +1176,7 @@ export class PhoneChat {
     if (path === 'count') return rows.length;
     const [pos, field] = path.split('.') as [string, string];
     if (pos === 'sum') return sumOf(rows, field as 'supply' | 'total');
-    const row = pos === 'first' ? rows[0] : rows.at(-1);
+    const row = pos === 'first' ? rows[0] : pos === 'last' ? rows.at(-1) : null;
     if (!row) return null;
     if (field === 'date') return row.date;
     if (field === 'counterparty') return row.counterparty;
