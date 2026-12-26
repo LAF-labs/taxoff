@@ -69,6 +69,7 @@ export function createBilling(ctx) {
     await act('billing.subscribe', () => '브라우저에서 카드를 등록하고 돌아오면 여기에 바로 보여요.');
     if (!s.err) s.paying = true;
   }
+  const subscribeOnce = (e) => void ((e.detail < 2 || !s.paying) && subscribe());
   window.addEventListener('focus', () => s.paying && void load());
   const cancel = () => act('billing.cancel', (r) => (r?.subscription?.renewAt && r.entitlement?.state === 'paid' ? `해지했어요. ${day(r.subscription.renewAt)}까지 쓸 수 있고 더 결제되지 않아요. 확인 메일을 보냈어요.` : '해지했어요. 더 결제되지 않아요. 확인 메일을 보냈어요.'));
   const refund = () => act('billing.refund', (r) => `${won(r.refundedKrw)}을 환불 요청했어요. 카드사에 따라 3~7일 걸려요. 접수 메일을 보냈어요.`);
@@ -95,8 +96,8 @@ export function createBilling(ctx) {
       return h('div', { class: 'sx-actions', 'data-billing-confirm': 'cancel' }, h('p', { class: 'sx-body-sm' }, v.entitlement.state === 'trial' ? '해지하면 결제되지 않아요. 체험 끝날 때까지는 그대로 써요.' : '해지하면 다음 결제가 없어요. 이미 낸 기간까지는 그대로 써요.'), btn('해지하기', cancel, 'sx-btn-primary', { disabled: s.busy }), btn('그대로 둘게요', () => set({ confirm: null }), 'sx-btn-quiet'));
     if (s.confirm === 'refund' && sub?.refund)
       return h('div', { class: 'sx-actions', 'data-billing-confirm': 'refund' }, h('p', { class: 'sx-body-sm' }, `환불하면 구독이 바로 끝나고 ${won(sub.refund.amountKrw)}을 돌려받아요(쓴 날만큼 빼요).`), btn('환불받고 끝내기', refund, 'sx-btn-primary', { disabled: s.busy }), btn('그대로 둘게요', () => set({ confirm: null }), 'sx-btn-quiet'));
-    if (!live) out.push(btn(sub?.status === 'canceled' && v.entitlement.state === 'paid' ? '다시 구독하기' : '구독하기', subscribe, 'sx-btn-primary', { disabled: s.busy, 'data-billing': 'subscribe' }));
-    if (sub?.status === 'past_due') out.push(btn('다른 카드로 등록', subscribe, 'sx-btn-primary', { disabled: s.busy, 'data-billing': 'subscribe' }));
+    if (!live) out.push(btn(sub?.status === 'canceled' && v.entitlement.state === 'paid' ? '다시 구독하기' : '구독하기', subscribeOnce, 'sx-btn-primary', { disabled: s.busy, 'data-billing': 'subscribe' }));
+    if (sub?.status === 'past_due') out.push(btn('다른 카드로 등록', subscribeOnce, 'sx-btn-primary', { disabled: s.busy, 'data-billing': 'subscribe' }));
     if (live) out.push(btn('해지', () => set({ confirm: 'cancel', msg: null }), 'sx-btn-quiet', { 'data-billing': 'cancel' }));
     if (sub?.refund) out.push(btn(`청약철회(${day(sub.refund.refundableUntil)}까지)`, () => set({ confirm: 'refund', msg: null }), 'sx-btn-quiet', { 'data-billing': 'refund' }));
     return h('div', { class: 'sx-actions' }, out);
