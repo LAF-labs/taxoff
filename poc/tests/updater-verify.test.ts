@@ -173,7 +173,7 @@ test('해시 불일치: 받은 파일 크기·sha512가 매니페스트와 다�
     assert.deepEqual(await verifyDownloadedFile(ok, file), { ok: true });
     assert.deepEqual(await verifyDownloadedFile(bad, file), { ok: false, code: 'update.digest_mismatch' });
     assert.deepEqual(await verifyDownloadedFile(longer, file), { ok: false, code: 'update.size_mismatch' });
-    assert.deepEqual(await verifyDownloadedFile(path.join(dir, 'missing.exe'), file), { ok: false, code: 'update.digest_mismatch' });
+    assert.deepEqual(await verifyDownloadedFile(path.join(dir, 'missing.exe'), file), { ok: false, code: 'update.file_unreadable' });
     assert.deepEqual(await verifyDownloadedFile(dir, file), { ok: false, code: 'update.size_mismatch' }, '폴더는 파일이 아니다');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

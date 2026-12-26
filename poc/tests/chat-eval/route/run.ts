@@ -112,6 +112,21 @@ const TOOL_MAP: Record<string, [string, string, number]> = {
   receivables: ['lookup', 'records', 0],
   payables: ['lookup', 'records', 0],
   cash_flow: ['lookup', 'records', 0],
+  purchase_summary: ['lookup', 'records', 0],
+  vat_summary: ['lookup', 'records', 0],
+  deadlines: ['lookup', 'records', 0],
+  report_sync: ['task', 'records', 0],
+  invoice_again: ['task', 'invoice', 0],
+  task_stop: ['followup', 'invoice', 1],
+  task_retry: ['followup', 'invoice', 0],
+  cert_draft: ['task', 'cert_doc', 0],
+  documents: ['lookup', 'cert_doc', 0],
+  bank_fetch: ['task', 'bank', 0],
+  expected_date_set: ['task', 'bank', 0],
+  counterparty_info: ['lookup', 'counterparty', 0],
+  counterparty_remark_set: ['task', 'counterparty', 0],
+  setting_set: ['task', 'settings', 0],
+  lock_now: ['task', 'settings', 0],
 };
 const KIND_MAP: Record<string, [string, string]> = {
   smalltalk: ['smalltalk', 'none'],
@@ -185,9 +200,10 @@ async function agent(c: RouteCase): Promise<RouteRow> {
   let domain: string | null = null;
   let corrects: number | null = 0;
   let advice: number | null = 0;
-  if (call) [act, domain, corrects] = TOOL_MAP[String(call.name)] ?? ['task', 'invoice', 0];
+  const tool = call && call.name !== 'reply' ? String(call.name) : null;
+  if (tool) [act, domain, corrects] = TOOL_MAP[tool] ?? ['other', 'none', 0];
   else {
-    const text = (out.find((x) => x.type === 'message')?.content as Array<{ text?: string }> | undefined)?.[0]?.text;
+    const text = call ? String(call.arguments) : (out.find((x) => x.type === 'message')?.content as Array<{ text?: string }> | undefined)?.[0]?.text;
     let kind: string;
     try {
       kind = String((JSON.parse(String(text)) as { kind?: unknown }).kind ?? '');

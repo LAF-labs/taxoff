@@ -27,7 +27,7 @@ export async function verifyDownloadedFile(filePath: string, expected: ReleaseFi
     return { ok: true };
   } catch (e) {
     if (e instanceof UpdateError) return { ok: false, code: e.code };
-    return { ok: false, code: 'update.digest_mismatch' };
+    return { ok: false, code: 'update.file_unreadable' };
   }
 }
 

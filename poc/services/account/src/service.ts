@@ -756,7 +756,7 @@ export class AccountService {
     if (await this.chargeOpen(q, id)) return false;
     if (s && s.renew_at !== null && (s.status === 'active' || s.status === 'past_due' || (s.status === 'pending' && s.billing_key_sealed))) {
       const renew = Number(s.renew_at);
-      const pushed = a.promo_until !== null && renew === Number(a.promo_until) + 1;
+      const pushed = a.promo_until !== null && [0, 1].includes(renew - Number(a.promo_until));
       const owed = pushed ? Math.max(trialEnd(Number(a.created_at)), s.last_paid_at === null ? 0 : addMonthKst(Number(s.last_paid_at))) : renew;
       await q.run("UPDATE subscriptions SET status = 'active', renew_at = $2, charge_attempts = 0, next_charge_at = NULL WHERE account_id = $1", [id, Math.max(owed, until + 1)]);
     }
