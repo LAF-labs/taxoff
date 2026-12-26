@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
-  ALL_MESSAGE_TYPES, DOC_CHUNK, MESSAGE_TYPES, RECEIPT_CHUNK, b64, decodeCbor, decodeEnvelope, encodeCbor, encodeEnvelope, ulid, uuid4, validateEnvelope, type Envelope,
+  DOC_CHUNK, MESSAGE_TYPES, RECEIPT_CHUNK, b64, decodeCbor, decodeEnvelope, encodeCbor, encodeEnvelope, ulid, uuid4, validateEnvelope, type Envelope,
 } from '@sax/remote';
 import { k32 } from './remote-support.ts';
 
@@ -139,7 +139,7 @@ describe('스키마와 생성 검증기', () => {
   });
   it('메시지 종류 목록이 스키마 enum·표본과 같다', () => {
     assert.deepEqual([...MESSAGE_TYPES], schema.properties.type.enum);
-    assert.deepEqual([...ALL_MESSAGE_TYPES].sort(), Object.keys(SAMPLES).sort());
+    assert.deepEqual([...MESSAGE_TYPES].sort(), Object.keys(SAMPLES).sort());
   });
 });
 

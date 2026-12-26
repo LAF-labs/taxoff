@@ -54,7 +54,7 @@ describe('chat-core: 금액·날짜 표기와 엔진 재수출', () => {
 
   it('엔진이 다시 내보내는 규칙은 chat-core의 것 그대로다(PC와 폰이 같은 함수)', async () => {
     const core = await import('@sax/chat-core');
-    for (const k of ['chatInput', 'chatMaskSpans', 'emailFragmentRes', 'gluedName', 'numberShaped', 'parseKrw', 'typoAliases', 'unsafeText', 'chatAdviceMentioned', 'chatSecretShaped'] as const) {
+    for (const k of ['chatInput', 'chatMaskSpans', 'emailFragmentRes', 'gluedName', 'parseKrw', 'typoAliases', 'unsafeText', 'chatAdviceMentioned', 'chatSecretShaped'] as const) {
       assert.equal((engine as Record<string, unknown>)[k], (core as Record<string, unknown>)[k], k);
     }
   });

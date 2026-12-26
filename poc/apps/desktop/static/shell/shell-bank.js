@@ -121,7 +121,6 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     rpick: null, // 고른 입금의 후보 { id, i }
     undo: null, // { seq, text, until }
     busy: false,
-    invoiceResult: null,
     refreshing: {}, // 계좌 id → 최신화 진행(엔진 RefreshJob)
     q: '', // 거래처 찾기
     filter: 'open', // 목록 거르기: open | overdue | review | done
@@ -284,7 +283,6 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     try {
       const r = await call('bank.pickInvoices');
       if (!r) return;
-      s.invoiceResult = r;
       if (!r.ok) tell('발급 목록 칸(작성일자/승인번호/합계금액)을 찾지 못했어요. 홈택스 [내려받기] 파일인지 확인해 주세요.', { bad: true });
       else tell(`세금계산서 ${r.rows}건을 읽었어요.`, { extra: [`새로 ${r.created}건을 더했어요`, r.merged ? `${r.merged}건은 이미 있었어요` : null, r.purchase ? `매입 ${r.purchase}건은 아직 받지 않아요` : null].filter(Boolean).join('. ') });
     } catch (e) {
@@ -1324,13 +1322,6 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     );
   }
 
-  function goAccounts() {
-    s.tab = 'accounts';
-    s.sel = null;
-    s.detail = null;
-    openAdd();
-  }
-
   function view() {
     const d = s.data;
     const home = s.tab === 'unpaid';
@@ -1356,7 +1347,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       d && s.tab === 'accounts' ? accountsTab() : null,
       s.tab === 'import' ? importTab() : null,
     ];
-    return h('section', { class: `rail-screen bank-screen pg-screen${s.connect && d && home ? ' is-connecting' : ''}`, 'data-view': 'bank', 'data-screen': 'D-09' }, h('div', { class: 'pg-col' }, ...body));
+    return h('section', { class: 'rail-screen bank-screen pg-screen', 'data-view': 'bank', 'data-screen': 'D-09' }, h('div', { class: 'pg-col' }, ...body));
   }
 
   // ---- 거래처 상세: 계좌·입금자 이름·결제 조건 ----
@@ -1498,16 +1489,10 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     return box;
   }
 
-  async function addFile() {
-    if (!s.data) await load();
-    if (s.data?.accounts?.length) return pickStatement();
-    goAccounts();
-  }
-
   function show({ cp = null, filter = null, tab = 'unpaid' } = {}) {
     Object.assign(s, { tab, side: 'recv', filter: filter ?? 'open', cp, cpAll: false, q: '', sel: null, detail: null, form: null }, cp || filter ? { view: 'list' } : {});
     rerender();
   }
 
-  return { load, view, cpSection, cpAskModal, closeCpAsk, ledgerChanged: () => cpFresh.clear(), show, addFile, state: s, icon };
+  return { load, view, cpSection, cpAskModal, closeCpAsk, ledgerChanged: () => cpFresh.clear(), show };
 }

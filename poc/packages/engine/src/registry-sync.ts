@@ -208,12 +208,11 @@ export function settingsRegistryStore(db: Db): RegistryStore {
   };
 }
 
-export function memoryRegistryStore(): RegistryStore & { dump(): Record<string, unknown> } {
+export function memoryRegistryStore(): RegistryStore {
   const m = new Map<string, string>();
   return {
     get: (k) => (m.has(k) ? (JSON.parse(m.get(k)!) as unknown) : null),
     set: (k, v) => void m.set(k, JSON.stringify(v)),
-    dump: () => Object.fromEntries([...m].map(([k, v]) => [k, JSON.parse(v) as unknown])),
   };
 }
 

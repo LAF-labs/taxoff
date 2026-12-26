@@ -327,8 +327,6 @@ html:has(> body.home) { scroll-snap-type: y mandatory; }
 .faq dt:first-child { border-top: 0; padding-top: 0; }
 .faq dd { margin: 0 0 4px; color: var(--ink-2); }
 
-.draft-note { margin-top: 12px; font-size: 14px; color: var(--ink-2); background: var(--surface-tint); border-radius: 8px; padding: 8px 12px; }
-.doc mark.fill, .dl-page mark.fill { background: #FFF1B8; color: #16191D; border-radius: 3px; padding: 0 3px; }
 .tbl { width: 100%; border-collapse: collapse; font-size: 14px; margin: 4px 0 10px; display: block; overflow-x: auto; }
 .tbl th, .tbl td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--line); }
 .tbl th { font-weight: 600; color: var(--ink-3); white-space: nowrap; }

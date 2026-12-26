@@ -12,10 +12,9 @@ const VENDOR_MSG = '공급사 SDK는 packages/model/src/adapters/*에서만 impo
 const VENDOR_SDKS = ['openai', '@google/genai', '@google/generative-ai', 'cohere-ai', 'ollama', 'groq-sdk'];
 const restrictedVendor = VENDOR_SDKS.map((name) => ({ name, message: VENDOR_MSG }));
 const vendorPatterns = [{ group: ['openai/*', '@anthropic-ai/*', '@google/genai/*', '@google/generative-ai/*', '@mistralai/*', '@upstage/*', 'groq-sdk/*', 'cohere-ai/*'], message: VENDOR_MSG }];
-const DEMO_MSG = '@sax/net/demo(시연·측정 전용 송신)는 apps/desktop/src/demo-*.ts·scripts·tests에서만 import한다(ADR-035 W-5).';
+const DEMO_MSG = '@sax/net/demo(시연·측정 전용 송신)는 scripts·tests에서만 import한다(ADR-035 W-5).';
 const restrictedDemo = [{ name: '@sax/net/demo', message: DEMO_MSG }];
 const demoPatterns = [{ group: ['@sax/net/demo/*', '**/net/src/demo', '**/net/src/demo.ts', '**/net/dist/demo.js'], message: DEMO_MSG }];
-const DEMO_FILES = ['apps/desktop/src/demo-*.ts'];
 const restrictedCommon = [
   ...restrictedNet,
   { name: 'electron', importNames: ['net'], message: 'electron net 금지(ADR-028 결정 6). 송신은 egress로만.' },
@@ -87,10 +86,6 @@ export default tseslint.config(
     files: SEND_SCOPE,
     ignores: SEND_EXEMPT,
     rules: { 'no-restricted-imports': ['error', { paths: [...restrictedCommon, ...restrictedVendor, ...restrictedDemo], patterns: [...netPatterns, ...vendorPatterns, ...demoPatterns] }], ...sendGlobals },
-  },
-  {
-    files: DEMO_FILES,
-    rules: { 'no-restricted-imports': ['error', { paths: [...restrictedCommon, ...restrictedVendor], patterns: [...netPatterns, ...vendorPatterns] }], ...sendGlobals },
   },
   {
     files: ['packages/engine/**/*.ts', 'packages/model/**/*.ts'],

@@ -203,7 +203,6 @@ describe('Playwright 드라이버(금고 중계 + Chrome)', () => {
       assert.deepEqual(await s.act.select(await s.res('f.kind'), '없는 값'), { ok: false, code: 'step.selector_miss' });
       assert.deepEqual(await s.act.click(await s.res('f.go')), { ok: true });
       assert.equal(s.reader.url(), `${fx.origin}/next`);
-      assert.ok(s.enforcer.actuationCount >= 6);
     } finally {
       await s.wiring.dispose();
     }

@@ -51,11 +51,6 @@ export class AmendRepo {
     return r ? row(r) : null;
   }
 
-  /** 원본 하나에 걸린 수정 기록(실패는 뺀다). */
-  forOriginal(approvalNo: string): AmendRow[] {
-    return (this.db.prepare(`SELECT * FROM invoice_amends WHERE original_approval_no = ? AND state <> 'failed' ORDER BY created_at`).all(approvalNo) as Raw[]).map(row);
-  }
-
   /** 수정 기록 전부(발급 기록, 받을 돈 화면의 상태 한 마디). */
   all(): AmendRow[] {
     return (this.db.prepare(`SELECT * FROM invoice_amends WHERE state <> 'failed' ORDER BY created_at`).all() as Raw[]).map(row);

@@ -37,6 +37,7 @@ const pick = (list, spec) => {
 };
 const run = process.env.SAX_TEST_SHARD ? pick(chosen, process.env.SAX_TEST_SHARD) : chosen;
 if (!run.length) process.exit(0);
+if (run.some((f) => fs.readFileSync(path.join(root, f), 'utf8').includes('electron-bin'))) await import('electron').catch(() => {});
 const waiting = new Set(run.map((f) => path.join(root, f)));
 const seconds = new Map();
 let ok = false;

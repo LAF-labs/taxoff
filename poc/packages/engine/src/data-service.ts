@@ -299,8 +299,6 @@ export class DataService {
         return this.onboarding.load(profileKind(p.profileKind));
       case 'onboarding.save':
         return this.onboarding.save({ profileKind: profileKind(p.profileKind), profileId: nullableId(p.profileId), step: str(p.step, 'bad_step'), state: p.state });
-      case 'onboarding.clear':
-        return this.onboarding.clear(profileKind(p.profileKind));
       case 'profile.setSignMethod':
         if (p.signMethod !== 'cert' && p.signMethod !== 'simple_auth') throw new DataError('bad_sign_method');
         return this.profiles.setSignMethod(profileKind(p.profileKind), p.signMethod);

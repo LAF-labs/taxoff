@@ -17,7 +17,6 @@ interface BankHostPorts {
   pick: (kind: PickKind) => Promise<Uint8Array | null>;
   readSheet: (bytes: Uint8Array) => Promise<SheetOutput>;
   log: (name: string, data?: Record<string, string | number | boolean>) => void;
-  now?: () => number;
 }
 
 const PENDING_MS = 5 * 60_000;
@@ -51,10 +50,6 @@ export class BankHost {
 
   constructor(ports: BankHostPorts) {
     this.ports = ports;
-  }
-
-  private now(): number {
-    return this.ports.now?.() ?? Date.now();
   }
 
   private async pid(): Promise<string> {
@@ -92,14 +87,14 @@ export class BankHost {
     }
     this.drop();
     const token = randomBytes(8).toString('hex');
-    this.pending = { token, at: this.now(), bytes, out, signature: r.signature, ext: extOf(bytes) };
+    this.pending = { token, at: Date.now(), bytes, out, signature: r.signature, ext: extOf(bytes) };
     this.ports.log('bank.statement_read', { rows: r.rows.length, skipped: r.skipped, auto: r.mapping ? 'yes' : 'no' });
     return preview(token, r, await this.call<Array<{ id: string; last4: string }>>('db.query.bank.accounts'));
   }
 
   private held(token: unknown) {
     const p = this.pending;
-    if (!p || p.token !== token || this.now() - p.at > PENDING_MS) {
+    if (!p || p.token !== token || Date.now() - p.at > PENDING_MS) {
       this.drop();
       throw new Error('preview_expired');
     }

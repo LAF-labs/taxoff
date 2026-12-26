@@ -63,7 +63,7 @@ export function loginScreen(ctx) {
       screen === 'pin' ? head('이 PC에서 쓸', 'PIN 6자리를 만들어요') : head('한 번 더', '눌러 주세요'),
       pinCells(() => ctx.pinOpen(), 'account-pin-cells', ctx.pin.mismatch),
       ctx.pin.mismatch ? h('p', { class: 'acct-err sx-body-sm', role: 'alert', 'data-pin-mismatch': '' }, icon('warn'), '두 번 넣은 PIN이 달라요') : errNote(ctx.error),
-      screen === 'pin2' ? h('div', { class: 'acct-q' }, quiet('처음부터', () => ctx.pinRestart(), 'account-pin-restart')) : null,
+      screen === 'pin2' ? h('div', { class: 'acct-q' }, quiet('처음부터', () => ctx.pinOpen(), 'account-pin-restart')) : null,
     ];
     side = lockedArt();
   } else {

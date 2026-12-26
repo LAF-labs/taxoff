@@ -125,7 +125,6 @@ export function summary(batch) {
   const dates = on.map((r) => r.date).filter(Boolean).sort();
   const largest = on.reduce((m, r) => (m && (totalOf(m) ?? 0) >= (totalOf(r) ?? 0) ? m : r), null);
   return {
-    count: batch.rows.length,
     ready: on.length,
     parties: new Set(on.map((r) => r.bizNo ?? compact(r.name))).size,
     supply: on.reduce((s, r) => s + (r.supply ?? 0), 0),

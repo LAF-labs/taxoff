@@ -87,7 +87,7 @@ export interface RequestCandidatesInput {
 /** 붙여 넣은 글 → 항목 후보(같은 이름은 한 번만, 글에 나온 순서). 글이 비었거나 너무 길면 bad_request_text */
 export function requestCandidates(input: RequestCandidatesInput): RequestCandidate[] {
   const raw = input.text;
-  if (typeof raw !== 'string' || !raw.trim() || [...raw].length > REQUEST_TEXT_MAX) throw new RequestPasteError('bad_request_text');
+  if (typeof raw !== 'string' || !raw.trim() || [...raw].length > REQUEST_TEXT_MAX) throw new BundleError('bad_request_text');
   const text = raw.normalize('NFKC');
   const out: RequestCandidate[] = [];
   const seen = new Set<string>();
@@ -127,6 +127,3 @@ function existingOf(items: readonly BundleItem[], kind: BuiltinKind | IndustryKi
 function duplicateOf(items: readonly BundleItem[], name: string): string | null {
   return items.find((i) => i.tier === 3 && i.enabled && i.name === name)?.id ?? null;
 }
-
-/** BundleError라 BundleService가 code만 넘긴다 */
-export class RequestPasteError extends BundleError {}

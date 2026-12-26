@@ -89,7 +89,6 @@ const shift = (month, d) => {
 };
 const dayDiff = (from, to) => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000);
 const md = (iso) => `${monthNo(iso)}월 ${Number(iso.slice(8, 10))}일`;
-/** 말풍선과 모달 제목의 기간 글: "11월", "9월부터 11월" */
 /** 달력 기간 이름(대표 11-28). month는 기간 끝 달: "11월", "4분기", "하반기", "2026년" */
 const span = (month, months) => (months === 1 ? `${monthNo(month)}월` : months === 3 ? `${monthNo(month) / 3}분기` : months === 6 ? (monthNo(month) <= 6 ? '상반기' : '하반기') : `${month.slice(0, 4)}년`);
 /** 머리 제목: "2026년 11월", "2026년 4분기", "2026년 하반기", "2026년" */
@@ -462,7 +461,6 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
     }
   }
 
-  // ── 화면 ──
   const period = (d) => span(d.month, d.months);
 
   function head(d) {
@@ -968,8 +966,6 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
     };
   }
 
-  const KIND_ORDER = ['sale_invoice', 'purchase_invoice', 'cash_receipt_in', 'cash_receipt_out', 'card_sales', 'business_card'];
-
   function firstPage(d) {
     const p = s.sync?.kinds?.some((k) => SYNC_KIND[k.kind]) ? s.sync : null;
     const box = p
@@ -981,7 +977,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
           h(
             'ul',
             { class: 'rp-kinds' },
-            ...KIND_ORDER.map((k) => p.kinds?.find((x) => x.kind === k)).filter(Boolean).map((k) => {
+            ...Object.keys(SYNC_KIND).map((k) => p.kinds?.find((x) => x.kind === k)).filter(Boolean).map((k) => {
               const st = k.done >= k.total ? 'done' : p.next?.kind === k.kind ? 'now' : 'todo';
               return h('li', { class: `is-${st}` }, st === 'done' ? icon('doneCircle') : h('i'), h('span', {}, SYNC_KIND[k.kind]), h('span', {}, st === 'done' ? '받음' : st === 'now' ? `${syncItem(p.next).replace(`${SYNC_KIND[k.kind]} `, '')} 받는 중` : '다음'));
             }),
@@ -1037,7 +1033,6 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
     return h('section', { class: 'rail-screen report-screen', 'data-view': 'report', 'data-screen': 'ADR-068', 'data-month': d?.month ?? '', 'data-months': String(s.months) }, h('div', { class: 'rs-col rp-col-main' }, head(d), ...body));
   }
 
-  // ── 모달 ──
   function allModal(m) {
     const d = s.data;
     const r = m.data?.[m.what]?.[m.side];

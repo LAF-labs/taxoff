@@ -206,8 +206,6 @@ const extract: Handler<'extract'> = async (s, env) => {
     }
   }
   env.scope.vars.set(s.name, value);
-  if (s.readback) env.scope.readbackOnly.add(s.name);
-  else env.scope.readbackOnly.delete(s.name);
   return NEXT;
 };
 

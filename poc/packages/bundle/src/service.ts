@@ -203,7 +203,6 @@ export class BundleService {
     try {
       return await this.dispatch(method, p ?? {});
     } catch (e) {
-      if (e instanceof BundleServiceError) throw e;
       if (e instanceof ValidationError || e instanceof TableError || e instanceof ShiftError || e instanceof BundleError || e instanceof ColumnCipherError || e instanceof EmployeeInputError || e instanceof PcEntryError) throw new BundleServiceError(e.code);
       throw e;
     }

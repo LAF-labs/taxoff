@@ -319,17 +319,6 @@ export class BankRepo {
     return r ? this.cipher.open(r.number_enc, `bank_accounts.number_enc:${id}`) : null;
   }
 
-  updateAccount(id: string, patch: { alias?: unknown; usage?: unknown; bank?: unknown }): BankAccount {
-    const cur = this.account(id);
-    if (!cur) throw new ValidationError('not_found');
-    const alias = patch.alias === undefined ? cur.alias : optText(patch.alias, ALIAS_MAX, 'bad_alias');
-    const usage = patch.usage === undefined ? cur.usage : usageOf(patch.usage);
-    const bank = patch.bank === undefined ? cur.bank : optText(patch.bank, BANK_MAX, 'bad_bank');
-    if (!bank) throw new ValidationError('bad_bank');
-    this.db.prepare('UPDATE bank_accounts SET alias = ?, usage = ?, bank = ? WHERE id = ?').run(alias, usage, bank, id);
-    return this.account(id)!;
-  }
-
   setLink(id: string, link: { state: BankLinkState; provider?: string | null; error?: string | null }, at: string): BankAccount {
     if (!['file_only', 'auto_connected', 'auto_error'].includes(link.state)) throw new ValidationError('bad_link_state');
     const provider = link.state === 'file_only' ? null : optText(link.provider ?? this.account(id)?.linkProvider ?? null, 40, 'bad_provider');
@@ -367,15 +356,6 @@ export class BankRepo {
   cpAccounts(counterpartyId?: string): CpBankAccount[] {
     const rows = counterpartyId === undefined ? this.db.prepare('SELECT * FROM cp_bank_accounts ORDER BY created_at, rowid').all() : this.db.prepare('SELECT * FROM cp_bank_accounts WHERE counterparty_id = ? ORDER BY created_at, rowid').all(counterpartyId);
     return (rows as Row[]).map(toCpAccount);
-  }
-
-  cpAccountsByHmac(hmac: string): CpBankAccount[] {
-    return (this.db.prepare('SELECT * FROM cp_bank_accounts WHERE number_hmac = ?').all(hmac) as Row[]).map(toCpAccount);
-  }
-
-  revealCpAccount(id: string): string | null {
-    const r = this.db.prepare('SELECT number_enc FROM cp_bank_accounts WHERE id = ?').get(id) as { number_enc: Uint8Array } | undefined;
-    return r ? this.cipher.open(r.number_enc, `cp_bank_accounts.number_enc:${id}`) : null;
   }
 
   deleteCpAccount(id: string): boolean {
@@ -476,11 +456,6 @@ export class BankRepo {
       this.db.prepare('UPDATE bank_imports SET new_count = ? WHERE id = ?').run(newIds.length, id);
       return { import: toImport(this.db.prepare('SELECT * FROM bank_imports WHERE id = ?').get(id) as Row), newIds, crossSkipped };
     })();
-  }
-
-  imports(profileId: string, accountId?: string): BankImport[] {
-    const rows = accountId ? this.db.prepare('SELECT * FROM bank_imports WHERE profile_id = ? AND account_id = ? ORDER BY created_at DESC, rowid DESC').all(profileId, accountId) : this.db.prepare('SELECT * FROM bank_imports WHERE profile_id = ? ORDER BY created_at DESC, rowid DESC').all(profileId);
-    return (rows as Row[]).map(toImport);
   }
 
   txn(id: string): BankTxn | null {
@@ -651,10 +626,6 @@ export class BankRepo {
   setExcluded(id: string, reason: string | null, at: string): void {
     const r = optText(reason, MEMO_MAX, 'bad_reason');
     if (this.db.prepare('UPDATE receivables SET excluded_reason = ?, excluded_at = ?, updated_at = ? WHERE id = ?').run(r, r ? at : null, at, id).changes === 0) throw new ValidationError('not_found');
-  }
-
-  setReceivableCounterparty(id: string, counterpartyId: string, at: string): void {
-    this.db.prepare('UPDATE receivables SET counterparty_id = ?, updated_at = ? WHERE id = ?').run(counterpartyId, at, id);
   }
 
   addAlloc(input: { profileId: string; receivableId: string; txnId: string | null; amount: number; method: AllocMethod; decidedBy: AllocDecider; reason?: string | null; receivedOn?: string | null; memo?: unknown }, at: string): Alloc {

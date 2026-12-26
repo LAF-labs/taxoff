@@ -28,12 +28,6 @@ export function wipe(b: Uint8Array | undefined): void {
   if (b) b.fill(0);
 }
 
-export function u64le(n: number | bigint): Uint8Array {
-  const out = new Uint8Array(8);
-  new DataView(out.buffer).setBigUint64(0, BigInt(n), true);
-  return out;
-}
-
 export function u64be(n: number | bigint): Uint8Array {
   const out = new Uint8Array(8);
   new DataView(out.buffer).setBigUint64(0, BigInt(n), false);

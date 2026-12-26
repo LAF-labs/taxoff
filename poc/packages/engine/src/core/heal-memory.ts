@@ -137,10 +137,6 @@ export class HealMemory {
     this.flush();
   }
 
-  snapshot(): HealFile {
-    return JSON.parse(JSON.stringify(this.file)) as HealFile;
-  }
-
   private flush(): void {
     try {
       this.d.store.write(this.file);

@@ -126,7 +126,6 @@ export interface ReceivableView {
   cpName: string | null;
   cpBizNo: string | null;
   item: string | null;
-  approvalTail: string | null;
   writtenOn: string;
   total: number;
   tax: number | null;
@@ -210,10 +209,8 @@ export interface BankSummary {
   overdueCount: number;
   overdueTotal: number;
   overdueIds: string[];
-  oldestOverdue: { cpName: string | null; writtenOn: string; daysOver: number } | null;
   reviewCount: number;
   reviewIds: string[];
-  autoCount: number;
   payable: PayableSummary;
 }
 
@@ -258,7 +255,7 @@ export const BANK_BUSY_RETRY_MS = 10 * 60_000;
 export const RUN_SOURCE_AUTO_GAP_MS = 20 * 60 * 60_000;
 
 /** 자료를 바꾸지 않는 명령. 나머지는 끝나면 변경 알림을 낸다 */
-const READ_ONLY = new Set(['bank.revealAccount', 'bank.revealCpAccount']);
+const READ_ONLY = new Set(['bank.revealAccount']);
 
 /** 최신화 한 번의 진행(계좌마다 하나). 값(계좌번호·거래)은 담지 않는다 */
 export interface RefreshJob {
@@ -487,8 +484,6 @@ export class BankService {
       case 'bank.addAccount':
         if (!this.consentOf(this.profile(p.profileId))) return fail('consent_required');
         return this.repo.addAccount({ profileId: this.profile(p.profileId), bank: p.bank, number: p.number, alias: p.alias, usage: p.usage }, this.at());
-      case 'bank.updateAccount':
-        return this.repo.updateAccount(this.ownAccount(p), { alias: p.alias, usage: p.usage, bank: p.bank });
       case 'bank.deleteAccount':
         return this.repo.deleteAccount(this.ownAccount(p));
       case 'bank.setLink':
@@ -529,8 +524,6 @@ export class BankService {
         return this.addCpAccount(p);
       case 'bank.deleteCpAccount':
         return { deleted: this.repo.deleteCpAccount(this.str(p.id, 'not_found')) };
-      case 'bank.revealCpAccount':
-        return { number: this.repo.revealCpAccount(this.str(p.id, 'not_found')) };
       case 'bank.addAlias':
         return this.addAlias(p);
       case 'bank.deleteAlias':
@@ -1488,7 +1481,7 @@ export class BankService {
       const off = as.find((a) => a.txnId === null && a.method !== 'fee');
       return {
         id: r.id, counterpartyId: r.counterpartyId, cpName, cpBizNo: r.cpBizNo, item: r.item,
-        approvalTail: r.approvalNo ? r.approvalNo.slice(-8) : null, writtenOn: r.writtenOn, total: r.total, tax: r.tax, received, credited, remaining, lastReceivedOn: lastIn.get(r.id) ?? null, dueOn: due, promisedOn: r.promisedOn, dueIn,
+        writtenOn: r.writtenOn, total: r.total, tax: r.tax, received, credited, remaining, lastReceivedOn: lastIn.get(r.id) ?? null, dueOn: due, promisedOn: r.promisedOn, dueIn,
         // 영수/청구를 아직 모르는 줄(앱 발급 뒤 홈택스 목록 전, 옛 줄)은 기한 지남으로 치지 않는다
         overdue: (status === 'unpaid' || status === 'partial') && r.receipt === '청구' && dueIn !== null && dueIn < 0,
         status, arrival, via: status === 'received' && !paidOutside ? (as.every((a) => a.decidedBy === 'auto' || a.method === 'fee') ? 'auto' : 'manual') : status === 'received' && byCard.has(r.id) ? 'card' : null,
@@ -1581,16 +1574,13 @@ export class BankService {
     const over = open.filter((v) => v.overdue).sort((a, b) => (a.dueIn ?? 0) - (b.dueIn ?? 0));
     const arrivedIds = [...new Set(list.flatMap((v) => (v.status === 'arrived' && v.arrival ? [v.arrival.txnId] : [])))];
     const waitingIds = review.filter((t) => !t.ignoredReason).map((t) => t.id);
-    const autoCount = this.db.prepare(`SELECT count(*) FROM receivable_allocs a JOIN receivables r ON r.id = a.receivable_id WHERE a.profile_id = ? AND r.kind = 'sale' AND a.removed_at IS NULL AND a.decided_by = 'auto'`).pluck().get(pid) as number;
     return {
       today, latestDay, stale, hasAccounts: accounts.length > 0, linkBlocked: accounts.find((a) => a.linkState === 'auto_error' && a.linkError !== null && SOURCE_NEEDS_USER.has(a.linkError))?.linkError ?? null, hometaxAt: this.hometaxLastAt(pid),
       unpaidCount: open.length, unpaidTotal: open.reduce((s, v) => s + v.remaining, 0),
       unconfirmedCount: unsure.length, unconfirmedTotal: unsure.reduce((s, v) => s + v.remaining, 0),
       overdueCount: over.length, overdueTotal: over.reduce((s, v) => s + v.remaining, 0), overdueIds: over.map((v) => v.id),
-      oldestOverdue: over[0] ? { cpName: over[0].cpName, writtenOn: over[0].writtenOn, daysOver: -(over[0].dueIn ?? 0) } : null,
       reviewCount: arrivedIds.length + waitingIds.length - splits.reduce((n, x) => n + x.txnIds.length - 1, 0),
       reviewIds: [...arrivedIds, ...waitingIds],
-      autoCount,
       payable: this.payableOf(payList, payReview),
     };
   }

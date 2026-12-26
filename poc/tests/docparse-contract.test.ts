@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { checkManual, DocparseError, parse, parseOutcomeErrors, shortId, storedFileName, validateParseOutcome, validateSandboxOutput, type DocparseHost, type ImageOcr, type PdfExtract } from '@sax/docparse';
-import { deliveryXlsx, fakeBizNo, healthNoticeXlsx, receiptText, syntheticReceipts } from '@sax/docparse/fixtures';
+import { DocparseError, parse, validateParseOutcome, validateSandboxOutput, type DocparseHost, type ImageOcr, type PdfExtract } from '@sax/docparse';
+import { deliveryXlsx, healthNoticeXlsx, receiptText, syntheticReceipts } from '@sax/docparse/fixtures';
 import { readSheetBytes } from '@sax/docparse/sandbox';
 
 const TODAY = '2026-11-05';
@@ -90,30 +90,9 @@ describe('스키마', () => {
     const out = await parse(JPEG, 'receipt', host({ image: { text: receiptText(r) } }), { today: TODAY });
     const tampered = structuredClone(out) as unknown as { result: Record<string, unknown> };
     tampered.result.deductible = true;
-    assert.ok(parseOutcomeErrors(tampered).includes('/result:additionalProperties'));
+    assert.equal(validateParseOutcome(tampered), null);
     const t2 = structuredClone(out) as unknown as { result: { amount: { value: null; confidence: number; reason: null } } };
     t2.result.amount = { value: null, confidence: 0.5, reason: null };
     assert.equal(validateParseOutcome(t2), null);
-  });
-});
-
-describe('수동 입력 폴백·보관 이름', () => {
-  it('영수증 수동 입력: 날짜·금액·사업자번호 체크섬, 공백 정리', () => {
-    const biz = fakeBizNo(5);
-    assert.deepEqual(checkManual({ kind: 'receipt', issuedOn: '2026-10-31', merchant: '  가상   상점 ', merchantBizNo: `${biz.slice(0, 3)}-${biz.slice(3, 5)}-${biz.slice(5)}`, amount: 12000 }), { ok: true, value: { kind: 'receipt', issuedOn: '2026-10-31', merchant: '가상 상점', merchantBizNo: biz, amount: 12000 } });
-    const bad = checkManual({ kind: 'receipt', issuedOn: '2026-02-30', merchant: '', merchantBizNo: '1234567890', amount: -1 });
-    assert.deepEqual(bad, { ok: false, errors: ['issued_on', 'merchant', 'biz_no', 'amount'] });
-    assert.deepEqual(checkManual({ kind: 'certificate', issuedOn: '2026-11-01', validUntil: '2026-10-01' }), { ok: false, errors: ['valid_until'] });
-    assert.deepEqual(checkManual({ kind: 'nope' }), { ok: false, errors: ['kind'] });
-  });
-
-  it('보관 이름 {docType}_{yyyyMMdd}_{shortId}.{ext}: PII 없음, 허용 글자만', () => {
-    let k = 0;
-    const id = shortId(() => [0.01, 0.5, 0.99, 0.3][k++]!);
-    assert.equal(id, '0GZ9');
-    assert.equal(storedFileName({ docType: 'paper_receipt', date: '2026-10-31', shortId: id, format: 'jpeg' }), 'paper_receipt_20261031_0GZ9.jpg');
-    assert.equal(storedFileName({ docType: 'insurance_notice', date: '2026-10-01', shortId: 'AB12', format: 'xlsx' }), 'insurance_notice_20261001_AB12.xlsx');
-    assert.throws(() => storedFileName({ docType: '가나다식당', date: '2026-10-31', shortId: id, format: 'jpeg' }));
-    assert.throws(() => storedFileName({ docType: 'paper_receipt', date: '2026-10-31', shortId: 'IL0U', format: 'jpeg' }));
   });
 });

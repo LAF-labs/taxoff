@@ -145,10 +145,6 @@ export class WebBrowser {
     this.place();
   }
 
-  focus(): void {
-    this.tab(this.active).view?.webContents.focus();
-  }
-
   async reset(): Promise<void> {
     for (const t of this.tabs) this.drop(t);
     this.tabs = [];

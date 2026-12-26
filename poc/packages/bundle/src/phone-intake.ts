@@ -100,7 +100,6 @@ export class PhoneIntake {
           return fail('unknown_method');
       }
     } catch (e) {
-      if (e instanceof PhoneIntakeError) throw e;
       if (e instanceof ValidationError) throw new PhoneIntakeError(e.code);
       throw e;
     }

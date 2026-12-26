@@ -158,14 +158,9 @@ export const joinShown = (...xs) => xs.map(shown).filter((x) => x !== null).join
 /** dl 한 줄(dt, dd). 값이 비면 줄째 그리지 않는다. */
 export const kvPair = (label, value, attrs = {}) => (shown(value) === null ? null : [h('dt', {}, label), h('dd', attrs, value)]);
 export const fmtBiz = (d) => (d && d.length === 10 ? `${d.slice(0, 3)}-${d.slice(3, 5)}-${d.slice(5)}` : d || '—');
-const WD = ['일', '월', '화', '수', '목', '금', '토'];
 const parse = (s) => {
   const [y, m, d] = s.split('-').map(Number);
   return new Date(y, m - 1, d);
-};
-export const dayLabel = (s) => {
-  const d = parse(s);
-  return `${d.getMonth() + 1}월 ${d.getDate()}일 ${WD[d.getDay()]}요일`;
 };
 export function museStamp(at, now = new Date()) {
   const d = new Date(at);
@@ -180,10 +175,6 @@ export function dday(s, today) {
 export const ISSUE_AGE_DAYS = 30;
 export const ISSUE_AGE_TEXT = '발급한 지 30일이 지났어요';
 export const issuedLongAgo = (doc, today) => doc?.kind === '증명서' && !!doc.issuedOn && -dday(doc.issuedOn, today) >= ISSUE_AGE_DAYS;
-export function agoText(s, today) {
-  const n = dday(s, today);
-  return n === null || n > 0 ? '' : n === 0 ? '(오늘)' : `(${-n}일 전)`;
-}
 
 export const CHIP = {
   draft: ['작성 중', ''],
@@ -488,7 +479,6 @@ export const NO_FILE_TEXT = '세금계산서 PDF는 홈택스 발급목록에서
 export const CERT_NO_FILE_TEXT = '원본 PDF를 받지 못했어요.';
 /** 발급한 파일을 여는 단추 둘(대표 11-24): 파일 열기, 폴더에서 보기. */
 export const fileBtns = (open, reveal, act = '') => [btn('열기', open, 'sx-btn-primary', { 'data-act': `${act}open` }), btn('폴더에서 보기', reveal, '', { 'data-act': `${act}reveal` })];
-export const docDate = (doc) => (doc.issuedOn ? (doc.issuedAt ? `${doc.issuedOn} ${doc.issuedAt}` : doc.issuedOn) : null);
 
 export const runTitle = (run) => (run.cert ? shown(run.cert.name) ?? '민원서류' : run.amend ? shown(run.amend.view.title) ?? '세금계산서 고치기' : [shown(run.counterparty?.name), '세금계산서'].filter(Boolean).join(' '));
 const md = (d) => dayText(d) ?? d ?? '';
@@ -1009,7 +999,6 @@ export function amendWhatModal(run, act) {
 const sentSet = (sent) => new Set(Array.isArray(sent) ? sent.filter((x) => typeof x === 'string') : []);
 export const modelRow = (sent) => {
   const s = sentSet(sent);
-  if (s.has('openrouter_demo')) return ['AI', '시연용 외부 AI, 채팅 문장과 가상 거래처 이름만 보냄'];
   if (s.has('gateway.decide')) return ['AI', '이름/번호를 가린 요청 문장만 보냄'];
   return null;
 };
@@ -1017,10 +1006,6 @@ export const serverRow = (sent) => {
   const s = sentSet(sent);
   const parts = [s.has('gateway.run_tokens') ? '실행 허가 받기(문장 없음)' : null, s.has('gateway.decide') ? '이름/번호를 가린 요청 문장' : null, s.has('gateway.respond') ? '이름/번호를 가린 대화 문장(짧은 답)' : null].filter(Boolean);
   return parts.length ? ['우리 서버', parts.join(', ')] : null;
-};
-export const modelCell = (sent) => {
-  const s = sentSet(sent);
-  return s.has('openrouter_demo') ? '시연용 AI' : s.has('gateway.decide') ? '우리 서버' : null;
 };
 
 export function batchCard(runs, act) {
@@ -1071,11 +1056,6 @@ export function whereRows(run) {
   const to = run.result.mailTo;
   const mail = to ? ['메일', to] : null;
   return [['홈택스', '전자세금계산서 1건 발급'], mail, ['보관', '이 PC 문서함'], modelRow(run.sent), serverRow(run.sent)];
-}
-/** 발급 끝 카드의 [자세히]: 값만. 홈택스/보관/AI/서버 줄은 넣지 않는다(대표 11-23). */
-export function doneRows(run) {
-  if (run.cert) return [['서류', run.cert.name], ['사용 용도', run.cert.inputs.purpose || null], ['제출처', run.cert.inputs.submitTo || null]];
-  return [['공급가액', won(run.supply)], ['부가세', won(run.tax)], ['품목', run.item || null], ['작성일', dayText(run.writeDate)], ['받는 이메일', run.result.mailTo || null]];
 }
 const panelX = (act) => h('button', { type: 'button', class: 'panel-x', 'aria-label': '패널 닫기', onclick: act.closePanel }, icon('close'));
 

@@ -10,7 +10,6 @@
 | `MIGRATE_ON_START` | 아니오(`1`) | `0`·`1` | `0`이면 기동 때 마이그레이션을 하지 않는다(DDL 권한 없는 서비스 역할, [deploy/README](../deploy/README.md) 4절) |
 | `TOKEN_SIGNING_SEED` ⚿ | 예 | hex 64자 | 기기 범위 토큰 서명 키(Ed25519 시드). 공개키는 게이트웨이·릴레이·푸시에 `TOKEN_PUBLIC_KEYS`로 준다 |
 | `TOKEN_KID` | 아니오(`k1`) | 문자열 | 토큰 키 ID. 회전 시 새 kid로 바꾸고 검증 쪽에는 둘 다 둔다 |
-| `CODE_MAC_KEY` ⚿ | 예 | hex 64자 | 로그인 코드 HMAC 키 |
 | `ACCT_CLAIM_SIGNING_KEY` ⚿ | 아니오(없으면 `GET /v1/acct-claim` 404) | hex 64자 | `acct_claim` 전용 서명 키(Ed25519 시드). 기기 토큰 키·레지스트리 키와 섞지 않는다(`TOKEN_SIGNING_SEED`와 같으면 기동하지 않음). 공개키는 폰 앱에 고정한다. `cd poc && node --conditions=development services/account/src/acct-claim-pubkey-cli.ts < 시드_파일`(시드는 표준 입력으로, 셸 기록에 남기지 않는다) |
 | `KEY_ESCROW_KEY` ⚿ | 아니오(없으면 `/v1/key-escrow` 경로 404, 새 PC는 쓰던 PC의 6자리 승인으로만 붙는다) | hex 64자 | 계정 열쇠 보관 키(X25519 시드, ADR-050). PC가 이 키의 공개키로 계정 열쇠(RK)를 봉인해 맡긴다. DB에 없다(DB만 새면 열리지 않고, 이 값과 함께 새면 모든 계정의 RK가 열린다). 다른 비밀(`TOKEN_SIGNING_SEED`·`ACCT_CLAIM_SIGNING_KEY`·`INTERNAL_CALL_KEY`·`CODE_MAC_KEY`·`LIMIT_ID_KEY`·`BILLING_KEY_SEAL_KEY`)과 같으면 기동하지 않는다. **잃거나 바꾸면** 맡긴 줄이 열리지 않아 PC들이 다시 켜져 새로 맡길 때까지 새 PC는 6자리 승인으로만 붙는다(자료 손실은 없다). 만들기: `openssl rand -hex 32` |
 | `PASS_PROVIDER` | 아니오(없으면 `/v1/pass`·`/v1/unlock-pass` 경로 404) | `mock` \| `sms` | 본인확인(ADR-080 결정 8). 대행사 계약 전이라 `mock`(창에 적은 이름과 앱 설치가 신원, 개발·시험용) 또는 `sms`(휴대폰 문자 인증번호, 운영 2026-12-21~, 아래 `SOLAPI_*`와 `RELAY_INTERNAL_URL` 필요)다. 다른 값이면 기동하지 않는다. 대행사 CI로는 모의·문자 계정을 찾지 못한다 |

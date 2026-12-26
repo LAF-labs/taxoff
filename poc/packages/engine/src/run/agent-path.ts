@@ -131,10 +131,6 @@ export class AgentPathMemory {
     }
   }
 
-  snapshot(): AgentPathFile {
-    return JSON.parse(JSON.stringify(this.file)) as AgentPathFile;
-  }
-
   private flush(): void {
     try {
       this.store.write(this.file);

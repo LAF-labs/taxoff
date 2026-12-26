@@ -26,13 +26,11 @@ const $ = (s) => document.querySelector(s);
 const state = {
   reask: null,
   screen: null,
-  move: { step: 'none' },
   browser: { shown: false, available: false, runId: null, embedded: false, width: 0 },
   web: null,
   webOn: false,
   runTabClosed: null,
   dockOpen: false,
-  draftMore: new Set(),
   stepsOpen: new Set(),
   boot: null,
   today: kstToday(),
@@ -137,7 +135,6 @@ const DOC_ERR = {
   worker_failed: '읽는 창을 준비하지 못했어요. 다시 해 주세요', parse_failed: 'PDF를 읽지 못했어요', render_failed: 'PDF 쪽을 그리지 못했어요',
   ocr_failed: '그림 글자를 읽지 못했어요', bad_extract: '읽은 결과를 확인하지 못했어요',
   pick_password_tries: '암호가 5번 틀려 이 파일은 닫았어요. 파일을 다시 골라 주세요.',
-  throttled: '잠시 뒤 다시 눌러 주세요.',
   too_many_pages: '20쪽이 넘어 인쇄하지 못했어요', print_blocked: '인쇄할 수 없는 파일이에요',
 };
 const docErr = (e) => human(e, DOC_ERR);
@@ -514,7 +511,6 @@ const RAIL = [
   ['payroll', '급여대장', 'payroll', () => !!state.boot?.payrollEnabled],
 ];
 const PARENT = { activity: 'docs' };
-const PARENT_LABEL = { docs: '문서함', settings: '설정' };
 
 function renderTitlebar() {
   const p = state.boot.profiles;
@@ -1498,14 +1494,13 @@ const asOfText = (asOf) => {
 };
 
 function agentRows(t) {
-  const md = (d) => dayText(d) ?? '';
   const rows = t.rows.slice(0, AGENT_TABLE_ROWS);
   const issued = t.table === 'sales' || t.table === 'history';
   const noted = rows.some((x) => x.amend || x.approvalNo || x.mail);
   const filed = rows.some((x) => x.documentId);
   return [
     rows.length
-      ? h('table', { class: 'list' }, h('tbody', {}, ...rows.map((x) => h('tr', {}, h('td', { class: 'num-l' }, md(x.date)), h('td', { class: 'name' }, x.counterparty), h('td', { class: x.total === null ? 'num is-none' : 'num' }, x.total === null ? '금액 모름' : `${num(x.total)}원`), ...(issued ? agentIssued(x, noted, filed) : [])))))
+      ? h('table', { class: 'list' }, h('tbody', {}, ...rows.map((x) => h('tr', {}, h('td', { class: 'num-l' }, mdKo(x.date)), h('td', { class: 'name' }, x.counterparty), h('td', { class: x.total === null ? 'num is-none' : 'num' }, x.total === null ? '금액 모름' : `${num(x.total)}원`), ...(issued ? agentIssued(x, noted, filed) : [])))))
       : h('p', { class: 'sx-meta' }, '해당하는 건이 없어요.'),
     t.rows.length > rows.length ? h('p', { class: 'sx-meta' }, `외 ${t.rows.length - rows.length}건`) : null,
   ];
@@ -1669,7 +1664,7 @@ function putRun(run) {
 
 function renderRun(run) {
   const wasNear = nearEnd();
-  const cardAct = { ...act, amendEdit: state.amendEdit, editing: state.editing, editingFields: state.editingFields, editingFocus: state.editingFocus, draftErr: state.draftErr, editingCp: state.editingCp, counterparties: state.cps, draftMore: state.draftMore, toggleDraftMore: (id, open) => (open ? state.draftMore.add(id) : state.draftMore.delete(id)), stepsOpen: state.stepsOpen, toggleSteps: (id, open) => (open ? state.stepsOpen.add(id) : state.stepsOpen.delete(id)) };
+  const cardAct = { ...act, amendEdit: state.amendEdit, editing: state.editing, editingFields: state.editingFields, editingFocus: state.editingFocus, draftErr: state.draftErr, editingCp: state.editingCp, counterparties: state.cps, stepsOpen: state.stepsOpen, toggleSteps: (id, open) => (open ? state.stepsOpen.add(id) : state.stepsOpen.delete(id)) };
   if (run.batch) {
     const mates = [...state.runs.values()].filter((x) => x.batch?.id === run.batch.id && x.id !== run.id);
     const all = [...mates, run].sort((a, b) => a.batch.index - b.batch.index);
@@ -2026,7 +2021,6 @@ const railHead = (title, meta, ...right) =>
   h(
     'div',
     { class: 'rs-head' },
-    PARENT[state.view] ? h('button', { type: 'button', class: 'rs-back', 'data-act': 'back', 'aria-label': `${PARENT_LABEL[PARENT[state.view]]}로 돌아가기`, onclick: () => go(PARENT[state.view]) }, icon('chevronLeft'), PARENT_LABEL[PARENT[state.view]]) : null,
     h('h1', { class: 'title-screen' }, title),
     meta ? h('span', { class: 'sx-meta' }, meta) : null,
     right.length ? h('div', { class: 'rs-right' }, ...right) : null,
@@ -2687,8 +2681,6 @@ function bizCard() {
 function bizBody() {
   const col = bizView().querySelector('.rs-col');
   col.classList.add('set-body');
-  col.querySelector('.rs-head')?.remove();
-  col.querySelector('.rs-sec')?.remove();
   return col;
 }
 
@@ -2701,7 +2693,6 @@ function bizView() {
     h(
       'div',
       { class: 'rs-col' },
-      railHead('내 사업장', null),
       bizCard(),
       personal
         ? h(
@@ -2718,12 +2709,6 @@ function bizView() {
             ),
           )
         : null,
-      h(
-        'section',
-        { class: 'rs-sec', 'aria-labelledby': 'biz-tasks' },
-        h('h2', { class: 'sx-panel-sec', id: 'biz-tasks' }, '맡긴 업무'),
-        h('div', { class: 'sx-quick' }, state.boot.quick.filter((q) => !q.soon).map((q) => h('button', { type: 'button', 'data-quick-cert': q.cert ?? null, onclick: () => sendPrompt(q.text) }, q.label))),
-      ),
     ),
   );
 }
@@ -3183,7 +3168,6 @@ const loginCtx = () => ({
   pass: passStart,
   legal: (doc) => openLegal(doc),
   pinOpen: () => lockCall('lock.pinCreate'),
-  pinRestart: () => lockCall('lock.pinCreate'),
 });
 
 const AUTHS = ['사업자 간편인증', '공동/금융인증서'];
@@ -3396,7 +3380,6 @@ function settingsView() {
 }
 
 const LATER = {
-  card: ['사업용 카드 내역', 'D-04', '홈택스 사업용 카드 사용내역과 [최신화]가 여기에 들어와요.'],
   payroll: ['급여대장', 'D-06', '직원 목록과 이번 달 급여대장이 여기에 들어와요.'],
 };
 const laterView = (v) => () => {
@@ -3405,7 +3388,7 @@ const laterView = (v) => () => {
 };
 const bankUi = createBankScreen({ call, toast, rerender: () => state.view === 'bank' && render(), errText: (e) => errText(e), counterparties: () => state.cps, connectInChat: () => void bankConnect(), reconnectInChat: (a) => void go('chat').then(() => bankChat.reconnect(a)), goReport: () => go('report'), pop: { open: () => state.pop, toggle: togglePop }, setupTodo });
 const reportUi = createReportScreen({ call, toast, rerender: () => (state.view === 'report' ? render() : state.onb?.step === 'customers' && renderModal()), errText: (e) => errText(e), goBank: () => go('bank'), connectBank: () => void bankConnect(), goChat: (text) => sendPrompt(text), fixSetup: (item) => reopenSetup(item), setupTodo });
-const VIEWS = { bank: () => bankUi.view(), report: () => reportUi.view(), docs: docsView, cps: cpsView, biz: bizView, card: laterView('card'), payroll: laterView('payroll'), activity: activityView, settings: settingsView };
+const VIEWS = { bank: () => bankUi.view(), report: () => reportUi.view(), docs: docsView, cps: cpsView, payroll: laterView('payroll'), activity: activityView, settings: settingsView };
 
 async function loadCps() {
   state.load.cps = 'loading';
@@ -4157,7 +4140,6 @@ document.addEventListener('mousedown', (e) => {
   if (state.pop && !e.target.closest('.ls-pop')) togglePop(null);
 });
 window.addEventListener('resize', () => {
-  applyLayout();
   if (state.barActive) scrollToEnd();
 });
 new ResizeObserver(() => {
@@ -4183,8 +4165,6 @@ setInterval(() => {
   renderRail();
 }, 60_000);
 
-function applyLayout() {}
-
 function setBarHeight(px) {
   const v = Number.isInteger(px) && px > 0 && px <= 600 ? px : state.boot?.layout?.barHeight;
   if (v) document.documentElement.style.setProperty('--l-bar-h', `${v}px`);
@@ -4206,7 +4186,6 @@ async function boot() {
   const L = state.boot.layout;
   const root = document.documentElement.style;
   for (const [k, v] of Object.entries({ rail: L.rail, panel: L.panel, inbox: L.inbox, titlebar: L.titlebar, 'chat-max': L.chatMax, 'chat-min': L.chatMin, gutter: L.gutter, 'composer-reserve': L.composerReserve, gap: L.gap, 'bar-h': L.barHeight })) root.setProperty(`--l-${k}`, `${v}px`);
-  applyLayout();
   renderTitlebar();
   buildChat();
   if (state.boot.loginRequired) await refreshAccount();
@@ -4216,4 +4195,3 @@ async function boot() {
 }
 
 void boot();
-

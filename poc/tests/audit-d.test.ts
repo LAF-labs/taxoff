@@ -305,8 +305,6 @@ describe('audit-d: D12 암호 PDF 재시도 상한(N-31)', () => {
     s.keep(new Uint8Array([6]), 0);
     assert.deepEqual([...x], [0], '가장 오래된 것을 밀어내며 지운다');
     assert.throws(() => s.retry(xid, 1), /pick_expired/);
-    s.cancel('nope');
-    assert.equal(s.size, 2);
   });
   it('retry hands out a copy: cancelling during a retry does not zero the bytes being parsed', () => {
     const s = new PickStore();

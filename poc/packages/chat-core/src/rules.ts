@@ -79,20 +79,6 @@ export function chatMaskSpans(t: string, names: ReadonlyArray<{ re: RegExp }>, e
 }
 
 const KO_AMOUNT = new RegExp(`(?<![가-힣])(?=[${SINO}]*[백천만억])[${SINO}]{2,}${NUM_TAIL}`, 'gu');
-const NUMBER_SHAPES: RegExp[] = [
-  new RegExp(`(?<![가-힣])(?=[${SINO}]*[십백천만억])[${SINO}]{2,}${NUM_TAIL}`, 'u'),
-  new RegExp(`(?<![가-힣])(?:시월|유월|십일월|십이월|[일삼사오육칠팔구]월)${NUM_TAIL}`, 'u'),
-  /(?<![가-힣]|기로 )(?:한(?!\s*건씩)|두|세|네|다섯|여섯|일곱|여덟|아홉|열|스무|스물|서른|마흔|쉰)(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉)?\s*건(?!물|강|설|축|너|전)/u,
-  /[〇一二三四五六七八九十百千万萬億兆]/u,
-];
-
-/** 답 문장(슬롯·토큰을 뺀 것)에 수가 있는가: NFKC로 정규화한 뒤 모든 유니코드 숫자(전각·아랍-인도·원문자), 한글·한자 수, 고유어 건수. */
-export function numberShaped(raw: string): boolean {
-  const bare = raw.replace(/천만(?:에요|에\s*말씀|의\s*말씀)/gu, ' ');
-  const t = normalizeForRedaction(bare).normalize('NFKC');
-  return /\p{N}/u.test(bare) || /\p{N}/u.test(t) || NUMBER_SHAPES.some((re) => re.test(t)) || koNumberRun(t);
-}
-
 const MORE_TO_MAKE = '(?!\\s?더\\s?(?:끊|발급|만들|하|해|드릴))';
 const LEDGER_FIGURES: readonly RegExp[] = [
   AMOUNT_RE,
@@ -129,15 +115,6 @@ export const saidBundle = (user: string): boolean => /세무사|세무소|회계
 const BEFORE_WORD = { month: /(?:저번|지난|전)\s?달|전월/u, quarter: /(?:저번|지난|전)\s?분기/u, year: /작년|지난\s?해|전년/u } as const;
 /** 사장님이 이번 기간을 바로 앞 기간과 견주어 달라고 했는가("저번달보다 많나 적나") */
 export const saidTrend = (user: string, period: keyof typeof BEFORE_WORD): boolean => BEFORE_WORD[period].test(user) && /보다|많|적[나은어냐]|늘었|늘어|줄었|줄어|올랐|떨어|비교|대비|차이/u.test(user);
-
-const KO_NUM_RUN = new RegExp(`(?<![가-힣])[${SINO}](?: ?[${SINO}])*${NUM_TAIL}`, 'gu');
-function koNumberRun(t: string): boolean {
-  for (const m of t.matchAll(KO_NUM_RUN)) {
-    const w = m[0].replace(/ /g, '');
-    if (/[십백천만억]/u.test(w) && ([...w].length >= 2 || /^ ?(?:원|건|개|장|명|번|년|월|일|달)/u.test(t.slice(m.index! + m[0].length)))) return true;
-  }
-  return false;
-}
 
 /** 금액 토큰의 원값을 원 단위 정수로 읽는다. 읽을 수 없으면 null이고 얼마인지 묻는다 */
 export const parseKrw = readAmount;

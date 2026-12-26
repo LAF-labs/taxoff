@@ -387,11 +387,7 @@ export class ApprovalBar extends EventEmitter {
     return this.req && overflowLine(this.lines ?? [], b.width, this.text) ? this.place(w, h, true, this.height) : b;
   }
 
-  layoutChanged(): void {
-    this.relayout();
-  }
-
-  private relayout(reset = true): void {
+  relayout(reset = true): void {
     if (this.win.isDestroyed()) return;
     const [w, h] = this.win.getContentSize() as [number, number];
     const b = this.decide(w, h);

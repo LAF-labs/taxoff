@@ -1,5 +1,4 @@
 import { computePayroll, type PayItemOut, type PayrollResult } from './payroll.ts';
-import { hourlyPay, monthHours, type ShiftLike } from './shifts.ts';
 import { TableError, type NontaxKind, type TableSet } from './tables.ts';
 
 /** 직원 설정값(@sax/db Employee에서 온다) */
@@ -82,10 +81,4 @@ export function takeHome(input: TakeHomeInput, tables: TableSet): TakeHomeResult
     notes: r.notes,
     rateTableIds: r.rateTableIds,
   };
-}
-
-/** 근무표 보조 입력: 그달 근무 합계 × 시급 = 세전 제안값(사장님이 고쳐 쓴다). 가산·주휴는 넣지 않는다 */
-export function suggestGross(month: string, hourlyWage: number, shifts: readonly ShiftLike[]): { workDays: number; workMinutes: number; suggestedGross: number } {
-  const h = monthHours(month, shifts);
-  return { workDays: h.workDays, workMinutes: h.workMinutes, suggestedGross: hourlyPay(hourlyWage, h.workMinutes) };
 }

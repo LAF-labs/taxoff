@@ -1,4 +1,4 @@
-import { canonicalJson, canonicalizable, canonicalWithout, sha256Hex } from './canon.ts';
+import { canonicalizable, canonicalWithout, sha256Hex } from './canon.ts';
 import { ENGINE_VERSION, HOTFIX_MAX_VALIDITY_D } from './constants.ts';
 import { applyHotfix, hotfixEligibilityViolations } from './hotfix.ts';
 import { countSignatures, epochProblem, issuedInFuture, versionProblem, type TrustRoots, type VersionMark } from './registry.ts';
@@ -57,14 +57,6 @@ export interface RawPackage {
 /** manifest 다이제스트 = JCS(manifest − signatures)의 SHA-256(서명 대상과 같은 바이트). lookupsUsed[].digest·hotfix.appliesTo가 이것을 가리킨다. */
 export const manifestDigest = (m: Manifest) => sha256Hex(canonicalWithout(m, ['signatures']));
 export const hotfixDigest = (h: Hotfix) => sha256Hex(canonicalWithout(h, ['signatures']));
-
-/**
- * D03 §3 packageDigest = IR + selectors + 적용된 핫픽스 + lookupsUsed 다이제스트 + 정책 버전 + 프로필 버전(B-08).
- * IR·selectors(·strings)는 manifest의 contentDigests로 결속되므로 manifest 다이제스트로 대신한다.
- */
-export function packageDigest(p: { manifest: string; hotfix: string | null; lookups: readonly string[]; policyVersion: string; profileVersion: string }): string {
-  return sha256Hex(canonicalJson({ manifest: p.manifest, hotfix: p.hotfix, lookups: [...p.lookups], policyVersion: p.policyVersion, profileVersion: p.profileVersion }));
-}
 
 /** 앱 내장 승인 바 요약 표(ADR-021): 게이트 card → 요약 줄에 쓰는 fieldKey. 앱 업데이트로만 바뀐다. */
 export const APPROVAL_SUMMARIES: ReadonlyMap<string, readonly string[]> = new Map([
