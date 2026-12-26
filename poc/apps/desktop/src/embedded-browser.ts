@@ -28,6 +28,7 @@ interface Tab {
   targetId: string;
   openerId?: string;
   sessions: Set<string>;
+  drawn: boolean;
   gone: boolean;
 }
 
@@ -265,12 +266,19 @@ export class EmbeddedBrowser {
     this.policy(wc);
     this.quietDialogs(wc);
     wc.setBackgroundThrottling(false);
+    const drawn = new Promise<void>((r) => (wc as unknown as NodeJS.EventEmitter).once('ready-to-show', r));
     wc.debugger.attach('1.3');
     const loaded = adopt ? Promise.resolve() : wc.loadURL(url).catch(() => {});
     const { targetInfo } = (await wc.debugger.sendCommand('Target.getTargetInfo')) as { targetInfo: { targetId: string } };
-    const t: Tab = { view, wc, targetId: targetInfo.targetId, openerId, sessions: new Set(), gone: false };
+    const t: Tab = { view, wc, targetId: targetInfo.targetId, openerId, sessions: new Set(), drawn: false, gone: false };
     this.tabs.set(t.targetId, t);
     this.order.push(t);
+    void drawn.then(() => {
+      const typing = this.top()?.wc.isFocused() === true;
+      t.drawn = true;
+      this.layout();
+      if (typing) this.focus();
+    });
     wc.debugger.on('message', (_e, method: string, params: Json, sessionId?: string) => this.fromTab(t, method, params, sessionId));
     wc.debugger.on('detach', () => this.drop(t));
     wc.once('destroyed', () => this.drop(t));
@@ -431,7 +439,8 @@ export class EmbeddedBrowser {
   }
 
   private top(): Tab | undefined {
-    return this.order.filter((x) => !x.gone).at(-1);
+    const open = this.order.filter((x) => !x.gone);
+    return open.findLast((x) => x.drawn) ?? open.at(-1);
   }
 
   private drop(t: Tab): void {
