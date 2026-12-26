@@ -7,7 +7,7 @@ import { kstToday, type FakeInvoice } from './hometax-fake.ts';
 const show = (o: Outcome) => `end=${JSON.stringify(o.end)} steps=${o.steps.join(' ')} journal=${o.journal.join(',')}`;
 const commits = (o: Outcome) => o.actions.filter((a) => /^ATEETBAA002C0[458]$/.test(a));
 
-describe('수정세금계산서: 발급 직전에 홈택스 목록을 다시 읽는다. 홈택스에서 직접 고치거나 취소한 계산서를 또 고치지 않는다', () => {
+describe('수정세금계산서: 발급 직전에 홈택스 목록을 다시 읽는다. 홈택스에서 직접 고치거나 취소한 계산서를 또 고치지 않는다', { concurrency: 2 }, () => {
   const byHand = (total: number, n = 1): FakeInvoice => {
     const supply = Math.round(total / 1.1);
     const won = (x: number) => x.toLocaleString('en-US');
@@ -36,7 +36,7 @@ describe('수정세금계산서: 발급 직전에 홈택스 목록을 다시 읽
   });
 });
 
-describe('수정세금계산서: 승인 전에 홈택스 창을 맡긴 사이 사장님이 직접 취소했을 수 있다(ADR-042 결정 8)', () => {
+describe('수정세금계산서: 승인 전에 홈택스 창을 맡긴 사이 사장님이 직접 취소했을 수 있다(ADR-042 결정 8)', { concurrency: 2 }, () => {
   const noPreview: Scenario['patchIssue'] = (files) => dropButton(files, 'hometax.invoice.form.previewButton');
   const read = (db: Db) => ({
     ledger: db.prepare('SELECT state, reason, verify_ref AS ref FROM irreversible_log').all(),

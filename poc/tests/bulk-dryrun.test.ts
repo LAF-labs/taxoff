@@ -22,7 +22,7 @@ const rows = (n: number, writeDate = kstToday()): BulkStartRow[] => Array.from({
 const show = (o: Outcome) => `end=${JSON.stringify(o.end)} steps=${o.steps.join(' ')} journal=${o.journal.join(',')}`;
 const commits = (o: Outcome) => o.actions.filter((a) => /^ATEETBAA004C1[356]$/.test(a));
 
-describe('대량 발급 패키지: 가짜 홈택스 일괄발급 건조 실행(ADR-059 시험 목록, ADR-063)', () => {
+describe('대량 발급 패키지: 가짜 홈택스 일괄발급 건조 실행(ADR-059 시험 목록, ADR-063)', { concurrency: 2 }, () => {
   it('11건: 금고가 만든 파일 올리기 → 변환 목록 줄마다 대조 → 승인 한 번 → 확인창 건수와 합계 대조 → 서명 한 번 → 승인번호 11개', async () => {
     let repo: Array<{ state: string; approvalNo: string | null }> = [];
     const o = await realDryRun({ loggedIn: true, knobs: { renderDelayMs: 600 }, bulk: { rows: rows(11) }, maxMs: 120_000, afterRun: (db) => (repo = new BulkRepo(db).byRun('r1') as never) });
@@ -61,7 +61,7 @@ describe('대량 발급 패키지: 가짜 홈택스 일괄발급 건조 실행(A
     assert.deepEqual(commits(o), []);
   });
 
-  describe('승인 전에 홈택스 창을 맡긴 사이 사장님이 직접 발급했을 수 있다(ADR-042 결정 8)', () => {
+  describe('승인 전에 홈택스 창을 맡긴 사이 사장님이 직접 발급했을 수 있다(ADR-042 결정 8)', { concurrency: 2 }, () => {
     const turn = async (press: 'stop' | 'resume', byHand: boolean, more: Partial<Scenario> = {}) => {
       let etan = '';
       let last: unknown = null;

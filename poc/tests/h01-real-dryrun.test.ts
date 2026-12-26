@@ -11,7 +11,7 @@ const certThen = (a: 'confirm' | 'cancel') => (fx: HometaxFake) => {
   if (fx.state.stage === 'cert' && Date.now() - fx.state.certAt > 1500) fx.cert(a);
 };
 
-describe('H-01 실화면 패키지: 가짜 홈택스 건조 실행', () => {
+describe('H-01 실화면 패키지: 가짜 홈택스 건조 실행', { concurrency: 2 }, () => {
   it('로그아웃에서 시작: 로그인 화면 → 사람 로그인 → 건별발급 → alert → 미리보기 대조 → 게이트 → 확인 창 → 인증유형 → 인증서 창(사람) → 완료 창 → 목록 etan → PDF → 메일', async () => {
     const o = await realDryRun();
     assert.equal(o.end?.status, 'success', show(o));
