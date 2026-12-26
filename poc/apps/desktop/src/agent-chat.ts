@@ -404,8 +404,9 @@ const trendText = (today: string, call: { monthOffset: number; period: SummaryPe
   const than = !same ? label : n === 1 ? `${label} ${dayRange(same)}` : `${label} 같은 날`;
   const change = sale ? r.change.sales : r.change.purchase;
   if (!change) return `비교할 ${label} 자료가 없어요`;
-  if (!change.diff) return `${than}${fixJosa(than, '과')} 같아요`;
-  return `${than}보다 ${won(Math.abs(change.diff))} ${change.diff > 0 ? '많아요' : '적어요'}`;
+  const cardless = r.prev.cardless[sale ? 'sales' : 'purchase'] ? '카드 빼고 ' : '';
+  if (!change.diff) return `${cardless}${than}${fixJosa(than, '과')} 같아요`;
+  return `${cardless}${than}보다 ${won(Math.abs(change.diff))} ${change.diff > 0 ? '많아요' : '적어요'}`;
 };
 
 export const tableRow = (x: IssuedRow): TableRow => {
