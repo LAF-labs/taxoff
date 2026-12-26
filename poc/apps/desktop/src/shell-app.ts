@@ -742,12 +742,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   boardDayTimer.unref();
   bar.on('shown', (e: { band: boolean; height: number }) => {
     send({ type: 'bar', active: true, band: e.band, height: e.height });
-    if (embedded && browserAvailable) sendBrowserState();
+    if (embedded) sendBrowserState();
   });
   bar.on('layout', (e: { band: boolean; height: number }) => send({ type: 'bar-layout', band: e.band, height: e.height }));
   bar.on('hidden', (reason: string) => {
     send({ type: 'bar', active: false, reason });
-    if (embedded && browserAvailable) sendBrowserState();
+    if (embedded) sendBrowserState();
   });
   const settled = new Map<string, string>();
   runs.on('update', (run) => {

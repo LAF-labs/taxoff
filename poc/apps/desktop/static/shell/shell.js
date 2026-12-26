@@ -4007,7 +4007,10 @@ window.sax.onEvent((ev) => {
   if (ev.type === 'browser') {
     const wasLive = state.browser.available;
     state.browser = { shown: ev.shown === true, available: ev.available === true, runId: ev.runId ?? null, embedded: ev.embedded === true, width: Number(ev.width) || 0 };
-    if (state.browser.embedded && state.browser.width > 0) document.documentElement.style.setProperty('--l-browser', `${state.browser.width}px`);
+    if (state.browser.embedded) {
+      document.documentElement.style.setProperty('--l-browser', `${state.browser.width}px`);
+      document.body.classList.toggle('browser-no-room', state.browser.width === 0);
+    }
     const runShown = state.panel?.kind === 'run' && state.panel.id === state.browser.runId;
     const started = !wasLive && state.browser.available;
     if (started) {

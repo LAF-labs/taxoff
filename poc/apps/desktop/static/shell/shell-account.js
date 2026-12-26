@@ -16,7 +16,7 @@ const ERR = {
 };
 export const accountErrText = (code) => (code ? (ERR[code] ?? (code.startsWith('net.') ? '연결하지 못했어요. 인터넷 연결을 확인해 주세요' : '잠시 뒤에 다시 해 주세요')) : null);
 
-const { mark, spinner, ic, cta, mcard, art } = stage;
+const { mark, spinner, ic, cta, mcard, art, factArt } = stage;
 const head = (a, b, sub, attrs) => h('div', { class: 'acct-head', ...(attrs ?? {}) }, h('h1', { class: 'onb-h', id: 'acct-title' }, `${a} `, h('br'), b), sub ? h('p', { class: 'onb-line', ...(sub.attrs ?? {}) }, ...sub.kids) : null);
 const sub = (kids, attrs) => ({ kids: Array.isArray(kids) ? kids : [kids], attrs });
 const quiet = (label, onClick, act) => btn(label, onClick, 'sx-btn-quiet', { 'data-act': act });
@@ -103,7 +103,7 @@ export function wipeScreen(at, act) {
       : [head('이 PC를 새로', '준비하고 있어요', sub('잠시만 기다려 주세요'))];
   const side =
     at === 'warn'
-      ? art(
+      ? factArt(
           '발급 기록, 문서함, 거래처, 저장한 인증서 비밀번호, 홈택스 로그인은 지워지고 공동인증서는 남아요',
           mcard('is-roomy wipe-list', h('div', { class: 'sx-card-hd' }, ic('pc'), h('span', { class: 'sx-card-title' }, '이 PC')), ...WIPE_GONE.map(([n, l]) => row(n, l, '지워져요', 'is-gone')), h('i', { class: 'wipe-sep' }), row('shield', '공동인증서', '남아요', 'is-keep')),
         )
