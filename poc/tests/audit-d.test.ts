@@ -176,7 +176,7 @@ describe('audit-d: D4 사용자 동작 결속(N-27)', () => {
     for (const m of ['run.prepare', 'bulk.issue', 'billing.subscribe', 'secret.answer', 'docs.delete', 'counterparty.delete', 'account.delete']) assert.ok(refusedOnWakePress(m, {}), m);
     for (const m of ['shell.surface', 'counterparties.list', 'request.send', 'bank.overview', 'run.redraft']) assert.ok(!refusedOnWakePress(m, {}), m);
     assert.ok(!refusedOnWakePress('secret.answer', { reqId: 'r1', cancel: true }), '비밀번호 요청 [취소]');
-    assert.ok(!refusedOnWakePress('account.wipe', { confirm: false }), '지우기 [그만두기]');
+    assert.ok(!refusedOnWakePress('account.wipe', { confirm: false }), '지우기 [취소]');
     assert.ok(refusedOnWakePress('account.wipe', { confirm: true }), '지우고 로그인');
   });
 

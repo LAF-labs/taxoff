@@ -303,7 +303,7 @@ export function createBulk(ctx) {
       h(
         'article',
         { class: 'sx-card bk-appr' },
-        h('div', { class: 'sx-card-hd' }, titleWithIcon('doc', `세금계산서 ${s.ready}건`, 'wait'), h('span', { class: 'bk-state' }, '승인 대기')),
+        h('div', { class: 'sx-card-hd' }, titleWithIcon('doc', `세금계산서 ${s.ready}건`, 'wait')),
         h('p', { class: 'bk-sum' }, won(s.total)),
         h(
           'div',
@@ -320,7 +320,7 @@ export function createBulk(ctx) {
           { class: 'sx-actions' },
           btn('승인하고 발급', () => approve(b), 'sx-btn-approve', { 'data-act': 'bulk-approve' }),
           btn('자세히 보기', () => openDetail(b), '', { 'data-act': 'bulk-detail' }),
-          btn('중지', () => stop(b), '', { 'data-act': 'bulk-stop' }),
+          btn('취소', () => stop(b), '', { 'data-act': 'bulk-stop' }),
         ),
       ),
     );
@@ -429,7 +429,7 @@ export function createBulk(ctx) {
     const issue = btn('', () => {
       closeModal();
       askApproval(b);
-    }, 'sx-btn-primary sx-btn-lg', { 'data-act': 'bulk-list-issue' });
+    }, 'sx-btn-primary', { 'data-act': 'bulk-list-issue' });
     const excluded = h('span', { class: 'bk-foot-line' });
     const foot = actions(issue, excluded);
     const body = h('div', { class: 'bk-tbody', role: 'rowgroup' });
@@ -537,8 +537,8 @@ export function createBulk(ctx) {
     paintBody();
     const head = h('div', { class: 'bk-tr bk-th is-ro', role: 'row' }, h('span', {}, '거래처'), h('span', {}, '작성일'), h('span', {}, '품목'), h('span', { class: 'bk-n' }, '공급가액'), h('span', { class: 'bk-n' }, '부가세'), h('span', { class: 'bk-n' }, '합계'));
     const foot = actions(
-      btn('승인하고 발급', () => approve(b), 'sx-btn-approve sx-btn-lg', { 'data-act': 'bulk-detail-approve' }),
-      btn('고치기', () => openList(b, 'all'), 'sx-btn-lg', { 'data-act': 'bulk-fix' }),
+      btn('승인하고 발급', () => approve(b), 'sx-btn-approve', { 'data-act': 'bulk-detail-approve' }),
+      btn('고치기', () => openList(b, 'all'), '', { 'data-act': 'bulk-fix' }),
     );
     return bulkList(s.ready, [h('div', { class: 'bk-nums' }, numBox('공급가액', won(s.supply)), numBox('부가세', won(s.vat)), numBox('합계', won(s.total))), t.el], h('div', { class: 'bk-tbl', role: 'table', 'aria-label': '발급할 세금계산서' }, head, body), foot, { 'data-bulk-detail': b.id });
   }

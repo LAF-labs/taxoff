@@ -98,7 +98,7 @@ export function wipeScreen(at, act) {
       ? [
           head('다른 계정이 쓰던', 'PC예요', sub('로그인하면 이 PC의 기록이 지워져요')),
           errNote(act.error),
-          cta(primary('지우고 로그인', () => act.wipe(), 'account-wipe', act.busy), quiet('그만두기', () => act.keep(), 'account-wipe-cancel')),
+          cta(primary('지우고 로그인', () => act.wipe(), 'account-wipe', act.busy), quiet('취소', () => act.keep(), 'account-wipe-cancel')),
         ]
       : [head('이 PC를 새로', '준비하고 있어요', sub('잠시만 기다려 주세요'))];
   const side =
