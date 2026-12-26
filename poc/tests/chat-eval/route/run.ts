@@ -127,7 +127,28 @@ const TOOL_MAP: Record<string, [string, string, number]> = {
   counterparty_remark_set: ['task', 'counterparty', 0],
   setting_set: ['task', 'settings', 0],
   lock_now: ['task', 'settings', 0],
+  open_site: ['other', 'none', 0],
+  official_contact: ['other', 'none', 0],
+  memory_write: ['other', 'none', 0],
+  memory_forget: ['other', 'none', 0],
 };
+/** open_screen은 screen, card는 kind가 갈래를 정한다. */
+const OPEN_DOMAIN: Record<string, string> = {
+  issue_auth: 'auth', auth: 'auth', cert_password: 'auth',
+  bank: 'bank', deposit_match: 'bank',
+  devices: 'phone_link', phone_pair: 'phone_link',
+  counterparties: 'counterparty', counterparty_add: 'counterparty',
+  docs: 'cert_doc', document: 'cert_doc', document_delete: 'cert_doc',
+  receivables: 'records', report: 'records', activity: 'records', report_pdf: 'records',
+  inbox: 'none', browser: 'none', email: 'none', feedback: 'none',
+  business: 'settings', billing: 'settings', security_program: 'settings', lock: 'settings', notify: 'settings', general: 'settings', my_email: 'settings', pin_change: 'settings',
+};
+function toolRoute(name: string, args: { screen?: string; kind?: string }): [string, string, number] {
+  const domain = OPEN_DOMAIN[(name === 'open_screen' ? args.screen : name === 'card' ? args.kind : undefined) ?? ''];
+  const got: [string, string, number] | undefined = domain ? ['task', domain, 0] : TOOL_MAP[name];
+  if (!got) throw new Error(`route.tool_unmapped ${name}`);
+  return got;
+}
 const KIND_MAP: Record<string, [string, string]> = {
   smalltalk: ['smalltalk', 'none'],
   tax_advice: ['tax_advice', 'none'],
@@ -201,7 +222,7 @@ async function agent(c: RouteCase): Promise<RouteRow> {
   let corrects: number | null = 0;
   let advice: number | null = 0;
   const tool = call && call.name !== 'reply' ? String(call.name) : null;
-  if (tool) [act, domain, corrects] = TOOL_MAP[tool] ?? ['other', 'none', 0];
+  if (tool) [act, domain, corrects] = toolRoute(tool, JSON.parse(String(call!.arguments)) as { screen?: string; kind?: string });
   else {
     const text = call ? String(call.arguments) : (out.find((x) => x.type === 'message')?.content as Array<{ text?: string }> | undefined)?.[0]?.text;
     let kind: string;

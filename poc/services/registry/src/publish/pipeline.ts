@@ -259,26 +259,6 @@ export function engineLoadAll(pkgs: ReadonlyArray<{ name: string; raw: RawPackag
   return installed;
 }
 
-const manifestOf = (raw: RawPackage) => JSON.parse(Buffer.from(raw.manifest).toString('utf8')) as Manifest;
-
-async function publishedRaw(registry: RegistryClient, keyEpoch: number, id: string, version: string): Promise<RawPackage | null> {
-  const b = await registry.get(epochPath(keyEpoch, `/packages/${id}@${version}.sxp`));
-  if (!b) return null;
-  const d = decodeSxp(b);
-  return d.ok && d.sxp.kind === 'package' ? d.sxp.raw : err('publish.registry_doc_invalid', `${id}@${version}`);
-}
-
-async function publishedLookups(registry: RegistryClient, keyEpoch: number, index: RegistryIndex | null, manifests: readonly Manifest[]): Promise<Array<{ name: string; raw: RawPackage }>> {
-  const planned = new Set(manifests.map((m) => m.id));
-  const missing = new Map(manifests.flatMap((m) => m.lookupsUsed ?? []).filter((l) => !planned.has(l.id)).map((l) => [`${l.id}@${l.version}`, l]));
-  const out = [];
-  for (const [name, l] of missing) {
-    const raw = index?.entries.some((e) => e.id === l.id && e.version === l.version) ? await publishedRaw(registry, keyEpoch, l.id, l.version) : null;
-    out.push({ name, raw: raw ?? err('publish.lookup_missing', name) });
-  }
-  return out;
-}
-
 interface Source {
   dir: string;
   manifest: Manifest;
@@ -471,8 +451,11 @@ export async function prepare(o: PrepareOpts): Promise<Plan> {
 
   const srcs = order(o.sources.map((d) => readSource(o.src, d)));
   const publishedDigest = async (id: string, version: string): Promise<string | null> => {
-    const raw = await publishedRaw(o.registry, o.trust.keyEpoch, id, version);
-    return raw && manifestDigest(manifestOf(raw));
+    const b = await o.registry.get(at(`/packages/${id}@${version}.sxp`));
+    if (!b) return null;
+    const d = decodeSxp(b);
+    if (!d.ok || d.sxp.kind !== 'package') return err('publish.registry_doc_invalid', `${id}@${version}`);
+    return manifestDigest(JSON.parse(Buffer.from(d.sxp.raw.manifest).toString('utf8')) as Manifest);
   };
 
   const digests = new Map<string, string>();
@@ -508,8 +491,7 @@ export async function prepare(o: PrepareOpts): Promise<Plan> {
     verifySxp(sxp, { id: b.pkg.id, version: b.pkg.version }, o.rehearsalTrust, new Set(), o.now);
     return { name: b.pkg.name, raw };
   });
-  const lookups = (await publishedLookups(o.registry, o.trust.keyEpoch, index, built.map((b) => b.manifest))).map((l) => ({ ...l, raw: { ...l.raw, manifest: Buffer.from(JSON.stringify(o.rehearsalSign(manifestOf(l.raw)))) } }));
-  engineLoadAll([...lookups, ...rehearsal], o.rehearsalTrust, new Set(), o.now);
+  engineLoadAll(rehearsal, o.rehearsalTrust, new Set(), o.now);
   const changed = built.filter((b) => !b.pkg.published).map((b) => b.src);
   const recordings = o.replay ? await requireReplay(changed, o.replay) : [];
   if (o.realPass) await requireRealPass(changed, o.realPass, recordings, index, async (e) => {
@@ -667,10 +649,9 @@ export async function assemble(o: AssembleOpts): Promise<RegistryIndex> {
     const d = decodeSxp(sxp);
     if (!d.ok || d.sxp.kind !== 'package') return err('sxp.malformed', p.name);
     raws.push({ name: p.name, raw: d.sxp.raw });
-    const live = p.published ? current?.entries.find((e) => e.id === p.id && e.version === p.version) : undefined;
-    entries.push({ id: p.id, version: p.version, kind: info.kind, portal: info.portal, sxpDigest: sha(sxp), size: sxp.length, rolloutPercent: Math.max(plan.rolloutPercent, live?.rolloutPercent ?? 0), ...minAppOf(p.published ? live?.minAppVersion : plan.minAppVersion) });
+    entries.push({ id: p.id, version: p.version, kind: info.kind, portal: info.portal, sxpDigest: sha(sxp), size: sxp.length, rolloutPercent: plan.rolloutPercent, ...minAppOf(p.published ? current?.entries.find((e) => e.id === p.id && e.version === p.version)?.minAppVersion : plan.minAppVersion) });
   }
-  engineLoadAll([...(await publishedLookups(o.registry, o.trust.keyEpoch, o.carry === false ? null : current, raws.map((r) => manifestOf(r.raw)))), ...raws], o.trust, revoked, o.now);
+  engineLoadAll(raws, o.trust, revoked, o.now);
 
   const newIds = new Set(entries.map((e) => e.id));
   const staged = plan.rolloutPercent < 100;
