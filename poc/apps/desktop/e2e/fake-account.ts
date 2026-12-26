@@ -26,7 +26,7 @@ export function fakeAccount() {
     billing: async () => ({ entitlement: { state: 'trial' as const, until: null }, subscription: null }),
     billingCheckout: async () => ({ checkoutUrl: 'https://tax.laf-co.com/v1/billing/card?ref=cus_aaaaaaaaaaaaaaaaaaaaaaaa' }),
     billingCancel: async () => {},
-    billingRefund: async () => ({ amountKrw: 0, settled: true }),
+    billingRefund: async () => ({ amountKrw: 0 }),
     devices: async () => [],
     stopDevice: async () => ({ deleteAfter: Date.now() + 30 * 86_400_000 }),
     leaveDevice: async () => {},

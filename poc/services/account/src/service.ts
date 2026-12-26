@@ -811,17 +811,17 @@ export class AccountService {
     this.kickNotices();
   }
 
-  private async refundQuote(accountId: string, sub: { last_payment_key: string | null; last_paid_at: number | null; last_paid_amount: number | null; renew_at: number | null }): Promise<{ refundableUntil: number; amountKrw: number } | null> {
+  private async refundQuote(accountId: string, sub: { last_payment_key: string | null; last_paid_at: number | null; last_paid_amount: number | null; renew_at: number | null }): Promise<{ refundableUntil: number; amountKrw: number; state?: 'refunding' | 'refused' } | null> {
     if (!sub.last_payment_key || sub.last_paid_at === null || sub.last_paid_amount === null || sub.renew_at === null) return null;
     const paidAt = Number(sub.last_paid_at);
     const until = paidAt + BILLING.refundWindowMs;
+    const pay = await this.db.one<{ status: string; refund_amount: number | null; refund_tries: number }>('SELECT status, refund_amount, refund_tries FROM payments WHERE payment_key = $1', [sub.last_payment_key]);
+    if (pay?.status === 'refunding') return { refundableUntil: until, amountKrw: Number(pay.refund_amount), state: 'refunding' };
     if (this.now() >= until) return null;
-    const asked = await this.db.one<{ refund_amount: number }>("SELECT refund_amount FROM payments WHERE payment_key = $1 AND status = 'refunding'", [sub.last_payment_key]);
-    if (asked) return { refundableUntil: until, amountKrw: Number(asked.refund_amount) };
     const paid = Number(sub.last_paid_amount);
     const periodDays = Math.max(1, Math.round((Math.min(Number(sub.renew_at), addMonthKst(paidAt)) - paidAt) / MS.D));
     const usedDays = (await this.d.usedDays?.(accountId, paidAt)) ?? 0;
-    return { refundableUntil: until, amountKrw: Math.max(0, paid - Math.ceil((paid * usedDays) / periodDays)) };
+    return { refundableUntil: until, amountKrw: Math.max(0, paid - Math.ceil((paid * usedDays) / periodDays)), ...(Number(pay?.refund_tries ?? 0) ? { state: 'refused' as const } : {}) };
   }
 
   async refundSubscription(s: BillingCaller): Promise<{ amountKrw: number; state: 'refunded' | 'refunding' }> {

@@ -11,7 +11,7 @@ export interface AccountLogin {
 
 export interface BillingView {
   entitlement: { state: 'trial' | 'paid' | 'none'; until: number | null };
-  subscription: { status: 'pending' | 'active' | 'past_due' | 'canceled'; renewAt: number | null; amountKrw: number; refund: { refundableUntil: number; amountKrw: number } | null } | null;
+  subscription: { status: 'pending' | 'active' | 'past_due' | 'canceled'; renewAt: number | null; amountKrw: number; refund: { refundableUntil: number; amountKrw: number; state: 'refunding' | 'refused' | null } | null } | null;
 }
 
 /** 거래처에 보내는 세금계산서 PDF 메일(대표 결정 2026-11-24, services/account/API.md). pdf는 PDF 바이트. */
@@ -41,7 +41,7 @@ export interface AccountClient {
   billing(auth: DeviceAuth): Promise<BillingView>;
   billingCheckout(auth: DeviceAuth): Promise<{ checkoutUrl: string }>;
   billingCancel(auth: DeviceAuth): Promise<void>;
-  billingRefund(auth: DeviceAuth): Promise<{ amountKrw: number; settled: boolean }>;
+  billingRefund(auth: DeviceAuth): Promise<{ amountKrw: number }>;
   enrollPhone(auth: DeviceAuth, b: { deviceId: string; role: 'mobile'; platform: 'ios' | 'android'; name: string; Sx: string; Vx: string; roomId: string }): Promise<void>;
   devices(auth: DeviceAuth): Promise<ServerDevice[]>;
   /** 이 계정의 다른 기기를 멈춘다. 정해진 날 뒤 목록에서 빠진다. */

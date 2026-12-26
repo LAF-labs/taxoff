@@ -377,14 +377,15 @@ describe('청약철회 환불·유료 기능 권리(체험 1달)', () => {
 
   it('PG 답을 못 받은 환불은 refunding이고, 다시 불러도 그사이 더 써도 처음 정한 금액과 같은 멱등키다. 거절이면 실패로 알린다', async () => {
     const s = await login(e, 'unsure@example.com');
+    const paidAt = e.clock.now();
     const { ref } = await subscribe(e, s);
     e.clock.advance(3 * D);
     e.pg.nextRefund.push({ ok: false, uncertain: true, code: 'network' });
     const r = await e.req('POST', '/v1/billing/refund', { headers: bearer(await login(e, 'unsure@example.com')) });
-    assert.deepEqual([r.status, r.json], [200, { amountKrw: 19900, state: 'refunding' }]);
+    assert.deepEqual([r.status, r.json], [202, { amountKrw: 19900 }]);
     assert.equal((await st(e, ref)).status, 'active');
     usedDays = async () => 1;
-    assert.equal(((await e.svc.subscription(await session(ref)))!.refund as { amountKrw: number }).amountKrw, 19900);
+    assert.deepEqual((await e.svc.subscription(await session(ref)))!.refund, { refundableUntil: paidAt + 7 * D, amountKrw: 19900, state: 'refunding' });
     assert.deepEqual(await e.svc.refundSubscription(await session(ref)), { amountKrw: 19900, state: 'refunded' });
     assert.deepEqual(e.pg.refunds[0], e.pg.refunds[1]);
 
@@ -392,6 +393,7 @@ describe('청약철회 환불·유료 기능 권리(체험 1달)', () => {
     e.pg.nextRefund.push({ ok: false, uncertain: false, code: 'NOT_CANCELABLE_PAYMENT' });
     await assert.rejects(e.svc.refundSubscription(await session(ref2)), /account.refund_failed/);
     assert.equal((await st(e, ref2)).status, 'active');
+    assert.equal(((await e.svc.subscription(await session(ref2)))!.refund as { state: string }).state, 'refused');
   });
 
   it('체험 중 첫 구독: 오늘은 결제 없음, 체험 끝나는 날 첫 결제, 체험 중 해지하면 결제 없음', async () => {

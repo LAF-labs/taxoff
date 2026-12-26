@@ -159,7 +159,7 @@ export function cloudPorts(o: CloudPortsOptions): CloudPorts {
       if (rf && (!int(rf.refundableUntil) || !int(rf.amountKrw))) shape();
       return {
         entitlement: { state: e.state as 'trial' | 'paid' | 'none', until: e.until as number | null },
-        subscription: sub ? { status: sub.status as 'pending' | 'active' | 'past_due' | 'canceled', renewAt: sub.renewAt as number | null, amountKrw: sub.amountKrw as number, refund: rf ? { refundableUntil: rf.refundableUntil as number, amountKrw: rf.amountKrw as number } : null } : null,
+        subscription: sub ? { status: sub.status as 'pending' | 'active' | 'past_due' | 'canceled', renewAt: sub.renewAt as number | null, amountKrw: sub.amountKrw as number, refund: rf ? { refundableUntil: rf.refundableUntil as number, amountKrw: rf.amountKrw as number, state: rf.state === 'refunding' || rf.state === 'refused' ? rf.state : null } : null } : null,
       };
     },
     async billingCheckout(auth) {
@@ -174,9 +174,9 @@ export function cloudPorts(o: CloudPortsOptions): CloudPorts {
     },
     async billingRefund(auth) {
       const url = `${accountOrigin}/v1/billing/refund`;
-      const b = (await call('POST', url, [200], { headers: await authed(auth, 'POST', url), body: {} })) as Record<string, unknown> | null;
+      const b = (await call('POST', url, [200, 202], { headers: await authed(auth, 'POST', url), body: {} })) as Record<string, unknown> | null;
       if (!isObj(b) || !int(b.amountKrw)) shape();
-      return { amountKrw: (b as Record<string, unknown>).amountKrw as number, settled: (b as Record<string, unknown>).state !== 'refunding' };
+      return { amountKrw: (b as Record<string, unknown>).amountKrw as number };
     },
     async enrollPhone(auth, x) {
       const url = `${accountOrigin}/v1/devices/enroll`;
