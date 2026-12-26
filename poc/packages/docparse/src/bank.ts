@@ -8,13 +8,13 @@ export const BANK_ROLES: readonly BankRole[] = ['date', 'time', 'in', 'out', 'am
 const RULES: RoleRule<BankRole>[] = [
   { role: 'balance', any: ['거래후잔액', '잔액', '잔고'] },
   { role: 'counter_account', any: ['상대계좌번호', '상대계좌', '상대방계좌', '입금계좌번호', '출금계좌번호'] },
-  { role: 'in', any: ['맡기신금액', '입금액', '입금금액', '받은금액', '입금'], not: ['입금자', '입금인', '입금처', '계좌', '은행', '보낸'] },
-  { role: 'out', any: ['찾으신금액', '출금액', '출금금액', '지급', '보낸금액', '출금'], not: ['출금자', '출금처', '지급인', '지급처', '계좌', '은행'] },
+  { role: 'in', any: ['맡기신금액', '입금액', '입금금액', '받은금액', '입금'], not: ['입금자', '입금인', '입금처', '계좌', '은행', '보낸', '구분', '출금'] },
+  { role: 'out', any: ['찾으신금액', '출금액', '출금금액', '지급', '보낸금액', '출금'], not: ['출금자', '출금처', '지급인', '지급처', '계좌', '은행', '구분', '입금', '입출금'] },
   { role: 'date', any: ['거래일시', '거래일자', '거래날짜', '거래일', '일시', '일자', '날짜'], not: ['시간'] },
   { role: 'time', any: ['거래시간', '거래시각', '시간', '시각'] },
   { role: 'payer', any: ['기재내용', '입금자명', '입금자', '입금인', '보낸분받는분', '보낸분', '받는분', '의뢰인', '송금인', '상대방', '거래상대', '예금주', '통장표시', '거래내용', '내용'] },
   { role: 'memo', any: ['적요', '거래구분', '거래종류', '거래유형', '메모', '비고'] },
-  { role: 'kind', any: ['입출금구분', '입출구분', '입지구분', '구분'] },
+  { role: 'kind', any: ['구분', '입출금', '입금/출금', '입금출금'], not: ['금액'] },
   { role: 'amount', any: ['거래금액', '금액'], not: ['잔액'] },
 ];
 
@@ -154,20 +154,44 @@ function detect(out: SheetOutput): { sheet: SheetTable; headerRow: number; colum
   for (const sheet of out.sheets) {
     if (sheet.hidden) continue;
     for (let r = 0; r < Math.min(sheet.rows.length, 40); r++) {
-      const used = new Set<BankRole>();
-      const columns: BankColumn[] = [];
-      (sheet.rows[r] ?? []).forEach((c, i) => {
-        if (typeof c !== 'string') return;
-        const rule = roleOf(c, RULES);
-        if (!rule || used.has(rule.role)) return;
-        used.add(rule.role);
-        columns.push({ role: rule.role, index: i, header: c.slice(0, 80) });
-      });
-      if (!used.has('date') || !(used.has('in') || used.has('out') || used.has('amount'))) continue;
+      const columns = columnsOf(sheet.rows[r] ?? []);
+      const has = (...roles: BankRole[]) => columns.some((c) => roles.includes(c.role));
+      if (!has('date') || !has('in', 'out', 'amount')) continue;
       if (!best || columns.length > best.columns.length) best = { sheet, headerRow: r, columns };
     }
   }
-  return best;
+  if (!best) return null;
+  const kind = kindByCells(best);
+  return kind !== undefined ? { ...best, columns: columnsOf(best.sheet.rows[best.headerRow]!, kind) } : best;
+}
+
+function columnsOf(head: Cell[], kind?: number): BankColumn[] {
+  const columns: BankColumn[] = [];
+  head.forEach((c, i) => {
+    if (typeof c !== 'string') return;
+    const role = i === kind ? 'kind' : roleOf(c, RULES)?.role;
+    if (!role || (role === 'kind' && kind !== undefined && i !== kind) || columns.some((x) => x.role === role)) return;
+    columns.push({ role, index: i, header: c.slice(0, 80) });
+  });
+  return columns;
+}
+
+const KIND_HEAD = /^(?:거래|입출금?)?(?:구분|종류|유형)$/;
+const NOTE_HEAD = /^적요$/;
+
+function kindByCells({ sheet, headerRow, columns }: { sheet: SheetTable; headerRow: number; columns: BankColumn[] }): number | undefined {
+  const amount = columns.find((c) => c.role === 'amount');
+  if (!amount || columns.some((c) => c.role === 'in' || c.role === 'out')) return undefined;
+  const paid = sheet.rows.slice(headerRow + 1).filter((row) => !isTotalRow(row) && !!parseWon(row[amount.index] ?? null));
+  if (paid.some((row) => parseWon(row[amount.index] ?? null)! < 0)) return undefined;
+  const told = (i: number) => paid.filter((row) => directionOfKind(row[i]) !== null).length;
+  const tellsOut = (i: number) => paid.some((row) => directionOfKind(row[i]) === 'out');
+  const heads = (sheet.rows[headerRow] ?? []).map((c) => compact(cellText(c)));
+  const byName = columns.find((c) => c.role === 'kind')?.index;
+  const kinds = heads.flatMap((h, i) => (i === byName || (KIND_HEAD.test(h) && tellsOut(i)) ? [i] : []));
+  if (kinds.some(told)) return kinds.sort((a, b) => told(b) - told(a))[0];
+  const note = heads.findIndex((h) => NOTE_HEAD.test(h));
+  return note >= 0 && paid.length && told(note) === paid.length ? note : undefined;
 }
 
 const balanceChains = (xs: BankRow[]): boolean =>

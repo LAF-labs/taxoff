@@ -51,7 +51,8 @@ describe('shell-app: 바쁠 때 [중지] 없이 바꾸거나 이어서 준비한
   });
   it('같은 거래처의 승인 전 준비는 멈추고 바꾸고, 그 밖에는 앞 건이 끝나면 이어서 시작한다', () => {
     assert.match(src, /runs\.replaceable\(active\.id\) && active\.counterparty\.id === d\.counterparty\.id/);
-    assert.match(src, /runs\.stop\(active\.id\)/);
+    assert.match(src, /stopReplaced\(active\.id\);/);
+    assert.match(src, /const stopReplaced = [\s\S]{0,120}runs\.stop\(id\)/);
     assert.match(src, /if \(!nextUp \|\| runs\.anyActive\(\)\) return;/);
   });
   it('사장님께 [중지]를 누르라는 말이 없다', () => {

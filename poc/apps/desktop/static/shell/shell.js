@@ -1674,7 +1674,9 @@ function renderRun(run) {
     const mates = [...state.runs.values()].filter((x) => x.batch?.id === run.batch.id && x.id !== run.id);
     const all = [...mates, run].sort((a, b) => a.batch.index - b.batch.index);
     const el = batchCard(all, cardAct);
-    const old = chat.thread.querySelector(`[data-batch="${run.batch.id}"]`) ?? chat.thread.querySelector(`[data-run="${run.id}"]`);
+    const alone = [...chat.thread.querySelectorAll(`[data-run="${run.id}"]`)].find((x) => !x.closest('[data-batch]'));
+    const old = chat.thread.querySelector(`[data-batch="${run.batch.id}"]`) ?? alone;
+    if (alone !== old) alone?.remove();
     if (old) old.replaceWith(el);
     else appendThread(el);
     if (old && (chat.thread.lastElementChild === el || run.status === 'waiting')) followEnd(wasNear);

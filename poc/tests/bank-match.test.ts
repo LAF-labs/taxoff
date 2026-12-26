@@ -65,6 +65,14 @@ describe('은행 거래내역 파일 읽기(docparse bank-v1)', () => {
   it('금액 한 칸 + 구분 칸, 모르는 서식은 사람이 고른 열(mapping)로 읽는다', () => {
     const r = parseBankStatement(sheet([['일자', '구분', '거래금액', '상대'], ['2026.11.07', '입금', '700,000', '다상사'], ['2026.11.07', '출금', '20,000', '가게']]));
     assert.deepEqual(r.rows.map((x) => [x.direction, x.amount]), [['in', 700_000], ['out', 20_000]]);
+    for (const head of ['거래구분', '거래종류', '입출금구분', '입금/출금', '적요']) {
+      const p = parseBankStatement(sheet([['일자', head, '거래금액', '잔액'], ['2026.11.07', '입금', '700,000', '1,000,000'], ['2026.11.07', '출금', '20,000', '980,000']]));
+      assert.deepEqual(p.rows.map((x) => [x.direction, x.amount]), [['in', 700_000], ['out', 20_000]], head);
+    }
+    const two = parseBankStatement(sheet([['일자', '입금/출금', '거래구분', '거래금액'], ['2026.11.07', '출금', '카드', '20,000'], ['2026.11.07', '입금', '이자입금', '300'], ['2026.11.08', '입금', '타행이체', '700,000']]));
+    assert.deepEqual(two.rows.map((x) => [x.direction, x.amount]), [['out', 20_000], ['in', 300], ['in', 700_000]]);
+    const allIn = parseBankStatement(sheet([['일자', '거래유형', '거래금액'], ['2026.11.07', '이자입금', '300'], ['2026.11.08', '급여', '700,000']]));
+    assert.deepEqual([allIn.totals.in, allIn.skipped], [700_300, 0]);
     const odd = sheet([['A', 'B', 'C', 'D'], ['2026/11/08', 'x', '45,000', '라상회']]);
     assert.ok(parseBankStatement(odd).warnings.includes('header_not_found'));
     const m = parseBankStatement(odd, { sheet: 'Sheet1', headerRow: 0, columns: { date: 0, in: 2, payer: 3 } });

@@ -1,5 +1,5 @@
 import type http from 'node:http';
-import { Logger, openFromEnv, openSqlite, requestListener, restorePath, safeEqual, serviceEnv } from '@sax/svc-shared';
+import { Logger, openFromEnv, openSqlite, requestListener, requestUrl, restorePath, safeEqual, serviceEnv } from '@sax/svc-shared';
 import { TransparencyLog, logSigningKey } from './log.ts';
 import { epochRouters, parseTrustRoots } from './main.ts';
 import { resignAll, type ResignReport } from './resign.ts';
@@ -78,7 +78,7 @@ export function registryFunction(rawEnv: NodeJS.ProcessEnv = process.env, deps: 
   return async (req, res) => {
     const restored = restorePath(req.url);
     if (!restored) return reply(res, 404, { error: 'request.not_found' });
-    const u = new URL(restored, 'http://fn.invalid');
+    const u = requestUrl(restored);
     if (!registryFunctionPath(req.method ?? 'GET', u.pathname)) return reply(res, 404, { error: 'request.not_found' });
     const b = await get();
     if (!b) return reply(res, 503, { error: 'registry.unavailable' });

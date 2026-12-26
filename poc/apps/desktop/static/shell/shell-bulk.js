@@ -340,6 +340,8 @@ export function createBulk(ctx) {
     if (b.starting) return;
     closeModal();
     b.starting = true;
+    const cards = [b.cardEl, b.approvalEl];
+    for (const el of cards) el.inert = true;
     let r;
     try {
       r = await ctx.call('bulk.issue', { rows: JSON.stringify(issuePayload(b)), ...(b.again ? { again: true } : {}) });
@@ -355,6 +357,7 @@ export function createBulk(ctx) {
       return;
     } finally {
       b.starting = false;
+      for (const el of cards) el.inert = false;
     }
     if (r?.kind === 'status') {
       const sent = b.rows.filter((x) => x.on);
