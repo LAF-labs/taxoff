@@ -48,6 +48,8 @@ export function ariaHead(snapshot: string): { role: string; name: string } {
   return { role: m[1]!, name: m[2] === undefined ? '' : (JSON.parse(`"${m[2]}"`) as string) };
 }
 
+const withoutHash = (url: string): string => url.split('#')[0]!;
+
 export class PlaywrightPageReader implements PageReader {
   private readonly page: Page;
   private readonly held = new Map<string, Held>();
@@ -55,6 +57,9 @@ export class PlaywrightPageReader implements PageReader {
   private readonly timeoutMs: number;
 
   private readonly inflight = new Set<Request>();
+  private move: Request | null = null;
+  /** 지금 화면을 연 요청. 이 리더가 생긴 뒤 화면이 바뀌지 않았으면 null. */
+  document: Request | null = null;
 
   constructor(page: Page, o: { timeoutMs?: number } = {}) {
     this.page = page;
@@ -62,15 +67,38 @@ export class PlaywrightPageReader implements PageReader {
     page.on('request', this.onRequest);
     page.on('requestfinished', this.onRequestDone);
     page.on('requestfailed', this.onRequestDone);
+    page.on('framenavigated', this.onNavigated);
+    page.on('framedetached', this.leave);
   }
 
-  private readonly onRequest = (r: Request): void => void this.inflight.add(r);
-  private readonly onRequestDone = (r: Request): void => void this.inflight.delete(r);
+  private readonly onRequest = (r: Request): void => {
+    this.inflight.add(r);
+    if (r.isNavigationRequest() && r.frame() === this.page.mainFrame()) this.move = r;
+  };
+  private readonly onRequestDone = (r: Request): void => {
+    this.inflight.delete(r);
+    if (this.move === r) this.move = null;
+  };
+  /** framenavigated는 pushState와 #에도 온다. 답을 받고 아직 읽는 중인 이동의 주소가 되었을 때만 새 문서다. */
+  private readonly onNavigated = (f: Frame): void => {
+    const { move } = this;
+    if (f !== this.page.mainFrame() || !move?.existingResponse() || withoutHash(move.url()) !== withoutHash(f.url())) return;
+    this.leave(f);
+    this.inflight.add(move);
+    this.document = move;
+    this.move = null;
+  };
+  /** 떠난 화면의 열린 요청은 끝났다는 알림이 오지 않는다. */
+  private readonly leave = (f: Frame): void => {
+    for (const r of this.inflight) if (r.frame() === f) this.inflight.delete(r);
+  };
 
   async dispose(): Promise<void> {
     this.page.off('request', this.onRequest);
     this.page.off('requestfinished', this.onRequestDone);
     this.page.off('requestfailed', this.onRequestDone);
+    this.page.off('framenavigated', this.onNavigated);
+    this.page.off('framedetached', this.leave);
     await this.release();
   }
 
