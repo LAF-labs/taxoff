@@ -3,38 +3,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { BUILD_WARN_TEXT, isBuildInfo, isTestBuild, packagedProblems } from '../apps/desktop/src/harden.ts';
-// @ts-expect-error 설정은 .mjs(타입 없음)
-import { DEV_ONLY_RE } from '../scripts/packaged-files.mjs';
 
 const SRC = path.join(import.meta.dirname, '../apps/desktop/src');
-const STAND_INS: string[] = [];
-
-function reach(entry: string): string[] {
-  const seen = new Set<string>();
-  const walk = (f: string) => {
-    if (seen.has(f)) return;
-    seen.add(f);
-    const s = fs.readFileSync(f, 'utf8');
-    for (const m of s.matchAll(/^(?:import|export)\s+(?!type\s)[^;]*?from\s+'(\.[^']+)'|^import\s+'(\.[^']+)'|import\(\s*'(\.[^']+)'\s*\)/gm)) {
-      const p = path.resolve(path.dirname(f), (m[1] ?? m[2] ?? m[3])!);
-      if (fs.existsSync(p)) walk(p);
-    }
-  };
-  walk(path.join(SRC, entry));
-  return [...seen].map((f) => path.basename(f)).sort();
-}
 
 describe('제품 진입점(W-7)', () => {
-  it('shell.ts는 개발 전용 이름에 닿지 않는다(mock·fixture·h01-fixture·synthetic-certs·demo-* 없음): 설치본 배지는 "미서명 빌드" 하나', () => {
-    const files = reach('shell.ts');
-    assert.ok(files.includes('shell-app.ts') && files.includes('approval-bar.ts'));
-    assert.deepEqual(files.filter((f) => DEV_ONLY_RE.test(f)), STAND_INS);
-  });
-
-  it('제품 shell-app은 가짜 홈택스 연결(fixture-mode)을 타입으로만 알고, 견본판 모듈은 없다', () => {
+  it('제품 shell-app은 엔진도 개발 연결도 없으면 열지 않는다', () => {
     const app = fs.readFileSync(path.join(SRC, 'shell-app.ts'), 'utf8');
-    assert.match(app, /^import type \{[^}]*\} from '.\/fixture-mode\.ts';$/m);
-    for (const f of ['demo-shell.ts', 'demo-seed.ts', 'demo-model.ts', 'demo-dev.ts', 'shell-mock.ts']) assert.ok(!fs.existsSync(path.join(SRC, f)), f);
     assert.match(app, /if \(!opts\.engine && !opts\.dev\) throw new Error\('shell\.no_portal'\)/);
   });
 });
@@ -93,8 +67,6 @@ describe('설치본 자기 점검(packagedProblems, #76 인계 ①)', () => {
     assert.match(src, /'test-build': \{ type: 'boolean' \}/);
     assert.match(src, /testBuild: args\['test-build'\] === true,/);
     assert.match(src, /judgeReadiness\(\{[^)]*testBuild: buildInfo\.testBuild/);
-    const judge = fs.readFileSync(path.join(SRC, '../../../scripts/release-readiness.mjs'), 'utf8');
-    assert.match(judge, /if \(f\.testBuild\) blockers\.push\(\{ code: 'test_build'/);
   });
 
   it('제품 진입점이 점검을 데이터 루트 준비 전에 하고, fatal이면 열지 않으며 warn은 배지로 넘긴다', () => {

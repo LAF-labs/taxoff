@@ -160,8 +160,6 @@ describe('급여 기능 켜기(쓰는 사장님만, ADR-034 결정 8)', () => {
 
 describe('배선(추가만)', () => {
   it('main 전용(렌더러 목록 밖), entry가 BundleService로 보낸다', () => {
-    assert.deepEqual([...PAYROLL_EMPLOYEE_READ_QUERIES], ['db.query.payroll.carryOver', 'db.query.payroll.enabled']);
-    assert.deepEqual([...PAYROLL_EMPLOYEE_COMMANDS], ['payroll.addEmployee', 'payroll.updateEmployee', 'payroll.setEnabled']);
     const others = new Set<string>([...READ_QUERIES, ...COMMANDS, ...MAIN_ONLY, ...PAYROLL_MAIN_ONLY, ...PAYROLL_READ_QUERIES, ...PAYROLL_COMMANDS]);
     for (const m of [...PAYROLL_EMPLOYEE_READ_QUERIES, ...PAYROLL_EMPLOYEE_COMMANDS]) assert.ok(!others.has(m), m);
     assert.match(entry, /for \(const m of \[\.\.\.PAYROLL_EMPLOYEE_READ_QUERIES, \.\.\.PAYROLL_EMPLOYEE_COMMANDS\]\) \{\n\s+PAYROLL\.add\(m\);\n\s+ALLOWED\.add\(m\);\n\}/);

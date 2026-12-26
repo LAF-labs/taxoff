@@ -5,7 +5,6 @@ import { describe, it } from 'node:test';
 import { Tiktoken } from 'js-tiktoken/lite';
 import o200k from 'js-tiktoken/ranks/o200k_base';
 import {
-  CHAT_PHONE_MAX_TURNS,
   CHAT_PHONE_TOOLS,
   PHONE_PREFIX_EST_TOKENS,
   PHONE_TOOL_ARGS,
@@ -55,17 +54,13 @@ describe('chat-core: 금액·날짜 표기와 엔진 재수출', () => {
 
   it('엔진이 다시 내보내는 규칙은 chat-core의 것 그대로다(PC와 폰이 같은 함수)', async () => {
     const core = await import('@sax/chat-core');
-    for (const k of ['chatInput', 'chatMaskSpans', 'emailFragmentRes', 'gluedName', 'numberShaped', 'parseKrw', 'typoAliases', 'unsafeText', 'chatAdviceMentioned', 'chatSecretShaped'] as const) {
+    for (const k of ['chatInput', 'chatMaskSpans', 'emailFragmentRes', 'gluedName', 'parseKrw', 'typoAliases', 'unsafeText', 'chatAdviceMentioned', 'chatSecretShaped'] as const) {
       assert.equal((engine as Record<string, unknown>)[k], (core as Record<string, unknown>)[k], k);
     }
   });
 });
 
 describe('chat-core: 툴셋 정의와 같은 판정', () => {
-  it('턴 상한은 게이트웨이 툴셋과 같다', () => {
-    assert.equal(CHAT_PHONE_MAX_TURNS, CHAT_PHONE.maxTurns);
-  });
-
   it('도구 인자 검사(PHONE_TOOL_ARGS)는 표의 JSON 스키마(Ajv)와 같은 판정이다', () => {
     const ajv = new Ajv2020({ strict: false });
     const samples: unknown[] = [

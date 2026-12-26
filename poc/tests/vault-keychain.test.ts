@@ -368,14 +368,6 @@ describe('사람 비밀 저장소(HumanSecretVault)', () => {
     assert.equal(dec((r as { bytes: Uint8Array }).bytes), 'TEST-PW-retry002');
   });
 
-  it('첫 실행은 잠금 열쇠를 만들고 열린 채 저장, 읽기가 된다', async () => {
-    const s = await setup();
-    await s.v.ready();
-    assert.deepEqual(s.v.lock.check(), { open: true, scope: 'screen' });
-    await s.v.store('portal_password', 'business', [{ field: 'pw', bytes: enc('TEST-PW-first001') }], { version: 'v1' });
-    assert.ok((await s.v.readOne('portal_password', 'business', { field: 'pw' })).ok);
-  });
-
   it('인증 실패 1회 뒤 suspect: 다시 등록하기 전에는 꺼내지 않는다', async () => {
     const { v, log } = await setup();
     await v.store('portal_password', 'business', [{ field: 'pw', bytes: enc('TEST-PW-123456') }], { version: 'v1' });

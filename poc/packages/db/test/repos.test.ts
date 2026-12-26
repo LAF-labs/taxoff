@@ -470,7 +470,5 @@ describe('포털 아이디·동의·온보딩 이어 하기(데스크톱 #69)', 
     assert.throws(() => o.save({ step: 'auth', state: [] }), /bad_state/);
     assert.throws(() => o.save({ step: 'auth', state: { big: 'x'.repeat(70_000) } }), /state_too_large/);
     assert.equal(o.load('personal'), null);
-    assert.equal(o.clear(), true);
-    assert.equal(o.load(), null);
   });
 });

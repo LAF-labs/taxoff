@@ -35,10 +35,6 @@ export class RemoteKillSwitch {
     this.#onChange = onChange;
   }
 
-  current(): RemoteKill | null {
-    return this.#now;
-  }
-
   ready(): Promise<RemoteKill> {
     return this.#now ? Promise.resolve(this.#now) : this.refresh();
   }

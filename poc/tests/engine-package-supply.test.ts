@@ -6,7 +6,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { openDatabase, type Db } from '@sax/db';
 import {
-  appVersionAllows, egressRegistryFetch, registryPaths, fixturePortal, HOMETAX_PORTAL, installedIrSource, memoryRegistryStore, packagePath, portalLookupDefs, PRODUCT_PACKAGES, REGISTRY_PATHS, RegistrySync, settingsRegistryStore,
+  appVersionAllows, egressRegistryFetch, registryPaths, fixturePortal, HOMETAX_PORTAL, installedIrSource, memoryRegistryStore, packagePath, PRODUCT_PACKAGES, REGISTRY_PATHS, RegistrySync, settingsRegistryStore,
   type RegistryFetch, type StoredPackage, type TrustPin,
 } from '@sax/engine';
 import { decodeSxp, encodeSxp, manifestDigest, sha256Hex, type PackageFiles, type RevokedKeys } from '@sax/engine/core';
@@ -126,16 +126,6 @@ describe('패키지 공급: 받기(가짜 레지스트리, 로더 전체 검증 
     assert.ok(!s.reg.calls.some((c) => c.endsWith('.sxp')));
   });
 
-  it('제품 엔진(dist, fixture 관문 닫힘)도 같은 샘플을 받아 로드한다. 제품이 받는 id는 H-01', async () => {
-    const dist = (await import(new URL('../packages/engine/dist/registry-sync.js', import.meta.url).href)) as { RegistrySync: typeof RegistrySync; PRODUCT_PACKAGES: typeof PRODUCT_PACKAGES };
-    assert.equal(dist.PRODUCT_PACKAGES.h01, ID);
-    const reg = fakeRegistry(sampleFiles());
-    const sync = new dist.RegistrySync({ trust: TRUST, fetch: reg.fetch, store: memoryRegistryStore(), packages: { ids: [dist.PRODUCT_PACKAGES.h01] }, now: () => SAMPLE_NOW });
-    assert.deepEqual((await sync.sync()).packages, { [ID]: 'accepted' });
-    const l = sync.loadInstalled(ID);
-    assert.ok(l.ok, JSON.stringify(l));
-  });
-
   it('제품 id 목록(PRODUCT_PACKAGE_IDS, 팀장 지시 2026-11-09, ADR-058): H-01, H-06 수정발급, 대량 발급(ADR-063), 민원증명 H-03·H-04·H-08·H-09, 월 리포트 받기(ADR-069) 플레이북. 게시되지 않은 id는 unchanged이고 H-01 받기를 막지 않는다', async () => {
     const dist = (await import(new URL('../packages/engine/dist/registry-sync.js', import.meta.url).href)) as { RegistrySync: typeof RegistrySync; PRODUCT_PACKAGE_IDS: readonly string[]; MORE_CERT_IDS: readonly string[] };
     const CERT = ['hometax.cert.biz_registration', 'hometax.cert.taxpayment', 'hometax.cert.vat_tax_base', 'hometax.cert.financial_statements'];
@@ -153,7 +143,6 @@ describe('패키지 공급: 받기(가짜 레지스트리, 로더 전체 검증 
       else if (dist.GOV24_CERT_IDS.includes(id)) assert.deepEqual(m.lookupsUsed.map((l) => l.id), ['gov24.apply.history'], id);
       else if (id !== ID) assert.deepEqual(m.lookupsUsed.map((l) => l.id), ['hometax.cert.issued_list'], id);
     }
-    assert.match(fs.readFileSync(path.resolve(import.meta.dirname, '../packages/engine/src/entry.ts'), 'utf8'), /packages: \{ ids: PRODUCT_PACKAGE_IDS \}/);
     const reg = fakeRegistry(sampleFiles());
     const sync = new dist.RegistrySync({ trust: TRUST, fetch: reg.fetch, store: memoryRegistryStore(), packages: { ids: dist.PRODUCT_PACKAGE_IDS }, now: () => SAMPLE_NOW });
     assert.deepEqual((await sync.sync()).packages, { [ID]: 'accepted', ...Object.fromEntries([AMEND, BULK, ...CERT, REPORT, ...dist.MORE_CERT_IDS, ...dist.GOV24_CERT_IDS].map((c) => [c, 'unchanged'])) });
@@ -433,10 +422,6 @@ describe('installedIrSource(RunServiceDeps.irSource)', () => {
     assert.deepEqual(installedIrSource(s.sync, { id: ID, portal: fixturePortal('http://127.0.0.1:1') })(), { ok: false, code: 'package.portal_mismatch' });
   });
 
-  it('포털 조회 정의 이름 규칙(가짜 페이지 시험): <kind>.invoice.lookup·<kind>.invoice.email_status', () => {
-    const p = fixturePortal('http://127.0.0.1:1');
-    assert.deepEqual([...portalLookupDefs(p).keys()], ['fixture.invoice.lookup', 'fixture.invoice.email_status']);
-  });
 });
 
 describe('egressRegistryFetch(제품 fetch = @sax/net Egress 레지스트리 바이트 GET)', () => {
@@ -457,4 +442,3 @@ describe('egressRegistryFetch(제품 fetch = @sax/net Egress 레지스트리 바
     assert.equal(registryTargetAllowed('/registry/e1/registry/status.json'), false, '세대 1은 앞머리 없는 경로 하나뿐');
   });
 });
-

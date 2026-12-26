@@ -2,13 +2,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { describe, it } from 'node:test';
 import {
-  ACK_STREAK_MAX,
   CHAT_ROUTE_BUNDLE,
   capStreak,
   reactedLine,
   PhoneChat,
   PhoneGateway,
-  REACTIONS,
   REACTION_IDS,
   TurnRecorder,
   routeAck,
@@ -44,7 +42,6 @@ describe('routeAck: 판정 답 → 받는 방식(PC와 폰이 같은 함수)', (
   });
 
   it('연속 상한: 바로 앞이 반응만이었으면 반응만을 answer로 바꾸고 반응은 남긴다. 일 맡기기는 그대로', () => {
-    assert.equal(ACK_STREAK_MAX, 1);
     assert.deepEqual(capStreak({ mode: 'reaction_only', reaction: 'pray' }, 0), { mode: 'reaction_only', reaction: 'pray', capped: false });
     assert.deepEqual(capStreak({ mode: 'reaction_only', reaction: 'pray' }, 1), { mode: 'answer', reaction: 'pray', capped: true });
     assert.deepEqual(capStreak({ mode: 'react_then_work', reaction: 'eyes' }, 3), { mode: 'react_then_work', reaction: 'eyes', capped: false });
@@ -56,10 +53,8 @@ describe('routeAck: 판정 답 → 받는 방식(PC와 폰이 같은 함수)', (
     const b = JSON.parse(fs.readFileSync(new URL('../packages/model/bundles/chat_route_v1.json', import.meta.url), 'utf8')) as { digest: string; questions: Array<{ name: string; choices?: Array<{ value: string }> }>; maxInputBytes: number };
     const values = (n: string) => b.questions.find((q) => q.name === n)!.choices!.map((c) => c.value).filter((v) => v !== 'unknown');
     assert.deepEqual(values('reaction').sort(), [...REACTION_IDS].sort());
-    assert.deepEqual(Object.values(REACTIONS), ['👍', '👀', '✅', '🙏']);
     assert.deepEqual(values('reply_mode'), ['reaction_only', 'react_then_work', 'answer']);
     assert.equal(CHAT_ROUTE_BUNDLE.digest, b.digest);
-    assert.equal(b.maxInputBytes, 4096);
   });
 
   it('게이트웨이 응답 꼴(Decisions 배열)을 이름 키 답으로 옮기고 모르는 꼴은 버린다', () => {
@@ -88,7 +83,6 @@ describe('턴 이벤트와 운영 신호(ADR-054 결정 5)', () => {
     r.emit({ type: 'turn.end', status: 'completed' });
     r.emit({ type: 'turn.end', status: 'failed' });
     assert.deepEqual(seen.map((e) => e.seq), [0, 1, 2, 3, 4, 5]);
-    assert.ok(r.done);
     const sig = turnSignal(seen);
     assert.deepEqual(sig, { device: 'phone', mode: 'reaction_only', band: 'gte90', unsure: false, routeFailed: false, reaction: 'pray', path: null, tools: ['invoice_draft'], statuses: ['card_shown'], recall: false, filtered: null, end: 'completed', code: null, ms: 50 });
     const flat = JSON.stringify(sig);

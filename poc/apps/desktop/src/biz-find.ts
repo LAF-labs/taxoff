@@ -10,7 +10,6 @@ export interface BizFindPorts {
   onRun(cb: (e: RunEvent) => void): () => void;
   busy(): boolean;
   log(name: string, data: Record<string, string | number>): void;
-  now?(): number;
 }
 
 function bizOf(x: unknown): BizFields | null {
@@ -41,10 +40,9 @@ export class BizFind {
 
   async run(certName: string): Promise<BizFindResult> {
     const o = this.#o;
-    const now = o.now ?? Date.now;
-    const t0 = now();
+    const t0 = Date.now();
     const out = (r: BizFindResult): BizFindResult => {
-      o.log('main.biz_find', { result: r.result, ms: now() - t0, ...(r.result !== 'found' && r.code ? { why: r.code.slice(0, 60) } : {}) });
+      o.log('main.biz_find', { result: r.result, ms: Date.now() - t0, ...(r.result !== 'found' && r.code ? { why: r.code.slice(0, 60) } : {}) });
       return r;
     };
     if (this.#runId || o.busy()) return out({ result: 'failed', code: 'busy' });

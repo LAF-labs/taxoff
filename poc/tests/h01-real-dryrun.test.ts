@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { EndpointClassifier, endpointUnion, knownUnion } from '@sax/engine';
 import { loadPkg } from './core-fixtures.ts';
-import { fixtureFiles, PACKAGE_IDS, REAL_ORIGIN, REAL_TEET, realDryRun, type Outcome } from './h01-real-dryrun.ts';
+import { realDryRun, type Outcome } from './h01-real-dryrun.ts';
 import type { HometaxFake } from './hometax-fake.ts';
 
 const show = (o: Outcome) => `end=${JSON.stringify(o.end)} steps=${o.steps.join(' ')} journal=${o.journal.join(',')}`;
@@ -86,17 +86,6 @@ describe('H-01 실화면 패키지: 가짜 홈택스 건조 실행', () => {
 });
 
 describe('H-01 실화면 패키지: 가짜 = 실제 패키지(바꾼 곳은 다섯 가지뿐)', () => {
-  it('fixtureFiles는 origin·teet host·domains·portal 말고 아무것도 바꾸지 않는다', () => {
-    for (const id of PACKAGE_IDS) {
-      const real = loadPkg(id);
-      const fx = fixtureFiles(real, 'http://127.0.0.1:1', '127.0.0.1:2');
-      const back = JSON.parse(JSON.stringify(fx).replaceAll('"http://127.0.0.1:1', `"${REAL_ORIGIN}`).replaceAll('"host":"127.0.0.1:2"', `"host":"${REAL_TEET}"`));
-      back.manifest.domains = real.manifest.domains;
-      back.manifest.portal = back.playbook.portal = back.selectors.portal = real.manifest.portal;
-      assert.deepEqual(back, real, id);
-    }
-  });
-
   it('네트워크 가드 분류: teet 호스트의 C04·C05·C08만 커밋, 같은 경로의 R 계열·다른 호스트는 아님', () => {
     const sel = loadPkg('hometax.invoice.issue').selectors;
     const c = new EndpointClassifier(endpointUnion([sel]), knownUnion([sel]), ['hometax.go.kr', '*.hometax.go.kr']);

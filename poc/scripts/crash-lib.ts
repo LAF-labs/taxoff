@@ -53,7 +53,7 @@ export async function startFake(dir: string, clock?: string): Promise<Fake> {
 export interface AppProc { cmd<T = unknown>(cmd: string, args?: Record<string, unknown>): Promise<T>; kill(): Promise<void> }
 export async function startApp(o: { home: string; name?: string; clock?: string; fake: Fake; env?: Record<string, string>; verbose?: boolean }): Promise<AppProc> {
   const root = path.join(o.home, `SovereignAX-crash${o.name ? `-${o.name}` : ''}`);
-  const env: Record<string, string | undefined> = { ...process.env, HOME: o.home, CRASH_ROOT: root, CRASH_HOMETAX: o.fake.info, SAX_DEV_GATEWAY: (JSON.parse(o.fake.info) as { gateway: string }).gateway, SAX_DEV_PACKAGES: path.join(POC, 'packages/engine/playbooks'), SAX_DEV_APP_VERSION: '0.1.54', ...(o.clock ? { CRASH_CLOCK: o.clock } : {}), ...o.env };
+  const env: Record<string, string | undefined> = { ...process.env, HOME: o.home, CRASH_ROOT: root, CRASH_HOMETAX: o.fake.info, SAX_DEV_GATEWAY: (JSON.parse(o.fake.info) as { gateway: string }).gateway, SAX_DEV_PACKAGES: path.join(POC, 'packages/engine/playbooks'), SAX_DEV_APP_VERSION: '999.0.0', ...(o.clock ? { CRASH_CLOCK: o.clock } : {}), ...o.env };
   for (const k of Object.keys(env)) if (/proxy|^NODE_|SSL_|CA_/i.test(k)) delete env[k];
   const electron = [path.join(POC, 'node_modules/.bin/electron'), path.join(POC, 'apps/desktop/e2e-dist/crash-shell.js')];
   const linux = os.platform() === 'linux';

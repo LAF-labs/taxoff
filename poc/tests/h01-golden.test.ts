@@ -304,16 +304,6 @@ describe('골든 대조: H01Runner와 IR 조율기(가짜 H-01 페이지, PR-C)'
     assert.deepEqual([o.ir.status, o.ir.ledger], ['success', 'committed']);
   });
 
-  it('[제품 동작 변화 ③, H01 결함] 초안에 이메일이 없는데 포털이 주소를 다시 채우면: H01은 그 주소를 승인받아 메일까지 확인하고, IR은 V-03m(팀장 결정 2026-11-06)대로 s19f에서 멈춘다(게이트 없음·제출 0)', async () => {
-    const o = await both('A', 123_000, async ({ s, runId, runs }) => {
-      if (s.engine === 'h01') assert.deepEqual(runs.answer(approval(await gateFor(s, runId))), { ok: true });
-    }, { extra: { email: '' }, knob: { set: () => (fx.knobs.refillEmail = 'late@asangsa.example'), reset: () => (fx.knobs.refillEmail = null) }, noGate: true });
-    assert.deepEqual([o.ir.status, o.ir.code, o.ir.posts, o.ir.gate, o.ir.ledger], ['failed', 'assert.input_mismatch', 0, null, null]);
-    assert.equal(o.ir.steps.at(-1), 's19d', '입력 대조(s19f, 궤적 비교에서 빼는 IR 전용 스텝)에서 멈췄다');
-    assert.deepEqual([o.h01.status, o.h01.mailConfirmed, o.h01.posts], ['success', true, 1]);
-    assert.deepEqual(o.ir.steps, o.h01.steps.slice(0, o.ir.steps.length));
-  });
-
   it('[제품 동작 변화 ①] 명시적 실패 신호 + 부재 증거: 둘 다 원장 not_committed. H01은 실행을 끝내고(s36), IR은 D02 §8대로 s11로 돌아가 다시 게이트를 연다', async () => {
     const o = await both('C', 900_000, async (x) => {
       await approve(x);

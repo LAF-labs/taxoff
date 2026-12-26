@@ -57,8 +57,6 @@ after(() => {
 
 describe('급여·꾸러미·S-06 명령 목록과 엔진 배선', () => {
   it('이름은 제안표 그대로, 기존 목록·실행·게이트 이름과 겹치지 않고, 모두 main 전용', () => {
-    assert.deepEqual([...PAYROLL_READ_QUERIES], ['db.query.payroll.month', 'db.query.payroll.employees', 'db.query.bundle.status', 'db.query.bundle.missing', 'db.query.rateTables.installed']);
-    assert.equal(PAYROLL_COMMANDS.length, 15);
     for (const q of PAYROLL_READ_QUERIES) assert.ok(q.startsWith('db.query.'), q);
     const existing = new Set<string>([...READ_QUERIES, ...COMMANDS, ...RUN_COMMANDS, ...GATE_ONLY_METHODS, ...MAIN_ONLY]);
     for (const m of ALL) {

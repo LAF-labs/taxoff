@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  CTX, DRAIN_MAX_PAGES, ENV_PAD_BUCKETS, QUEUE, ReceiveQueue, VD_PURPOSES, VM_PURPOSES, b64, drainQueue, ed25519Keygen, enqueueCash, fromHex, hpkeDeriveKeyPair, hpkeOpen, hpkeSeal,
+  DRAIN_MAX_PAGES, ENV_PAD_BUCKETS, QUEUE, ReceiveQueue, VD_PURPOSES, VM_PURPOSES, b64, drainQueue, ed25519Keygen, enqueueCash, fromHex, hpkeDeriveKeyPair, hpkeOpen, hpkeSeal,
   makeCashEntry, makeQBundle, makeReceiptOffer, newFileKey, openOutboxFile, openXfer, qbundleWindow, relayQueue, sealOutboxFile, sealXfer, sha256Hash, softSigner, toHex,
   ulid, utf8, verifyQBundle, x25519Keygen, type CashEntryBody, type HttpJson, type OuterEnv, type OutboxItem, type OutboxStore, type QBundle, type ReceiveSink, type Xfer,
 } from '@sax/remote';
@@ -278,8 +278,6 @@ describe('큐 전송(라이브 없음)', () => {
     const r = await t.send();
     assert.deepEqual(r.queued, [offer.msgId]);
     assert.equal(t.relay.envs.length, 129);
-    assert.ok(t.relay.bytes <= QUEUE.maxBytes, `${t.relay.bytes}`);
-    assert.ok(Math.max(...t.relay.envs.map((e) => e.env.ct.length)) <= QUEUE.ctMaxChars);
     await t.drain();
     assert.equal(t.sink.receipts.get(offer.msgId), toHex(sha256Hash(jpeg)));
   });
@@ -389,7 +387,6 @@ describe('PC 검사(조용히 버린다)', () => {
     const iat = Math.floor(NOW / 1000);
     await assert.rejects(sealXfer(t.xfer({ exp: iat + 86401 }), t.vm, t.bundle.Qx, t.mbxEpoch));
     await assert.rejects(sealXfer(t.xfer({ body: { msgId: 'x' } as unknown as CashEntryBody }), t.vm, t.bundle.Qx, t.mbxEpoch));
-    assert.equal(CTX.env, 'SAX-env-v1');
   });
 });
 

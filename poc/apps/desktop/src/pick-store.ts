@@ -56,8 +56,4 @@ export class PickStore {
   cancel(id: unknown): void {
     if (typeof id === 'string') this.drop(id);
   }
-
-  get size(): number {
-    return this.picks.size;
-  }
 }

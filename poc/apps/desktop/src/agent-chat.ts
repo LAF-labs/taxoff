@@ -8,7 +8,6 @@ import { g24DocOf, type BizState, type G24Doc } from './shell-model.ts';
 import type { AgainDraft } from './board.ts';
 import { dayRange } from './report-pdf.ts';
 import { amendSaidMoney, heardFor, amendStateText, type AmendSaid, type AmendSource, type WebBank } from '@sax/chat-core';
-export type { AmendSaid } from '@sax/chat-core';
 
 export type BankStart = { bank: WebBank | null } & ({ state: 'fetching'; accountId: string } | { state: 'connect'; banks: WebBank[] } | { state: 'unsupported' });
 export type OpenScreen = Extract<DomainCall, { tool: 'open_screen' }>['screen'];
@@ -57,7 +56,7 @@ export const AGENT_SETUP_TEXT = '대화로 일을 맡기려면 내 사업장 정
 export const AGENT_CASH_MISSING_TEXT = '계좌 거래내역을 더 가져오면 그 값을 알려 드릴게요.';
 export const AGENT_SLOT_MISSING_TEXT = '정확한 값은 아래 표에 있어요.';
 
-export const AGENT_UNAVAILABLE_TEXT = '답을 받지 못했어요. 잠시 뒤 [다시 시도]를 눌러 주세요.';
+export const AGENT_UNAVAILABLE_TEXT = '답을 받지 못했어요.';
 
 export const AGENT_ERROR_TEXT: Record<string, { text: string; retry: boolean; relogin?: true }> = {
   ...CHAT_ERROR_TEXT,
@@ -404,8 +403,9 @@ const trendText = (today: string, call: { monthOffset: number; period: SummaryPe
   const than = !same ? label : n === 1 ? `${label} ${dayRange(same)}` : `${label} 같은 날`;
   const change = sale ? r.change.sales : r.change.purchase;
   if (!change) return `비교할 ${label} 자료가 없어요`;
-  if (!change.diff) return `${than}${fixJosa(than, '과')} 같아요`;
-  return `${than}보다 ${won(Math.abs(change.diff))} ${change.diff > 0 ? '많아요' : '적어요'}`;
+  const cardless = r.prev.cardless[sale ? 'sales' : 'purchase'] ? '카드 빼고 ' : '';
+  if (!change.diff) return `${cardless}${than}${fixJosa(than, '과')} 같아요`;
+  return `${cardless}${than}보다 ${won(Math.abs(change.diff))} ${change.diff > 0 ? '많아요' : '적어요'}`;
 };
 
 export const tableRow = (x: IssuedRow): TableRow => {

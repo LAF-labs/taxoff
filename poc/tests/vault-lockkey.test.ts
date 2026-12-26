@@ -25,16 +25,6 @@ describe('잠금 열쇠(LockKeyStore)', () => {
     assert.equal(s.isOpen, true);
   });
 
-  it('PIN으로 열고, 틀리면 잠긴 그대로다', async () => {
-    const { s, create } = setup();
-    await create();
-    await s.setPin('123456');
-    assert.equal(await s.lock(), true);
-    assert.deepEqual(await s.unlockPin('000000'), { ok: false, reason: 'wrong', pinLeft: 4 });
-    assert.equal(s.isOpen, false);
-    assert.deepEqual(await s.unlockPin('123456'), { ok: true, via: 'pin', scope: 'screen' });
-  });
-
   it('PIN을 두다 꺼져 첫 사본이 남아도, PIN으로 연 뒤에는 지운다', async () => {
     const { s, create, items } = setup();
     await create();

@@ -76,10 +76,4 @@ describe('docparse 자기 점검: 샌드박스 창 설정(ADR-014 결정 1)', ()
     assert.match(script, /langPath: model === 'best_int' \? `\$\{BASE\}lang-best-int` : `\$\{BASE\}lang`/);
     assert.ok(!/https?:\/\//.test(strip(script)), '샌드박스 페이지에 외부 주소가 없다');
   });
-
-  it('샌드박스 순수 모듈은 패키지 dist/sandbox를 자기 스킴 /lib/로 싣는다(정적 파일 복사본 없음)', () => {
-    assert.match(src, /dist\/sandbox/);
-    assert.match(script, /sax-docparse:\/\/app\/lib\/index\.js/);
-    assert.ok(!fs.existsSync(path.join(ROOT, 'apps/desktop/static/docparse-text.mjs')));
-  });
 });

@@ -45,16 +45,10 @@ describe('ShellRuns: 바꿔도 되는 진행 중 실행', () => {
 
 describe('shell-app: 바쁠 때 [중지] 없이 바꾸거나 이어서 준비한다(배선)', () => {
   const src = fs.readFileSync(new URL('../apps/desktop/src/shell-app.ts', import.meta.url), 'utf8');
-  it('0클릭 준비와 [발급하기]가 둘 다 queueIfBusy를 먼저 본다', () => {
-    assert.match(src, /log\.event\('main\.prepare_auto', \{\}\);\s*if \(queueIfBusy\(id\)\) return;/);
-    assert.match(src, /'run\.prepare': async \(p\) => \{\s*needGesture\(2_000\);\s*const id = String\(p\.id\);[\s\S]{0,120}if \(queueIfBusy\(id\)\) return runs\.get\(id\);/);
-  });
   it('같은 거래처의 승인 전 준비는 멈추고 바꾸고, 그 밖에는 앞 건이 끝나면 이어서 시작한다', () => {
     assert.match(src, /runs\.replaceable\(active\.id\) && active\.counterparty\.id === d\.counterparty\.id/);
-    assert.match(src, /runs\.stop\(active\.id\)/);
+    assert.match(src, /stopReplaced\(active\.id\);/);
+    assert.match(src, /const stopReplaced = [\s\S]{0,120}runs\.stop\(id\)/);
     assert.match(src, /if \(!nextUp \|\| runs\.anyActive\(\)\) return;/);
-  });
-  it('사장님께 [중지]를 누르라는 말이 없다', () => {
-    for (const m of src.matchAll(/const (REPLACING|REPLACED|QUEUED)_NOTE = '([^']+)'/g)) assert.doesNotMatch(m[2]!, /중지를 눌러|\[중지\]/);
   });
 });

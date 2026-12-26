@@ -8,9 +8,7 @@ import { sentFromGateway } from '../apps/desktop/src/shell-model.ts';
 const views = (await import('../apps/desktop/static/shell/shell-views.js')) as unknown as {
   modelRow: (s: unknown) => [string, string] | null;
   serverRow: (s: unknown) => [string, string] | null;
-  modelCell: (s: unknown) => string | null;
   whereRows: (run: unknown) => Array<[string, string] | null>;
-  doneRows: (run: unknown) => Array<[string, string | null]>;
 };
 const src = (f: string) => fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
 
@@ -19,22 +17,14 @@ describe('활동 기록 줄 = 실제 송신', () => {
     for (const s of [undefined, null, [], ['모르는값'], 'gateway.decide']) {
       assert.equal(views.modelRow(s), null, JSON.stringify(s));
       assert.equal(views.serverRow(s), null, JSON.stringify(s));
-      assert.equal(views.modelCell(s), null);
     }
   });
 
   it('게이트웨이 판정을 보냈으면 "게이트웨이(마스킹한 문장)", 실행 토큰만이면 문장 없음이라고 적는다', () => {
     assert.deepEqual(views.modelRow(['gateway.run_tokens', 'gateway.decide']), ['AI', '이름/번호를 가린 요청 문장만 보냄']);
     assert.deepEqual(views.serverRow(['gateway.run_tokens', 'gateway.decide']), ['우리 서버', '실행 허가 받기(문장 없음), 이름/번호를 가린 요청 문장']);
-    assert.equal(views.modelCell(['gateway.decide']), '우리 서버');
     assert.deepEqual(views.serverRow(['gateway.run_tokens']), ['우리 서버', '실행 허가 받기(문장 없음)']);
     assert.equal(views.modelRow(['gateway.run_tokens']), null);
-  });
-
-  it('시연 모델(OpenRouter)은 모델 줄에만, 우리 서버로는 보내지 않았다', () => {
-    assert.deepEqual(views.modelRow(['openrouter_demo']), ['AI', '시연용 외부 AI, 채팅 문장과 가상 거래처 이름만 보냄']);
-    assert.equal(views.serverRow(['openrouter_demo']), null);
-    assert.equal(views.modelCell(['openrouter_demo']), '시연용 AI');
   });
 
   it('활동 패널도 같은 줄을 쓴다', () => {
@@ -43,13 +33,6 @@ describe('활동 기록 줄 = 실제 송신', () => {
     assert.deepEqual(rows.find((r) => r?.[0] === '우리 서버'), ['우리 서버', '이름/번호를 가린 요청 문장']);
     assert.equal(views.whereRows({ ...run, sent: [] }).find((r) => r?.[0] === '우리 서버'), undefined);
     assert.deepEqual(views.whereRows({ ...run, sent: [] }).filter(Boolean).map((r) => r![0]), ['홈택스', '보관']);
-  });
-
-  it('발급 끝 카드 [자세히]는 값만 보인다(홈택스/보관/AI/우리 서버 줄 없음)', () => {
-    const run = { supply: 3_300_000, tax: 330_000, item: '경영 컨설팅', writeDate: '2026-11-23', result: { mailTo: 'tax@a.example', mailConfirmed: true }, sent: ['gateway.decide'] };
-    assert.deepEqual(views.doneRows(run).map((r) => r[0]), ['공급가액', '부가세', '품목', '작성일', '받는 이메일']);
-    const views2 = src('apps/desktop/static/shell/shell-views.js');
-    assert.ok(!views2.includes("'어디로 무엇이 갔나요'") && !views2.includes("'지난번과 같게'"));
   });
 
   it('게이트웨이 경로 → SentTo: 아는 경로만, 한 번씩, 순서 고정', () => {
@@ -77,8 +60,6 @@ describe('활동 기록 줄 = 실제 송신', () => {
     const shell = src('apps/desktop/static/shell/shell.js');
     const viewsSrc = src('apps/desktop/static/shell/shell-views.js');
     for (const s of [shell, viewsSrc]) assert.doesNotMatch(s, /modelRow\([^)]*interp\)/);
-    for (const s of [shell, viewsSrc]) assert.equal(s.match(/\['우리 서버', '보낸 것 없음'\]/g), null);
     assert.ok(shell.includes('serverRow(r.sent)') && shell.includes('serverRow(row.g24.sent)'));
-    assert.doesNotMatch(shell, /interp\) === 'model' \? h\('td', \{\}, 'OpenRouter/);
   });
 });

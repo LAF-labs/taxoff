@@ -53,7 +53,6 @@ describe('셸 목업', () => {
     assert.equal(parseAmount('세금계산서'), null);
     assert.equal(parseAmount('1억 2천'), null, '억 뒤가 만 없이 끝나면 되묻는다');
     assert.equal(parseAmount('1억5천'), null);
-    assert.equal(parseAmount('1억 2천만원'), 120_000_000);
   });
 
   it('부가세: 세액은 공급가의 10%에서 원 미만 버림, 포함 금액은 공급가 + 세액 = 합계', () => {
@@ -136,7 +135,6 @@ describe('셸 목업', () => {
     const r = runs.get(a.run.id)!;
     assert.equal(r.status, 'waiting');
     assert.equal(r.email.value, 'new@asangsa.example');
-    assert.equal(r.readbackDiffers, true, '이메일이 초안과 달라졌다');
     assert.equal(r.warnings.length, 1);
     assert.match(r.warnings[0]!, /이미 발급돼 있어요\(승인번호 있음\)/);
     assert.deepEqual(gates, [[a.run.id, req]]);
@@ -148,7 +146,6 @@ describe('셸 목업', () => {
     host.emit('run', { runId: a.run.id, type: 'something_new' });
     assert.equal(r.status, 'issuing');
     assert.equal(runs.isActive(a.run.id), true);
-    assert.equal(r.status, 'issuing');
     assert.equal(r.approvedPending, false);
     host.emit('run', { runId: a.run.id, type: 'end', status: 'completed_with_issues', code: 'mail.not_confirmed', approvalNo: '20261101-41000012-00000123', mailConfirmed: false });
     assert.equal(r.status, 'done');

@@ -149,20 +149,18 @@ export class IrLookupPort implements LookupPort {
       }
     };
     const listUrl = files.strings[LIST_REQUEST] ?? '';
-    /** 조회를 누른 뒤 이 창이 목록 요청을 보냈는지, 그 가운데 답을 받지 못한 것이 있는지. */
-    const asked = new Set<Request>();
+    /** 조회를 누른 뒤 이 창이 목록 요청을 보냈는지와, 그 가운데 아직 온전한 답을 받지 못한 것. */
+    const unanswered = new Set<Request>();
     let sent = true;
-    let unanswered = false;
     const onRequest = (r: Request) => {
       if (!portal(r.url()) || !r.url().includes(listUrl) || frameOf(r)?.page() === this.i.page) return;
       sent = true;
-      if (r.method() === 'POST' && r.resourceType() !== 'document') asked.add(r);
+      if (r.method() === 'POST' && r.resourceType() !== 'document') unanswered.add(r);
     };
-    const onRequestFailed = (r: Request) => {
-      if (asked.has(r)) unanswered = true;
+    const onRequestFinished = (r: Request) => {
+      if (r.existingResponse()?.ok()) unanswered.delete(r);
     };
     const onResponse = (r: Response) => {
-      if (asked.has(r.request()) && !r.ok()) unanswered = true;
       if (signal?.aborted || !portal(r.url())) return;
       const f = frameOf(r);
       if (f?.page() === this.i.page) return;
@@ -170,11 +168,11 @@ export class IrLookupPort implements LookupPort {
     };
     const unwatch = () => {
       ctx.off('request', onRequest);
-      ctx.off('requestfailed', onRequestFailed);
+      ctx.off('requestfinished', onRequestFinished);
       ctx.off('response', onResponse);
     };
     ctx.on('request', onRequest);
-    ctx.on('requestfailed', onRequestFailed);
+    ctx.on('requestfinished', onRequestFinished);
     ctx.on('response', onResponse);
     let popup: Page;
     try {
@@ -189,6 +187,9 @@ export class IrLookupPort implements LookupPort {
     };
     popup.on('framenavigated', onNav);
     const reader = new PlaywrightPageReader(popup);
+    /** 조회를 누른 화면. 그 뒤에 다른 화면으로 바뀌었으면 거기 보이는 표는 조회한 결과가 아니다. */
+    let searched: Request | null | undefined;
+    const replaced = () => searched !== undefined && reader.document !== searched && !reader.document?.url().includes(listUrl);
     const halted = (): LookupResult | null => (signal?.aborted ? { ok: false, code: 'run.stopped' } : this.i.policy.halted ? { ok: false, code: this.i.policy.halted } : null);
     try {
       this.i.policy.observe({ url: popup.url() });
@@ -211,8 +212,9 @@ export class IrLookupPort implements LookupPort {
       const interpret = (x: typeof ir) => new Interpreter(x, LOOKUP_HANDLERS, env, { retries: { stepMax: 1, backoff: 'equal_jitter', baseMs: 500, capMs: 2_000 }, retryFloorMs: 0, maxStepExecutions: 200, ...(signal ? { stop: signal } : {}) }, {
         event: (name, d) => {
           if (name !== 'step.started' || d.type !== 'click') return;
-          asked.clear();
-          sent = unanswered = false;
+          unanswered.clear();
+          sent = false;
+          searched = reader.document;
         },
       });
       const stop = await interpret(ir).run(ir.steps[1]!.id, first.id);
@@ -314,9 +316,10 @@ export class IrLookupPort implements LookupPort {
       const table = await readTable();
       if (!table) return { ok: false, code: 'lookup.incomplete' };
       const tableFail = (code: string) => {
-        this.i.events.journal('lookup.table_failed', { playbook: req.playbook, purpose: req.purpose, code, rows: String(table.body.length), count: (scope.vars.get(LOOKUP_COUNT_VAR) ?? '').replace(/[^\d]/g, '').slice(0, 6), bad: String(table.bad), header: String((table.header ?? []).length), sent: String(sent), unanswered: String(unanswered) });
+        this.i.events.journal('lookup.table_failed', { playbook: req.playbook, purpose: req.purpose, code, rows: String(table.body.length), count: (scope.vars.get(LOOKUP_COUNT_VAR) ?? '').replace(/[^\d]/g, '').slice(0, 6), bad: String(table.bad), header: String((table.header ?? []).length), sent: String(sent), unanswered: String(unanswered.size > 0), replaced: String(replaced()) });
         return { ok: false as const, code };
       };
+      if (replaced()) return tableFail('lookup.incomplete');
       const newest = files.strings[COMPLETE] === 'newest';
       const count = scope.vars.get(LOOKUP_COUNT_VAR);
       const pages = newest ? undefined : files.strings[LOOKUP_PAGE_PREFIX];
@@ -335,14 +338,14 @@ export class IrLookupPort implements LookupPort {
         const next = await turnTo(page);
         const h = halted();
         if (h) return h;
-        const same = next && countOf(scope.vars.get(LOOKUP_COUNT_VAR)) === total && JSON.stringify(next.header) === JSON.stringify(table.header);
+        const same = next && !replaced() && countOf(scope.vars.get(LOOKUP_COUNT_VAR)) === total && JSON.stringify(next.header) === JSON.stringify(table.header);
         if (!same || next.bad || next.body.length !== Math.min(perPage, total - table.body.length)) return tableFail('lookup.incomplete');
         table.body.push(...next.body);
       }
       const head = (table.header ?? []).map(norm);
       const receivedAt = head.indexOf(norm(files.strings[`${LOOKUP_COLUMN_PREFIX}${RECEIVED_AT_COLUMN}`] ?? ''));
       const complete = newest ? newestComplete(files.strings, count, table.body.map((r) => norm(r[receivedAt] ?? ''))) : lookupComplete(ir.steps, files.strings, count, table.body.length);
-      if (table.bad || !complete || (!table.body.length && (unanswered || !sent))) return tableFail('lookup.incomplete');
+      if (table.bad || !complete || (!table.body.length && (unanswered.size || !sent))) return tableFail('lookup.incomplete');
       const emptyText = files.strings[EMPTY_TEXT];
       if (emptyText && table.body.length === 0) {
         const shown = (await popup.locator('body').innerText({ timeout })).split('\n').some((x) => norm(x) === norm(emptyText));
@@ -367,7 +370,7 @@ export class IrLookupPort implements LookupPort {
     } finally {
       popup.off('framenavigated', onNav);
       unwatch();
-      await reader.release().catch(() => {});
+      await reader.dispose().catch(() => {});
       if (!signal?.aborted && (req.purpose === 'verify' || req.purpose === 'prior')) this.kept = popup;
       else await this.closePopup(popup);
     }

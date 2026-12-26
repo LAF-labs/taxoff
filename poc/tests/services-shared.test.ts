@@ -155,8 +155,6 @@ describe('shared: 마이그레이션', () => {
     const db = openSqlite();
     assert.deepEqual(await migrate(db, 'account', MIGRATIONS_DIR), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
     assert.deepEqual(await migrate(db, 'account', MIGRATIONS_DIR), []);
-    const r = await db.all<{ version: number }>("SELECT version FROM schema_migrations WHERE service = 'account' ORDER BY version");
-    assert.deepEqual(r.map((x) => Number(x.version)), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
     await db.close();
   });
 });

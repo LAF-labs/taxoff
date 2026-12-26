@@ -20,7 +20,7 @@ import {
   type Scope,
   type Sql,
 } from '@sax/svc-shared';
-import { TERMS_VERSION, resultPageHtml } from './pg-toss.ts';
+import { TERMS_VERSION, kstDateLabel, resultPageHtml } from './pg-toss.ts';
 import { PLAN, type DeviceStopHook, type FeedbackMail, type InvoiceMail, type MailSender, type PairingRooms, type NoticeKind, type PaymentEvent, type PaymentGateway } from './adapters.ts';
 import { ACCOUNT, BILLING, DEVICE, ISSUE_LOCK, MS, NOTICE, PASS, PROFILE } from './constants.ts';
 import { isPassTxn, passDonePage, passPageCsp, type PassProvider } from './pass.ts';
@@ -436,20 +436,19 @@ export class AccountService {
   }
 
   async requestAccountDelete(accountId: string): Promise<{ deleteAfter: number }> {
-    const s = { accountId };
     const after = this.now() + ACCOUNT.deleteGraceDays * MS.D;
-    const n = await this.db.run('UPDATE accounts SET delete_after = $1 WHERE id = $2 AND delete_after IS NULL', [after, s.accountId]);
+    const n = await this.db.run('UPDATE accounts SET delete_after = $1 WHERE id = $2 AND delete_after IS NULL', [after, accountId]);
     if (!n) {
-      const a = await this.account(s.accountId);
+      const a = await this.account(accountId);
       return { deleteAfter: Number(a.delete_after) };
     }
-    const sub = await this.db.one<{ pg_customer_ref: string; status: string }>('SELECT pg_customer_ref, status FROM subscriptions WHERE account_id = $1', [s.accountId]);
+    const sub = await this.db.one<{ pg_customer_ref: string; status: string }>('SELECT pg_customer_ref, status FROM subscriptions WHERE account_id = $1', [accountId]);
     if (sub && sub.status !== 'canceled') {
       await this.d.payments.cancel(sub.pg_customer_ref);
-      await this.db.run("UPDATE subscriptions SET status = 'canceled' WHERE account_id = $1", [s.accountId]);
+      await this.db.run("UPDATE subscriptions SET status = 'canceled' WHERE account_id = $1", [accountId]);
     }
-    if (sub) await this.db.run('UPDATE subscriptions SET billing_key_sealed = NULL, next_charge_at = NULL WHERE account_id = $1', [s.accountId]);
-    await this.notify(s.accountId, 'account_delete_pending');
+    if (sub) await this.db.run('UPDATE subscriptions SET billing_key_sealed = NULL, next_charge_at = NULL WHERE account_id = $1', [accountId]);
+    await this.notify(accountId, 'account_delete_pending');
     return { deleteAfter: after };
   }
 
@@ -1275,12 +1274,6 @@ export const unlockPassAad = (deviceId: string, tx: Uint8Array): Buffer =>
 
 const REF_RE = /^cus_[A-Za-z0-9_-]{24}$/;
 const bkAad = (ref: string) => `sax-billing-key-v1|${ref}`;
-
-/** 'YYYY년 M월 D일'(KST) */
-export function kstDateLabel(ms: number): string {
-  const k = new Date(ms + 9 * 3600_000);
-  return `${k.getUTCFullYear()}년 ${k.getUTCMonth() + 1}월 ${k.getUTCDate()}일`;
-}
 
 /** 가입 체험이 끝나는 시각 */
 export function trialEnd(createdAt: number): number {

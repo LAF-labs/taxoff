@@ -532,7 +532,7 @@ async function flow(): Promise<void> {
   S.host.emit('vault-event', 'secret.needed', { runId: id2, targetId: 'T2', kind: 'cert_password', scope: 'business' });
   await until('vault field window', () => !!fieldWin(), 5000).catch(() => {});
   const c1 = await cardOf(a1.reqId);
-  check('비밀 입력: 활성 실행 요청만, 대화 안 카드 하나, 칸은 금고 칸 창 하나가 그린다(본체 칸은 읽기 전용 자리)', noAsk && a1.kind === 'portal_password' && c1?.type === 'password' && c1.value === '' && c1.text.includes('홈택스 비밀번호를 입력해 주세요') && winCount() === childBefore + 1 && !!fieldWin() && S.secretAsk()!.reqId === a1.reqId, { noAsk, a1, c1, childBefore, after: winCount() });
+  check('비밀 입력: 활성 실행 요청만, 대화 안 카드 하나, 칸은 금고 칸 창 하나가 그린다(본체 칸은 읽기 전용 자리)', noAsk && a1.kind === 'portal_password' && c1?.type === 'password' && c1.value === '' && c1.text.includes('홈택스 비밀번호를 넣어 주세요') && winCount() === childBefore + 1 && !!fieldWin() && S.secretAsk()!.reqId === a1.reqId, { noAsk, a1, c1, childBefore, after: winCount() });
   await fs.writeFile(path.join(OUT, '18b-secret-card.png'), (await capture(S.win.webContents)).toPNG());
   await typeInField('e2e-portal-pw');
   const leaked = await js<boolean>(`document.documentElement.outerHTML.includes('e2e-portal-pw') || [...document.querySelectorAll('input')].some((i) => i.value.includes('e2e-portal-pw'))`);

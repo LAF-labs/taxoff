@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  applyRateTableUpdate, availableTables, fromStoredTable, loadBundledPackage, pickTables, RATE_TABLE_SCHEMAS, RATE_TABLES_PACKAGE_ID, RATE_TABLES_SCHEMA, toStoredTable, validatePackage,
+  applyRateTableUpdate, availableTables, fromStoredTable, loadBundledPackage, pickTables, RATE_TABLES_PACKAGE_ID, RATE_TABLES_SCHEMA, toStoredTable, 
   type DataLoadResultLike, type RateTable, type RateTablePackage, type RateTableStore, type StoredRateTable,
 } from '@sax/payroll';
 
@@ -30,11 +30,6 @@ const loaded = (body: unknown, d: Partial<{ id: string; version: string; schema:
 const pkgOf = (tables: RateTable[], packageVersion = '2027.1.0'): RateTablePackage => ({ schema: 'sax.rate-tables/v1', packageVersion, tables });
 
 describe('서명 배포 시행일 표(M6-10)', () => {
-  it('엔진 ctx.schemas는 sax.rate-tables/v1 → validatePackage 하나', () => {
-    assert.deepEqual([...RATE_TABLE_SCHEMAS.keys()], ['sax.rate-tables/v1']);
-    assert.equal(RATE_TABLE_SCHEMAS.get('sax.rate-tables/v1'), validatePackage);
-  });
-
   it('행 변환: 끝날은 컬럼에만, 왕복하면 같은 표, 컬럼과 body가 다르면 버림', () => {
     const s = toStoredTable(nontax, '2026.11.1');
     assert.equal(s.effectiveTo, null);

@@ -69,7 +69,6 @@ export interface Counterparty {
   source: 'manual' | 'ocr' | 'hometax';
   lastUsedAt: string | null;
   useCount: number;
-  localApprovedAt: string | null;
   /** 연결된 폰이 장부에 넣은 때(ADR-066). 이 거래처는 처음 발급도 폰에서 승인한다. */
   phoneAddedAt: string | null;
   phone: string | null;
@@ -139,7 +138,6 @@ const toCounterparty = (r: Row): Counterparty => ({
   source: r.source as Counterparty['source'],
   lastUsedAt: (r.last_used_at as string) ?? null,
   useCount: Number(r.use_count),
-  localApprovedAt: (r.local_approved_at as string) ?? null,
   phoneAddedAt: (r.phone_added_at as string) ?? null,
   phone: (r.phone as string) ?? null,
   remark: (r.remark as string) ?? null,

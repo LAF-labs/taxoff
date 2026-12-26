@@ -153,7 +153,6 @@ export interface NpkiCert {
   why?: 'no_key' | 'expired';
   kind?: 'corp' | 'personal';
 }
-const CERT_EXPIRY_WARN_DAYS = 30;
 
 export type AuthKind = 'simple' | 'cert' | 'fincert';
 export const AUTH_SIGN_METHOD: Record<AuthKind, 'simple_auth' | 'cert'> = { simple: 'simple_auth', cert: 'cert', fincert: 'cert' };
@@ -731,9 +730,4 @@ export function reaskModel(s: OnbState): OnbState {
 export function onboardingTodos(s: OnbState | null): Array<{ id: SkipItem; label: string; view: 'biz' | 'cps' }> {
   if (!s || s.step !== 'done') return [];
   return s.skipped.map((id) => ({ id, label: SKIP_LABEL[id], view: id === 'counterparties' ? 'cps' : 'biz' }));
-}
-
-export function certExpiringSoon(c: NpkiCert, today: string): boolean {
-  const d = (x: string) => Date.UTC(Number(x.slice(0, 4)), Number(x.slice(5, 7)) - 1, Number(x.slice(8, 10)));
-  return (d(c.expiresOn) - d(today)) / 86_400_000 <= CERT_EXPIRY_WARN_DAYS;
 }

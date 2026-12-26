@@ -32,7 +32,7 @@ function reportOf(L: Ledger, month: string, months: ReportWindow) {
   const prev = sum(prevFrom, sameDays?.to ?? prevEnd);
   return {
     change: { sales: { diff: cur - prev, pct: prev > 0 ? Math.round(((cur - prev) / prev) * 100) : null }, purchase: null, lastYearSales: null },
-    prev: { sales: { amount: prev, partial: false }, purchase: { amount: null, partial: false }, comparable: { sales: true, purchase: false }, sameDays },
+    prev: { sales: { amount: prev, partial: false }, purchase: { amount: null, partial: false }, comparable: { sales: true, purchase: false }, cardless: { sales: false, purchase: false }, sameDays },
   };
 }
 

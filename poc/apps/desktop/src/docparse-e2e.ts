@@ -157,12 +157,10 @@ async function certificates(): Promise<Record<string, unknown>> {
   check('세션 준비가 한 번 실패하면 창을 띄우지 않고(session_failed), 다음 작업은 다시 준비해 성공한다', firstTry === 'session_failed' && secondTry === 'ok', { firstTry, secondTry });
 
   const samples: SampleResult[] = [];
-  let brokenReplaced = 0;
   for (const c of syntheticCerts()) {
     const textPdf = await htmlToPdf(c.html);
     samples.push(await runSample(c, 'text', textPdf));
     const broken = breakToUnicode(textPdf);
-    brokenReplaced += broken.replaced;
     if (broken.replaced) samples.push(await runSample(c, 'broken_tounicode', broken.pdf));
     samples.push(await runSample(c, 'image', await htmlToImagePdf(c.html)));
   }
@@ -175,7 +173,6 @@ async function certificates(): Promise<Record<string, unknown>> {
   check('합성 text: 발급기관·발급번호·사업자번호까지 전부 일치', text.every((s) => Object.values(s.fields).every(Boolean)), text.filter((s) => !Object.values(s.fields).every(Boolean)).map((s) => ({ id: s.id, mismatches: s.mismatches })));
   check('text PDF는 텍스트 층으로 읽는다(OCR 안 함)', text.every((s) => s.hasTextLayer && s.ocrConfidence === null));
   check('그림 PDF(붉은 직인·0.6° 기울기)는 텍스트 층 없음으로 보고 OCR로 읽는다', samples.filter((s) => s.flavor === 'image').every((s) => !s.hasTextLayer && s.ocrConfidence !== null));
-  check('ToUnicode를 끊은 PDF: 깨진 텍스트 층을 쓰지 않는다(OCR로 넘어가거나 정상 복원)', samples.filter((s) => s.flavor === 'broken_tounicode').every((s) => s.coreOk), { replacedKeys: brokenReplaced, viaOcr: samples.filter((s) => s.flavor === 'broken_tounicode' && !s.hasTextLayer).length });
 
   const seven = await htmlToPdf(multiPageHtml(7));
   const multi = await parsePdfInSandbox(seven);

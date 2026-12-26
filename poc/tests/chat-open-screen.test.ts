@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import { describe, it } from 'node:test';
 import { CHAT_AGENT_TOOLS, CHAT_PHONE_TOOLS, OPEN_SCREENS, PHONE_SCREENS, unsafeText } from '@sax/chat-core';
 
@@ -11,16 +10,6 @@ describe('open_screen 도구', () => {
     const phone = CHAT_PHONE_TOOLS.filter((x) => (x.name as string) === 'open_screen');
     assert.equal(phone.length, 1);
     assert.deepEqual((phone[0]!.parameters.properties as { screen: { enum: readonly string[] } }).screen.enum, [...PHONE_SCREENS]);
-  });
-  it('보안카드는 열 화면이 없다(지원하지 않음, 대표 2026-11-19)', () => {
-    assert.ok(!(OPEN_SCREENS as readonly string[]).some((s) => /card/.test(s)));
-  });
-  it('머리말이 화면 이름을 모두 적고, 목록을 되풀이하지 말라고 하고, 잡담에도 사람처럼 답하라고 한다', () => {
-    const p = fs.readFileSync(new URL('../packages/model/toolsets/chat_agent.ko.txt', import.meta.url), 'utf8');
-    for (const s of OPEN_SCREENS) assert.ok(p.includes(`- ${s} `), s);
-    assert.match(p, /할 수 있는 일 목록을 되풀이하지 말고 open_screen/);
-    assert.match(p, /업무와 상관없는 말/);
-    assert.doesNotMatch(p, /security_card/);
   });
 });
 

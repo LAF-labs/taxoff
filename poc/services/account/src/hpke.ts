@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHmac, createPrivateKey, createPublicKey, diffieHellman, randomBytes, type KeyObject } from 'node:crypto';
+import { createCipheriv, createHmac, createPrivateKey, createPublicKey, diffieHellman, randomBytes, type KeyObject } from 'node:crypto';
 
 /** HPKE Base(RFC 9180): DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305. 금고의 hpkeSealBase와 같은 스위트다. */
 const X25519_PKCS8 = Buffer.from('302e020100300506032b656e04220420', 'hex');
@@ -74,25 +74,3 @@ export function hpkeSeal(pkR: Uint8Array, info: Uint8Array, aad: Uint8Array, pt:
     seed.fill(0);
   }
 }
-
-/** 단발 개봉. 실패는 Error('open_failed'). */
-export function hpkeOpen(skR: KeyObject, pkR: Uint8Array, encap: Uint8Array, info: Uint8Array, aad: Uint8Array, ct: Uint8Array): Buffer {
-  let k: { key: Buffer; nonce: Buffer };
-  try {
-    k = hpkeKeys(dh(skR, encap), encap, pkR, info);
-  } catch {
-    throw new Error('open_failed');
-  }
-  try {
-    if (ct.length < 16) throw new Error('short');
-    const d = createDecipheriv('chacha20-poly1305', k.key, k.nonce, { authTagLength: 16 });
-    d.setAAD(aad, { plaintextLength: ct.length - 16 });
-    d.setAuthTag(ct.subarray(ct.length - 16));
-    return Buffer.concat([d.update(ct.subarray(0, ct.length - 16)), d.final()]);
-  } catch {
-    throw new Error('open_failed');
-  } finally {
-    k.key.fill(0);
-  }
-}
-

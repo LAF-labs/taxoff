@@ -103,7 +103,6 @@ export class PcFileIntake {
       this.chain = run.catch(() => {});
       return await run;
     } catch (e) {
-      if (e instanceof PcFileError) throw e;
       if (e instanceof ValidationError || e instanceof BundleError || e instanceof SettlementInputError) throw new PcFileError(e.code);
       throw e;
     }

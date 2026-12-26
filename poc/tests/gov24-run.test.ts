@@ -5,7 +5,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { after, before, describe, it } from 'node:test';
+import { after, afterEach, before, describe, it } from 'node:test';
 import {
   BizVerifier, connectRunBrowser, DataService, fixturePortal, RunService,
   type GatePortMessage, type GateRequest, type IrPackage, type LocalApproval, type RunEvent,
@@ -20,7 +20,7 @@ import { GOV24_DOCS, gov24HistoryPackage, gov24Package } from '../scripts/playbo
 import { bundleOutcomes, signPackage, testKeys } from './core-fixtures.ts';
 import { vaultSimpleAuth } from '../packages/engine/src/run/simple-auth.ts';
 import { VaultPdfPort } from '../packages/engine/src/driver/pdf.ts';
-import { startHarness, testPolicy, type Harness } from './harness.ts';
+import { startHarness, stopLeftover, testPolicy, type Harness } from './harness.ts';
 
 const viewer = (button: boolean) => `<!doctype html><title>문서출력</title><style>html { overflow: hidden } body { margin: 40px } img { max-width: 20px }</style><header>정부24 <a href="#none" id="btnPrint" style="display:none"><img alt="인쇄" src="/paper.svg"></a><input id="tbTotalPages" value="0"></header><iframe id="viewerFrame" src="/ezpdfwebviewer/viewer" width="800" height="600"></iframe><script>
 let printCnt = -1;
@@ -250,6 +250,8 @@ describe('정부24 서류 실행(가짜 정부24 신청 화면)', () => {
     });
     runs.on('event', (e: RunEvent) => events.push(e));
   });
+
+  afterEach(() => stopLeftover(runs));
 
   after(async () => {
     await page?.context().browser()?.close().catch(() => {});

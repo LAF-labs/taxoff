@@ -113,9 +113,9 @@ describe('M4-6 게이트웨이: 인증(기기 범위 토큰 + DPoP, 데스크톱
   it('긴급 정지된 데스크톱은 즉시 gateway.device_suspended', async () => {
     const rt = await e.runToken();
     await e.s.req('POST', `/v1/devices/${e.pc.d.id}/suspend`, { headers: { authorization: `Bearer ${e.pc.session}` } });
-    assert.equal(e.provider.decides.length, 0);
     const r = await e.req('POST', '/v1/decide', { headers: e.pc.headers('POST', GW, '/v1/decide', await tokenBefore(e)), body: decideBody(rt) });
     assert.equal(r.json.error, 'gateway.device_suspended');
+    assert.equal(e.provider.decides.length, 0);
   });
 });
 

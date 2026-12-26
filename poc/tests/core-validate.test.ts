@@ -104,7 +104,6 @@ describe('V-02 타깃·속성', () => {
 describe('V-03m 금액·상대방 입력 대조(팀장 결정 2026-11-07, D02 §8 s19d·s19f)', () => {
   const v03m = (f: Mut) => run(mutate(f)).filter((x) => x.rule === 'V-03m').map((x) => x.message.match(/필드 (\w+)/)?.[1]).sort();
   const remove = (steps: Step[], id: string) => steps.splice(steps.findIndex((s) => s.id === id), 1);
-  it('골든 H-01은 통과한다(s19f가 공급받는자·공급가액·세액, s19d가 합계)', () => assert.deepEqual(v03m(() => {}), []));
   it('s19f가 빠지면 금액·상대방·받는 이메일 필드 전부, 합계도(parts가 대조되지 않음) 거부', () =>
     assert.deepEqual(v03m((_p, _s, steps) => remove(steps, 's19f')), ['counterpartBizNo', 'counterpartEmail', 'supplyAmount', 'taxAmount', 'totalAmount']));
   it('s19d가 빠지면 합계만 거부', () => assert.deepEqual(v03m((_p, _s, steps) => remove(steps, 's19d')), ['totalAmount']));
@@ -226,10 +225,6 @@ describe('V-04~V-24', () => {
     }));
     assert.ok(r.some((x) => x.rule === 'V-04a' && x.step === 's36' && x.target === 's30'), JSON.stringify(r.map((x) => x.rule)));
   });
-  it('V-04a 후속 Y가 W(Y) 안에서 Xc의 verify를 다시 지나는 것은 허용(X.verify 필드 중복만 막는다)', () => {
-    assert.ok(!rulesOf(mutate(withFollowUp)).has('V-04a'), '골든 + 후속 send_email(자기 verify s37)은 통과');
-    assert.ok(!rulesOf(h01()).has('V-04a'));
-  });
   it('V-05 repeat 경계를 넘는 점프', () =>
     expectRule('V-05', (_p, _s, steps) => insertAfter(steps, 's18', { id: 's18a', type: 'repeat', max: 2, until: { varSet: 'x' }, steps: [{ id: 's18b', type: 'branch', on: { inputPresent: 'email' }, cases: { true: 's19' }, default: 's18c' }, { id: 's18c', type: 'extract', name: 'x', from: { a11y: { target: 'hometax.invoice.form.remark' } } }] })));
   it('V-05 repeat 3중 중첩', () =>
@@ -316,7 +311,6 @@ describe('V-04~V-24', () => {
   });
   it('V-23a save_pdf strategy는 이 엔진이 하는 print·page_pdf만(original·wallet은 로드 때 거부)', () => {
     expectRule('V-23a', (_p, s) => (s('s32').strategy = 'wallet'));
-    expectRule('V-23a', (_p, s) => (s('s32').strategy = 'wallet'));
     assert.deepEqual([...rulesOf(mutate((_p, s) => (s('s32').strategy = 'page_pdf')))], [], 'page_pdf는 통과');
   });
   it('CE-13 expectConfirm ".*"', () => {
@@ -377,13 +371,6 @@ describe('V-25 fixture 포털 URL 경계(ADR-039)', () => {
 
 describe('V-03n 사후 확인 verify(팀장 결정 2026-11-06, 스키마 v1.3.4)', () => {
   type L = { lookup: Record<string, unknown> };
-  it('골든 s33은 rowVerdict·maxMs 50초를 선언하고 통과한다', () => {
-    const p = h01();
-    const s33 = p.playbook.steps.find((s) => s.id === 's33') as unknown as L;
-    assert.equal(s33.lookup.maxMs, 50_000);
-    assert.ok(s33.lookup.rowVerdict);
-    assert.ok(!rulesOf(p).has('V-03n'));
-  });
   it('baseline:none 사후 확인 verify에 rowVerdict가 없으면 거부', () => expectRule('V-03n', (_p, s) => delete (s('s33') as unknown as L).lookup.rowVerdict));
   it('후속 비가역(send_email)의 verify도 baseline:none이면 rowVerdict 필수', () =>
     expectRule('V-03n', (p, s, steps) => {

@@ -10,7 +10,7 @@ import { BizVerifier, DataService } from '@sax/engine';
 import { MAIN_ONLY } from '@sax/engine/protocol';
 import { Egress } from '@sax/net';
 import { MockOnboardingPorts, MOCK_CONSENT_CONFIG } from '../apps/desktop/src/onboarding-mock.ts';
-import { EngineOnboardingStore, engineBizCheck, ONB_STORE_METHODS, onboardingPorts } from '../apps/desktop/src/onboarding-store.ts';
+import { EngineOnboardingStore, engineBizCheck, onboardingPorts } from '../apps/desktop/src/onboarding-store.ts';
 import { CONSENT_NOTICES, OnboardingFlow, type OnbAnswer } from '../apps/desktop/src/onboarding.ts';
 
 const NOW = () => new Date('2026-11-06T01:00:00Z');
@@ -47,10 +47,6 @@ describe('온보딩 저장소: 엔진 명령으로 DB에', () => {
     calls = [];
   });
   afterEach(() => db.close());
-
-  it('부르는 엔진 명령은 main 전용 온보딩 명령과 profile.upsert뿐이다', () => {
-    for (const m of ONB_STORE_METHODS) assert.ok(m === 'profile.upsert' || (MAIN_ONLY as readonly string[]).includes(m), m);
-  });
 
   it('사업자 확인은 엔진의 국세청 조회(게이트웨이)로 묻고, 못 물으면 까닭을 남기고 던진다', async () => {
     const nts: Record<string, { b_stt_cd: string; tax_type_cd: string; end_dt: string }> = {

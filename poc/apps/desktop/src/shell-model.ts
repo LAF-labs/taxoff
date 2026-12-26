@@ -1,4 +1,4 @@
-import type { AmendCard } from '@sax/chat-core';
+import { amendCardOriginal, type AmendCard } from '@sax/chat-core';
 import { BIZNO_OK_STATUS } from '@sax/db';
 import { cleanItem, fixJosa, type Vat } from '@sax/chat-core';
 import type { DraftExtraValues } from './agent-chat.ts';
@@ -332,7 +332,7 @@ export const pastGate = (r: Pick<RunView, 'status' | 'approvedPending' | 'handof
 export const maybeIssued = (r: Pick<RunView, 'status' | 'approvedPending' | 'handoff' | 'handUnchecked'>): boolean => pastGate(r) || r.handUnchecked === true;
 export type StepState = 'todo' | 'now' | 'done' | 'attention';
 
-export type SentTo = 'openrouter_demo' | 'gateway.decide' | 'gateway.run_tokens' | 'gateway.respond';
+export type SentTo = 'gateway.decide' | 'gateway.run_tokens' | 'gateway.respond';
 
 export function sentFromGateway(paths: readonly string[]): SentTo[] {
   const m: Record<string, SentTo> = { '/v1/run-tokens': 'gateway.run_tokens', '/v1/decide': 'gateway.decide', '/v1/respond': 'gateway.respond' };
@@ -405,7 +405,6 @@ export interface RunViewBase {
   /** PDF 없이 끝난 증명서(ADR-104). refused: 홈택스가 발급하지 않았다. reason은 카드에만 쓴다. missing: 받지 못했다. again이면 다시 해도 두 번 신청하지 않는다. */
   certEnd?: { kind: 'refused'; reason: string } | { kind: 'missing'; again: boolean };
   warnings: string[];
-  action?: string;
   /** 사장님이 알아야 할 문제(주의 면). 진행 알림은 여기에 넣지 않고 info에 넣는다. */
   notices?: string[];
   /** 앱이 이 건으로 지금 하는 일이나 방금 한 일 한 줄. 카드에 주의 면이 아니라 조용한 줄로 보인다. */
@@ -417,11 +416,9 @@ export interface RunViewBase {
   replaced?: boolean;
   portalChecks?: Array<{ step: number; text: string; ok: boolean }>;
   retry?: 'extension';
-  readbackDiffers?: boolean;
   approvedPending?: boolean;
   /** 발급은 확정돼 완료로 보이지만 엔진이 PDF 저장·메일 확인을 마저 하는 중. 그동안 새 실행을 시작하지 않는다. */
   settling?: boolean;
-  interp?: 'model' | 'offline';
   sent?: SentTo[];
   inDoubt?: boolean;
   check?: IssueCheckState;
@@ -444,6 +441,17 @@ export const draftExtraOf = (r: Pick<RunViewBase, 'writeDate' | 'writeDateSet' |
   ...(r.writeDateSet ? { writeDate: r.writeDate } : {}),
   ...(r.quantity && r.unitPrice ? { quantity: r.quantity, unitPrice: r.unitPrice } : {}),
 });
+
+export const sameInvoice = (a: RunView, b: RunView): boolean =>
+  !a.cert && !b.cert && a.counterparty.id === b.counterparty.id && a.supply === b.supply && a.item === b.item && a.vat === b.vat && a.email.value === b.email.value;
+
+export const sameDetail = (a: RunView, b: RunView): boolean => {
+  if (a.amend || b.amend) {
+    const of = (c: AmendCard | undefined) => c && JSON.stringify([amendCardOriginal(c)?.approvalNo, c.what, c.values]);
+    return of(a.amend) === of(b.amend);
+  }
+  return a.writeDate === b.writeDate && a.quantity === b.quantity && a.unitPrice === b.unitPrice && (a.remark ?? '') === (b.remark ?? '');
+};
 
 export interface DocStore {
   readonly docs: Doc[];

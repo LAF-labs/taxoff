@@ -67,5 +67,3 @@ export async function vaultDesktopKeys(control: VaultControl): Promise<VaultDesk
     },
   };
 }
-
-vaultDesktopKeys satisfies VaultKeysFactory;

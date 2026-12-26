@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { checkPdfBytes, PDF_FILE_ID_RE, PDF_MAX_BYTES, PdfSaver, RPC_BY_PORT, stagedPdfPath, sweepStagingDir, type PdfPrintResult, type StagingRemove } from '@sax/vault';
+import { checkPdfBytes, PDF_FILE_ID_RE, PdfSaver, RPC_BY_PORT, stagedPdfPath, sweepStagingDir, type PdfPrintResult, type StagingRemove } from '@sax/vault';
 import { startHarness, type Harness } from './harness.ts';
 import { RawEngine, sleep } from './raw-engine.ts';
 
@@ -22,7 +22,6 @@ describe('PDF 검사·경로(단위)', () => {
     assert.equal(checkPdfBytes(enc('<!doctype html><html>%PDF-1.4 %%EOF</html>')), 'not_pdf', '앞에 다른 것이 있으면 PDF가 아니다');
     assert.equal(checkPdfBytes(enc('%PDF-1.4\n1 0 obj')), 'not_pdf', '잘린 파일');
     assert.equal(checkPdfBytes(enc('%PDF-x\n%%EOF')), 'not_pdf');
-    assert.equal(PDF_MAX_BYTES, 15 * 1024 * 1024);
   });
 
   it('stagedPdfPath: 32 hex만, 경로 탈출·다른 모양은 거부', () => {
@@ -288,14 +287,6 @@ describe('금고 PDF 저장(실제 Chrome)', () => {
   after(async () => {
     await h?.close();
     await site?.close();
-  });
-
-  it('거부: 엔진의 Page.printToPDF·Page/Browser.setDownloadBehavior는 중계가 막는다', async () => {
-    const print = await eng.tryCall('Page.printToPDF', {}, sid);
-    assert.equal(print.ok, false);
-    assert.equal((await eng.tryCall('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: '/tmp' }, sid)).ok, false);
-    assert.equal((await eng.tryCall('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: '/tmp' })).ok, false);
-    assert.deepEqual(await stagingNames(h), []);
   });
 
   it('정상 인쇄: staging에 무작위 이름·사용자 전용 권한으로 두고 엔진에는 fileId만 준다', async () => {

@@ -1,7 +1,5 @@
 import { isSlotScope, type OneShotBind, type SecretKind } from '@sax/vault';
 
-export type { SecretKind } from '@sax/vault';
-
 export type SecretInputBind = OneShotBind;
 
 interface SecretNeeded extends OneShotBind {

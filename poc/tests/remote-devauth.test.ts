@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, createPublicKey, verify as edVerify } from 'node:crypto';
 import { describe, it } from 'node:test';
 import { jcs as engineJcs } from '@sax/engine/gate';
-import { CTX, DeviceAuthError, DeviceTokenCache, allowDevLanHosts, checkHtu, deviceAuthHeaders, jcs, makeDpop, parseJcs, requestDeviceToken, utf8, uuid4, type HttpJson } from '@sax/remote';
+import { DeviceAuthError, DeviceTokenCache, allowDevLanHosts, checkHtu, deviceAuthHeaders, jcs, makeDpop, parseJcs, requestDeviceToken, utf8, type HttpJson } from '@sax/remote';
 import { TEST_ACCOUNT_ID, mockDesktop, mockPhone } from './remote-support.ts';
 
 const SPKI_ED25519 = Buffer.from('302a300506032b6570032100', 'hex');
@@ -143,10 +143,5 @@ describe('기기 범위 토큰', () => {
     assert.equal(await cache.token(), 'sxd1.2');
     cache.clear();
     assert.equal(await cache.token(), 'sxd1.3');
-  });
-
-  it('CTX.dpop은 폰·PC 서명 허용 목록 모두에 있다', () => {
-    assert.equal(CTX.dpop, 'SAX-dpop-v1');
-    assert.match(uuid4(), /^[0-9a-f-]{36}$/);
   });
 });
