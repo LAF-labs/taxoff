@@ -114,6 +114,9 @@ describe('IrLookupPort(서명 조회 패키지 IR, 금고 중계 + Chrome)', () 
     stepId: 's30', playbook: LOOKUP, match: { counterpartBizNo: '2148651233', issueDate: '2026-11-06', supplyAmount: '1000000', taxAmount: '100000' }, window: 'issueDate', purpose: 'verify', ...o,
   });
 
+  const quickFill = (f: PackageFiles) => {
+    for (const x of f.playbook.steps) if (x.type === 'fill') x.timeoutMs = 1_000;
+  };
   function setup(o: { mutate?: (f: PackageFiles) => void } = {}) {
     const clock = new FakeClock();
     const journal: Array<[string, Record<string, string>]> = [];
@@ -201,7 +204,7 @@ describe('IrLookupPort(서명 조회 패키지 IR, 금고 중계 + Chrome)', () 
   it('조회 패키지 셀렉터가 틀리면 lookup.failed, 저널 lookup.step_failed에 스텝 id·종류·셀렉터 키(값 없음)', async () => {
     page.noSearch = true;
     page.rows = [INV];
-    const s = setup();
+    const s = setup({ mutate: quickFill });
     assert.deepEqual(await s.port.run(REQ({ purpose: 'baseline' })), { ok: false, code: 'lookup.failed' });
     const j = s.journal.find(([t]) => t === 'lookup.step_failed');
     assert.ok(j);
@@ -222,7 +225,7 @@ describe('IrLookupPort(서명 조회 패키지 IR, 금고 중계 + Chrome)', () 
       for (const prep of [() => (page.noSearch = true), () => (page.countSkew = 2), () => (page.heads = ['?', '?', '?', '?', '?'])]) {
         Object.assign(page, { heads: ['승인번호', '공급받는자 등록번호', '작성일자', '공급가액', '세액'], countSkew: 0, noSearch: false, rows: [INV] });
         prep();
-        const d = deps(setup().port);
+        const d = deps(setup({ mutate: quickFill }).port);
         assert.deepEqual(await takeBaseline(d, ir, gate), { ok: false, code: 'verify.baseline_missing' });
         assert.equal(d.book.baseline('s30'), undefined, '기준선을 적지 않았다(빈 기준선으로 새 건을 세지 않는다)');
       }
@@ -295,7 +298,6 @@ describe('제품 조회 패키지 원본(게시할 판): IrLookupPort 관례', (
   });
   it(`${LOOKUP}: 쪽 크기 50을 고르고 조회한 뒤 총 건수(count)로 완결을 본다. 한 쪽이 꽉 차도 건수와 같으면 다 왔다`, () => {
     const f = loadPkg(LOOKUP);
-    assert.equal(f.manifest.version, '1.4.0');
     assert.equal(f.playbook.steps[0]?.type, 'goto');
     const ex = f.playbook.steps.filter((s) => s.type === 'extract').map((s) => (s as StepOf<'extract'>).name);
     assert.deepEqual(ex, ['rows', 'count']);

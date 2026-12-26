@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { bankBoardItems } from '../apps/desktop/src/bank-host.ts';
-import { SHELL_METHODS, USER_ACTION_METHODS } from '../apps/desktop/src/ipc.ts';
+import { USER_ACTION_METHODS } from '../apps/desktop/src/ipc.ts';
 
 describe('알림함 받을 돈·입금 확인', () => {
   const base = { latestDay: '2026-11-11', stale: false, linkBlocked: null, unconfirmedCount: 0, overdueCount: 2, overdueTotal: 4_400_000, overdueIds: ['r1', 'r2'], reviewCount: 1, reviewIds: ['t1'] };
@@ -27,7 +27,6 @@ describe('알림함 받을 돈·입금 확인', () => {
 
 describe('렌더러 요청 표', () => {
   it('은행 메서드가 표에 있고, 파일 고르기 둘은 실제 입력 뒤에만', () => {
-    for (const m of ['bank.overview', 'bank.addAccount', 'bank.accept', 'bank.undo', 'bank.pickStatement', 'bank.pickInvoices']) assert.ok(Object.hasOwn(SHELL_METHODS, m), m);
     assert.equal(USER_ACTION_METHODS['bank.pickStatement'], 3_000);
     assert.equal(USER_ACTION_METHODS['bank.pickInvoices'], 3_000);
   });

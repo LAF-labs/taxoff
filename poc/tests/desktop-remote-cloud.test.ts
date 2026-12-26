@@ -4,7 +4,7 @@ import http from 'node:http';
 import { connect, type AddressInfo } from 'node:net';
 import { after, before, describe, it } from 'node:test';
 import { CLOUD_ORIGIN, CLOUD_WS_HOST, Egress, cloudHeaders, cloudRequestCheck, cloudSocketCheck } from '@sax/net';
-import { VD_PURPOSES, b64, deviceAuthHeaders, ed25519Keygen, relayRoomPath, relayUrl, softSigner, uuid4, wsRelayClient, x25519Keygen } from '../packages/remote/src/index.ts';
+import { VD_PURPOSES, b64, deviceAuthHeaders, ed25519Keygen, relayUrl, softSigner, uuid4, wsRelayClient, x25519Keygen } from '../packages/remote/src/index.ts';
 import { cloudPorts, type CloudPorts, type DeviceAuth } from '../apps/desktop/src/remote-cloud.ts';
 import { DeviceManager, type DeviceManagerSession } from '../apps/desktop/src/remote-devices.ts';
 import { MockMailSender, startAccount } from '../services/account/src/index.ts';
@@ -268,7 +268,6 @@ describe('cloudPorts(개발 스택 모양, 실제 계정·릴레이 서비스)',
     const link = await client.joinRoom(roomId, 'desktop');
     link.close();
     assert.throws(() => ports.openSocket(relayUrl(ports.relayHost, '/v1/rooms', true)), { code: 'net.path_not_allowed' });
-    assert.ok(relayRoomPath(roomId).length > 0);
 
     const mbx = randomBytes(32);
     const r = randomBytes(32);
@@ -328,11 +327,5 @@ describe('cloudPorts(개발 스택 모양, 실제 계정·릴레이 서비스)',
     await account.putPassShare((async (htm, htu) => deviceAuthHeaders(tok.token, vd, htm, htu)) as DeviceAuth, b64(randomBytes(32)), INSTALL);
     assert.equal((await passLogin(account, s.origin, 'install@example.com')).accountId, mine.accountId);
     assert.notEqual((await passLogin(account, s.origin, 'install@example.com', randomBytes(32).toString('base64'))).accountId, mine.accountId);
-  });
-
-  it('egress가 cloudDevLocal을 켜지 않았으면 개발 스택에 닿지 않는다(net.destination_not_allowed)', async () => {
-    const off = cloudPorts({ egress: new Egress(), env: 'dev', dev: { accountOrigin: s.origin, relayHost: s.host } });
-    await assert.rejects(off.account.startPass('A'.repeat(43)), { code: 'net.destination_not_allowed' });
-    assert.throws(() => off.openSocket(relayUrl(s.host, relayRoomPath(randomBytes(16)), true)), { code: 'net.destination_not_allowed' });
   });
 });

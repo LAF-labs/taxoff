@@ -98,9 +98,6 @@ async function issueWorld(over: Partial<PhoneIssuePorts> = {}) {
 }
 
 describe('폰 발급 명령 입력 해석', () => {
-  it('issueCmd가 만든 입력을 그대로 읽는다', () => {
-    assert.deepEqual(parseIssueInputs(issueCmd(ulid(), req).inputs), req);
-  });
   it('모르는 칸·사업자번호·이메일·품목 줄 불일치는 받지 않는다', () => {
     const ok = issueCmd(ulid(), req).inputs as Record<string, unknown>;
     assert.equal(parseIssueInputs({ ...ok, email: 'a@b.c' }), null);

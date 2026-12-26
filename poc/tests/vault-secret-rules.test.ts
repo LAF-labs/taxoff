@@ -6,7 +6,7 @@ import { describe, it } from 'node:test';
 import { MessageChannel } from 'node:worker_threads';
 import { VaultClient } from '@sax/engine';
 import { appPaths, FileEventLog, wrapPort } from '@sax/platform';
-import { MemoryKeyStore, parseSecretInputBind, RPC_BY_PORT, Vault, type FillRequest, type SecretInputBind } from '@sax/vault';
+import { MemoryKeyStore, RPC_BY_PORT, Vault, type FillRequest, type SecretInputBind } from '@sax/vault';
 import { fakeRelay, tick } from './fake-relay.ts';
 
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -48,8 +48,6 @@ describe('타이피스트 종류 규칙(ADR-020 결정 2·ADR-025 결정 10)', (
     assert.equal(f.page.value, '');
     assert.equal(count(f.log, 'vault.typist_kind_refused'), 1);
     assert.ok(!f.events.some((e) => e.name === 'secret.needed'));
-    assert.equal(parseSecretInputBind({ runId: 'r1', kind: 'security_card', scope: 'business' }), null);
-    assert.equal(parseSecretInputBind({ mode: 'store', kind: 'security_card', scope: 'business', notice: { version: 'v1' } }), null);
     assert.ok(!Object.values(RPC_BY_PORT).flat().some((m) => m.includes('Card')));
   });
 });

@@ -103,9 +103,6 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: 타입 검사
         run: pnpm build
-      - name: 린트
-        if: ${{ matrix.shard == 1 }}
-        run: pnpm lint
       - name: 단위 시험
         run: |
           test_log="$RUNNER_TEMP/linux-unit-test.log"
@@ -113,6 +110,26 @@ jobs:
           SAX_MEASURE_DIR="$RUNNER_TEMP/ci-out/measure" xvfb-run -a pnpm test > "$test_log" 2>&1 || test_status=$?
           cat "$test_log"
           exit "$test_status"
+
+  lint:
+    name: 린트
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          package_json_file: poc/package.json
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version-file: poc/.nvmrc
+          cache: pnpm
+          cache-dependency-path: poc/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm lint
 
   linux:
     name: Linux build·lint·test (${{ matrix.shard }}/2)
@@ -261,7 +278,7 @@ jobs:
     name: Windows build·lint·test (${{ matrix.shard }}/6)
     # ADR-035 결정 1 (나): 두 OS. GitHub 호스트 러너(windows-latest). 공개 저장소에 self-hosted 러너는 붙이지 않는다
     # (fork PR 코드가 사용자 노트북에서 돈다). 실물 인증서·Hello·TPM 확인은 .github/RUNNER-WINDOWS.md의 수동 절차로.
-    # 잡 6개는 파일별 실측 시간(tests/test-durations.json)으로 고르게 나눈다(scripts/run-tests.mjs). 잡마다 파일 2개씩 함께 돈다:
+    # 잡 6개는 파일별 실측 시간(tests/test-durations.json)으로 고르게 나눈다(scripts/run-tests.mjs, 새로 적기는 scripts/test-durations.mjs). 잡마다 파일 2개씩 함께 돈다:
     # 4코어 러너에 3개씩 돌리면 Chrome·가짜 서버가 서로 밀려 시간 문제로 흔들렸다(merge-queue/flaky-tests.md).
     # 2026-11-19 전: Linux·macOS·Windows 각 2잡, PR 한 번 약 16분(macOS 14~17분이 가장 김).
     runs-on: windows-latest

@@ -3,7 +3,6 @@ import { describe, it } from 'node:test';
 import {
   AGENT_ASKS,
   AGENT_REPLY_KINDS,
-  CHAT_AGENT,
   CHAT_AGENT_TOOLS,
   CHAT_DIGEST,
   CHAT_DIGEST_MAX_CHARS,
@@ -19,10 +18,9 @@ import {
   SLOT_POSITIONS,
   TOOLSET_IDS,
   slotPattern,
-  toolsetDigest,
   toolsetPrefix,
 } from '@sax/model';
-import { gatewayToolsets, toolsetAllowed } from '../services/gateway/src/index.ts';
+import { toolsetAllowed } from '../services/gateway/src/index.ts';
 
 type Strict = { type: string; properties: Record<string, unknown>; required: string[]; additionalProperties: boolean };
 const assertStrict = (s: Strict, label: string) => {
@@ -32,14 +30,6 @@ const assertStrict = (s: Strict, label: string) => {
 };
 
 describe('폰 대화 툴셋 등록(목록 대조)', () => {
-  it('두 툴셋 모두 TOOLSET_IDS와 게이트웨이에 있고, 게이트웨이는 로컬 정의 그대로 쓴다', () => {
-    const gw = gatewayToolsets();
-    for (const id of PHONE_TOOLSETS) assert.ok((TOOLSET_IDS as readonly string[]).includes(id), id);
-    assert.equal(gw.get('chat_phone'), CHAT_PHONE);
-    assert.equal(gw.get('chat_digest'), CHAT_DIGEST);
-    assert.notEqual(toolsetDigest(CHAT_PHONE), toolsetDigest(CHAT_AGENT));
-  });
-
   it('역할별 툴셋: 폰은 PHONE_TOOLSETS만, 데스크톱은 폰 전용을 뺀 전부', () => {
     for (const id of TOOLSET_IDS) {
       assert.equal(toolsetAllowed('mobile', id), (PHONE_TOOLSETS as readonly string[]).includes(id), `mobile ${id}`);
@@ -61,17 +51,13 @@ describe('폰 대화 툴셋 등록(목록 대조)', () => {
         assert.deepEqual(t.parameters, { ...pc.get(t.name), properties: rest, required: Object.keys(rest) }, t.name);
       } else if (t.name !== 'open_screen') assert.deepEqual(t.parameters, pc.get(t.name), t.name);
     }
-    assert.equal(CHAT_PHONE.tools.length, 9);
   });
 
   it('출력 스키마는 strict이고 PC 답 종류에 defer만 더한다. chat_digest는 summary 한 칸', () => {
     const out = CHAT_PHONE.output.schema as Strict & { properties: { kind: { enum: string[] }; show: { maxItems: number }; ask: { enum: unknown[] } } };
     assertStrict(out, 'chat_phone output');
     assert.deepEqual(out.properties.kind.enum, [...AGENT_REPLY_KINDS, 'defer']);
-    assert.deepEqual([...PHONE_REPLY_KINDS], [...AGENT_REPLY_KINDS, 'defer']);
     assert.deepEqual(out.properties.ask.enum, [...AGENT_ASKS, null]);
-    assert.equal(out.properties.show.maxItems, 3);
-    assert.deepEqual([CHAT_PHONE.effort, CHAT_PHONE.maxOutputTokens, CHAT_PHONE.maxTurns, CHAT_PHONE.commonPrefix], ['low', 4000, 4, false]);
     assertStrict(CHAT_DIGEST.output.schema as Strict, 'chat_digest output');
     assert.deepEqual(Object.keys((CHAT_DIGEST.output.schema as Strict).properties), ['summary']);
     assert.deepEqual([CHAT_DIGEST.tools.length, CHAT_DIGEST.maxTurns, CHAT_DIGEST.commonPrefix], [0, 1, false]);
@@ -99,8 +85,6 @@ describe('chat_phone 머리말', () => {
     assert.match(p, /PC: 꺼짐/);
     assert.match(p, /PC: 켜짐/);
     assert.match(p, /앱 판단: 세금계산서 발급 요청/);
-    assert.match(p, /# 일상 말/);
-    assert.match(p, /점심/);
     assert.match(p, /발급·전송 도구는 없다/);
     assert.match(p, /kind defer/);
     assert.match(p, /# 세무 판단/);

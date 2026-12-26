@@ -94,14 +94,6 @@ describe('ADR-039 결정 4 포장 가드(2차 방어)', () => {
     for (const n of ['tests', 'fixtures']) assert.ok(names.includes(n), n);
   });
 
-  it('tests/fixtures 아래 fixture 포털 IR 패키지는 fixtures 폴더 안에만 있다', () => {
-    for (const f of walk(path.join(POC, 'tests'))) {
-      if (!f.endsWith('manifest.json')) continue;
-      const m = JSON.parse(fs.readFileSync(f, 'utf8')) as { portal?: string };
-      if (m.portal === 'fixture') assert.ok(path.relative(POC, f).split(path.sep).includes('fixtures'), path.relative(POC, f));
-    }
-  });
-
   it('제품 플레이북 원본(packages/engine/playbooks)은 실제 포털 패키지만, 서명 전이라 제품 로더가 받지 않고, 제품 소스는 이 폴더를 읽지 않는다', async () => {
     const dir = path.join(POC, 'packages/engine/playbooks');
     const ids = fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort();

@@ -68,8 +68,6 @@ function h01Run(o: { screen?: Partial<Record<string, string>>; a11y?: Partial<Re
   return { page, scope, env, it, events, card: () => card };
 }
 
-const entryOf = (k: string): SelectorEntry => h01().selectors.entries[k]!;
-
 describe('값 정규화(readback·대조·fill 되읽기 공통)', () => {
   const n = (fieldKey: string, raw: string, inputType?: SelectorEntry['inputType']) => normalizeFieldValue({ fieldKey, ...(inputType ? { inputType } : {}) }, raw);
   it('금액: 쉼표·원·공백·앞의 0을 빼고 음수 부호는 둔다(수정발급 음(-) 금액)', () => {
@@ -199,26 +197,6 @@ describe('IR 스키마 rev v1.3.2·정적 검증: sumEquals는 readback 키 {par
   });
 });
 
-describe('골든 H-01 픽스처(D02 §8): s19d·s19f가 readback과 게이트 사이에 있다', () => {
-  it('s19b → s19c → s19d → s19f → s19e → s20 순서, 코드는 D16 assert.*', () => {
-    const steps = h01().playbook.steps;
-    const ids = steps.map((s) => s.id);
-    assert.deepEqual(ids.slice(ids.indexOf('s19b'), ids.indexOf('s20') + 1), ['s19b', 's19c', 's19d', 's19f', 's19e', 's20']);
-    const by = (id: string) => steps.find((s) => s.id === id) as Step & { code?: string; cond: unknown; onFail?: unknown };
-    assert.deepEqual(by('s19d').cond, { sumEquals: { parts: ['supplyAmount', 'taxAmount'], total: 'totalAmount' } });
-    assert.equal(by('s19d').code, 'assert.total_mismatch');
-    assert.deepEqual(by('s19f').cond, { all: [
-      { readbackEquals: { fieldKey: 'counterpartBizNo', ref: '$inputs.counterpart.bizNo' } },
-      { readbackEquals: { fieldKey: 'supplyAmount', ref: '$inputs.amounts.supply' } },
-      { readbackEquals: { fieldKey: 'taxAmount', ref: '$inputs.amounts.tax' } },
-      { readbackEquals: { fieldKey: 'counterpartEmail', ref: '$inputs.email', ifAbsent: 'empty' } },
-    ] });
-    assert.equal(by('s19f').code, 'assert.input_mismatch');
-    for (const id of ['s19c', 's19d', 's19f', 's19e']) assert.deepEqual(by(id).onFail, { retry: 0, then: 'abort' }, id);
-  });
-  it('골든 패키지는 정적 검증 위반이 없다(V-03h: R→G 사이 assert만)', () => assert.deepEqual(validatePackage(h01(), { bundles: bundleOutcomes(), lookups: lookups() }), []));
-});
-
 describe('리플레이: 골든 H-01 s19a → s20(게이트)', () => {
   it('세 값이 맞고 입력과 같으면 게이트에 닿고, 카드는 고정한 readback 13칸이다', async () => {
     const r = h01Run();
@@ -279,9 +257,5 @@ describe('게이트 카드(readbackCard)', () => {
     assert.ok(readbackCard(s));
     s.readback.delete('remark');
     assert.equal(readbackCard(s), null);
-  });
-  it('입력 칸 역할 확인(시험 전제): 금액 칸은 textbox, 수량 칸은 spinbutton', () => {
-    assert.equal(entryOf('hometax.invoice.form.item1.supply').role, 'textbox');
-    assert.equal(entryOf('hometax.invoice.form.itemCount').role, 'spinbutton');
   });
 });

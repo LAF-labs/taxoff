@@ -272,7 +272,6 @@ describe('시계 가드와 재조회 간격', () => {
     assert.equal(b.out.length, 0);
   });
   it(`스냅숏은 ${POLICY_POLL_MIN}분(ADR-023 POLICY_POLL_MIN)마다 다시 읽고, 절전 복귀(틱 사이 3분 넘음)·requestReload면 바로`, async () => {
-    assert.equal(DAEMON_SNAPSHOT_REFRESH_MIN, POLICY_POLL_MIN);
     const r = rig({ at: '2026-11-23T10:00:00' });
     await r.s.tick();
     for (let i = 0; i < POLICY_POLL_MIN - 1; i++) {

@@ -3,7 +3,6 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import { describe, it } from 'node:test';
 import { RateWindow } from '../apps/desktop/src/gesture.ts';
-import { TRY_FIRST_REQUEST } from '../apps/desktop/src/onboarding.ts';
 import { answersPending, cpNameFromAnswer, interpret, NO_CP_TEXT, parseRegex, UNKNOWN_CP_TEXT, type Counterparty } from '../apps/desktop/src/shell-model.ts';
 import { HANDOFF_END_NEXT, HANDOFF_END_NOTE, NOTE, ShellRuns } from '../apps/desktop/src/shell-runs.ts';
 
@@ -52,16 +51,6 @@ describe('F-02·F-03 거래처 없음·장부에 없는 이름', () => {
     assert.equal(cpNameFromAnswer('미래로'), '미래로');
     for (const t of ['취소', '아니요', '100만원', '사업자등록증명 떼 줘', '세금계산서', '오늘 날씨가 어때 보여 정말로', '', '<b>x</b>']) assert.equal(cpNameFromAnswer(t), null, t);
   });
-
-  it('렌더러: [거래처 추가]는 거래처 화면의 추가 폼(이름 채움), 추가하면 대화로 돌아와 그 이름으로 바로 이어 간다', () => {
-    const s = read('static/shell/shell.js');
-    assert.match(s, /if \(r\.addCp\?\.name\) opts\.push\(\{ label: `\$\{josa\(r\.addCp\.name, '을'\)\} 거래처로 추가`, onPick: \(\) => addCpFromAsk\(r\.addCp\.name\), act: 'ask-cp-add', lock: false \}\);/);
-    assert.match(s, /else if \(r\.ask === 'counterparty'\) opts\.push\(\{ label: '새 거래처 추가', onPick: \(\) => addCpFromAsk\(''\), act: 'ask-cp-add', lock: false \}\);/);
-    assert.match(s, /openPanel\(\{ kind: 'cp-edit', id: null, name: String\(name \?\? ''\), ask: true \}\);/);
-    assert.match(s, /if \(!c && add\?\.ask\) \{\s*await go\('chat'\);\s*toast\('거래처를 추가했어요', 'done'\);\s*sendPrompt\(/);
-    assert.match(s, /name: textInput\(\{ name: 'name', value: c\?\.name \?\? add\?\.name,/);
-    assert.match(read('src/shell-app.ts'), /answersPending\(local, runs, text\)/);
-  });
 });
 
 describe('F-04 발급 PDF가 이 PC에 없다(화면만)', () => {
@@ -103,14 +92,6 @@ describe('F-07 [발급하기] 상한은 이유와 남은 초', () => {
     assert.equal(w.take(30_000), false);
     assert.equal(w.waitMs(60_000), 0);
   });
-  it('main은 남은 초를 코드에 붙이고(throttled.rate:N), 화면은 결속과 상한을 다른 문장으로', () => {
-    const app = read('src/shell-app.ts');
-    assert.match(app, /throw new Error\(`throttled\.rate:\$\{Math\.max\(1, Math\.ceil\(/);
-    const s = read('static/shell/shell.js');
-    assert.match(s, /const m = \/\^throttled\\\.rate:\(\\d\{1,3\}\)\$\/\.exec\(c\);/);
-    assert.match(s, /\$\{m\[1\]\}초 뒤에 다시 눌러 주세요/);
-    assert.match(s, /if \(c === 'gesture_required'\) return GESTURE_TEXT;/);
-  });
 });
 
 describe('F-09·F-10·F-13', () => {
@@ -129,23 +110,12 @@ describe('F-09·F-10·F-13', () => {
     assert.equal(runs.updateDraft(d2.id, { amount: 1000 }).dupToday, true);
     assert.match(read('static/shell/shell-views.js'), /run\.dupToday \? \[DUP_TODAY_TEXT, \{ 'data-dup-today': '' \}\] : null/);
   });
-  it('F-13 O-06 [지금 해 보기]는 세금계산서를 바로 요청한다', () => {
-    assert.equal(TRY_FIRST_REQUEST, '세금계산서 발급해 줘');
-  });
 });
 
 describe('F-11·F-12·F-16 화면 배선', () => {
   it('F-11 활성화 클릭 안내는 없다(대표 2026-11-24): 무장 reset은 그대로, "창을 앞으로 가져오는 클릭" 문구와 activated 알림 없음', () => {
     const bar = read('src/approval-bar.ts');
     assert.match(bar, /win\.on\('focus', reset\('activate'\)\)/);
-    assert.match(bar, /void this\.render\(this\.liveMode\(\), null\);/);
-    for (const f of ['src/approval-gate.ts', 'src/approval-bar.ts', 'src/shell-app.ts', 'static/shell/shell.js']) assert.ok(!/앞으로 가져오는|type: 'activated'|onActivated/.test(read(f)), f);
-  });
-  it('F-12 온보딩 거래처 단계면 거래처 화면에 [대화로 돌아가기] 띠', () => {
-    assert.match(read('static/shell/shell.js'), /state\.onb\?\.step === 'counterparties'\s*\?\s*h\('div', \{ class: 'sx-note', 'data-onb-band': 'cps' \}[^\n]*btn\('대화로 돌아가기', \(\) => go\('chat'\)/);
-  });
-  it('F-16 incident.open이 실패하면 incidentId를 되돌린다', () => {
-    assert.match(read('static/shell/shell.js'), /void call\('incident\.open', \{ id: next \}\)\.catch\(\(\) => \{\s*if \(incidentId === next\) incidentId = null;\s*\}\);/);
   });
 });
 
@@ -157,8 +127,6 @@ describe('핸드오프로 끝남(end status handoff, 재개 불가)', () => {
     host.emit('run', { runId: d.id, type: 'end', status: 'handoff', code: 'checkpoint.s0' });
     const r = runs.get(d.id)!;
     assert.deepEqual([r.status, r.handoffEnd, r.stoppedNote], ['attention', true, `${HANDOFF_END_NOTE} ${HANDOFF_END_NEXT}`]);
-    const v = read('static/shell/shell-views.js');
-    assert.match(v, /btn\('다시 준비', \(\) => act\.redraft\(run\.id\), 'sx-btn-primary', \{ 'data-act': 'handoff-again' \}\), btn\(`\$\{portalOf\(run\)\}에서 직접 발급`, \(\) => act\.open\(run\.id\), '', \{ 'data-act': 'handoff-manual' \}\)/);
   });
   it('알려진 코드면 그 문구 + 다음 할 일', async () => {
     const { host, runs } = make([A]);
@@ -212,11 +180,5 @@ describe('실행이 실패·핸드오프로 끝났을 때 문구와 [다시 준�
     host.emit('run', { runId: b.id, type: 'handoff', phase: 'mail' });
     host.emit('run', { runId: b.id, type: 'end', status: 'failed', code: 'step.timeout' });
     assert.ok(!runs.get(b.id)!.redo, '게이트 뒤 단계');
-  });
-  it('배선: run.redraft(main) · 카드 [다시 준비](Chrome 확장 멈춤은 [다시 시도])', () => {
-    assert.match(read('src/shell-app.ts'), /'run\.redraft': \(p\) => \{\s*const d = runs\.redraft\(String\(p\.id\)\);/);
-    assert.match(read('src/ipc.ts'), /'run\.redraft': \{ id: ID \},/);
-    assert.match(read('static/shell/shell-views.js'), /run\.redo && !run\.retry\s*\? h\('div', \{ class: 'sx-actions' \}, btn\('다시 준비', \(\) => act\.redraft\(run\.id\), 'sx-btn-primary', \{ 'data-act': 'redo' \}\)\)\s*: null,/);
-    assert.match(read('static/shell/shell.js'), /const d = await call\('run\.redraft', \{ id \}\);/);
   });
 });

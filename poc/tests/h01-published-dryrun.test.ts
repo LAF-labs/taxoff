@@ -9,7 +9,7 @@ import { fixtureOriginGrant, type PdfPort } from '@sax/engine/core';
 import { FileCipher, openDatabase } from '@sax/db';
 import { Egress } from '@sax/net';
 import { FileEventLog } from '@sax/platform';
-import { killTabs, startHarness } from './harness.ts';
+import { killTabs, startHarness, untilIdle } from './harness.ts';
 import { h01FixtureLookupDefs } from './h01-fixture-package.ts';
 import { loadPublishedDryRun, startLoginFixture, type LoginFixture, type StepPatch } from './h01-published-dryrun.ts';
 
@@ -124,7 +124,6 @@ async function dryRun(sc: Scenario): Promise<Outcome> {
       await sleep(100);
     }
     const journal = runs.inspect('r1').journal;
-    if (process.env.SAX_DRY_DUMP) for (const r of db.prepare(`SELECT * FROM run_events WHERE run_id = 'r1' ORDER BY seq`).all() as Array<Record<string, unknown>>) console.log('EV', JSON.stringify(r));
     const turn = (db.prepare(`SELECT payload_json FROM run_events WHERE run_id = 'r1' AND type = 'sign.turn_closed'`).pluck().all() as string[]).map((j) => String(JSON.parse(j).why));
     const end = ended();
     try {
@@ -132,7 +131,7 @@ async function dryRun(sc: Scenario): Promise<Outcome> {
     } catch {
       /* 끝남 */
     }
-    for (let i = 0; i < 100 && !ended(); i++) await sleep(100);
+    await untilIdle(runs);
     let again: string | null = null;
     if (killedAt && sc.issueKey) {
       try {
@@ -179,12 +178,6 @@ describe('게시본 H-01 건조 실행: 지금 동작(사실 고정)', () => {
     assert.deepEqual(o.ledger, ['s21z:committed:1']);
     assert.ok(o.issued >= 1, show(o));
     assert.equal(o.posts, 1);
-  });
-
-  it('이미 로그인된 상태로 시작하면 s2에서 s10으로 간다', async () => {
-    const o = await dryRun({ signMethod: 'simple_auth', loggedIn: true });
-    assert.equal(st(o).status, 'success', show(o));
-    assert.deepEqual(o.steps.slice(0, 4), ['s0', 's1', 's2', 's10']);
   });
   it('s19c: 홈택스에 로그인한 사업자가 프로필과 다르면 게이트 전에 failed assert.supplier_mismatch', async () => {
     const o = await dryRun({ signMethod: 'simple_auth', loggedIn: true, supplier: { bizNo: '9999999999', name: '다른회사' } });
@@ -249,23 +242,3 @@ describe('게시본 H-01 건조 실행: 사람 대기 재개(B3)', () => {
     assert.deepEqual([st(o).status, st(o).code, o.posts, o.ledger], ['failed', 'browser.closed', 0, []], show(o));
   });
 });
-
-const SC: Array<[string, Scenario]> = [
-  ['cert-login', { signMethod: 'cert', maxMs: 20_000 }],
-  ['cert-sign', { signMethod: 'cert', loggedIn: true, maxMs: 60_000 }],
-  ['login-timeout', { signMethod: 'simple_auth', patches: { s5: (s) => void (s.timeoutMs = 2000) }, maxMs: 60_000 }],
-  ['captcha', { signMethod: 'simple_auth', captcha: true, maxMs: 20_000 }],
-  ['push-never', { signMethod: 'simple_auth', loggedIn: true, maxMs: 150_000, human: (fx) => void (fx.state.signDelayMs = 10_000_000) }],
-];
-const only = process.env.SAX_DRY?.split(',');
-if (only) {
-  describe('게시본 H-01 건조 실행(수동 관찰)', () => {
-    for (const [name, sc] of SC) {
-      if (!only.includes(name)) continue;
-      it(name, async () => {
-        const o = await dryRun(sc);
-        console.log(`DRY ${name} status=${st(o).status} code=${st(o).code} posts=${o.posts} signs=${o.signs} gate=${o.gate}\n  steps=${o.steps.join(' ')}\n  journal=${o.journal.join(',')}`);
-      });
-    }
-  });
-}

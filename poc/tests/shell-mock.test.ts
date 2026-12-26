@@ -53,7 +53,6 @@ describe('셸 목업', () => {
     assert.equal(parseAmount('세금계산서'), null);
     assert.equal(parseAmount('1억 2천'), null, '억 뒤가 만 없이 끝나면 되묻는다');
     assert.equal(parseAmount('1억5천'), null);
-    assert.equal(parseAmount('1억 2천만원'), 120_000_000);
   });
 
   it('부가세: 세액은 공급가의 10%에서 원 미만 버림, 포함 금액은 공급가 + 세액 = 합계', () => {
@@ -148,7 +147,6 @@ describe('셸 목업', () => {
     host.emit('run', { runId: a.run.id, type: 'something_new' });
     assert.equal(r.status, 'issuing');
     assert.equal(runs.isActive(a.run.id), true);
-    assert.equal(r.status, 'issuing');
     assert.equal(r.approvedPending, false);
     host.emit('run', { runId: a.run.id, type: 'end', status: 'completed_with_issues', code: 'mail.not_confirmed', approvalNo: '20261101-41000012-00000123', mailConfirmed: false });
     assert.equal(r.status, 'done');

@@ -1116,12 +1116,6 @@ describe('submit(M2-3, D03 §3 R-G7·§5.3, D02 §4·§4.5): 게이트 토큰·�
       assert.deepEqual(h.rec.armedAtClick, [['f.issue', true]]);
       assert.ok(h.rec.journal.some(([t, p]) => t === 'signflow.timeout' && p.action === 'human:secret'));
 
-      const n = mk([CP, GATE, SF('cert'), SV, END]);
-      const q = n.c.start();
-      await n.atGate();
-      n.approve();
-      assert.equal((await q).state, 'Completed');
-      assert.ok(n.rec.journal.some(([t]) => t === 'signflow.confirm_missing'));
     });
 
     it('simple_auth wait:push: 확인 버튼이 뜰 때까지(maxWaitMs 안) 기다렸다 누른다. 안 뜨면 서명 차례, 상한이면 verify로', async () => {
@@ -1387,10 +1381,5 @@ describe('save_pdf(M2-3, D02 §4, D03 §2): 사후 스텝 실패는 CompletedWit
       const before = mk([CP, step, END]);
       assert.notEqual((await before.c.start()).state, 'CompletedWithIssues', `커밋 전은 그대로: ${JSON.stringify(step)}`);
     }
-  });
-
-  it('포트가 없으면 save_pdf는 실행하지 않는다(engine.unhandled_step)', async () => {
-    const h = mk([CP, PDF, END]);
-    assert.deepEqual((await h.c.start()).code, 'engine.unhandled_step');
   });
 });

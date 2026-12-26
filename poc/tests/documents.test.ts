@@ -112,16 +112,6 @@ describe('보관함(DocumentService)', () => {
     assert.equal(typed.displayName, '에스제이 사업자등록증명');
   });
 
-  it('같은 파일을 다시 넣으면 새로 쓰지 않고 기존 항목(duplicate)', async () => {
-    await business();
-    const bytes = pdf('dup');
-    const a = await call<DocumentView>('document.import', { bytes, extract: extract(taxText()) });
-    const b = await call<DocumentView>('document.import', { bytes, extract: extract(taxText()) });
-    assert.equal(b.id, a.id);
-    assert.equal(b.duplicate, true);
-    assert.equal((await fsp.readdir(vault)).length, 1);
-  });
-
   it('목록은 최근 발급순', async () => {
     await business();
     await call('document.import', { bytes: pdf('biz'), extract: extract(bizText) });

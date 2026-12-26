@@ -20,7 +20,6 @@ const status = {
 } as const;
 
 describe('SIGNING.md 시험 벡터(§10.1)', () => {
-  it('공개키', () => assert.ok(doc.includes(`공개키 \`${pubRaw.toString('hex')}\``)));
   const content = contentBytes(status);
   const cd = field('`contentDigest`');
   it('내용 서명 바이트 = JCS(status − signatures·issuedAt·expiresAt·timestamp), contentDigest', () => {

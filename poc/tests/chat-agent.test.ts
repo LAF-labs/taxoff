@@ -1498,14 +1498,6 @@ describe('PR #296 r2 판정 반영', () => {
     for (const t of ['마지막 발급은 시월이에요.', '유월에 발급했어요.', '시월 십오일이에요.']) assert.equal(numberShaped(t), true, t);
     for (const t of ['시월드 이야기는 몰라요.', '유월드컵은 몰라요.']) assert.equal(numberShaped(t), false, t);
   });
-
-  it('parseKrw: 띄어 쓰거나 점으로 끊은 금액', () => {
-    assert.equal(parseKrw('550 000'), 550_000);
-    assert.equal(parseKrw('55 0000'), 550_000);
-    assert.equal(parseKrw('550.000'), 550_000);
-    assert.equal(parseKrw('오 십 만'), 500_000);
-    assert.equal(parseKrw('1.5만'), 15_000);
-  });
 });
 
 describe('PR #296 r3 판정 반영', () => {

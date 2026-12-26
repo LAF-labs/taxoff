@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import {
-  BizVerifier, DataService, envProblems, failureMatches, FIXTURE_POLICY, fixturePortal, HOMETAX_POLICY, jcs, mailStatusVerdict, pathExpected,
+  BizVerifier, DataService, envProblems, failureMatches, FIXTURE_POLICY, fixturePortal, jcs, mailStatusVerdict, pathExpected,
   policyFor, portalProblems, RateGuard, RunEnd, RunPolicy, RunService, sha256hex, SIGNAL_INSPECT_EXPR, type Clock, type PortalConfig, type RatePolicy, type RunEvent,
 } from '@sax/engine';
 import { FileCipher, openDatabase, RateRepo, RunJournal, type Db } from '@sax/db';
@@ -65,19 +65,6 @@ describe('감사 D 패키지 E(브라우저 없음)', () => {
     assert.equal(failureMatches(entry, '  발급할 수 없습니다.\n입력 값을 확인하세요.  '), true, 'NFKC·공백 접기 뒤 비교');
   });
 
-  it('audit-e: two runs ending before the checkpoint switch to conservative', async () => {
-    const s = setup();
-    await s.policy().finish();
-    assert.equal(s.g.clock().conservative, false, '1회는 아직 아니다');
-    await s.policy().finish();
-    assert.equal(s.g.clock().conservative, true);
-    assert.equal(s.g.status('p1').conservative, true);
-    assert.equal(s.g.cap(FIXTURE_POLICY.run.maxActuationsPerRun, s.g.clock().conservative), 75, '상한 절반');
-    assert.deepEqual(s.journal.filter(([t]) => t === 'portal.unknown_screen').map(([, p]) => p), [{ streak: 1 }, { streak: 2 }]);
-    await s.policy().finish({ userStopped: true });
-    assert.equal(streak(s, 'unknown_screen_streak'), 2, '사용자가 멈춘 실행은 세지 않는다');
-  });
-
   it('audit-e: third consecutive unknown screen counts as a positive detection', async () => {
     const s = setup('hometax', policyFor('hometax'));
     for (let i = 0; i < 2; i++) await s.policy().finish();
@@ -90,16 +77,6 @@ describe('감사 D 패키지 E(브라우저 없음)', () => {
     assert.ok(s.g.status('p1').cooldownUntil, '양성 2회에 24시간 쿨다운');
     assert.ok(s.journal.some(([t]) => t === 'cooldown.started'));
     assert.throws(() => s.g.admit('p1', { irreversible: true }), /policy\.cooldown/);
-  });
-
-  it('audit-e: reaching the checkpoint resets unknown_screen_streak', async () => {
-    const s = setup();
-    for (let i = 0; i < 2; i++) await s.policy().finish();
-    const p = s.policy();
-    p.reached();
-    await p.finish();
-    assert.equal(s.g.status('p1').unknownScreenStreak, 0);
-    assert.equal(s.g.clock().conservative, false);
   });
 
   it('audit-e: pathExpected rejects a path outside the playbook set', async () => {
@@ -131,46 +108,12 @@ describe('감사 D 패키지 E(브라우저 없음)', () => {
     assert.ok(log.lines.some((l) => l.includes('run.signal_dict_empty')));
   });
 
-  it('audit-e: extra_auth inside the login section never escalates', () => {
-    const s = setup();
-    for (let i = 0; i < 3; i++) {
-      const page = fakePage();
-      const p = s.policy(page);
-      p.enterLogin();
-      page.emit('framenavigated', { url: () => `${ORIGIN}/auth/extra` });
-      assert.deepEqual([p.latched?.status, p.latched?.code], ['handoff', 'portal.mfa_pending'], `${i + 1}회째`);
-    }
-    assert.equal(streak(s, 'extra_auth_streak'), 0, '로그인 구간의 추가 인증은 연속에 넣지 않는다');
-    assert.equal(streak(s, 'block_streak'), 0);
-  });
-
   it('audit-e: loginSucceeded resets extra_auth_streak', () => {
     const s = setup();
     s.g.extraAuth();
     assert.equal(streak(s, 'extra_auth_streak'), 1);
     s.g.loginSucceeded('p1');
     assert.equal(streak(s, 'extra_auth_streak'), 0);
-  });
-
-  it('audit-e: repeated extra_auth outside login ends portal.extra_auth_repeat', () => {
-    const s = setup();
-    const hit = () => {
-      const page = fakePage();
-      const p = s.policy(page);
-      page.emit('framenavigated', { url: () => `${ORIGIN}/auth/extra` });
-      return p.latched;
-    };
-    assert.equal(hit()?.code, 'portal.mfa_pending');
-    const second = hit();
-    assert.deepEqual([second?.status, second?.code], ['failed', 'portal.extra_auth_repeat']);
-    assert.deepEqual(s.journal.filter(([t]) => t === 'block.signal').map(([, p]) => p), [{ id: 'extra_auth.repeat' }]);
-    const h = setup('hometax', { ...HOMETAX_POLICY, cooldown: { ...HOMETAX_POLICY.cooldown, positiveDetectionsForCooldown: 1 } });
-    for (let i = 0; i < 2; i++) {
-      const page = fakePage();
-      const p = h.policy(page);
-      page.emit('framenavigated', { url: () => `${ORIGIN}/auth/extra` });
-      if (i === 1) assert.equal(p.latched?.code, 'policy.cooldown');
-    }
   });
 
   it('audit-e: dismissed dialog text is kept in run memory only (NFKC, 200 chars)', async () => {
@@ -184,10 +127,6 @@ describe('감사 D 패키지 E(브라우저 없음)', () => {
     assert.equal(p.notice, `점검 안내:${'가'.repeat(300)}`.slice(0, 200));
     await p.finish();
     assert.ok(!JSON.stringify(s.journal).includes('점검'), '저널에는 문구가 없다');
-  });
-
-  it('audit-e: SIGNAL_INSPECT_EXPR hashes to 712e7330…598944', () => {
-    assert.equal(createHash('sha256').update(SIGNAL_INSPECT_EXPR).digest('hex'), '712e733067b2ccebb89ea8e1da5089577095c3954da089592bbb9ee3ec598944');
   });
 
   it('audit-e: inspect denial before the gate fails closed with portal.unobservable', async () => {

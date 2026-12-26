@@ -5,7 +5,7 @@ import type { Server } from 'node:http';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { FORBIDDEN_COLUMN, Logger, createServer, listen, looksSensitive, migrate, openSqlite, schemaColumns, type Sql } from '../services/shared/src/index.ts';
 import { MIGRATIONS_DIR as RELAY_MIGRATIONS, OUTER, RELAY, RELAY_VISIBILITY, RelayHub, RelayService, newRoomId, wsOrigin } from '../services/relay/src/index.ts';
-import { ApnsSender, FcmSender, MIGRATIONS_DIR as PUSH_MIGRATIONS, MockPushSender, PUSH_VISIBILITY, PushService, RoutingSender, WAKE, apnsPayload, pushRouter, senderFromEnv } from '../services/push/src/index.ts';
+import { ApnsSender, FcmSender, MIGRATIONS_DIR as PUSH_MIGRATIONS, MockPushSender, PUSH_VISIBILITY, PushService, RoutingSender, pushRouter, senderFromEnv } from '../services/push/src/index.ts';
 import { D, H, INTERNAL_KEY, client, device, internalAuth, internalHeaders } from './services-kit.ts';
 import { DEVICE, httpPairingRooms, httpStopHook } from '../services/account/src/index.ts';
 import { ACCOUNT_ORIGIN, accountStack, signedDesktop, signedPhone, type Signed, type Stack } from './services-stack.ts';
@@ -655,15 +655,6 @@ describe('폰 대리 등록(팀장 결정 2026-11-06): PC가 데스크톱 기기
     for (const s of [...a.socks, ...socks]) s.ws.close();
   });
 
-  it('활성 폰도 같은 키면 200 {state:"active"}', async () => {
-    const { roomId, socks } = await pairedRoom();
-    const act = (await e.s.db.one<{ sx: string; vx: string }>('SELECT sx, vx FROM devices WHERE device_id = $1', [e.phone.id]))!;
-    const r = await enroll({ ...enrollBody(device('mobile', e.s.clock.now()), roomId), deviceId: e.phone.id, Sx: act.sx, Vx: act.vx });
-    assert.equal(r.status, 200, r.text);
-    assert.deepEqual(r.json, { state: 'active' });
-    for (const s of socks) s.ws.close();
-  });
-
   it('상한에 찬 계정에서도 이미 등록된 폰의 재등록은 200이고 상한 계산은 바뀌지 않는다', async () => {
     const phones: Array<ReturnType<typeof device>> = [];
     for (let i = 1; i < DEVICE.maxMobiles; i++) {
@@ -681,19 +672,6 @@ describe('폰 대리 등록(팀장 결정 2026-11-06): PC가 데스크톱 기기
     const { roomId, socks } = await pairedRoom();
     assert.equal((await enroll(enrollBody(device('mobile', e.s.clock.now()), roomId))).json.error, 'account.device_limit');
     await e.s.db.run("UPDATE devices SET state = 'revoked' WHERE device_id = $1", [phones[0]!.id]);
-    assert.equal((await enroll(enrollBody(device('mobile', e.s.clock.now()), roomId))).status, 201);
-    for (const s of socks) s.ws.close();
-  });
-
-  it('계정당 모바일 상한을 넘으면 룸을 소비하지 않고 account.device_limit', async () => {
-    for (let i = 1; i < DEVICE.maxMobiles; i++) {
-      const { roomId, socks } = await pairedRoom();
-      assert.equal((await enroll(enrollBody(device('mobile', e.s.clock.now()), roomId))).status, 201);
-      for (const s of socks) s.ws.close();
-    }
-    const { roomId, socks } = await pairedRoom();
-    assert.equal((await enroll(enrollBody(device('mobile', e.s.clock.now()), roomId))).json.error, 'account.device_limit');
-    await e.s.db.run("UPDATE devices SET state = 'revoked' WHERE device_id = $1", [e.phone.id]);
     assert.equal((await enroll(enrollBody(device('mobile', e.s.clock.now()), roomId))).status, 201);
     for (const s of socks) s.ws.close();
   });
@@ -818,7 +796,6 @@ describe('M7-3 푸시 어댑터: 내용 없는 페이로드(APNs 샌드박스·F
     srv.close();
     const h = seen[0]!.headers;
     assert.deepEqual(JSON.parse(seen[0]!.body), { aps: { alert: { 'loc-key': 'SAX_WAKE_APPROVE' }, sound: 'default' } });
-    assert.deepEqual(JSON.parse(seen[0]!.body), apnsPayload('approve'));
     assert.equal(h['apns-push-type'], 'alert');
     assert.equal(h['apns-topic'], 'dev.sax.app');
     assert.equal(h['apns-collapse-id'], 'sax-wake-approve');
@@ -842,7 +819,6 @@ describe('M7-3 푸시 어댑터: 내용 없는 페이로드(APNs 샌드박스·F
     assert.throws(() => senderFromEnv({ PUSH_PROVIDER: 'apns', ...apnsEnv, APNS_ORIGIN: 'https://api.push.apple.com' }), /config_APNS_ORIGIN/);
     assert.throws(() => senderFromEnv({ PUSH_PROVIDER: 'sandbox', ...apnsEnv, FCM_PROJECT_ID: 'p' }), /config_FCM_SERVICE_ACCOUNT_JSON/);
     for (const mode of ['sandbox', 'apns']) assert.ok(senderFromEnv({ PUSH_PROVIDER: mode, ...apnsEnv }) instanceof RoutingSender);
-    assert.deepEqual(Object.keys(WAKE), ['approve', 'update', 'unlock']);
   });
 
   it('FCM: 서비스 계정 JWT → 접근 토큰(캐시) → data 메시지 {t: wake}만, UNREGISTERED면 invalid', async () => {

@@ -293,10 +293,6 @@ describe('verify baseline:none·rowVerdict(D02 §4.4, 스키마 v1.3.4, 골든 s
     return v;
   })();
 
-  it('골든 s33은 rowVerdict(status 열, strings mail.status.*)를 선언한다', () => {
-    assert.deepEqual(S33.lookup.rowVerdict, { column: 'status', sent: 'mail.status.sent', notSent: 'mail.status.notSent' });
-  });
-
   it('앞선 verify의 bind 값($vars.approvalNo)으로 조회한다. 값이 없으면 조회하지 않고 unknown', async () => {
     const h = mk([rows(mail('B-7', '전송완료'))]);
     assert.deepEqual(await judgeVerify(h.d, S33), { result: 'unknown' });

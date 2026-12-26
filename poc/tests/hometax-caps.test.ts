@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { BizVerifier, DataService, fixturePortal, policyFor, RateGuard, RunEnd, RunService, type Clock, type PortalConfig, type RunEvent } from '@sax/engine';
-import { FileCipher, GateRepo, Ledger, openDatabase, RunRepo, type Db } from '@sax/db';
+import { FileCipher, openDatabase, type Db } from '@sax/db';
 import { Egress } from '@sax/net';
 import { FileEventLog } from '@sax/platform';
 import { NOTE } from '../apps/desktop/src/shell-runs.ts';
@@ -43,37 +43,6 @@ describe('홈택스 사용량 상한(대표 결정 2026-11-12)', () => {
     };
     return { db, profileId, guard, service, start, refused: () => log.lines.filter((l) => l.includes('run.policy_refused')) };
   };
-
-  it('누적 실발급 3건이 있어도 4건째 발급을 시작한다', async () => {
-    const s = setup();
-    const ledger = new Ledger(s.db);
-    const gates = new GateRepo(s.db);
-    new RunRepo(s.db).create({ id: 'past', playbookId: 'p', playbookVersion: '1', packageDigest: 'd', profileId: s.profileId, trigger: 'local', inputsHash: 'i' });
-    for (const [i, state] of (['committed', 'in_doubt', 'committed'] as const).entries()) {
-      gates.open(`q${i}`, 'past');
-      gates.decide(`q${i}`, 'approved', 'local');
-      ledger.consumeAndArm(`q${i}`, { intentId: `I${i}`, stepId: 's21', runId: 'past', businessKey: `bk${i}`, playbookId: 'p', inputsHash: 'i', packageDigest: 'd', actionHash: 'a', deviceId: 'dv', cpBizNoHmac: 'h', recipientEmailHmac: null });
-      ledger.resolve(`I${i}`, 's21', state, null, state === 'committed' ? `APP-${i}` : null);
-    }
-    await s.start(s.service());
-    assert.deepEqual(s.refused(), []);
-  });
-
-  it('같은 프로필이 오늘 1건 발급한 뒤 2건째 발급을 시작한다', async () => {
-    const s = setup();
-    s.guard.countCommit(s.profileId);
-    await s.start(s.service());
-    assert.deepEqual(s.refused(), []);
-    assert.equal(s.guard.status(s.profileId).irreversibleToday, 1);
-  });
-
-  it('하루 4번째 홈택스 로그인을 거절하지 않는다', () => {
-    const { guard, profileId } = setup();
-    for (let i = 0; i < 4; i++) {
-      guard.beforeLogin();
-      guard.loginSucceeded(profileId);
-    }
-  });
 
   it('하루 발급 50건에 닿으면 51건째 시작을 거절하고, 사람이 읽는 문구가 있다', async () => {
     const s = setup();

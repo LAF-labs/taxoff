@@ -25,7 +25,7 @@ const commits = (o: Outcome) => o.actions.filter((a) => /^ATEETBAA004C1[356]$/.t
 describe('대량 발급 패키지: 가짜 홈택스 일괄발급 건조 실행(ADR-059 시험 목록, ADR-063)', () => {
   it('11건: 금고가 만든 파일 올리기 → 변환 목록 줄마다 대조 → 승인 한 번 → 확인창 건수와 합계 대조 → 서명 한 번 → 승인번호 11개', async () => {
     let repo: Array<{ state: string; approvalNo: string | null }> = [];
-    const o = await realDryRun({ loggedIn: true, bulk: { rows: rows(11) }, maxMs: 120_000, afterRun: (db) => (repo = new BulkRepo(db).byRun('r1') as never) });
+    const o = await realDryRun({ loggedIn: true, knobs: { renderDelayMs: 600 }, bulk: { rows: rows(11) }, maxMs: 120_000, afterRun: (db) => (repo = new BulkRepo(db).byRun('r1') as never) });
     assert.equal(o.end?.status, 'success', show(o));
     assert.deepEqual(o.fx.bulkUploads(), [11]);
     assert.deepEqual(commits(o), ['ATEETBAA004C15', 'ATEETBAA004C16', 'ATEETBAA004C13']);

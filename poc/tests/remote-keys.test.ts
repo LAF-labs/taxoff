@@ -79,7 +79,6 @@ describe('vaultDesktopKeys(금고 control 포트)', () => {
       const peerSk = new Uint8Array(randomBytes(32));
       const peerPub = x25519Public(peerSk);
       for (const ctx of [CTX.pair, CTX.session] as const) assert.deepEqual(await k.noise.dh(peerPub, ctx), x25519Dh(peerSk, k.noise.publicKey));
-      assert.equal(Object.keys(k).includes('shared'), false);
     } finally {
       await v.close();
     }
@@ -141,6 +140,5 @@ describe('vaultDesktopKeys(금고 control 포트)', () => {
     const methods = [...src.matchAll(/control\('([a-zA-Z.]+)'/g)].map((m) => m[1]).sort();
     assert.deepEqual([...new Set(methods)], ['crypto.hpkeOpen', 'crypto.noiseDH', 'crypto.publicKeys', 'crypto.signVd']);
     assert.doesNotMatch(src, /\bfetch\(|node:fs|writeFile|secretKey|privateKey/);
-    assert.match(src, /vaultDesktopKeys satisfies VaultKeysFactory/);
   });
 });

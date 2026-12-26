@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { after, before } from 'node:test';
+import { after, afterEach, before } from 'node:test';
 import {
   BizVerifier, connectRunBrowser, DataService, fixturePortal, RunService,
   type CertStartParams, type GatePortMessage, type GateRequest, type IrPackage, type LocalApproval, type RunEvent, type RunServiceDeps,
@@ -16,7 +16,7 @@ import type { Page } from 'playwright-core';
 import { CERT_DOC_NAME, certPaperText, kstStamp, LOOKUP_MENU, startCertFixture, type CertFixture, type CertRecord } from './cert-fixture.ts';
 import { CERT_PRODUCT_IDS, fixtureCertId, loadCertFixtures, type CertCode } from './cert-fixture-package.ts';
 import { clearOfMidnight } from './day-end.ts';
-import { startHarness, testPolicy, type Harness } from './harness.ts';
+import { startHarness, stopLeftover, testPolicy, type Harness } from './harness.ts';
 
 export const SUPPLIER = { bizNo: '1234567891', name: '가나다컴퍼니' };
 export const ID = (c: CertCode) => fixtureCertId(CERT_PRODUCT_IDS[c]);
@@ -62,6 +62,7 @@ export function certRuns() {
     console.log(`실행 브라우저 열기 ${Date.now() - t0}ms`);
   };
 
+  const services: RunService[] = [];
   const svc = (over: Partial<RunServiceDeps> = {}) => {
     const r = new RunService({
       db, data, ledgerKey, portal: fixturePortal(fx.origin), log, engine: 'ir',
@@ -82,6 +83,7 @@ export function certRuns() {
       ...over,
     });
     r.on('event', (e: RunEvent) => events.push(e));
+    services.push(r);
     return r;
   };
 
@@ -135,14 +137,11 @@ export function certRuns() {
     await openBrowserBeforeFirstApprovalWait();
   });
 
+  afterEach(async () => {
+    for (const r of services) await stopLeftover(r);
+  });
+
   after(async () => {
-    const id = runs?.activeRunId;
-    if (id) {
-      try {
-        runs.stop(id);
-      } catch { /* 커밋 구간 */ }
-      await endOf(id).catch(() => {});
-    }
     await page?.context().browser()?.close().catch(() => {});
     await h?.close();
     await fx?.close();

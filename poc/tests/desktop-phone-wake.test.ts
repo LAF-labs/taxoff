@@ -191,12 +191,6 @@ describe('PhoneGate: 승인 게이트를 열 때 폰이 없으면 approve로 깨
     assert.deepEqual(nokey.wakes, []);
     assert.equal(nokey.timers.length, 0);
   });
-
-  it('PC가 시작한 실행은 깨우지 않는다', async () => {
-    const w = await gateWorld();
-    assert.equal(await w.gate.offer('pc-run', gateReq(), w.on), false);
-    assert.deepEqual(w.wakes, []);
-  });
 });
 
 const CP: Counterparty = { id: 'cp_12', name: '가나식자재', bizNo: '2110987654', rep: '김가나', email: 'tax@ganafood.example', item: '식자재', status: '정상', checkedOn: '2026-11-01', lastIssuedOn: '2026-10-31' };

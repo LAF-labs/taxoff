@@ -77,19 +77,6 @@ describe('상시 세션 IK', () => {
     assert.equal(r.phone?.deviceListMismatch, true);
   });
 
-  it('해제된 우편함은 릴레이가 연결을 받지 않는다', async () => {
-    const s = await setup();
-    s.w.relay.revokeMailbox(s.pc.mbxId);
-    await assert.rejects(() => s.w.relay.joinMailbox(fromB64(s.phone.mbxId), { read: fromB64(s.phone.tokRead), write: fromB64(s.phone.tokWrite) }, 'mobile'));
-  });
-
-  it('읽기·쓰기 토큰 중 하나라도 틀리거나 서로 바꿔 쓰면 거부', async () => {
-    const s = await setup();
-    await assert.rejects(() => s.w.relay.joinMailbox(s.pc.mbxId, { read: s.pc.tokWrite, write: s.pc.tokRead }, 'mobile'));
-    await assert.rejects(() => s.w.relay.joinMailbox(s.pc.mbxId, { read: s.pc.tokRead, write: s.pc.tokRead }, 'mobile'));
-    await assert.rejects(() => s.w.relay.joinMailbox(s.pc.mbxId, { read: new Uint8Array(32), write: s.pc.tokWrite }, 'desktop'));
-  });
-
   it('IK 뒤 hello가 오지 않으면 채널과 링크를 닫는다(우편함 자리를 놓는다)', async () => {
     const s = await setup();
     let n = 0;

@@ -9,7 +9,7 @@ import { fixtureOriginGrant, type PdfPort } from '@sax/engine/core';
 import { FileCipher, openDatabase } from '@sax/db';
 import { Egress } from '@sax/net';
 import { FileEventLog } from '@sax/platform';
-import { startHarness } from './harness.ts';
+import { startHarness, untilIdle } from './harness.ts';
 import { h01FixtureLookupDefs } from './h01-fixture-package.ts';
 import { loadPublishedDryRun, startLoginFixture, type LoginFixture } from './h01-published-dryrun.ts';
 
@@ -104,6 +104,7 @@ async function certRun(o: { loggedIn?: boolean; human: Human; maxMs?: number }) 
     } catch {
       /* 끝남 */
     }
+    await untilIdle(runs);
     await rb.browser.close().catch(() => {});
     return { end: events.find((e) => e.type === 'end') as { status?: string; code?: string } | undefined, events, journal, steps, posts: fx.inner.posts(), signs: fx.state.signs, vault };
   } finally {

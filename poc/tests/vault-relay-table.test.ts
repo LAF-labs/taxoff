@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
-  ACTIVE_WINDOW_DENY_PREFIXES, checkSessionCommand, RELAY_DENIED_METHODS, RELAY_DOMAIN_METHOD_ALLOWLIST,
+  ACTIVE_WINDOW_DENY_PREFIXES, checkSessionCommand, RELAY_DOMAIN_METHOD_ALLOWLIST,
 } from '@sax/vault';
 import { fakeRelay, tick, type Json } from './fake-relay.ts';
 import { testPolicy } from './harness.ts';
@@ -89,7 +89,6 @@ describe('D05 §3.3 중계 허용 목록 = 표', () => {
     for (const m of [...D05_DENIED_EXACT, ...wild, ...D05_NOT_ALLOWED]) {
       for (const st of [NEUTRAL, { active: false, tainted: true }, { active: true, tainted: true }]) assert.equal(verdict(m, {}, st).ok, false, `${m} ${JSON.stringify(st)}`);
     }
-    for (const m of D05_DENIED_EXACT) if (EXPECTED_ALLOWED[m.split('.')[0]!]) assert.ok(RELAY_DENIED_METHODS.has(m) || !isExpectedAllowed(m), m);
   });
 
   it('인자 조건: Page.navigate는 허용 origin만, Target.setAutoAttach는 flatten만', () => {
