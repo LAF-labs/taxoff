@@ -692,6 +692,11 @@ export class BankRepo {
     return this.alloc(id)!;
   }
 
+  feesRemovedWith(a: Alloc): Alloc[] {
+    if (a.decidedBy !== 'auto' || !a.txnId || !a.removedAt) return [];
+    return (this.db.prepare(`SELECT * FROM receivable_allocs WHERE receivable_id = ? AND method = 'fee' AND decided_by = 'auto' AND removed_by = 'user' AND removed_at = ?`).all(a.receivableId, a.removedAt) as Row[]).map(toAlloc);
+  }
+
   addReject(receivableId: string, txnId: string, at: string): void {
     this.db.prepare('INSERT OR IGNORE INTO match_rejects (receivable_id, txn_id, at) VALUES (?, ?, ?)').run(receivableId, txnId, at);
   }

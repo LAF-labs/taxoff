@@ -17,8 +17,8 @@ export function decodeText(bytes: Uint8Array, prefer?: 'utf-8' | 'euc-kr'): { te
 }
 
 function delimiter(text: string): ',' | '\t' {
-  const first = text.slice(0, text.indexOf('\n') < 0 ? text.length : text.indexOf('\n'));
-  return (first.match(/\t/g)?.length ?? 0) > (first.match(/,/g)?.length ?? 0) ? '\t' : ',';
+  const tabbed = /^.*\t.*$/m.exec(text)?.[0] ?? '';
+  return (tabbed.match(/\t/g)?.length ?? 0) > (tabbed.match(/,/g)?.length ?? 0) ? '\t' : ',';
 }
 
 export function parseCsvText(text: string): { rows: Cell[][]; truncated: boolean; formulaLike: number } {

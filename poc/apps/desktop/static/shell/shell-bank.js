@@ -266,6 +266,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     try {
       const r = await call('bank.commitStatement', { token: s.preview.token, accountId: s.previewAccount, columns: s.cols });
       s.preview = null;
+      s.side = 'recv';
       s.tab = 'unpaid';
       s.view = 'list';
       s.filter = r.match.review || r.match.unknown ? 'review' : 'open';

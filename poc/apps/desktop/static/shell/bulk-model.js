@@ -62,7 +62,11 @@ export function rowIssues(row, cps, today, status = {}) {
     out.delete('bizno_not_business');
   } else if (party.issue && !(party.issue === 'bizno_missing' && (out.has('bizno_invalid') || out.has('bizno_not_business')))) out.add(party.issue);
   if (party.bizNo && party.bizNo in status) out.add(STATUS_ISSUE[status[party.bizNo]]);
-  if (!String(row.item ?? '').trim() && row.cpId) row.item = cps.find((c) => c.id === row.cpId)?.item ?? '';
+  if (row.itemOfCp && row.itemOfCp !== row.cpId) row.item = '';
+  if (!String(row.item ?? '').trim()) {
+    row.item = cps.find((c) => c.id === row.cpId)?.item ?? '';
+    row.itemOfCp = row.item ? row.cpId : null;
+  }
   if (!String(row.item ?? '').trim()) out.add('item_missing');
   if (row.supply == null) out.add('amount_missing');
   else if (row.supply === 0) out.add('amount_zero');
@@ -80,7 +84,7 @@ export const totalOf = (r) => (r.supply == null ? null : r.supply + (r.vat ?? 0)
 /** main이 읽은 행(BulkRow) → 화면 행. 확인할 건은 체크가 꺼진 채 맨 위로 모은다(결정 4). */
 export function makeBatch(rows, cps, today, id = `bulk-${Date.now()}`, status = {}) {
   const list = rows.map((r) => {
-    const row = { key: r.key, line: r.line, name: r.name, fileBizNo: r.bizNo, bizNo: r.bizNo, cpId: null, date: r.date, item: r.item, supply: r.supply, vat: r.vat, taxable: r.taxable, fileIssues: [...r.fileIssues], vatTouched: false, issues: [], on: true, flagged: false };
+    const row = { key: r.key, line: r.line, name: r.name, fileBizNo: r.bizNo, bizNo: r.bizNo, cpId: null, date: r.date, item: r.item, supply: r.supply, vat: r.vat, taxable: r.taxable, fileIssues: [...r.fileIssues], vatTouched: false, itemOfCp: null, issues: [], on: true, flagged: false };
     row.issues = rowIssues(row, cps, today, status);
     row.on = row.issues.length === 0;
     row.flagged = !row.on;
@@ -95,8 +99,10 @@ export function editRow(batch, row, field, value, cps) {
   for (const c of CLEARS[field] ?? []) row.fileIssues = row.fileIssues.filter((x) => x !== c);
   if (field === 'name') {
     row.name = String(value).trim();
-  } else if (field === 'item') row.item = String(value).trim();
-  else if (field === 'date') row.date = value;
+  } else if (field === 'item') {
+    row.item = String(value).trim();
+    row.itemOfCp = null;
+  } else if (field === 'date') row.date = value;
   else if (field === 'supply') {
     row.supply = value;
     if (!row.vatTouched) row.vat = row.taxable ? vatOf(value) : 0;

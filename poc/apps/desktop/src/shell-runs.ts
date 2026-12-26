@@ -1168,21 +1168,32 @@ export class ShellRuns extends EventEmitter implements Drafts {
     this.wokeAt = this.clock();
   }
 
-  private wakeAfter(r: RunView, code: string | undefined): void {
-    if (this.clock() - this.wokeAt > WAKE_RESUME_MS || r.batch || r.rehearsal || r.maintenance || r.status !== 'attention' || !r.redo || r.inDoubt || RUN_HALT.test(code ?? '') || r.wakeRestart) return;
+  private restartsBy(r: RunView, code: string | undefined): 'wake_restart' | 'auto_retry' | null {
+    if (r.status !== 'attention' || !r.redo || r.inDoubt || r.batch || r.rehearsal || r.maintenance) return null;
+    if (this.clock() - this.wokeAt <= WAKE_RESUME_MS) return RUN_HALT.test(code ?? '') || r.wakeRestart ? null : 'wake_restart';
+    return this.retriesOnce(r, code) ? 'auto_retry' : null;
+  }
+
+  private restart(r: RunView, by: 'wake_restart' | 'auto_retry', code: string | undefined): void {
+    const failed = (e: Error) => {
+      this.src.log?.(`main.${by}_failed`, { why: e.message.slice(0, 60) });
+      r.restarting = false;
+      this.emit('update', r);
+    };
     setImmediate(() => {
       let d: RunView;
       try {
         d = this.redraft(r.id);
-      } catch {
-        return;
+      } catch (e) {
+        return failed(e as Error);
       }
       d.resumedFrom = r.id;
-      d.wakeRestart = true;
-      d.info = WAKE_RESUMED_NOTE;
+      if (by === 'wake_restart') d.wakeRestart = true;
+      else d.autoRetryOf = r.id;
+      d.info = by === 'wake_restart' ? WAKE_RESUMED_NOTE : AUTO_RETRY_NOTE;
       this.emit('update', d);
-      this.src.log?.('main.wake_restart', {});
-      void (this.src.prepare ? this.src.prepare(d.id) : this.prepare(d.id)).catch((e: Error) => this.src.log?.('main.wake_restart_failed', { why: e.message.slice(0, 60) }));
+      this.src.log?.(`main.${by}`, by === 'auto_retry' ? { code: (code ?? '').slice(0, 60) } : {});
+      void (this.src.prepare ? this.src.prepare(d.id) : this.prepare(d.id)).then(() => void this.emit('restart', { from: r.id, to: d.id }), failed);
     });
   }
 
@@ -1190,24 +1201,8 @@ export class ShellRuns extends EventEmitter implements Drafts {
    * 승인 전 일시 오류로 끝나면 같은 내용으로 한 번만 스스로 다시 한다(K-47: 실패하면 같은 방법으로 자동 1회).
    * 승인 뒤·확인 필요(in_doubt)·예행·묶음·증명서·이미 다시 한 실행은 하지 않는다.
    */
-  private autoRetryAfter(r: RunView, code: string | undefined): void {
-    if (r.status !== 'attention' || !r.redo || r.inDoubt || r.result || r.batch || r.rehearsal || r.cert || r.maintenance) return;
-    if (r.autoRetryOf || r.certRetryOf || r.replaced || r.browserClosed || !TRANSIENT_END.test(code ?? '') || this.clock() - this.wokeAt <= WAKE_RESUME_MS) return;
-    setImmediate(() => {
-      let d: RunView;
-      try {
-        d = this.redraft(r.id);
-      } catch {
-        return;
-      }
-      d.autoRetryOf = r.id;
-      d.resumedFrom = r.id;
-      d.info = AUTO_RETRY_NOTE;
-      this.emit('update', d);
-      this.emit('restart', { from: r.id, to: d.id });
-      this.src.log?.('main.auto_retry', { code: (code ?? '').slice(0, 60) });
-      void (this.src.prepare ? this.src.prepare(d.id) : this.prepare(d.id)).catch((e: Error) => this.src.log?.('main.auto_retry_failed', { why: e.message.slice(0, 60) }));
-    });
+  private retriesOnce(r: RunView, code: string | undefined): boolean {
+    return !r.result && !r.cert && !r.autoRetryOf && !r.certRetryOf && !r.replaced && !r.browserClosed && TRANSIENT_END.test(code ?? '');
   }
 
   async prepare(id: string): Promise<RunView> {
@@ -1419,6 +1414,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       this.emit('update', d);
       this.src.log?.('main.maintenance_restart', {});
       await (this.src.prepare ? this.src.prepare(d.id) : this.prepare(d.id));
+      this.emit('restart', { from: id, to: d.id });
     } catch (err) {
       const why = (err as Error).message ?? '';
       if (d && d.status === 'draft') {
@@ -1880,9 +1876,10 @@ export class ShellRuns extends EventEmitter implements Drafts {
     if (!r.result && !r.inDoubt && !past && (r.browserClosed || this.clock() - this.goneAt < 10_000)) this.markClosed(r);
     this.batchAfter(r, code);
     this.certRetryAfter(r);
+    const by = this.restartsBy(r, code);
+    r.restarting = by !== null;
     this.emit('update', r);
-    this.wakeAfter(r, code);
-    this.autoRetryAfter(r, code);
+    if (by) this.restart(r, by, code);
   }
 
   /** 증명서는 PDF를 받아야 발급이다(ADR-104). 신청이 나가기 전에 멈춘 실행이면 undefined이고 여느 실행처럼 끝난다. */

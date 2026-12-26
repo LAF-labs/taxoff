@@ -706,7 +706,7 @@ describe('다시 하기(task_retry)', () => {
       const r = agent(await say(a, '다시 해', () => tools({ tool: 'task_retry', id: 'run-old' }), (p) => ((o = outputs(p)[0]), reply({ kind: 'did' }))));
       return [o!.status, o!.ref?.[0] ?? null, r.show.map((x) => (x.type === 'card' ? x.runId : x.type))];
     };
-    retried = { runId: 'run-new' };
+    retried = { runId: 'run-new', open: false };
     assert.deepEqual(await run(), ['task_retried', 'd', ['run-new']]);
     retried = 'not_redoable';
     assert.deepEqual(await run(), ['not_redoable', null, []]);

@@ -215,7 +215,7 @@ export interface AgentChatPorts {
   /** 그 거래처에 지난달 발급한 세금계산서 값(알림함 발급 제안과 같다). 없으면 none, 이번 달에 이미 발급했으면 this_month */
   again?(counterpartyId: string): Promise<AgainDraft | 'none' | 'this_month'>;
   /** 카드의 [다시 준비]와 같다: 멈춘 일을 같은 값으로 새 카드로 띄운다 */
-  retry?(runId: string): { runId: string } | 'not_redoable' | 'setup';
+  retry?(runId: string): { runId: string; open: boolean } | 'not_redoable' | 'setup';
   /** 그 거래처의 아직 받지 못한 계산서에 받을 날을 적고 그 줄을 돌려준다. 계좌 연결 전이면 null */
   promise?(counterpartyId: string, on: string): Promise<ReceivableRow[] | null>;
   /** 입금 맞추기 카드의 받을 돈 한 건과 입금 줄. 계좌 연결 전이면 null, 그 거래처 받을 돈이 없으면 마지막으로 받은 것, 받은 적도 없으면 none */
@@ -751,7 +751,7 @@ export class AgentChat {
       case 'task_retry': {
         const r = this.ports.retry?.(call.id) ?? 'not_redoable';
         if (r === 'setup' || r === 'not_redoable') return out(r === 'setup' ? 'setup_missing' : 'not_redoable');
-        created.push(r.runId);
+        if (!r.open) created.push(r.runId);
         return out('task_retried', this.cardRef(s, r.runId));
       }
       case 'invoice_amend':

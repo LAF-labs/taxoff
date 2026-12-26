@@ -147,7 +147,11 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
         w.card?.busy(false);
         openSheet({ kind: 'pin', title: w.title, sub: w.sub, err: w.err, flow: w.flow });
       } else if (ev.kind === 'bank_account_password') openSheet({ kind: 'pin', title: '계좌 비밀번호', sub: null, err: null, flow: null });
-      else if (ev.kind !== 'bank_login_password' || sheet?.kind !== 'login') return false;
+      else if (ev.kind !== 'bank_login_password') return false;
+      else if (sheet?.kind !== 'login') {
+        void call('secret.answer', { reqId: ev.reqId, cancel: true }).catch(() => {});
+        return true;
+      }
       sheet.reqId = ev.reqId;
       sheet.typed = false;
       sheet.waiting = false;

@@ -31,14 +31,15 @@ export function nextFrame(link: Link, timeoutMs: number, signal?: AbortSignal): 
       done = true;
       clearTimeout(t);
       q.drop(onFrame);
+      signal?.removeEventListener('abort', onAbort);
       resolve(v);
     };
-    const onFrame = (f: Uint8Array) => finish(f);
+    const onFrame = (f: Uint8Array | null) => finish(f);
+    const onAbort = () => finish(null);
     const t = setTimeout(() => finish(null), timeoutMs);
     if (link.closed || signal?.aborted) return finish(null);
+    signal?.addEventListener('abort', onAbort, { once: true });
     q.wait(onFrame);
-    link.onClose(() => finish(null));
-    signal?.addEventListener('abort', () => finish(null), { once: true });
   });
 }
 
@@ -49,18 +50,21 @@ export function queuedFrame(link: Link): Uint8Array | null {
 
 class FrameQueue {
   #buf: Uint8Array[] = [];
-  #waiters: ((f: Uint8Array) => void)[] = [];
+  #waiters: ((f: Uint8Array | null) => void)[] = [];
   push(f: Uint8Array) {
     const w = this.#waiters.shift();
     if (w) w(f);
     else this.#buf.push(f);
   }
-  wait(cb: (f: Uint8Array) => void) {
+  close() {
+    for (const w of this.#waiters.splice(0)) w(null);
+  }
+  wait(cb: (f: Uint8Array | null) => void) {
     const f = this.#buf.shift();
     if (f) cb(f);
     else this.#waiters.push(cb);
   }
-  drop(cb: (f: Uint8Array) => void) {
+  drop(cb: (f: Uint8Array | null) => void) {
     this.#waiters = this.#waiters.filter((x) => x !== cb);
   }
   take(): Uint8Array | null {
@@ -74,6 +78,7 @@ function queueFor(link: Link): FrameQueue {
     q = new FrameQueue();
     const qq = q;
     link.onFrame((f) => qq.push(f));
+    link.onClose(() => qq.close());
     queues.set(link, q);
   }
   return q;

@@ -310,13 +310,14 @@ export class PhoneIssue {
 
   update(r: RunView): void {
     const t = this.#runs.get(r.id);
-    if (t && !(r.replaced && phaseOf(r) === 'stopped')) this.#emit(r, t, false);
+    if (t && !((r.replaced || r.restarting) && phaseOf(r) === 'stopped')) this.#emit(r, t, false);
   }
 
   relink(from: string, to: string): void {
     const t = this.#runs.get(from);
     if (!t) return;
     this.#runs.delete(from);
+    t.doneTold = false;
     this.#track(to, t);
     const r = this.#o.get(to);
     if (r) this.#emit(r, t, false);
