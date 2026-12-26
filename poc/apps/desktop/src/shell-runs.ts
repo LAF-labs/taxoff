@@ -1175,9 +1175,10 @@ export class ShellRuns extends EventEmitter implements Drafts {
   }
 
   private restart(r: RunView, by: 'wake_restart' | 'auto_retry', code: string | undefined): void {
-    const failed = (e: Error) => {
+    const failed = (e: Error, d?: RunView) => {
       this.src.log?.(`main.${by}_failed`, { why: e.message.slice(0, 60) });
       r.restarting = false;
+      if (d) this.emit('restart', { from: d.id, to: r.id });
       this.emit('update', r);
     };
     setImmediate(() => {
@@ -1192,8 +1193,9 @@ export class ShellRuns extends EventEmitter implements Drafts {
       else d.autoRetryOf = r.id;
       d.info = by === 'wake_restart' ? WAKE_RESUMED_NOTE : AUTO_RETRY_NOTE;
       this.emit('update', d);
+      this.emit('restart', { from: r.id, to: d.id });
       this.src.log?.(`main.${by}`, by === 'auto_retry' ? { code: (code ?? '').slice(0, 60) } : {});
-      void (this.src.prepare ? this.src.prepare(d.id) : this.prepare(d.id)).then(() => void this.emit('restart', { from: r.id, to: d.id }), failed);
+      void (this.src.prepare ? this.src.prepare(d.id) : this.prepare(d.id)).catch((e: Error) => failed(e, d));
     });
   }
 
@@ -1412,14 +1414,15 @@ export class ShellRuns extends EventEmitter implements Drafts {
       d = this.redraft(id);
       d.info = MAINTENANCE_RESTARTED_NOTE;
       this.emit('update', d);
+      this.emit('restart', { from: id, to: d.id });
       this.src.log?.('main.maintenance_restart', {});
       await (this.src.prepare ? this.src.prepare(d.id) : this.prepare(d.id));
-      this.emit('restart', { from: id, to: d.id });
     } catch (err) {
       const why = (err as Error).message ?? '';
       if (d && d.status === 'draft') {
         d.info = undefined;
         d.notices = [MAINTENANCE_RESTART_FAILED_NOTE];
+        this.emit('restart', { from: d.id, to: id });
         this.emit('update', d);
       } else if (!d) {
         r.maintenance = { until: null };

@@ -255,6 +255,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     }
     rerender();
   }
+  const openSide = (k) => Object.assign(s, { side: k, cp: null, sel: null, detail: null, form: null, filter: 'open', day: null });
   async function commitStatement() {
     if (!s.previewAccount) {
       s.formErr = { where: 'import', text: '어느 계좌의 거래내역인지 골라 주세요.' };
@@ -266,7 +267,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     try {
       const r = await call('bank.commitStatement', { token: s.preview.token, accountId: s.previewAccount, columns: s.cols });
       s.preview = null;
-      s.side = 'recv';
+      openSide('recv');
       s.tab = 'unpaid';
       s.view = 'list';
       s.filter = r.match.review || r.match.unknown ? 'review' : 'open';
@@ -360,7 +361,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
   }
 
   function head() {
-    const pickSide = (k) => ((s.side = k), (s.cp = null), (s.sel = null), (s.detail = null), (s.form = null), (s.filter = 'open'), (s.day = null), rerender());
+    const pickSide = (k) => (openSide(k), rerender());
     return pageTabs([['recv', '받을 돈'], ['pay', '낼 돈']], s.side, pickSide, ...(s.data && s.tab === 'unpaid' && !nothingYet() ? [...sourceActs(), viewSwitch()] : []));
   }
 

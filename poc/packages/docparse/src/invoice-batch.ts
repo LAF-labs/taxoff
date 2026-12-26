@@ -146,6 +146,7 @@ export function parseAmountKo(raw: Cell | undefined): number | null {
   let at = 0;
   let lastDigit = Infinity;
   let lastGroup = Infinity;
+  let lowest = Infinity;
   while (at < s.length) {
     re.lastIndex = at;
     const m = re.exec(s);
@@ -156,8 +157,9 @@ export function parseAmountKo(raw: Cell | undefined): number | null {
     group += Number(m[1]) * digit;
     if (m[3]) {
       const unit = GROUP_UNIT[m[3]]!;
-      if (unit >= lastGroup) return null;
+      if (unit > lastGroup || (unit === lastGroup && group >= lowest)) return null;
       lastGroup = unit;
+      lowest = digit;
       sum += group * unit;
       group = 0;
       lastDigit = Infinity;
