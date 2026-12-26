@@ -6,7 +6,7 @@ import { BACKGROUND_STOP, BOARD_AGAIN_MAX, BOARD_DOCS_MAX, BOARD_DONE_MAX, BOARD
 import type { ToolOutput } from '@sax/engine';
 import { isInvoicePlaybook } from './run-history.ts';
 import type { Vat } from '@sax/chat-core';
-import { bizState, draftExtraOf, maybeIssued, pastGate, type Counterparty, type RunView } from './shell-model.ts';
+import { bizState, draftExtraOf, maybeIssued, pastGate, sameDetail, sameInvoice, type Counterparty, type RunView } from './shell-model.ts';
 import { emailOk } from './onboarding.ts';
 import { invoiceDraftError } from './shell-runs.ts';
 
@@ -46,6 +46,7 @@ export interface AgentRuns {
   soleProprietor?(): boolean;
   /** 카드의 [다시 준비]. 다시 할 수 없으면 not_redoable·no_counterparty를 던진다 */
   redraft?(id: string): RunView;
+  takeBatchPlace?(from: string, to: string): void;
 }
 
 interface AgentWiring {
@@ -54,6 +55,7 @@ interface AgentWiring {
   runs: AgentRuns;
   setupMissing(): boolean;
   onCreated(run: RunView): void;
+  onReplaced?(runId: string): void;
   onProgress(phase: AgentPhase): void;
   route?: boolean;
   onReaction?(reaction: ReactionId): void;
@@ -287,6 +289,10 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
         if (emailOk(old.email.value)) copy.email = { value: old.email.value };
         copy.remark = old.remark;
         const run = w.runs.updateDraft(copy.id, patch);
+        if (!sameInvoice(old, run) || !sameDetail(old, run)) {
+          w.runs.takeBatchPlace?.(old.id, run.id);
+          w.onReplaced?.(old.id);
+        }
         w.onCreated(run);
         return { runId: run.id, card: summary(run) };
       },

@@ -18,10 +18,8 @@ export function validator<T>(schema: Schema, code: ErrorCode = 'request.param_re
 
 export const S = {
   b64key32: { type: 'string', pattern: '^[A-Za-z0-9+/]{43}=?$' },
-  b64sig: { type: 'string', pattern: '^[A-Za-z0-9+/]{86}(==)?$' },
   uuid4: { type: 'string', pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$' },
   hex32: { type: 'string', pattern: '^[0-9a-f]{32}$' },
   hex64: { type: 'string', pattern: '^[0-9a-f]{64}$' },
   token: { type: 'string', pattern: '^[A-Za-z0-9_-]{43}$' },
-  epochMs: { type: 'integer', minimum: 0, maximum: 8_640_000_000_000_000 },
 } as const;

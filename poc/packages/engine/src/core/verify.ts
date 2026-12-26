@@ -466,14 +466,6 @@ export async function judgeReverify(d: ReverifyDeps, s: StepOf<'verify'>, want: 
   return { result: absent ? 'absent' : 'unknown' };
 }
 
-/** 실행 조율기 밖(커밋 구간이 아닌 verify)에서 쓰는 핸들러: 판정 → on[결과]. 커밋 구간은 RunController가 상태 머신에 결과를 넣는다. */
-export function verifyHandler(d: VerifyDeps): Handler<'verify'> {
-  return async (s) => {
-    const j = await judgeVerify(d, s).catch((): VerifyJudgement => ({ result: 'unknown' }));
-    return { t: 'jump', to: s.on[j.result] };
-  };
-}
-
 /** prior가 읽은 목록에서 고른 것: 앞서 낸 신청의 행, 실행을 끝낼 코드, 없으면 null(새로 신청한다). */
 /** again: 정하기 전에 목록을 한 번 더 읽는다. */
 export type PriorChoice = PriorRow | { code: string } | { again: true } | null;

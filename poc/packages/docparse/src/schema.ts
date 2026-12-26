@@ -41,9 +41,3 @@ export function validateSandboxOutput<K extends SandboxOp>(op: K, v: unknown): S
 export function validateParseOutcome(v: unknown): ParseOutcome | null {
   return validator(PARSE_RESULT_SCHEMA.$id)(v) ? (v as ParseOutcome) : null;
 }
-
-/** 검증 실패 이유(테스트·개발용, 값은 넣지 않고 경로·키워드만) */
-export function parseOutcomeErrors(v: unknown): string[] {
-  const f = validator(PARSE_RESULT_SCHEMA.$id);
-  return f(v) ? [] : (f.errors ?? []).map((e) => `${e.instancePath || '/'}:${e.keyword}`);
-}

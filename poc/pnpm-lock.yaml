@@ -381,10 +381,6 @@ importers:
       openai:
         specifier: 7.45.1
         version: 7.45.1(undici@7.30.1)
-    devDependencies:
-      js-tiktoken:
-        specifier: 1.0.21
-        version: 1.0.21
 
   packages/net:
     dependencies:

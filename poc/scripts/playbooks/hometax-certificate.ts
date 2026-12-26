@@ -87,7 +87,6 @@ export interface CertDoc {
   formTitle: string | null;
   submit: { name: string; css: string | null };
   version?: string;
-  menuCapture?: string;
   formCapture?: string;
   css?: { language?: string; purpose?: string };
 }
@@ -174,7 +173,6 @@ function menuEntries(doc: CertDoc): Record<string, TplEntry> {
     },
     'hometax.cert.menu.doc': {
       entry: { candidates: [role('link', doc.name)], role: 'link', namePattern: lit(doc.name), landmark: 'hometax.page.root', commits: false, navigationOnly: true },
-      ...(doc.menuCapture ? { capture: doc.menuCapture } : {}),
     },
   };
 }
@@ -483,7 +481,6 @@ export function withConfirmLayer(f: PackageFiles, formButton: string): PackageFi
 }
 
 export const LOGIN_IDS = new Set(['s1', 's90', 's91', 's92', 's93', ...H01_LOGIN_STEPS]);
-const OLD_LOGIN_KEYS = ['hometax.nav.home', 'hometax.login.root', 'hometax.login.startButton', 'hometax.login.simpleAuthButton', 'hometax.captcha.image', 'hometax.captcha.input', 'hometax.captcha.submit'];
 
 /** 손으로 쓴 H-04 패키지의 발급 뒤 구간을 원본 PDF 구간(originalPdfTail)으로 바꾼다. 이미 바뀌었으면 그대로 둔다. */
 export function withOriginalPdf(f: PackageFiles, docType: string, docName: string, version: string): PackageFiles {
@@ -492,7 +489,6 @@ export function withOriginalPdf(f: PackageFiles, docType: string, docName: strin
   if (at < 0) throw new Error(`${f.manifest.id}: s31이 없다`);
   pb.steps = withPriorCheck([...pb.steps.slice(0, at), ...originalPdfTail(docType)]);
   const inputs = (pb as unknown as { inputs: Record<string, unknown> }).inputs;
-  delete inputs.issueNo;
   inputs.certDoc = { type: 'enum', values: [docName], default: docName };
   const v = pb.steps.find((s) => s.type === 'verify' && s.lookup.playbook === LOOKUP_ID);
   if (v?.type !== 'verify') throw new Error(`${f.manifest.id}: ${LOOKUP_ID} 발급 확인이 없다`);
@@ -540,14 +536,11 @@ export function withH01Login(f: PackageFiles): PackageFiles {
   pb.closeWindows = h.closeWindows;
   pb.closeLayers = { targets: h.closeLayers.targets, until: 's12' };
   const sel = f.selectors as unknown as { entries: Record<string, SelectorEntry> };
-  for (const k of OLD_LOGIN_KEYS) delete sel.entries[k];
   const own = JSON.stringify(pb.steps);
   for (const k of Object.keys(sel.entries)) if (k.startsWith('hometax.header.') && !Object.hasOwn(h.entries, k) && !own.includes(`"${k}"`)) delete sel.entries[k];
   sel.entries = { ...sel.entries, ...h.entries, 'hometax.page.root': { ...pageEntries()['hometax.page.root']!.entry, candidates: pageEntries()['hometax.page.root']!.entry.candidates!, frame: 'main', lastVerified: VERIFIED } as SelectorEntry };
   const st = f.strings as Record<string, string>;
-  for (const k of ['captcha.prompt', 'hometax.login.successMarker']) delete st[k];
   Object.assign(st, h.strings);
-  f.manifest.bundlesUsed = f.manifest.bundlesUsed.filter((b) => b.id !== 'screen_state' && (b.id !== 'form_ready' || pb.steps.some((s) => s.type === 'decide')));
   return f;
 }
 

@@ -58,8 +58,4 @@ export class ColumnCipher {
     if (!plain) throw new ColumnCipherError();
     return plain.toString('utf8');
   }
-
-  dispose(): void {
-    this.key.fill(0);
-  }
 }

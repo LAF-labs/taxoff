@@ -78,7 +78,6 @@ describe('확인 안 한 급여·카드 최신화', () => {
     const n = planNotifications(snap({ cardFetchedOn: '2026-10-20' }), '2026-11-05').notifications.find((x) => x.notification.kind === 'card.stale')!.notification;
     assert.deepEqual(n.payload, { daysSinceFetch: 16 });
     assert.equal(notificationText(n).body, '16일 전 최신화, [최신화]를 눌러 주세요');
-    assert.deepEqual(n.target, { to: 'view', view: 'card' });
     const never = planNotifications(snap({ cardFetchedOn: null }), '2026-11-05').notifications.find((x) => x.notification.kind === 'card.stale')!.notification;
     assert.deepEqual(never.payload, { daysSinceFetch: null });
   });

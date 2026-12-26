@@ -244,7 +244,7 @@ export function createCertSheet({ call, errText, rerender, onStored }) {
       { id: 'cert-sheet', head: sheetHead('cert-sheet', s.title, s.sub, close), attrs: { class: 'bk-sheet', 'data-cert-sheet': '' } },
       h('div', { class: s.err ? 'bk-idbox is-invalid' : 'bk-idbox' }, h('div', { class: 'bk-idrow' }, h('span', {}, '비밀번호'), fieldBox(input))),
       s.err ? h('p', { class: 'bk-sheet-err', role: 'alert' }, s.err) : null,
-      h('div', { class: 'bk-sheet-acts is-two' }, btn('취소', close, 'sx-btn-quiet', { 'data-act': 'cert-sheet-cancel' }), btn('넣기', () => void save(), 'sx-btn-approve', { 'data-act': 'cert-sheet-put' })),
+      h('div', { class: 'bk-sheet-acts is-two' }, btn('넣기', () => void save(), 'sx-btn-approve', { 'data-act': 'cert-sheet-put' }), btn('취소', close, 'sx-btn-quiet', { 'data-act': 'cert-sheet-cancel' })),
     );
     return s.node;
   }

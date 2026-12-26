@@ -21,7 +21,6 @@ export class MigrationError extends Error {
 export interface MigrateOptions {
   migrations?: readonly Migration[];
   file?: string | null;
-  keepBackups?: number;
   now?: () => Date;
   /** 이미 쓰던 DB를 올리지 않고 멈춘다. 설치본과 같은 앱 폴더로 켠 개발 실행이 설치본이 못 여는 판으로 올리지 않게(11-25). */
   noUpgrade?: boolean;
@@ -183,6 +182,6 @@ export function migrate(db: Db, opts: MigrateOptions = {}): MigrateResult {
     if (backupPath && rolledBackCleanly(db, current)) fs.rmSync(backupPath, { force: true });
     throw new MigrationError('db.migration_failed', running, e);
   }
-  if (opts.file && backupPath) pruneBackups(opts.file, opts.keepBackups ?? 2);
+  if (opts.file && backupPath) pruneBackups(opts.file, 2);
   return { from: current, to: latest, applied: pending.map((m) => m.version), backup: backupPath };
 }

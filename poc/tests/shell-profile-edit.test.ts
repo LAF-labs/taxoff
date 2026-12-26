@@ -82,7 +82,6 @@ describe('상호가 비었거나 번호로 저장된 프로필(0.1.6 실사용: 
   it('고치기 폼의 상호 칸은 비우고, 채우지 않으면 저장하지 않는다 → 채우면 저장', async () => {
     const t = setup();
     t.repo.upsert({ ...t.cur(), displayName: NO_A });
-    assert.equal((await t.editor.current()).name, '');
     await assert.rejects(t.editor.save({ rep: '박' }), /name_required/);
     assert.deepEqual(await t.editor.save({ name: '가나다상사' }), { ok: true, changed: ['name'] });
     assert.equal(t.cur().displayName, '가나다상사');
@@ -144,7 +143,6 @@ describe('ProfileEditor: 실제 DB upsert', () => {
   });
   it('프로필이 없으면(온보딩 기록 없는 옛 설치·건너뜀) 새로 만들고 번호를 조회한다', async () => {
     const t = setup({ seed: false, check: ACTIVE });
-    assert.deepEqual(await t.editor.current(), bizFieldsOf(null));
     const r = await t.editor.save({ name: '새상사', bizNo: NO_B, rep: '이', email: '' });
     assert.equal(r.ok, true);
     assert.deepEqual(t.checks, [NO_B]);

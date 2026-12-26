@@ -807,7 +807,6 @@ export class RunService extends EventEmitter {
       if (this.d.portal.login && this.engine !== 'ir') throw new RunEnd('failed', 'login.not_implemented');
       if (this.engine !== 'ir') this.ev({ runId: a.runId, type: 'phase', phase: 'login', state: 'done', code: 'login.session_assumed' });
       if (this.engine === 'ir') {
-        a.policy = null;
         result = await this.executeIr(a, page, inputs, profile, freshUrl);
       } else result = await new H01Runner(page, a.portal, inputs!, { bizNo: profile.bizNo! }, this.hooks(a), a.policy!).run();
     } catch (e) {
@@ -1678,8 +1677,8 @@ export class RunService extends EventEmitter {
   private settlingSink(sink: ReportSink): ReportSink {
     return {
       put: async (runId, item) => {
-        await sink.put(runId, item);
         if (item.kind === 'sale_invoice' && item.rows) this.settleFromSaleList(item.from, item.to, item.rows, !!item.mine);
+        await sink.put(runId, item);
       },
       ...(sink.done ? { done: (runId: string) => sink.done!(runId) } : {}),
     };

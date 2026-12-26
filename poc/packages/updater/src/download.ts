@@ -10,12 +10,6 @@ const eqB64 = (a: string, b: string): boolean => {
   return x.length === 64 && y.length === 64 && timingSafeEqual(x, y);
 };
 
-/** 메모리에 있는 바이트 검사(시험·작은 파일용). 크기 → sha512 순 */
-export function checkBytes(bytes: Uint8Array, expected: ReleaseFile): void {
-  if (bytes.byteLength !== expected.size) fail('update.size_mismatch');
-  if (!eqB64(createHash('sha512').update(bytes).digest('base64'), expected.sha512)) fail('update.digest_mismatch');
-}
-
 /** 받은 설치본 파일 검사. 크기를 먼저 보고(잘린·부푼 파일은 해시 전에 거른다) 스트림으로 sha512를 잰다 */
 export async function verifyDownloadedFile(filePath: string, expected: ReleaseFile): Promise<{ ok: true } | { ok: false; code: UpdateCode }> {
   try {

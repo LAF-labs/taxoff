@@ -140,7 +140,7 @@ export function dateInput({ value, required, ...attrs } = {}) {
   return input;
 }
 
-export const selectArrow = () => h('span', { class: 'sx-field-arrow', 'aria-hidden': 'true' }, icon('chevron'));
+const selectArrow = () => h('span', { class: 'sx-field-arrow', 'aria-hidden': 'true' }, icon('chevron'));
 
 export function selectInput(options, { value, ...attrs } = {}) {
   const input = base('select', attrs, (el) => el.append(...options.map(([v, label]) => h('option', { value: v, selected: v === value }, label))));

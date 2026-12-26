@@ -225,7 +225,7 @@ beforeEach(() => {
   bizNow = {};
   reportFile = null;
   bookTotal = null;
-  reportNow = { change: { sales: null, purchase: null, lastYearSales: null }, prev: { sales: { amount: null, partial: false }, purchase: { amount: null, partial: false }, comparable: { sales: false, purchase: false }, sameDays: null } };
+  reportNow = { change: { sales: null, purchase: null, lastYearSales: null }, prev: { sales: { amount: null, partial: false }, purchase: { amount: null, partial: false }, comparable: { sales: false, purchase: false }, cardless: { sales: false, purchase: false }, sameDays: null } };
   bizOf = {};
 });
 

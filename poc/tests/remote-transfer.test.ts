@@ -251,10 +251,8 @@ describe('PC 수신 큐 한도', () => {
     const offer = makeReceiptOffer(jpeg, { capturedAt: 1, ocrEngine: 'none', ownerConfirmed: false });
     const env = (type: string, body: object) => ({ v: 1, type, id: 'x', pairId: 'P', from: 'mobile', to: 'desktop', seq: 0, ts: 0, ttl: 60, body }) as never;
     await q.handle(ch, env('receipt.chunk', { msgId: offer.msgId, index: 0, data: b64(jpeg.subarray(0, RECEIPT_CHUNK)) }));
-    assert.equal(q.ignored, 1);
     await q.handle(ch, env('receipt.offer', offer));
     await q.handle(ch, env('receipt.chunk', { msgId: offer.msgId, index: 1, data: b64(jpeg.subarray(RECEIPT_CHUNK, RECEIPT_CHUNK + 5)) }));
-    assert.equal(q.ignored, 2);
     const bad = jpeg.slice();
     bad[RECEIPT_CHUNK + 1]! ^= 1;
     await q.handle(ch, env('receipt.chunk', { msgId: offer.msgId, index: 0, data: b64(bad.subarray(0, RECEIPT_CHUNK)) }));

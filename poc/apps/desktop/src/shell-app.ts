@@ -24,10 +24,10 @@ import { osOcrText } from './paper-ocr.ts';
 import { readKeypadImage } from './keypad-ocr.ts';
 import { prepareExistingExports, writeOpenCopy } from './private-exports.ts';
 import { batchAllowed, issueLocalApproval, kstToday, verifyLocalApproval, verifyLocalAttestation, type LocalApproval } from './approval-gate.ts';
-import { CERT_DOCS_SHOWN, CHAT_TEXT_MAX, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, isSoleProprietor, type CertCode, type CertDocDef, type CertPickKey } from '@sax/chat-core';
+import { CERT_DOCS_SHOWN, CHAT_TEXT_MAX, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, isSoleProprietor, won, type CertCode, type CertDocDef, type CertPickKey } from '@sax/chat-core';
 import { normalizeForRedaction, numericSpans } from '@sax/redaction';
 import { certRows, keepIssuedOn, nextToRun, refreshEndKey, refreshEndOf, settleRefresh, type DocRefresh, type RefreshEnd } from './doc-refresh.ts';
-import { ACTIVE_RUN, againCps, againDraft, againFor, boardIds, buildBoard, dismissSeen, groupAgain, issuedFromSales, lastMonthIssued, readSeen, stampSeen, type Board, type BoardItem, type BoardKind, type BoardSeen, type BoardSetup, type PartnerSale } from './board.ts';
+import { ACTIVE_RUN, addMonths, againCps, againDraft, againFor, boardIds, buildBoard, dismissSeen, groupAgain, issuedFromSales, lastMonthIssued, readSeen, stampSeen, type Board, type BoardItem, type BoardKind, type BoardSeen, type BoardSetup, type PartnerSale } from './board.ts';
 import { BankHost, bankShellHandlers, type PickKind } from './bank-host.ts';
 import { bulkTemplate, TEMPLATE_NAME } from './bulk-template.ts';
 import { againRows, bulkRoute, EACH_MAX, issueRowsFrom, mappingFrom, readBulkFile, readBulkText, statusMap, statusTargets, type BizStatusCode, type BulkRead, type IssueRow } from './bulk-issue.ts';
@@ -60,7 +60,7 @@ import { WebBrowser, type WebNav } from './web-browser.ts';
 import { boardTabs, siteUrl } from './web-sites.ts';
 import { engineIntentResolver, INTENT_UNAVAILABLE_TEXT, MODEL_CONSENT_FIRST_TEXT, routed, type IntentResolver } from './intent-route.ts';
 import { CHAT_ERROR_TEXT, engineChatResponder, suggestChips, type ChatErrorCode, type ChatResponder } from './chat-reply.ts';
-import { answersPending, parseAmount, emptyDocStore, NO_AUTH, SETUP_LABEL, setupMissing, setupText, type SetupItem, SIGN_LABEL, interpret, parseRegex, QUICK, sentFromGateway, type Counterparty, type DocStore, g24DocOf, type Parsed, type Profile, type RunView, type SentTo, EMPTY_REQUEST_TEXT } from './shell-model.ts';
+import { answersPending, parseAmount, emptyDocStore, NO_AUTH, SETUP_LABEL, setupMissing, setupText, type SetupItem, SIGN_LABEL, interpret, parseRegex, QUICK, sameDetail, sameInvoice, sentFromGateway, type Counterparty, type DocStore, g24DocOf, type Parsed, type Profile, type RunView, type SentTo, EMPTY_REQUEST_TEXT } from './shell-model.ts';
 import { engineDocsProvider, type DocsProvider } from './shell-docs.ts';
 import { AMEND_PLAYBOOK, readPastRuns, type PastRun } from './run-history.ts';
 import { IssueCheck, issueUnsure } from './issue-check.ts';
@@ -165,7 +165,6 @@ const FILES: Record<string, string> = {
   '/shell-pack.js': 'text/javascript',
   '/shell-report.js': 'text/javascript',
   '/shell-pair.js': 'text/javascript',
-  '/secret.css': 'text/css',
   '/secret-keys.js': 'text/javascript',
   '/vault-window.css': 'text/css',
   '/pin.js': 'text/javascript',
@@ -229,7 +228,6 @@ export interface ShellOptions {
   };
 }
 
-const CHAT_REACTIONS_ON = true;
 const CHAT_PAGE = 40;
 /** 금고가 보내는 은행 그림 키패드 사진 상한(3배로 찍은 키패드 한 장) */
 const KEYPAD_PNG_MAX_BYTES = 4 * 1024 * 1024;
@@ -668,15 +666,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const setNotify = async (key: NotifyKey, on: boolean) => {
     await changeNotify((n) => {
       const off = n.off.filter((k) => k !== key);
-      return { ...n, off: on ? off : [...off, key] };
+      return { off: on ? off : [...off, key] };
     });
     pushBoard();
   };
   const notifyOn = (key: NotifyKey) => !notify.off.includes(key);
-  const noteShown = (key: NotifyKey, text: string) => {
-    if (notify.last[key] === text) return;
-    changeNotify((n) => ({ ...n, last: { ...n.last, [key]: text } })).catch((e: Error) => log.event('main.notify_save_failed', { key, error: e.message.slice(0, 60) }));
-  };
   const boardNow = async (): Promise<Board> => {
     const today = kstToday(Date.now());
     const docsNow = await listDocs().catch((e: unknown) => {
@@ -699,13 +693,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       return { seen: r.seen, out: r.board };
     });
     const items = stamped.items.filter((x) => notifyOn(INBOX_NOTIFY[x.kind]));
-    const newest = new Map<NotifyKey, BoardItem>();
-    for (const x of items) {
-      const key = INBOX_NOTIFY[x.kind];
-      const had = newest.get(key);
-      if (!had || (x.at ?? '') > (had.at ?? '')) newest.set(key, x);
-    }
-    for (const [key, x] of newest) noteShown(key, x.detail);
     boardShown = items;
     boardSetup = stamped.setup;
     boardKnown = true;
@@ -753,12 +740,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   boardDayTimer.unref();
   bar.on('shown', (e: { band: boolean; height: number }) => {
     send({ type: 'bar', active: true, band: e.band, height: e.height });
-    if (embedded && browserAvailable) sendBrowserState();
+    if (embedded) sendBrowserState();
   });
   bar.on('layout', (e: { band: boolean; height: number }) => send({ type: 'bar-layout', band: e.band, height: e.height }));
   bar.on('hidden', (reason: string) => {
     send({ type: 'bar', active: false, reason });
-    if (embedded && browserAvailable) sendBrowserState();
+    if (embedded) sendBrowserState();
   });
   const settled = new Map<string, string>();
   runs.on('update', (run) => {
@@ -836,7 +823,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     bar.close(reason, reqId);
   });
 
-  const secrets = new SecretWindowCoordinator((runId) => runs.isActive(runId) || bankWebRuns.isOpen(runId));
+  const secrets = new SecretWindowCoordinator((runId) => runs.isActive(runId) || bankWebRuns.isOpen(runId) || bizFind.runId === runId || reportSync?.runId === runId);
   let runChromePid = 0;
   const appToFront = () => {
     if (win.isDestroyed()) return;
@@ -895,11 +882,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const bind: OneShotInputBind = { runId: r.runId, kind: r.kind, scope: r.scope };
     secretAsk = { reqId: randomUUID().slice(0, 18), bind };
     const label = SECRET_LABELS[r.kind];
-    const note = r.kind !== 'cert_password'
-      ? '이번 실행에서 한 번만 쓰고 저장하지 않아요.'
-      : certPwWrongRun === r.runId
-        ? '방금 넣은 비밀번호가 홈택스에서 맞지 않았어요. 여러 번 틀리면 인증서가 잠길 수 있어요.'
-        : '처음 한 번만 넣으면 이 PC 금고에 두고 다음부터 묻지 않아요.';
+    const note = r.kind === 'cert_password' && certPwWrongRun === r.runId ? '방금 넣은 비밀번호가 홈택스에서 맞지 않았어요. 여러 번 틀리면 인증서가 잠길 수 있어요.' : undefined;
     send({ type: 'secretAsk', reqId: secretAsk.reqId, state: 'open', runId: r.runId, kind: r.kind, label, note, wrong: certPwWrongRun === r.runId, report: !!reportSync?.runId && reportSync.runId === r.runId, find: !!bizFind.runId && bizFind.runId === r.runId });
     if (win.isMinimized()) win.restore();
     if (!win.isVisible()) win.show();
@@ -1268,7 +1251,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       return;
     }
     if (name === 'keypad.read_needed') return void answerKeypadRead(data);
-    if (name === 'secret.needed') return openSecret(data);
+    if (name === 'secret.needed') return reportSync?.passwordNeeded((data as { runId?: unknown } | null)?.runId) ? undefined : openSecret(data);
     if (name === 'secret.ask_closed') {
       const d = data as { runId?: unknown; kind?: unknown } | null;
       if (secretAsk && secretAsk.bind.runId === d?.runId && secretAsk.bind.kind === d?.kind) {
@@ -1285,7 +1268,9 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (secrets.open?.runId === run.id && !runs.isActive(run.id)) closeSecret();
   });
   host.on('exit', (who: string) => {
-    if (who === 'engine') bar.close('engine_exit');
+    if (who !== 'engine') return;
+    bar.close('engine_exit');
+    closeSecret();
   });
   runs.on('gate', (runId: string, req) => {
     if (runs.get(runId)?.rehearsal) {
@@ -1322,7 +1307,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       .catch((e: Error) => log.event('main.phone_gate_offer_failed', { error: e.message.slice(0, 80) }));
     const offer = runs.batchOffer(runId);
     const manyShown = !!offer && batchAllowed(req);
-    if (gr) runNotify('gate', runId, '승인이 필요해요', manyShown ? `세금계산서 ${offer.count}건, ${gr.counterparty.name} 외 ${offer.count - 1}건` : `세금계산서 ${gr.counterparty.name} ${wonText(gr.total)}`);
+    if (gr) runNotify('gate', runId, '승인이 필요해요', manyShown ? `세금계산서 ${offer.count}건, ${gr.counterparty.name} 외 ${offer.count - 1}건` : `세금계산서 ${gr.counterparty.name} ${won(gr.total)}`);
     void (async () => {
       const auth = gr?.cert?.portal === 'gov24' || (gr?.auth === SIGN_LABEL.cert && (await certMemory.has())) ? undefined : gr?.auth;
       if (runs.get(runId)?.status !== 'waiting') return;
@@ -1401,7 +1386,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         win.focus();
         send({ type: 'open', to: 'run', id: runId });
       });
-      noteShown(key, shown ? `${title}, ${shown}` : title);
       log.event('main.run_notify', { kind });
     } catch (e) {
       log.event('main.run_notify_failed', { error: (e as Error).message.slice(0, 60) });
@@ -1444,7 +1428,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     }
     prepareNow(first.id).catch((e: Error) => log.event('main.restore_prepare_failed', { code: e.message.slice(0, 60) }));
   };
-  const wonText = (n: number) => `${Number(n).toLocaleString('ko-KR')}원`;
   /**
    * 앱이 들고 있던 홈택스 로그인이 연장 중에 풀렸으면 같은 인증서로 다른 곳(사장님 브라우저 등)이 로그인한 것이다.
    * 그때는 미리 로그인으로 되찾지 않고 다음 발급이 시작될 때까지 기다린다. 되찾으면 그쪽이 이중 로그인으로 끊긴다(11-25).
@@ -1460,7 +1443,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (r.settling) settlingRuns.add(r.id);
     else if (settlingRuns.delete(r.id)) setTimeout(() => void prewarmForm('run_end'), 3_000).unref();
     if (prev === r.status || r.discarded) return;
-    const what = r.cert ? r.cert.name : `세금계산서 ${r.counterparty.name} ${wonText(r.total)}`;
+    const what = r.cert ? r.cert.name : `세금계산서 ${r.counterparty.name} ${won(r.total)}`;
     if (r.status === 'turn') return runNotify('turn', r.id, '홈택스에서 할 일이 있어요', r.turn?.text ?? what);
     if (!['done', 'attention', 'stopped'].includes(r.status) || !prev || prev === 'draft') return;
     if (!r.inDoubt) setTimeout(() => void prewarmForm('run_end'), 3_000).unref();
@@ -1746,12 +1729,13 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   });
   const agentReads = agentPorts({
     rpc: (m, p) => (m === 'chat.step' && opts.agent ? opts.agent.step(p as unknown as StepParams) : m === 'chat.route' && opts.agent?.route ? opts.agent.route(p) : m === 'db.query.runs.history' && opts.agent?.history ? opts.agent.history(p) : host.rpc(m, p)),
-    route: CHAT_REACTIONS_ON && (!opts.agent || !!opts.agent.route),
+    route: !opts.agent || !!opts.agent.route,
     onReaction: (reaction) => send({ type: 'chat-reaction', reaction }),
     profileId: () => businessId,
     runs,
     setupMissing: setupBlocked,
     onCreated: (run) => agentCreated.push(run),
+    onReplaced: (id) => stopReplaced(id),
     receivables: () => bank.receivables(),
     payables: () => bank.payables(),
     invoices: (kind, month) => bank.invoices(kind, month),
@@ -1869,7 +1853,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const agent = new AgentChat(agentReads);
   const finishReply = (reply: ReturnType<typeof interpret>, via: 'model' | 'offline', note: string | null, sent: SentTo[], prepare = sendByUser) => {
     if (reply.kind === 'draft') {
-      reply.run.interp = via;
       reply.run.sent = sent;
       pushBoard();
       if (prepare) autoPrepare(reply.run.id);
@@ -1924,12 +1907,27 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     });
   };
   let nextUp: string | null = null;
+  const sameAs = new Set<string>();
+  const replacing = new Set<string>();
+  const stopReplaced = (id: string): void => {
+    if (replacing.has(id)) return;
+    replacing.add(id);
+    runs.stop(id).then(
+      () => {
+        const prev = runs.get(id);
+        if (prev) prev.replaced = true;
+        runs.say(id, REPLACED_NOTE);
+      },
+      (e: Error) => log.event('main.prepare_replace_failed', { code: e.message.slice(0, 60) }),
+    ).finally(() => replacing.delete(id));
+  };
   const queueIfBusy = (id: string): boolean => {
     const active = runs.activeRun();
     const d = runs.get(id);
     if (!active || !d || active.id === id) return false;
-    if (!active.cert && !d.cert && active.counterparty.id === d.counterparty.id && active.supply === d.supply && active.item === d.item && active.vat === d.vat && active.email.value === d.email.value) {
+    if (sameInvoice(active, d) && (!runs.replaceable(active.id) || sameDetail(active, d))) {
       log.event('main.prepare_same', {});
+      sameAs.add(id);
       runs.say(id, SAME_NOTE);
       return true;
     }
@@ -1942,20 +1940,19 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (runs.replaceable(active.id) && active.counterparty.id === d.counterparty.id) {
       log.event('main.prepare_replace', {});
       runs.say(id, REPLACING_NOTE);
-      runs.stop(active.id).then(
-        () => {
-          const prev = runs.get(active.id);
-          if (prev) prev.replaced = true;
-          runs.say(active.id, REPLACED_NOTE);
-        },
-        (e: Error) => log.event('main.prepare_replace_failed', { code: e.message.slice(0, 60) }),
-      );
+      stopReplaced(active.id);
     } else {
       log.event('main.prepare_queued', {});
       runs.say(id, QUEUED_NOTE);
     }
     return true;
   };
+  runs.on('update', () => {
+    if (runs.anyActive()) return;
+    const same = [...sameAs];
+    sameAs.clear();
+    for (const id of same) runs.unsay(id, SAME_NOTE);
+  });
   runs.on('update', () => {
     if (!nextUp || runs.anyActive()) return;
     const id = nextUp;
@@ -2467,9 +2464,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     win.show();
   };
   app.on('activate', onActivate);
-  const onPowerSource = () => syncAwake();
-  powerMonitor.on('on-ac', onPowerSource);
-  powerMonitor.on('on-battery', onPowerSource);
+  powerMonitor.on('on-ac', syncAwake);
+  powerMonitor.on('on-battery', syncAwake);
   void accountInit()
     .then(() => phones()?.start())
     .then(() => syncAwake())
@@ -2519,7 +2515,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       const seen = new Set<string>();
       const myBiz = profiles().business.bizNo || null;
       const last = kstToday(Date.now()).slice(0, 7);
-      for (let mm = shiftMonth(month, -1), n = 0; mm <= last && n < 14; mm = shiftMonth(mm, 1), n++) {
+      for (let mm = addMonths(month, -1), n = 0; mm <= last && n < 14; mm = addMonths(mm, 1), n++) {
         const r = (await host.rpc('db.query.receipt.list', { profileId: businessId, month: mm })) as { receipts: PackReceiptRow[] };
         for (const x of r.receipts) {
           if (seen.has(x.docId)) continue;
@@ -2536,7 +2532,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (!isPackMonth(m)) throw new Error('bad_request');
     return m;
   };
-  const shiftMonth = (m: string, d: number) => new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5)) - 1 + d, 1)).toISOString().slice(0, 7);
   const paperSandbox = { raster: (b: Uint8Array, k: 'image' | 'pdf') => paperRasterInSandbox(b, k), words: (b: Uint8Array, k: 'image' | 'pdf') => paperWordsInSandbox(b, k) };
   const packProfile = () => businessId ?? (() => {
     throw new Error('profile_required');
@@ -2672,19 +2667,19 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (browserShown === big && !focus) return;
     browserShown = big;
     sendBrowserState(focus);
-    if (embedded) bar.layoutChanged();
+    if (embedded) bar.relayout();
     if (focus) eb?.focus();
   };
   const setPanelKind = (kind: PanelKind) => {
     if (panelKind === kind) return;
     panelKind = kind;
-    bar.layoutChanged();
+    bar.relayout();
   };
   const resizeBrowser = (width: number) => {
     browserWant = Math.round(width);
     browserShown = false;
     sendBrowserState();
-    bar.layoutChanged();
+    bar.relayout();
     return { width: browserWidth() };
   };
   win.on('resize', () => {
@@ -2752,7 +2747,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       mirrorRun = r.id;
       browserAvailable = true;
       sendBrowserState();
-      if (embedded) bar.layoutChanged();
+      if (embedded) bar.relayout();
       else void host.control('screen.start').catch(() => {});
     } else if (!live && mirrorRun === r.id) {
       mirrorRun = null;
@@ -2762,7 +2757,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       send({ type: 'screen', runId: r.id, ended: true });
       if (embedded) {
         applySurfaces();
-        bar.layoutChanged();
+        bar.relayout();
       } else void host.control('screen.stop').catch(() => {});
     }
   });
@@ -2802,6 +2797,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   };
   host.on('run', (e: { runId?: string; type?: string; code?: string; why?: string }) => {
     if (e.type === 'secret' && typeof e.runId === 'string' && typeof e.why === 'string') certPwWrongRun = e.why === 'password_wrong' || e.why === 'retry_limit' ? e.runId : null;
+    if (e.type === 'end' && e.runId && secrets.open?.runId === e.runId) closeSecret();
     if ((e.type === 'handoff' || e.type === 'end') && (e.code === 'sign.password_wrong' || e.code === 'sign.password_retry_limit')) void certMemory.forget(e.code);
   });
   const myCerts = async () => {
@@ -3018,12 +3014,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         }
         const sent = sentFromGateway(gwIssuedSince(mark));
         for (const run of agentCreated) {
-          run.interp = 'model';
           run.sent = sent;
         }
         if (agentCreated.length) pushBoard();
         const batched = runs.makeBatch(agentCreated.map((x) => x.id));
-        if (sendByUser) for (const run of batched ? agentCreated.filter((x) => x.batch?.index === 0) : agentCreated) if (!run.cert || certDocByCode(run.cert.code)?.match.test(text)) autoPrepare(run.id);
+        const corrected = agentCreated.filter((x) => x.batch && x.batch.id !== batched);
+        if (sendByUser) for (const run of corrected.length ? corrected : batched ? agentCreated.filter((x) => x.batch?.index === 0) : agentCreated) if (!run.cert || certDocByCode(run.cert.code)?.match.test(text)) autoPrepare(run.id);
         log.event('main.agent', r.kind === 'agent' ? { result: 'ok', filtered: r.filtered ?? 'none', show: r.show.length, ask: r.ask?.kind ?? 'none', ms: Math.round(performance.now() - t0) } : r.kind === 'reaction' ? { result: 'reaction', reaction: r.reaction, ms: Math.round(performance.now() - t0) } : { result: r.code, ...(r.cause ? { cause: r.cause } : {}), ms: Math.round(performance.now() - t0) });
         if (r.kind === 'unavailable') return { kind: 'unavailable', text: r.text, retry: r.retry, ...(r.relogin ? { relogin: true } : {}), via: 'model', note: null, sent };
         if (r.kind === 'reaction') return { kind: 'reaction', reaction: r.reaction, via: 'model', note: null, sent };
@@ -3544,7 +3540,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       await pairAllowed();
       return pairing().start();
     },
-    'pair.view': async () => pairHost?.view() ?? { step: 'idle', qr: null, expiresAt: null, phoneName: null, triesLeft: null, error: null },
     'pair.submit': async (p) => {
       needTyping(3_000);
       return pairing().submitSas(String(p.code).slice(0, 6));
@@ -3574,10 +3569,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'lock.pinCreate': async () => {
       needGesture(2_000);
       await lockHost.createPin();
-      return lockHost.view();
-    },
-    'lock.pinGone': async () => {
-      lockHost.pinGone();
       return lockHost.view();
     },
     'lock.pinChange': async () => {
@@ -4113,8 +4104,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     wipePlainCopies();
     if (process.platform === 'darwin') nativeUpdater.removeListener('before-quit-for-update', onBeforeQuit);
     app.removeListener('activate', onActivate);
-    powerMonitor.removeListener('on-ac', onPowerSource);
-    powerMonitor.removeListener('on-battery', onPowerSource);
+    powerMonitor.removeListener('on-ac', syncAwake);
+    powerMonitor.removeListener('on-battery', syncAwake);
     watchChromeFront(false);
     closeSecret();
     closeField();

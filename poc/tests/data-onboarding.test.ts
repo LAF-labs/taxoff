@@ -9,7 +9,7 @@ import { BizVerifier, DataService, resetRetiredAuth } from '@sax/engine';
 import { COMMANDS, MAIN_ONLY } from '@sax/engine/protocol';
 import { Egress } from '@sax/net';
 
-const ONBOARDING_CMDS = ['consent.record', 'consent.latest', 'consent.attach', 'onboarding.load', 'onboarding.save', 'onboarding.clear', 'profile.setPortalLoginId', 'profile.setCertName'] as const;
+const ONBOARDING_CMDS = ['consent.record', 'consent.latest', 'consent.attach', 'onboarding.load', 'onboarding.save', 'profile.setPortalLoginId', 'profile.setCertName'] as const;
 const AT = '2026-11-06T01:00:00.000Z';
 const terms = (o: Record<string, unknown> = {}) => ({ profileId: null, kind: 'terms', noticeVersion: '2026-11', choice: 'agreed', at: AT, via: 'onboarding', ...o });
 
@@ -80,13 +80,10 @@ describe('data-service 온보딩 명령', () => {
     const l = await call<OnboardingState>('onboarding.load', { profileKind: 'business' });
     assert.deepEqual([l.step, l.state], ['consent', { done: ['biz', 'vault'] }]);
     assert.equal(await call('onboarding.load', { profileKind: 'personal' }), null, '종류마다 한 행');
-    assert.equal(await call('onboarding.clear', {}), true);
-    assert.equal(await call('onboarding.clear', {}), false);
   });
 
   it('onboarding: 종류·단계·상태 검사', async () => {
     assert.equal(await code('onboarding.load', { profileKind: 'corp' }), 'bad_profile_kind');
-    assert.equal(await code('onboarding.clear', { profileKind: 'corp' }), 'bad_profile_kind');
     assert.equal(await code('onboarding.save', { state: {} }), 'bad_step');
     assert.equal(await code('onboarding.save', { step: 'Bad Step', state: {} }), 'bad_step');
     assert.equal(await code('onboarding.save', { step: 'a', state: [] }), 'bad_state');

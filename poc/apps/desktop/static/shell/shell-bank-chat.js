@@ -103,7 +103,7 @@ export function createBankChat({ call, say, errText, openBank, rerender }) {
       body = [
         h('div', { class: s.err ? 'bk-idbox is-invalid' : 'bk-idbox' }, h('label', { class: 'bk-idrow' }, h('span', {}, '아이디'), id), h('div', { class: 'bk-idrow' }, h('span', {}, '비밀번호'), slot(false))),
         err,
-        h('div', { class: 'bk-sheet-acts is-two' }, btn('취소', () => closeSheet(true), 'sx-btn-quiet', { 'data-act': 'bank-sheet-cancel' }), go),
+        h('div', { class: 'bk-sheet-acts is-two' }, go, btn('취소', () => closeSheet(true), 'sx-btn-quiet', { 'data-act': 'bank-sheet-cancel' })),
       ];
       if (!s.loginId) queueMicrotask(() => id.isConnected && document.activeElement !== id && id.focus());
     }

@@ -510,6 +510,7 @@ export class Vault {
         this.relay?.commitGuard?.clearRun(runId);
         for (const k of [...this.usedSlots]) if (k.startsWith(runId + '|')) this.usedSlots.delete(k);
         if (this.relay && !this.relay.hasOpenWindow()) this.relay.clearKnownSecrets();
+        await this.report?.endRun(runId);
         await this.bankQuick?.runEnded(runId);
         this.human.lock.runEnded(runId);
         void this.bulk?.endRun(runId);

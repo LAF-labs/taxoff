@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { BUNDLE_ALLOWLIST } from '@sax/model';
-import { canonicalWithout, FIXTURE_LOAD_ALLOWED, hotfixDigest, inEngineRange, loadPackage, monotonicCap, packageDigest, type Hotfix, type LoadedPackage, type LoaderContext, type PackageFiles, type RawPackage, type VersionMark } from '@sax/engine/core';
+import { canonicalWithout, FIXTURE_LOAD_ALLOWED, hotfixDigest, inEngineRange, loadPackage, monotonicCap, type Hotfix, type LoadedPackage, type LoaderContext, type PackageFiles, type RawPackage, type VersionMark } from '@sax/engine/core';
 import { bundleOutcomes, digestOfRaw, h01, lookups, sigOf, signPackage, testKeys, type TestKey } from './core-fixtures.ts';
 
 const K = testKeys();
@@ -44,11 +44,6 @@ describe('loadPackage: 골든 H-01', () => {
     assert.equal(r.pkg.hotfix, null);
     assert.deepEqual(r.pkg.lookupDigests, lookupDigests(h01()));
     assert.deepEqual(r.events, []);
-  });
-  it('packageDigest는 핫픽스·조회·정책·프로필 버전마다 달라진다(B-08)', () => {
-    const b = { manifest: 'a'.repeat(64), hotfix: null, lookups: ['b'], policyVersion: '2026.10', profileVersion: '1' };
-    const d = packageDigest(b);
-    for (const o of [{ hotfix: 'c' }, { lookups: ['c'] }, { policyVersion: '2026.11' }, { profileVersion: '2' }]) assert.notEqual(packageDigest({ ...b, ...o }), d);
   });
 });
 

@@ -5,8 +5,6 @@ import { isValidBizNo, nameMissing, type Profile as DbProfile } from '@sax/db';
 import { BIZ_FIELD_KEYS, BIZ_FIELD_MAX, emailOk, type BizCheck, type BizFields } from './onboarding.ts';
 
 export type BizFieldKey = (typeof BIZ_FIELD_KEYS)[number];
-export const BIZ_FIELD_LABEL: Record<BizFieldKey, string> = { name: '상호', bizNo: '사업자번호', rep: '대표자', bizType: '업태', bizItem: '종목', address: '주소', email: '이메일' };
-export const BIZ_NO_CHANGE_NOTE = '사업자번호를 바꾸면 홈택스에 로그인한 사업자와 달라질 수 있어요. 다르면 발급 때 멈추고 알려 드려요.';
 
 const onlyDigits = (s: string) => s.replace(/[^0-9]/g, '');
 const clip = (s: unknown, n: number) => (typeof s === 'string' ? s.trim().slice(0, n) : '');
@@ -52,10 +50,6 @@ export class ProfileEditor {
   private busy = false;
   constructor(ports: ProfileEditPorts) {
     this.ports = ports;
-  }
-
-  async current(): Promise<BizFields> {
-    return bizFieldsOf((await this.ports.list()).find((p) => p.kind === 'business'));
   }
 
   async save(input: Partial<Record<BizFieldKey, unknown>>, confirmUnverified = false): Promise<BizEditResult> {

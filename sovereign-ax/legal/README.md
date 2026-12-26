@@ -1,6 +1,6 @@
 # 이용약관·개인정보 처리방침 (F-06) — 초안 상태와 남은 일
 
-> 2026-11-16 초안. 전문은 사이트 정적 페이지가 정본이다: [`terms/index.html`](../../poc/services/deploy/vercel/public/terms/index.html) → https://tax.laf-co.com/terms , [`privacy/index.html`](../../poc/services/deploy/vercel/public/privacy/index.html) → https://tax.laf-co.com/privacy . 노란 표시(`<mark class="fill">`)가 채워야 할 곳이다.
+> 2026-11-16 초안. 전문은 사이트 정적 페이지가 정본이다: [`terms/index.html`](../../poc/services/deploy/vercel/public/terms/index.html) → https://tax.laf-co.com/terms , [`privacy/index.html`](../../poc/services/deploy/vercel/public/privacy/index.html) → https://tax.laf-co.com/privacy .
 > 근거: 실제 코드(계정 API·`visibility.ts`, 게이트웨이 `ENV.md`, 릴레이·푸시, 데스크톱 금고·CODEF, 폰 앱 README), [D09 §1.1·§10](../design/09-cloud-services.md), [D11 §6](../design/11-security.md), [R13 §2.8](../research/R13-legal-risk-review-lawform.md), [R14 I-4·I-5·I-8](../research/R14-legal-risk-review-phase1-decisions.md), [09 §4.6 CODEF 약관](../09-bank-matching.md).
 > **변호사 의견이 아니다.** 아래 "변호사 확인" 항목은 출시 전 EX-1 자문에 넘긴다.
 

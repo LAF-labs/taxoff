@@ -5,7 +5,6 @@ import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import {
   FORBIDDEN_COLUMN,
   Logger,
-  PROPOSED_D16,
   TokenIssuer,
   TokenVerifier,
   createServer,
@@ -701,7 +700,4 @@ describe('M4-5 계정: 내부 API·로그·저장 컬럼(D09 §1.1)', () => {
     }
   });
 
-  it('D16 추가 제안 코드는 형식 <영역>.<코드>', () => {
-    for (const c of PROPOSED_D16) assert.match(c, /^[a-z_]+\.[a-z_]+$/);
-  });
 });

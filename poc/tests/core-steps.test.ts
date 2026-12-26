@@ -275,7 +275,6 @@ describe('wait·assert·extract·branch·end(D02 §4·§4.1)', () => {
     await run1({ id: 's10', type: 'extract', name: 'n', from: { regex: { target: 'f.result', patternRef: 'pat.ok' } }, readback: true }, env);
     await run1({ id: 's10', type: 'extract', name: 'a', from: { a11y: { target: 'f.result' } } }, env);
     assert.deepEqual([...scope.vars], [['t', '처리 결과: 3건'], ['n', '3'], ['a', '3건 처리']]);
-    assert.deepEqual([...scope.readbackOnly], ['n']);
     assert.deepEqual(await run1({ id: 's10', type: 'extract', name: 'z', from: { regex: { target: 'f.name', patternRef: 'pat.ok' } } }, env), { t: 'fail', code: 'step.extract_miss' });
   });
   it('branch: 조건 값("true"/"false")으로 cases, 없으면 default', async () => {

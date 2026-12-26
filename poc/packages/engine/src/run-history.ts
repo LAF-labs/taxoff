@@ -15,8 +15,6 @@ export interface RunInputsSummary {
   amendOf?: string | null;
 }
 
-export type { RunHistoryAmend } from './amend-state.ts';
-
 export interface RunHistoryRow {
   runId: string;
   playbookId: string;

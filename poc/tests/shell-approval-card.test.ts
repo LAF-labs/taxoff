@@ -185,8 +185,8 @@ describe('음성 ②: 렌더러는 승인 카드를 흉내 내거나 겹쳐 승�
   it('카드 판정 영역은 카드 폭·높이만의 함수다(렌더러가 무엇을 그려도 그대로)', () => {
     for (const w of [520, 600, 1220]) {
       const t = cardTargets(w, H);
-      assert.ok(inBox(t.approve, w - 21, H - 17) && !inBox(t.approve, w - 20, H - 17), `${w}: 오른쪽 여백 20 안쪽이 끝`);
-      assert.equal(t.approve.y, H - 16 - 44);
+      assert.ok(inBox(t.approve, w - 25, H - 17) && !inBox(t.approve, w - 24, H - 17), `${w}: 오른쪽 여백 24 안쪽이 끝`);
+      assert.equal(t.approve.y, H - 16 - 48);
       assert.deepEqual(cardTargets(w, H), t);
     }
   });

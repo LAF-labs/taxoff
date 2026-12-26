@@ -77,8 +77,6 @@ export const GOV24_CERTS = [
   { code: 'G-03', id: 'gov24.localtax.cert', docType: 'localtax_cert', cappBizCd: '13100000056', name: '지방세 납세증명서', label: '지방세 납세증명서' },
 ] as const;
 
-export type Gov24CertDocType = (typeof GOV24_CERTS)[number]['docType'];
-
 export const ADDRESS_ASK = 'gov24.address_card';
 export const ADDRESS_ROWS = 'gov24.address.results';
 export interface CertAddress { search: string; road: string; detail: string }
