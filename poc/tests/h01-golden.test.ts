@@ -190,12 +190,13 @@ describe('골든 대조: H01Runner와 IR 조율기(가짜 H-01 페이지, PR-C)'
     }
     live.delete(runId);
     const ins = runs.inspect(runId);
+    const posted = req ?? s.gateMsgs.flatMap((m) => (m.t === 'gate.request' && m.req.runId === runId ? [m.req] : []))[0];
     return {
       status: end.status, code: end.code, approvalNo: !!end.approvalNo, mailConfirmed: end.mailConfirmed, ledger: ins.ledger,
       journal: ins.journal.filter((t) => !JOURNAL_IGNORE[s.engine].has(t) && !t.startsWith('step.')),
       phases: s.events.filter((e) => e.runId === runId && e.type === 'phase' && e.state === 'now').map((e) => (e as { phase: string }).phase),
       posts: fx.posts() - posts,
-      gate: req ? req.fields.map((f) => `${f.fieldKey}=${f.value}`) : null,
+      gate: posted?.fields.map((f) => `${f.fieldKey}=${f.value}`) ?? null,
       closed: s.gateMsgs.filter((m) => m.t === 'gate.closed' && m.runId === runId).map((m) => (m as { reason: string }).reason),
       steps: (s.traces.get(runId) ?? []).filter((id) => !IR_ONLY_STEPS.has(id) && !H01_ONLY_STEPS.has(id)),
     };
