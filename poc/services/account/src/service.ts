@@ -64,6 +64,9 @@ interface DeviceRow {
   last_seen_at: number | null;
 }
 
+/** since(ms)부터 계정이 서비스를 쓴 날 수(KST). 쓴 적이 없으면 0 */
+export type UsedDays = (accountId: string, since: number) => Promise<number>;
+
 export interface AccountDeps {
   db: Sql;
   mail: MailSender;
@@ -75,6 +78,7 @@ export interface AccountDeps {
   pairing?: PairingRooms;
   pass?: { provider: PassProvider; ciKey: Buffer };
   billingKeySealKey?: Buffer;
+  usedDays?: UsedDays;
   onEvent?: (name: string) => void;
   defer?: (task: () => Promise<void>) => void;
   now?: () => number;
@@ -785,7 +789,7 @@ export class AccountService {
     );
     if (!sub) return null;
     const out: Record<string, unknown> = { plan: sub.plan, status: sub.status, renewAt: sub.renew_at, amountKrw: PLAN.amountKrw, period: PLAN.period };
-    const q = this.d.payments.billing ? this.refundQuote(sub, this.now()) : null;
+    const q = this.d.payments.billing ? await this.refundQuote(s.accountId, sub) : null;
     if (q) out.refund = q;
     if (await this.chargeOpen(this.db, s.accountId)) out.checking = true;
     return out;
@@ -807,25 +811,27 @@ export class AccountService {
     this.kickNotices();
   }
 
-  refundQuote(sub: { last_payment_key: string | null; last_paid_at: number | null; last_paid_amount: number | null; renew_at: number | null }, now: number): { refundableUntil: number; amountKrw: number } | null {
+  private async refundQuote(accountId: string, sub: { last_payment_key: string | null; last_paid_at: number | null; last_paid_amount: number | null; renew_at: number | null }): Promise<{ refundableUntil: number; amountKrw: number; state?: 'refunding' | 'refused' } | null> {
     if (!sub.last_payment_key || sub.last_paid_at === null || sub.last_paid_amount === null || sub.renew_at === null) return null;
     const paidAt = Number(sub.last_paid_at);
     const until = paidAt + BILLING.refundWindowMs;
-    if (now >= until) return null;
+    const pay = await this.db.one<{ status: string; refund_amount: number | null; refund_tries: number }>('SELECT status, refund_amount, refund_tries FROM payments WHERE payment_key = $1', [sub.last_payment_key]);
+    if (pay?.status === 'refunding') return { refundableUntil: until, amountKrw: Number(pay.refund_amount), state: 'refunding' };
+    if (this.now() >= until) return null;
     const paid = Number(sub.last_paid_amount);
     const periodDays = Math.max(1, Math.round((Math.min(Number(sub.renew_at), addMonthKst(paidAt)) - paidAt) / MS.D));
-    const usedDays = Math.floor((now - paidAt) / MS.D);
-    return { refundableUntil: until, amountKrw: Math.max(0, paid - Math.ceil((paid * usedDays) / periodDays)) };
+    const usedDays = (await this.d.usedDays?.(accountId, paidAt)) ?? 0;
+    return { refundableUntil: until, amountKrw: Math.max(0, paid - Math.ceil((paid * usedDays) / periodDays)), ...(Number(pay?.refund_tries ?? 0) ? { state: 'refused' as const } : {}) };
   }
 
-  async refundSubscription(s: BillingCaller): Promise<{ amountKrw: number }> {
+  async refundSubscription(s: BillingCaller): Promise<{ amountKrw: number; state: 'refunded' | 'refunding' }> {
     const b = this.d.payments.billing;
     if (!b) fail('account.refund_unavailable');
     const sub = await this.db.one<{ last_payment_key: string | null; last_paid_at: number | null; last_paid_amount: number | null; renew_at: number | null }>(
       'SELECT last_payment_key, last_paid_at, last_paid_amount, renew_at FROM subscriptions WHERE account_id = $1',
       [s.accountId],
     );
-    const quote = sub && this.refundQuote(sub, this.now());
+    const quote = sub && (await this.refundQuote(s.accountId, sub));
     if (!sub || !quote) fail('account.refund_unavailable');
     const key = sub!.last_payment_key!;
     await this.db.run(
@@ -833,9 +839,7 @@ export class AccountService {
       [`old-${sha256hex(key).slice(0, 32)}`, s.accountId, b!.mode, key, Number(sub!.last_paid_amount), Number(sub!.last_paid_at)],
     );
     const pay = await this.db.one<{ order_id: string }>('SELECT order_id FROM payments WHERE payment_key = $1', [key]);
-    const r = await this.refundPayment(pay!.order_id, { amountKrw: quote!.amountKrw, reason: '청약철회' });
-    if (r.state !== 'refunded') fail('account.refund_failed');
-    return { amountKrw: r.amountKrw };
+    return this.refundPayment(pay!.order_id, { amountKrw: quote!.amountKrw, reason: '청약철회' });
   }
 
   /**

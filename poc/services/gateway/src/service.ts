@@ -279,6 +279,12 @@ export class GatewayService {
     return { percent: Math.min(100, Math.floor((spent / budget) * 100)), resetAt };
   }
 
+  async chatDays(accountId: string, since: number): Promise<number> {
+    const surfaces = [...CHAT_SCOPE_TOOLSETS];
+    const rows = await this.d.db.all<{ at: number }>(`SELECT at FROM call_records WHERE account_id = $1 AND at >= $2 AND surface IN (${surfaces.map((_, i) => `$${i + 3}`).join(', ')})`, [accountId, since, ...surfaces]);
+    return new Set(rows.map((r) => kstDay(Number(r.at)))).size;
+  }
+
   private async workPass(sh: string): Promise<boolean> {
     const r = await this.d.db.one<{ w: number }>('SELECT work_until AS w FROM run_scopes WHERE scope_hash = $1', [sh]);
     return Number(r?.w ?? 0) > this.now();

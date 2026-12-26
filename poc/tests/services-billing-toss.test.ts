@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import type { Server } from 'node:http';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { Logger, TokenIssuer, TokenVerifier, createServer, ed25519RawPublic, listen, migrate, openSqlite, type Sql } from '../services/shared/src/index.ts';
-import { AccountService, BILLING, MIGRATIONS_DIR, MockBillingGateway, MockMailSender, TossPaymentGateway, accountRouter, addMonthKst, buildAccount, tossEndpointAllowed } from '../services/account/src/index.ts';
+import { AccountService, BILLING, MIGRATIONS_DIR, MockBillingGateway, MockMailSender, TossPaymentGateway, accountRouter, addMonthKst, buildAccount, tossEndpointAllowed, type UsedDays } from '../services/account/src/index.ts';
 import { Clock, D, H, client, edKey, internalAuth } from './services-kit.ts';
 import { MockPassProvider, type PassProvider } from '../services/account/src/pass.ts';
 import { SmsPassProvider, reviewLoginHash } from '../services/account/src/pass-sms.ts';
@@ -25,7 +25,7 @@ interface Env {
   flush: () => Promise<void>;
 }
 
-async function start(o: { pass?: PassProvider } = {}): Promise<Env> {
+async function start(o: { pass?: PassProvider; usedDays?: UsedDays } = {}): Promise<Env> {
   const clock = new Clock();
   const db = openSqlite();
   await migrate(db, 'account', MIGRATIONS_DIR);
@@ -39,6 +39,7 @@ async function start(o: { pass?: PassProvider } = {}): Promise<Env> {
     mail,
     payments: pg,
     billingKeySealKey: randomBytes(32),
+    usedDays: o.usedDays,
     tokens: new TokenIssuer('k1', signKey),
     pass: { provider: o.pass ?? new MockPassProvider(), ciKey: randomBytes(32) },
     publicOrigin: ORIGIN,
@@ -312,7 +313,11 @@ describe('카드 정기결제(빌링키 PG)', () => {
 
 describe('청약철회 환불·유료 기능 권리(체험 1달)', () => {
   let e: Env;
-  beforeEach(async () => (e = await start()));
+  let usedDays: UsedDays;
+  beforeEach(async () => {
+    usedDays = async () => 0;
+    e = await start({ usedDays: (id, since) => usedDays(id, since) });
+  });
   afterEach(() => e.server.close());
 
   const accountOf = async (ref: string) => (await e.db.one<{ account_id: string }>('SELECT account_id FROM subscriptions WHERE pg_customer_ref = $1', [ref]))!.account_id;
@@ -348,22 +353,47 @@ describe('청약철회 환불·유료 기능 권리(체험 1달)', () => {
     assert.ok(e.mail.outbox.some((m) => m.to === 'refund@example.com' && m.kind === 'subscription_refunded'));
   });
 
-  it('사흘 쓰고 철회하면 쓴 날만큼 빼고, 7일이 지나면 철회할 수 없다. PG 실패면 되돌려 다시 할 수 있다', async () => {
-    const s = await login(e, 'prorate@example.com');
+  it('쓰지 않았으면 며칠이 지나도 전액, 썼으면 쓴 날만큼만 빼고, 7일이 지나면 철회할 수 없다', async () => {
+    const s = await login(e, 'unused@example.com');
     const { ref } = await subscribe(e, s);
-    const renew = (await st(e, ref)).renewAt!;
-    const periodDays = Math.round((renew - e.clock.now()) / D);
-    e.clock.advance(3 * D + H);
-    e.pg.nextRefund.push({ ok: false, uncertain: true, code: 'network' });
-    await assert.rejects(e.svc.refundSubscription(await session(ref)), /account.refund_failed/);
-    const r = await e.svc.refundSubscription(await session(ref));
-    assert.equal(r.amountKrw, 19900 - Math.ceil((19900 * 3) / periodDays));
-    assert.equal(e.pg.refunds[0]!.idempotencyKey, e.pg.refunds[1]!.idempotencyKey);
+    e.clock.advance(6 * D);
+    assert.deepEqual(await e.svc.refundSubscription(await session(ref)), { amountKrw: 19900, state: 'refunded' });
 
-    const s2 = await login(e, 'late@example.com');
+    const s2 = await login(e, 'prorate@example.com');
+    const paidAt = e.clock.now();
     const { ref: ref2 } = await subscribe(e, s2);
+    const periodDays = Math.round(((await st(e, ref2)).renewAt! - paidAt) / D);
+    const asked: Array<[string, number]> = [];
+    usedDays = async (id, since) => (asked.push([id, since]), 2);
+    e.clock.advance(5 * D);
+    assert.equal((await e.svc.refundSubscription(await session(ref2))).amountKrw, 19900 - Math.ceil((19900 * 2) / periodDays));
+    assert.deepEqual(asked, [[await accountOf(ref2), paidAt]]);
+
+    const s3 = await login(e, 'late@example.com');
+    const { ref: ref3 } = await subscribe(e, s3);
     e.clock.advance(7 * D);
-    await assert.rejects(e.svc.refundSubscription(await session(ref2)), /account.refund_unavailable/);
+    await assert.rejects(e.svc.refundSubscription(await session(ref3)), /account.refund_unavailable/);
+  });
+
+  it('PG 답을 못 받은 환불은 refunding이고, 다시 불러도 그사이 더 써도 처음 정한 금액과 같은 멱등키다. 거절이면 실패로 알린다', async () => {
+    const s = await login(e, 'unsure@example.com');
+    const paidAt = e.clock.now();
+    const { ref } = await subscribe(e, s);
+    e.clock.advance(3 * D);
+    e.pg.nextRefund.push({ ok: false, uncertain: true, code: 'network' });
+    const r = await e.req('POST', '/v1/billing/refund', { headers: bearer(await login(e, 'unsure@example.com')) });
+    assert.deepEqual([r.status, r.json], [202, { amountKrw: 19900 }]);
+    assert.equal((await st(e, ref)).status, 'active');
+    usedDays = async () => 1;
+    assert.deepEqual((await e.svc.subscription(await session(ref)))!.refund, { refundableUntil: paidAt + 7 * D, amountKrw: 19900, state: 'refunding' });
+    assert.deepEqual(await e.svc.refundSubscription(await session(ref)), { amountKrw: 19900, state: 'refunded' });
+    assert.deepEqual(e.pg.refunds[0], e.pg.refunds[1]);
+
+    const { ref: ref2 } = await subscribe(e, await login(e, 'refused@example.com'));
+    e.pg.nextRefund.push({ ok: false, uncertain: false, code: 'NOT_CANCELABLE_PAYMENT' });
+    await assert.rejects(e.svc.refundSubscription(await session(ref2)), /account.refund_failed/);
+    assert.equal((await st(e, ref2)).status, 'active');
+    assert.equal(((await e.svc.subscription(await session(ref2)))!.refund as { state: string }).state, 'refused');
   });
 
   it('체험 중 첫 구독: 오늘은 결제 없음, 체험 끝나는 날 첫 결제, 체험 중 해지하면 결제 없음', async () => {
