@@ -835,11 +835,12 @@ export class ShellRuns extends EventEmitter implements Drafts {
     }
     if (patch.amount !== undefined) {
       if (!Number.isInteger(patch.amount) || patch.amount <= 0 || patch.amount > 1e12) throw new Error('bad_amount');
+      const same = r.amount === patch.amount;
       r.amount = patch.amount;
       if (patch.quantity && patch.unitPrice && patch.quantity * patch.unitPrice === patch.amount) {
         r.quantity = patch.quantity;
         r.unitPrice = patch.unitPrice;
-      } else {
+      } else if (!same) {
         delete r.quantity;
         delete r.unitPrice;
       }
