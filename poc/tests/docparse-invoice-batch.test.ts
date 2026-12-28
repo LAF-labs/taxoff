@@ -363,6 +363,16 @@ describe('여러 건 발급 표 읽기(ADR-059)', () => {
     assert.equal(show(parseInvoiceText('거래처\t품목\t금액\t코드\n가온\t컵\t150\t500', { today: TODAY })), '가온/컵 150+15', '탭으로 나눈 표는 잇지 않는다');
   });
 
+  it('빈칸으로 띄운 표에서 모르는 머리글을 앞 머리글에 붙여 칸을 밀지 않고, 자리를 못 찾은 줄을 말없이 빼지 않는다', () => {
+    const read = (s: string) => parseInvoiceText(s, { today: TODAY }).rows.map((r) => `${r.name ?? ''} ${r.supply} ${r.issues.length ? '묻기' : '켬'}`);
+    assert.deepEqual(read('거래처   품목   잔액   금액\n가온   컵   702,000   924\n나래   접시   830,000   693'), ['가온 924 켬', '나래 693 켬']);
+    assert.deepEqual(read('거래처   품목   배송비   금액\n가온   컵   3,000   924'), ['가온 924 묻기']);
+    assert.deepEqual(read('거래처   배송비   단가   수량   비고\n가온   3000   68000   379박스   확인'), ['가온 null 묻기']);
+    assert.deepEqual(read('거래처   품목   수량   단가   금액   잔액\n가온   볼트   29   4,900   134,995   0'), ['가온 134995 묻기']);
+    assert.deepEqual(read('품목   거래처   규격   금액\n컵   가온   500ml   9,000\n접시   나래   800').map((x) => x.split(' ')[2]), ['켬', '묻기']);
+    assert.deepEqual(read('품목 거래처 금액\n용역비 가온 657,000원(할인)\n컵 나래 854'), [' null 묻기', ' null 묻기']);
+    assert.deepEqual(read('업체명,품명,수량,단가,비고\n가람건설,공사,1,413,14094원/개'), ['가람건설 null 묻기']);
+  });
   it('어느 칸이 이번 금액인지 모르면 열을 묻고, 세액 칸의 글과 매입 줄은 그대로 넘기지 않는다', () => {
     const read = (s: string) => parseInvoiceText(s, { today: TODAY }).rows.map((r) => `${r.name} ${r.supply}+${r.vat} ${r.issues.join()}`.trim()).join(' | ');
     for (const s of ['거래처\t품목\t금액\t\n\t\t전월\t당월\n가온\t컵\t1,000,000\t2,000,000', '거래처\t매입\t\t매출\t\n\t수량\t금액\t수량\t금액\n가온\t10\t1,000,000\t5\t2,000,000', '거래처\t품목\t수량\t매입단가\t판매단가\n가온\t컵\t10\t3,000\t5,000', '거래처\t품목\t금액\t부가세(별도)\n가온\t컵\t1,000,000\t100,000']) {

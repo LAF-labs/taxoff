@@ -524,7 +524,7 @@ function readThousands(row: Cell[], columns: Array<{ role: string; index: number
   if (!splits.length && size(row) <= width) return { cells: row, clear: true };
   const numbers = columns.filter((c) => NUMBER_ROLES.some((r) => r === c.role));
   /** 이은 숫자인데 뒤에 다른 말이 붙어 읽지 못하면 Infinity: 금액일 수 있으니 없는 셈 치지 않는다 */
-  const worth = (c: Cell | undefined) => parseAmountKo(c) ?? (/\d,\d{3}/.test(said(c)) ? Infinity : null);
+  const worth = (c: Cell | undefined) => parseAmountKo(c) ?? (/\d/.test(said(c)) ? Infinity : null);
   const won = (cells: Cell[], ...roles: InvoiceRole[]) => roles.map((r) => worth(cells[columns.find((c) => c.role === r)?.index ?? -1])).find((v) => v !== null) ?? NaN;
   const readable = (cells: Cell[]) => !Number.isNaN(columns.some((c) => c.role === 'qty') && Number.isNaN(won(cells, 'qty')) ? won(cells, ...MONEY_ROLES) : won(cells, ...MONEY_ROLES, 'unit_price'));
   /** 견줄 수 있는 셈(수량×단가, 부가세 10%, 합계)이 모두 맞는가. 견줄 것이 없으면 null */
@@ -791,7 +791,7 @@ export function parseInvoiceBatch(out: SheetOutput, opts: InvoiceBatchOptions): 
     const hasMoney = supply !== null;
     if (vatUnread) vat = total = null;
     if (!name && !bizNo && !bizRaw) {
-      if (!hasMoney && !unclear && !columns.some((c) => NUMBER_ROLES.includes(c.role) && /\d/.test(cellText(raw[c.index] ?? null)))) {
+      if (!hasMoney && !unclear && !(sheet.guessed && raw.some((c) => cellText(c).trim())) && !columns.some((c) => NUMBER_ROLES.includes(c.role) && /\d/.test(cellText(raw[c.index] ?? null)))) {
         skipped++;
         continue;
       }
@@ -889,7 +889,7 @@ export function parseInvoiceBatch(out: SheetOutput, opts: InvoiceBatchOptions): 
   };
 }
 
-const sheetOf = (rows: Cell[][], commas: Pick<SheetTable, 'widths' | 'spaced'> = {}): SheetOutput => ({ format: 'csv', encoding: null, sheets: [{ name: 'text', hidden: false, rows, hiddenRows: 0, ...commas }], flags: emptyFlags() });
+const sheetOf = (rows: Cell[][], commas: Pick<SheetTable, 'widths' | 'spaced' | 'guessed'> = {}): SheetOutput => ({ format: 'csv', encoding: null, sheets: [{ name: 'text', hidden: false, rows, hiddenRows: 0, ...commas }], flags: emptyFlags() });
 
 const WIDE_GAP = / {2,}/;
 
@@ -962,7 +962,7 @@ function headCells(toks: string[]): string[] {
     const [last, tok, next] = [out[out.length - 1], toks[i]!, toks[i + 1]];
     if (role(tok) && !tok.startsWith('(')) out.push(tok);
     else if (next !== undefined && !role(next) && role(tok + next)) out.push(tok + toks[++i]!);
-    else if (role(last) && role(last! + tok) === role(last)) out[out.length - 1] = last! + tok;
+    else if (role(last) && role(last! + tok) === role(last) && (KNOWN_HEAD[role(last) as InvoiceRole]?.test(bareHead(last! + tok)) ?? true)) out[out.length - 1] = last! + tok;
     else out.push(tok);
   }
   return out;
@@ -1006,7 +1006,7 @@ function spacedTable(lines: string[], wide: boolean, today: string): { rows: Cel
   const fit = (cols: TokenKind[], from: number, item: number, put: (r: number, cols: TokenKind[]) => Cell[] | null) => table.slice(from).map((_, i) => put(from + i, cols) ?? unread(from + i, cols, item));
   for (let h = 0; h < Math.min(lines.length, 40); h++) {
     if (lines[h]!.includes(',')) continue;
-    const head = headCells(lines[h]!.trim().split(wide ? WIDE_GAP : /\s+(?![^(]*\))/));
+    const head = wide ? lines[h]!.trim().split(WIDE_GAP) : headCells(lines[h]!.trim().split(/\s+(?![^(]*\))/));
     const roles = head.map((x) => headerRule(x)?.role);
     const { columns } = readHeader(head);
     const unknown = roles.flatMap((r, i) => (r === undefined ? [i] : []));
@@ -1050,7 +1050,7 @@ export function parseInvoiceText(input: string, opts: InvoiceBatchOptions): Invo
     const wide = lines.filter((l) => WIDE_GAP.test(l.trim())).length >= lines.length * 0.6;
     const spaced = [...(wide ? [true] : []), false].map((w) => spacedTable(lines, w, opts.today));
     const headed = spaced.find((t) => t.headed);
-    tries.push(...(headed ? [headed] : spaced).map((t) => sheetOf(t.rows)));
+    tries.push(...(headed ? [headed] : spaced).map((t) => sheetOf(t.rows, { guessed: true })));
     /** "가온, 1,500,000"처럼 칸마다 띄워 썼으면 붙여 쓴 쉼표는 천 단위다 */
     const whole = lines.join('\n').replace(/(?<=\d),(?=\d{3}(?!\d))/g, '');
     if (!headed && lines.filter((l) => l.replace(/\d{1,3}(,\d{3})+/g, '').includes(',')).length * 2 >= lines.length) {

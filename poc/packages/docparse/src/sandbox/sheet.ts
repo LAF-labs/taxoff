@@ -10,6 +10,8 @@ export interface SheetTable {
   widths?: number[];
   /** 쉼표 뒤를 띄어 쓴 글이라 천 단위 쉼표가 이미 빠졌다 */
   spaced?: boolean;
+  /** 빈칸으로 띄운 글이라 칸을 짐작해 나눴다. 이런 표의 줄은 켜지 않고 묻는다 */
+  guessed?: boolean;
 }
 
 export interface SheetFlags {
