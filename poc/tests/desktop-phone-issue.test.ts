@@ -438,7 +438,7 @@ describe('라이브 세션(phone-link + phone-session)', () => {
       hello: { appVersion: 'm', deviceListVersion: 2, capabilities: [CAP.receipt, CAP.issue, CAP.copy] },
     });
     assert.ok(sess);
-    assert.ok(sess.peerHello.capabilities.includes(CAP.issue) && sess.peerHello.capabilities.includes(CAP.copy));
+    assert.ok(sess.peerHello.capabilities.includes(CAP.issue) && sess.peerHello.capabilities.includes(CAP.issueV2) && sess.peerHello.capabilities.includes(CAP.copy));
     const copy = await sess.channel.recv(3000);
     assert.equal(copy?.type, 'phone.copy');
     assert.deepEqual((copy!.body as PhoneCopyBody).counterparties.map((c) => c.ref), ['cp_12']);

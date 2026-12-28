@@ -12,6 +12,7 @@ export const COMMANDS = [
   'profile.setPortalLoginId', 'profile.setCertName', 'profile.setSignMethod', 'profile.refreshTaxKind',
   'counterparty.setItems', 'counterparty.getItems', 'counterparty.setRemark',
   'resume.save', 'resume.load',
+  'bulkList.save', 'bulkList.load',
   'simpleAuth.save', 'simpleAuth.load',
   'vatDefault.save', 'vatDefault.load',
   'chat.append', 'chat.page',
@@ -31,6 +32,7 @@ export const COMMANDS = [
  * - consent.*·onboarding.*·profile.setPortalLoginId·profile.setCertName: 온보딩 저장소(db #53). 동의 기록·이어 하기 상태·금고 등록 결과의 포털 로그인 ID는
  *   main의 온보딩 흐름만 쓴다(렌더러가 동의 시각·출처를 지어 보낼 수 없다).
  * - chat.*: 대화 기록(ADR-075). main이 오간 글을 넣고 쪽으로 읽는다(렌더러가 기록을 지어 넣지 못한다).
+ * - bulkList.*: 대화에 붙인 표 가운데 아직 발급을 시작하지 않은 것(ADR-059). 남으면 같은 건을 또 낼 수 있어, main이 발급을 시작하기 전에 지운다.
  * - simpleAuth.*: 리포트 홈택스 받기에 쓰는 간편인증 정보(인증 앱, 이름, 생년월일, 휴대폰). 이 PC의 암호화된 장부에만 두고 main의 받기 흐름만 읽는다.
  * - vatDefault.*: 말한 금액을 부가세 별도로 볼지 포함으로 볼지. main이 설정 화면, 대화, 폰에서 받은 바꿈을 한곳에서 적는다.
  * - docRefresh.*: 증명서 3개월마다 새로 발급(ADR-077). 켜 둔 값으로 main이 발급을 시작하므로 main만 쓰고 읽는다.
@@ -45,6 +47,7 @@ export const MAIN_ONLY: readonly (typeof COMMANDS)[number][] = [
   'onboarding.load', 'onboarding.save',
   'profile.setPortalLoginId', 'profile.setCertName', 'profile.setSignMethod', 'profile.refreshTaxKind',
   'resume.save', 'resume.load',
+  'bulkList.save', 'bulkList.load',
   'simpleAuth.save', 'simpleAuth.load',
   'vatDefault.save', 'vatDefault.load',
   'chat.append', 'chat.page',

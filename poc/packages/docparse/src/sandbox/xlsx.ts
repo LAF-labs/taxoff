@@ -95,6 +95,7 @@ function dateStyles(xml: string | null): Set<number> {
 interface SheetRef {
   name: string;
   hidden: boolean;
+  active: boolean;
   path: string;
 }
 
@@ -107,18 +108,22 @@ function workbookSheets(wb: string, rels: string | null): { sheets: SheetRef[]; 
   }
   const sheets: SheetRef[] = [];
   let date1904 = false;
+  let activeTab = -1;
+  let tab = -1;
   collect(wb, (t) => {
     if (t.type !== 'open') return;
     const n = localName(t.name);
     if (n === 'workbookPr') date1904 = t.attrs.date1904 === '1' || t.attrs.date1904 === 'true';
+    if (n === 'workbookView' && activeTab < 0) activeTab = Number(t.attrs.activeTab ?? 0);
     if (n !== 'sheet') return;
+    tab++;
     const rid = Object.entries(t.attrs).find(([k]) => localName(k) === 'id')?.[1];
     const target = rid ? targets.get(rid) : undefined;
     if (!target) return;
     const p = target.startsWith('/') ? target.slice(1) : `xl/${target}`;
     const norm = p.replace(/^xl\/\.\//, 'xl/');
     if (!/^xl\/worksheets\/[\w.-]+\.xml$/.test(norm)) return;
-    sheets.push({ name: (t.attrs.name ?? '').slice(0, 64), hidden: t.attrs.state === 'hidden' || t.attrs.state === 'veryHidden', path: norm });
+    sheets.push({ name: (t.attrs.name ?? '').slice(0, 64), hidden: t.attrs.state === 'hidden' || t.attrs.state === 'veryHidden', active: tab === activeTab, path: norm });
   });
   return { sheets, date1904 };
 }
@@ -251,7 +256,7 @@ export async function readXlsx(bytes: Uint8Array): Promise<SheetOutput> {
     const xml = await zip.text(ref.path);
     if (xml === null) throw new SandboxError('sheet_invalid');
     const { rows, hiddenRows } = readSheet(xml, ctx);
-    sheets.push({ name: ref.name, hidden: false, rows, hiddenRows });
+    sheets.push({ name: ref.name, hidden: false, ...(ref.active ? { active: true } : {}), rows, hiddenRows });
   }
   return { format: 'xlsx', encoding: null, sheets, flags };
 }

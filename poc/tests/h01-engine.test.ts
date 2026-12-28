@@ -355,4 +355,23 @@ describe('H-01 실행(가짜 페이지, 금고 중계 위 Playwright)', () => {
     assert.equal(ins.ledger, 'committed');
     assert.ok(ins.journal.indexOf('ledger.armed') < ins.journal.indexOf('vault.leak_suspected'));
   });
+
+  it('승인 뒤 디스크가 가득 차 장부에 적지 못해도 실행은 확인 필요로 끝나 다시 확인되고, 다음 실행을 시작할 수 있다', async () => {
+    const runId = start(cpC, 180_000);
+    const req = await gateFor(runId);
+    db.exec(`CREATE TRIGGER disk_full BEFORE UPDATE ON irreversible_log BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`);
+    try {
+      assert.deepEqual(runs.answer(approval(req)), { ok: true });
+      assert.equal((await endOf(runId)).status, 'in_doubt');
+    } finally {
+      db.exec('DROP TRIGGER disk_full');
+    }
+    assert.equal(runs.inspect(runId).ledger, 'armed');
+    await runs.reverify();
+    assert.equal(runs.inspect(runId).ledger, 'in_doubt');
+    const again = start(cpC, 190_000);
+    await gateFor(again);
+    runs.stop(again);
+    assert.equal((await endOf(again)).status, 'stopped');
+  });
 });

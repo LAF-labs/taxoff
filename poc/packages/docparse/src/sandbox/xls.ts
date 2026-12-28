@@ -8,6 +8,7 @@ const R = {
   EOF: 0x000a,
   FILEPASS: 0x002f,
   DATEMODE: 0x0022,
+  WINDOW1: 0x003d,
   BOUNDSHEET: 0x0085,
   SST: 0x00fc,
   CONTINUE: 0x003c,
@@ -166,6 +167,7 @@ function rk(v: number): number {
 interface SheetRef {
   name: string;
   hidden: boolean;
+  active: boolean;
   pos: number;
 }
 
@@ -326,6 +328,8 @@ export function readXls(bytes: Uint8Array): SheetOutput {
   const refs: SheetRef[] = [];
   let strings: string[] = [];
   let date1904 = false;
+  let activeTab = -1;
+  let tab = -1;
   const formats = new Map<number, string>();
   const xfs: number[] = [];
   let p = bof!.next;
@@ -341,12 +345,16 @@ export function readXls(bytes: Uint8Array): SheetOutput {
       case R.DATEMODE:
         date1904 = d.length >= 2 && (d[0]! | (d[1]! << 8)) === 1;
         break;
+      case R.WINDOW1:
+        if (activeTab < 0 && d.length >= 12) activeTab = d[10]! | (d[11]! << 8);
+        break;
       case R.BOUNDSHEET: {
         need(d, 8);
+        tab++;
         const kind = d[5]!;
         if (kind === 1) flags.macros = true;
         if (kind !== 0) break;
-        refs.push({ name: shortString(d, 6).slice(0, 64), hidden: (d[4]! & 3) !== 0, pos: dv(d).getUint32(0, true) });
+        refs.push({ name: shortString(d, 6).slice(0, 64), hidden: (d[4]! & 3) !== 0, active: tab === activeTab, pos: dv(d).getUint32(0, true) });
         break;
       }
       case R.SST: {
@@ -393,7 +401,7 @@ export function readXls(bytes: Uint8Array): SheetOutput {
     }
     if (ref.pos >= wb.length) bad();
     const { rows, hiddenRows } = readSheet(wb, ref.pos, ctx);
-    sheets.push({ name: ref.name, hidden: false, rows, hiddenRows });
+    sheets.push({ name: ref.name, hidden: false, ...(ref.active ? { active: true } : {}), rows, hiddenRows });
   }
   return { format: 'xls', encoding: null, sheets, flags };
 }

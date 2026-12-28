@@ -84,20 +84,21 @@ function sheet1(): number[] {
   );
 }
 
-function workbook(o: { filepass?: boolean; ver?: number } = {}): Uint8Array {
+function workbook(o: { filepass?: boolean; ver?: number; activeTab?: number; shown?: boolean } = {}): Uint8Array {
   const s1 = sheet1();
   const s2 = cat(BOF(0x0010), LABELSST(0, 0, I_HSHEET), EOF);
   const globals = (p1: number, p2: number) =>
     cat(
       BOF(0x0005, o.ver),
       o.filepass ? rec(0x002f, [1, 0, 1, 0, ...new Array<number>(48).fill(0x5a)]) : [],
+      o.activeTab === undefined ? [] : rec(0x003d, [0, 0, 0, 0, 0x38, o.activeTab, 0, 1, 600].flatMap(u16)),
       rec(0x0022, u16(0)),
       rec(0x041e, [...u16(164), ...xlStr('yyyy-mm-dd hh:mm')]),
       XF(0),
       XF(164),
       XF(14),
       BOUNDSHEET(p1, '거래내역', false),
-      BOUNDSHEET(p2, '숨김', true),
+      BOUNDSHEET(p2, '숨김', !o.shown),
       sst(),
       EOF,
     );
@@ -208,6 +209,14 @@ const EXPECTED_ROWS = [
 ];
 
 describe('xls(BIFF8) 읽기', () => {
+  it('저장할 때 열려 있던 시트를 표시한다', async () => {
+    const active = async (o: { activeTab?: number; shown?: boolean }) => (await readSheetBytes(cfb([{ name: 'Workbook', data: workbook(o) }]).bytes)).sheets.map((s) => s.active === true);
+    assert.deepEqual(await active({ activeTab: 1, shown: true }), [false, true]);
+    assert.deepEqual(await active({ activeTab: 0, shown: true }), [true, false]);
+    assert.deepEqual(await active({ activeTab: 1 }), [false, false]);
+    assert.deepEqual(await active({ shown: true }), [false, false]);
+  });
+
   it('머리 바이트: OLE → xls, <table 있는 HTML → html, 표 없는 HTML → 거부', () => {
     assert.deepEqual(sniffFormat(cfb([{ name: 'Workbook', data: workbook() }]).bytes), { format: 'xls' });
     assert.deepEqual(sniffFormat(new TextEncoder().encode('\uFEFF  <html><body><TABLE><tr><td>1</td></tr></TABLE>')), { format: 'html' });
