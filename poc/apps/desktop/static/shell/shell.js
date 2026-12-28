@@ -18,6 +18,7 @@ import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
 import { chipRow, cpState, docIssuer, docMark, findBox, findCps, findIn, firstSound, sortMenu } from './shell-lists.js';
 import { lockScreen } from './shell-lock.js';
 import { bizDigits, bizNoInput, checkFields, dateInput, emailInput, field, fieldBox, fieldError, keys, LIMITS, secretInput, selectInput, textInput, vaultSecret } from './fields.js';
+import { pressHold } from './press-hold.js';
 import { approvalText, dayText, historyCard, setMore, setWatch, DONE_MAIL_TEXT, GESTURE_TEXT, josa, batchCard, btn, cpGroup, setHead, setItem, setLink, setList, CHIP, emptyState, noteGroup, CHROME_GUIDE_TEXT, ISSUE_DATE_HELD_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, ISSUE_AGE_TEXT, issuedLongAgo, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, settling, steps, browserPane, webPane, browserTabs, webNavButtons, webScreen, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHead, clockText, hmText, pageBack, kstDay, kstToday, seenAgo } from './shell-views.js';
 
 const call = (m, p) => window.sax.call(m, p);
@@ -1694,18 +1695,10 @@ function putCard(old, el, run, wasNear) {
   } else appendThread(el);
 }
 
-const pressed = new Map();
-const redrawPressed = () =>
-  setTimeout(() => {
-    const runs = [...pressed.values()];
-    pressed.clear();
-    runs.forEach(renderRun);
-  });
-for (const t of ['pointerup', 'pointercancel', 'keyup', 'blur']) window.addEventListener(t, redrawPressed);
+const pressing = pressHold(window, (run) => renderRun(run));
 
 function renderRun(run) {
-  if (chat.thread.querySelector(`:is([data-run="${run.id}"], [data-batch="${run.batch?.id}"]):active`)) return void pressed.set(run.id, run);
-  pressed.delete(run.id);
+  if (pressing.puts(run.id, `[data-run="${run.id}"], [data-batch="${run.batch?.id}"]`, run)) return;
   const wasNear = nearEnd();
   const cardAct = { ...act, amendEdit: state.amendEdit, editing: state.editing, editingFields: state.editingFields, editingFocus: state.editingFocus, draftErr: state.draftErr, editingCp: state.editingCp, counterparties: state.cps, stepsOpen: state.stepsOpen, toggleSteps: (id, open) => (open ? state.stepsOpen.add(id) : state.stepsOpen.delete(id)) };
   if (run.batch) {
