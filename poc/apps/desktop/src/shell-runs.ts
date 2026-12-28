@@ -1305,7 +1305,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     for (const c of certs) {
       let r: RunView;
       try {
-        r = this.createCertDraft(c.code, c.inputs, { checkOnly: 'restart' });
+        r = this.createCertDraft(c.code, c.inputs);
       } catch {
         continue;
       }

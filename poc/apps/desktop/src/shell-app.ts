@@ -1392,7 +1392,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       log.event('main.run_notify_failed', { error: (e as Error).message.slice(0, 60) });
     }
   };
-  const resumeStore = new RunResumeStore({ save: (value) => host.rpc('resume.save', { value }), take: () => host.rpc('resume.take', {}) });
+  const resumeStore = new RunResumeStore({ save: (value) => host.rpc('resume.save', { value }), load: () => host.rpc('resume.load', {}) });
   let restored = false;
   const saveResume = async (): Promise<void> => {
     if (!restored) return;
@@ -1406,12 +1406,9 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   };
   runs.on('update', () => void saveResume());
   runs.on('created', () => queueMicrotask(() => void saveResume()));
-  const restoreRuns = async () => {
-    if (restored) return;
-    restored = true;
-    const work = await resumeStore.take(Date.now());
+  const bringBack = async (): Promise<{ first: RunView | null; count: number }> => {
+    const work = await resumeStore.load(Date.now());
     const gone = { items: work.items.filter((it) => !runs.get(it.from)), approved: work.approved.filter((a) => !runs.get(a.from)) };
-    void saveResume();
     const { items, unsure } = resumePlan(gone, gone.items.length || gone.approved.length ? await pastNow() : []);
     if (work.phone) phoneIssueOf().restore(work.phone);
     runs.restoreCerts(work.certs.filter((c) => !runs.get(c.from)));
@@ -1419,7 +1416,17 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     issueCheck?.back();
     const first = items.length ? runs.restore(items) : null;
     phoneIssue?.dropGone();
-    if (!items.length) return;
+    return { first, count: items.length };
+  };
+  let restoring = false;
+  const restoreRuns = async () => {
+    if (restoring) return;
+    restoring = true;
+    const { first, count } = await bringBack().finally(() => {
+      restored = true;
+      void saveResume();
+    });
+    if (!count) return;
     pushBoard();
     if (!first || (onb && !onb.done)) return;
     try {
