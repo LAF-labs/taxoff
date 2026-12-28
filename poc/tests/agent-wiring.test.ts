@@ -135,6 +135,8 @@ describe('agentPorts 상황판', () => {
       run({ id: 'run-11', status: 'stopped', redo: true, endedAt: Date.parse('2026-11-10T02:00:00Z') }),
       run({ id: 'run-12', status: 'stopped', endedAt: Date.parse('2026-11-12T02:00:00Z') }),
       run({ id: 'run-13', status: 'stopped', redo: true, inDoubt: true, endedAt: Date.parse('2026-11-12T02:00:00Z') }),
+      run({ id: 'run-14', status: 'attention', redo: true, restartedAs: 'run-15', endedAt: Date.parse('2026-11-12T02:00:00Z') }),
+      run({ id: 'run-15', status: 'stopped', redo: true, replaced: true, endedAt: Date.parse('2026-11-12T02:00:00Z') }),
     ];
     const today = { playbookId: 'hometax.invoice.issue', approvalNo: '20261112-1', counterpartyId: 'cpA', counterpartyName: 'A상사', supply: 1, tax: 0, startedAt: '2026-11-12T01:00:00Z', finishedAt: '2026-11-12T01:05:00Z' };
     const ports = (runs: RunView[], issued: unknown[]) =>
