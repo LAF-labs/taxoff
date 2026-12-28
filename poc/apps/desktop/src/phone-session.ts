@@ -5,7 +5,7 @@ import type { GateSink, PhoneGate } from './phone-gate.ts';
 import type { CmdResumeBody, PhoneIssue, PhoneSink } from './phone-issue.ts';
 import type { RemoteFeature } from './remote-kill.ts';
 
-export const SESSION_CAPS: readonly string[] = Object.freeze([CAP.issue, CAP.copy, CAP.sync, CAP.issued, CAP.book, CAP.amend, CAP.docs, CAP.prefs]);
+export const SESSION_CAPS: readonly string[] = Object.freeze([CAP.issue, CAP.issueV2, CAP.copy, CAP.sync, CAP.issued, CAP.book, CAP.amend, CAP.docs, CAP.prefs]);
 export const APPROVE_CAPS: readonly string[] = Object.freeze([CAP.approve, CAP.approveAndroid]);
 
 interface PhoneSessionOptions {
