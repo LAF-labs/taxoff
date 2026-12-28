@@ -576,7 +576,7 @@ function tokenRows(lines: string[], today: string): Cell[][] {
 export function parseInvoiceText(input: string, opts: InvoiceBatchOptions): InvoiceBatchParse {
   const lines = input.replace(/\r\n?/g, '\n').split('\n').map((l) => l.replace(/[\u00A0\u3000]/g, ' ').trimEnd()).filter((l) => l.trim() !== '').slice(0, MAX_ROWS + 50);
   const tries: Cell[][][] = [];
-  if (lines.some((l) => l.includes('\t'))) tries.push(parseCsvText(lines.join('\n')).rows);
+  if (lines.some((l) => l.includes('\t'))) tries.push(parseCsvText(lines.join('\n'), '\t').rows);
   if (lines.filter((l) => l.trim().startsWith('|')).length >= Math.max(1, lines.length * 0.6)) {
     tries.push(lines.filter((l) => !/^\s*\|?[\s:|-]+\|?\s*$/.test(l)).map((l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim() || null)));
   }

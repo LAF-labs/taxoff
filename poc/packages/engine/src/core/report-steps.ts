@@ -70,7 +70,7 @@ export async function readWhole(port: ReportPort, r: Parameters<ReportPort['read
 }
 
 /** login: 받는 사업자와, 지금 로그인된 사업자 번호를 읽는 길(읽지 못하면 null). 없으면(사업자번호 찾기) 보지 않는다. */
-export function reportHandlers(port: ReportPort, sink: ReportSink, runId: string, login?: { bizNo: string; read(): Promise<string | null> }): Handlers {
+export function reportHandlers(port: ReportPort, sink: ReportSink, runId: string, login?: { bizNo: string; read(): Promise<string | null> }, stop?: AbortSignal): Handlers {
   const sync: Handler<'report_sync'> = async (s, env) => {
     const plan = readRef(env.scope, s.plan);
     if (!isReportPlan(plan)) return { t: 'fail', code: 'report.bad_plan' } satisfies Outcome;
@@ -99,7 +99,7 @@ export function reportHandlers(port: ReportPort, sink: ReportSink, runId: string
       let itemCode: string | null = null;
       let count = 0;
       while (parts.length) {
-        if (env.stopRequested?.()) {
+        if (env.stopRequested?.() || stop?.aborted) {
           await done();
           return { t: 'fail', code: 'run.aborted' };
         }

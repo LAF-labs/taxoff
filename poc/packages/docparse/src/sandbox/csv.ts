@@ -17,15 +17,11 @@ export function decodeText(bytes: Uint8Array, prefer?: 'utf-8' | 'euc-kr'): { te
 }
 
 function delimiter(text: string): ',' | '\t' {
-  const lines = text.split('\n');
-  const tabOnly = lines.filter((l) => l.includes('\t') && !l.includes(',')).length;
-  const commaOnly = lines.filter((l) => l.includes(',') && !l.includes('\t')).length;
-  if (tabOnly || commaOnly) return tabOnly >= commaOnly ? '\t' : ',';
-  return text.split('\t').length > text.split(',').length ? '\t' : ',';
+  const first = text.slice(0, text.indexOf('\n') < 0 ? text.length : text.indexOf('\n'));
+  return (first.match(/\t/g)?.length ?? 0) > (first.match(/,/g)?.length ?? 0) ? '\t' : ',';
 }
 
-export function parseCsvText(text: string): { rows: Cell[][]; truncated: boolean; formulaLike: number } {
-  const d = delimiter(text);
+export function parseCsvText(text: string, d: ',' | '\t' = delimiter(text)): { rows: Cell[][]; truncated: boolean; formulaLike: number } {
   const rows: Cell[][] = [];
   let row: Cell[] = [];
   let field = '';
