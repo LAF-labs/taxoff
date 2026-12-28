@@ -1852,7 +1852,7 @@ describe('PR #296 r3 판정 반영', () => {
       for (const line of named) assert.deepEqual(await run([line], tool), ['invoice_draft'], `${tool} ${line}`);
       for (const lines of either) assert.deepEqual(await run(lines, tool), [tool], `${tool} ${lines.join(', ')}`);
     }
-    assert.deepEqual(await run(['A상사 방금 거 300원으로 끊어줘'], 'draft_edit'), []);
+    for (const line of ['A상사 방금 거 300원으로 끊어줘', 'A상사는 300원 끊어줘', 'A상사 300원으로 해서 끊어줘', 'A상사 300원 오늘 날짜로 해서 끊어줘', 'A상사 오늘 날짜로 하고 300원 끊어줘', '네 A상사 300원 오늘 날짜로 끊어줘', 'A상사 300원 품목은 볼펜으로 끊어줘']) assert.deepEqual(await run([line], 'draft_edit'), [], line);
     for (const line of bare) assert.deepEqual(await run([line], 'invoice_draft'), ['invoice_draft'], line);
   });
 
@@ -1890,6 +1890,7 @@ describe('PR #296 r3 판정 반영', () => {
       [['A상사'], 'A상사 300원 끊어주고 A상사 품목은 볼펜으로 바꿔줘', [fresh(0), edit('d1', { item: '볼펜' })], [['A상사', 200, null, '볼펜'], ['A상사', 300, null, null]]],
       [['B상사', 'A상사'], 'A상사 말고 B상사 300원 끊어줘', [drop('d2'), fresh(1)], [['B상사', 200, null, '원두'], ['B상사', 300, null, null]]],
       [['A상사'], 'A상사 300원 끊어줘', [total('d1'), fresh(0)], [['A상사', 200, null, '원두'], ['A상사', 300, null, null]]],
+      [['A상사', 'B상사'], 'A상사 300원 오늘 날짜로 끊어주고 B상사 품목은 볼펜으로 바꿔줘', [total('d1'), edit('d2', { item: '볼펜' })], [['A상사', 200, null, '원두'], ['B상사', 200, null, '볼펜']]],
       [['B상사', 'A상사'], 'A상사 말고 B상사 300원 끊어줘', [total('d1')], [['A상사', 200, null, '원두'], ['B상사', 200, null, '원두'], ['B상사', 300, null, null]]],
       [['A상사'], '300원으로 하고 B상사 계산서도 끊어줘', [total('d1')], [['A상사', 200, null, '원두']]],
       [['A상사'], '아니 A상사 300원 부가세 포함으로 끊어줘', [edit('d1', { vat: 'included' }), fresh(0)], [['A상사', 300, 'included', '원두']]],

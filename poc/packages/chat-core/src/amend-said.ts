@@ -286,7 +286,7 @@ export function isDraftAmount(lines: readonly string[], token: string, asked: Ag
   if (saysChange(lines, token) && !sumsUp(lines.at(-1)!, line, token, card)) return false;
   const [before, after] = [line.slice(0, at), line.slice(at + token.length)];
   if (asked === 'amount') return !PART_BEFORE.test(before) && !saysOtherCard(lines, token, asked, card);
-  if (picksCard(before, card) === false || saysOtherCard(lines, token, asked, card)) return false;
+  if (picksCard(before, card) === false || saysOtherCard(lines, token, asked, card) || ordersOwn(line, HAS_NAME.test(line))) return false;
   const field = FIELD_AFTER.exec(after);
   return before.length <= LINE_MAX && after.length <= LINE_MAX && (TOTAL_BEFORE.test(before) || TOTAL_BEFORE.test(withoutFields(before)) || (SUM_BEFORE.test(before) && TO.test(after)) || (/^\[AMT_\d+\]원?에서 $/u.test(before) && TO.test(after))) && TOTAL_AFTER.test((field ? after.slice(0, field.index) : after).trimEnd());
 }

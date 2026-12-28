@@ -1744,6 +1744,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     setupMissing: setupBlocked,
     onCreated: (run) => agentCreated.push(run),
     onReplaced: (id, by) => stopReplaced(id, by),
+    redraft: (id) => redraft(id),
     receivables: () => bank.receivables(),
     payables: () => bank.payables(),
     invoices: (kind, month, months, ofPartner) => bank.invoices(kind, month, months, ofPartner),
@@ -2211,6 +2212,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       approvalNo, issueDate: row.issueDate ?? row.date, issuedOn: row.date, counterpartyId: cp.id, counterpartName: cp.name, counterpartBizNo: cp.bizNo,
       item: row.item ?? cp.item ?? '', supply: row.supply, tax: row.tax, adjusted: a?.adjusted ?? null, cancelled: a?.cancelled ?? false, replaced: a?.replaced ?? false, unconfirmed: a?.unconfirmed ?? false,
     };
+  };
+  const redraft = async (id: string): Promise<RunView> => {
+    const amend = runs.get(id)?.amend;
+    const o = amend && amendCardOriginal(amend);
+    return runs.redraft(id, o && (await amendSource(o.approvalNo)));
   };
   const wakeClient = opts.remote?.keys ? (opts.remote.cloud?.account ?? null) : null;
   const phoneWaker = new PhoneWaker({
@@ -3062,9 +3068,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       return bootBoard();
     },
     'run.redraft': async (p) => {
-      const amend = runs.get(String(p.id))?.amend;
-      const o = amend && amendCardOriginal(amend);
-      const d = runs.redraft(String(p.id), o && (await amendSource(o.approvalNo)));
+      const d = await redraft(String(p.id));
       pushBoard();
       return d;
     },

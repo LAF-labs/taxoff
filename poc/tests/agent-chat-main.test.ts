@@ -137,7 +137,7 @@ let depositOf: Record<string, DepositMatch | DepositPaid | 'none' | null>;
 let pinOn: boolean;
 let pairOn: boolean;
 let authNow: Awaited<ReturnType<NonNullable<AgentChatPorts['authChoices']>>>;
-let retried: ReturnType<NonNullable<AgentChatPorts['retry']>>;
+let retried: Awaited<ReturnType<NonNullable<AgentChatPorts['retry']>>>;
 let bizNow: Record<string, Partial<AgentCounterparty>>;
 let reportFile: { name: string; pages: number | null } | null;
 let bookTotal: number | null;
@@ -186,7 +186,7 @@ function chat(): AgentChat {
     reportSync: async () => (local.push(['reportSync']), syncStart),
     lockAfterTurn: () => void local.push(['lock']),
     again: async (id) => (local.push(['again', id]), againOf[id] ?? 'none'),
-    retry: (id) => (local.push(['retry', id]), retried),
+    retry: async (id) => (local.push(['retry', id]), retried),
     checkBiz: async (ids) => {
       local.push(['checkBiz', ...ids]);
       for (const id of ids) Object.assign(BOOK.find((c) => c.id === id)!, bizNow[id]);
