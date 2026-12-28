@@ -585,7 +585,7 @@ describe('폰 대화: 도구와 카드', () => {
     assert.deepEqual(await run('금액 바꿔줘', '300원', 'invoice_draft'), [['처음 카드', 300]]);
   });
 
-  it('모델이 새 계산서를 부르면 앞 카드를 덮지 않고, 고치기를 부르면 그 카드를 고친다. 한 장 더 끊어 달라는 말로는 앞 카드를 고치지 않는다', async () => {
+  it('모델이 새 계산서를 부르면 앞 카드를 덮지 않고, 고치기를 부르면 그 카드를 고친다. 열린 카드의 거래처와 금액을 함께 불러 끊어 달라고 하면 모델이 고치기를 불러도 새 카드를 만든다', async () => {
     const run = async (line: string, tool: string) => {
       const t = rig({ script: (r, n) => {
         const amount = r.text.split('사용자: ').at(-1)!.match(/\[AMT_\d+\]/g)?.at(-1) ?? null;
@@ -598,10 +598,12 @@ describe('폰 대화: 도구와 카드', () => {
       const { drafts } = JSON.parse(t.saved()!) as { drafts: Array<{ amount: number; state: string }> };
       return drafts.filter((d) => d.state === 'open').map((d) => d.amount);
     };
-    const either = ['300원 끊어줘', '아니 300원 끊어줘', '아니 한빛전자 300원 끊어줘', '200원 말고 300원 끊어줘', '잘못 말했어 300원 끊어줘', '한빛전자 200원 아니고 300원 끊어줘', '한빛전자 300원 끊어줘'];
-    const more = ['한빛전자 300원 하나 더 끊어줘', '300원짜리도 하나 끊어줘'];
-    for (const line of [...either, ...more, '죄송한데 한빛전자 300원 끊어주세요', '한빛전자 300원 부탁해요']) assert.deepEqual(await run(line, 'invoice_draft'), [200, 300], line);
+    const either = ['300원 끊어줘', '아니 300원 끊어줘', '아니 한빛전자 300원 끊어줘', '200원 말고 300원 끊어줘', '잘못 말했어 300원 끊어줘', '한빛전자 200원 아니고 300원 끊어줘'];
+    const named = ['한빛전자 300원 끊어줘', '한빛전자 300원 하나 더 끊어줘', '한빛전자 300원 발급해줘'];
+    const more = ['300원짜리도 하나 끊어줘'];
+    for (const line of [...either, ...named, ...more, '죄송한데 한빛전자 300원 끊어주세요', '한빛전자 300원 부탁해요']) assert.deepEqual(await run(line, 'invoice_draft'), [200, 300], line);
     for (const line of either) assert.deepEqual(await run(line, 'draft_edit'), [300], line);
+    for (const line of named) assert.deepEqual(await run(line, 'draft_edit'), [200, 300], line);
     for (const line of more) assert.deepEqual(await run(line, 'draft_edit'), [200], line);
   });
 
