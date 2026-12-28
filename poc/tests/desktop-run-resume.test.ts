@@ -137,6 +137,36 @@ describe('앱이 꺼졌다 켜진 뒤 이어하기', () => {
     }
   });
 
+  it('보내기 전에 멈춘 건은 혼자든 묶음이든 작성 카드로 돌아오고, 이미 이어 만든 건은 두 장이 되지 않는다', async () => {
+    const host = new FakeHost();
+    const before = make(host);
+    const ids = [1, 2, 3].map((n) => before.createDraft(CP, n * 100_000, 'separate', null).id);
+    before.makeBatch(ids);
+    await before.prepare(ids[0]!);
+    host.emit('run', { runId: ids[0]!, type: 'end', status: 'failed', code: 'portal.blocked' });
+    const single = before.createDraft(CP, 400_000, 'separate', null);
+    await before.prepare(single.id);
+    host.emit('run', { runId: single.id, type: 'end', status: 'failed', code: 'portal.blocked' });
+    const kept = async () => {
+      const after = make();
+      const { items } = await reopened(before.list());
+      assert.equal(after.restore(items), null);
+      return after.list().map((r) => [r.status, r.supply, r.batch]);
+    };
+    assert.deepEqual(before.list().map((r) => r.status), ['attention', 'draft', 'draft', 'attention']);
+    assert.deepEqual(await kept(), [100_000, 200_000, 300_000, 400_000].map((supply) => ['draft', supply, undefined]));
+    const again = before.redraft(single.id);
+    const store = pendingWork(before.list(), () => false, () => CP, (r) => before.followed(r.id));
+    assert.deepEqual(store.items.filter((it) => it.amount === 400_000).map((it) => it.from), [again.id]);
+  });
+
+  it('금액을 고쳐 대신할 카드가 생긴 앞 건은 되살리지 않는다', async () => {
+    const before = make();
+    Object.assign(at(before.createDraft(CP, 100_000, 'separate', null), 'waiting'), { replaced: true });
+    before.createDraft(CP, 105_000, 'separate', null);
+    assert.deepEqual((await reopened(before.list())).items.map((it) => it.amount), [105_000]);
+  });
+
   it('수정 발급은 고치던 수정 카드로 돌아오고, 같은 금액의 새 세금계산서가 되지 않는다', async () => {
     const runs = make();
     const src = { approvalNo: '20261221-10000001-00000001', issueDate: dayOffset(-1), issuedOn: dayOffset(-1), counterpartyId: CP.id, counterpartBizNo: CP.bizNo, counterpartName: CP.name, item: CP.item, supply: 100_000, tax: 10_000 };

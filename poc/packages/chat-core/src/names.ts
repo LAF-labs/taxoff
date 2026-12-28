@@ -78,3 +78,20 @@ export function choicesNote(red: Redactor, cps: ReadonlyArray<{ name: string; bi
 }
 
 export const choiceLabel = (c: { name: string; bizNo?: string | null }): string => `${c.name} ${bizNoText(c.bizNo ?? '')}`.trim();
+
+/** 되물은 말 아래 붙이는 고르기 단추. counterpartyId는 단추가 가리키는 거래처로, 같은 이름이 있어도 고른 곳으로 간다 */
+export interface AskChip {
+  label: string;
+  text: string;
+  counterpartyId?: string;
+}
+
+const CHIP_CP_MAX = 8;
+/** 고를 거래처 단추. choices가 없으면 목록 앞에서 몇 곳을 보인다. 이름이 겹치는 곳은 사업자번호를 붙여 보인다 */
+export function counterpartyChips(book: ReadonlyArray<{ id: string; name: string; bizNo?: string | null }>, choices?: readonly string[]): AskChip[] {
+  const shared = (c: { id: string; name: string }) => book.some((x) => x.id !== c.id && nameKey(x.name) === nameKey(c.name));
+  return (choices ? book.filter((c) => choices.includes(c.id)) : book.slice(0, CHIP_CP_MAX)).map((c) => {
+    const label = choices || shared(c) ? choiceLabel(c) : c.name;
+    return { label, text: label, counterpartyId: c.id };
+  });
+}

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import { bizNoText, PhoneChat, type PhoneCopy, type PhoneRespondRequest, type PhoneRespondResult, type PhoneTurnResult } from '@sax/chat-core';
 import { CounterpartyRepo, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
-import { CHAT_AGENT_HINT, ChatAgent, gatewayChatAgentModel, type DomainCall, type StepResult, type ToolOutput } from '@sax/engine';
+import { CHAT_AGENT_HINT, ChatAgent, gatewayChatAgentModel, type DomainCall, type StepParams, type StepResult, type ToolOutput } from '@sax/engine';
 import { BundleCatalog } from '@sax/model';
 import { Egress } from '@sax/net';
 import { startGatewayMock, type GatewayMock } from './fixtures/gateway-mock.ts';
@@ -52,8 +52,9 @@ let plan: Array<(body: Item) => Item[]> = [];
 const script = (...steps: Array<(body: Item) => Item[]>) => void (plan = steps);
 const agent = () => new ChatAgent(db, { model: gatewayChatAgentModel(new Egress({ env: {}, testOrigins: { gateway: mock.origin }, gateway: { auth: { headers: async () => ({ authorization: 'DPoP device-token', dpop: 'proof' }) }, bundles: catalog.allowEntries() } })), now: () => 1_000_000 });
 
-async function say(a: ChatAgent, text: string) {
-  let r: StepResult = await a.step({ start: { text, frame: { cards: [] }, profileId } });
+type FrameCards = NonNullable<StepParams['start']>['frame']['cards'];
+async function say(a: ChatAgent, text: string, counterpartyId: string | null = null, cards: FrameCards = []) {
+  let r: StepResult = await a.step({ start: { text, frame: { cards }, profileId, counterpartyId } });
   const calls: DomainCall[] = [];
   while (r.kind === 'tools') {
     calls.push(...r.calls);
@@ -108,6 +109,42 @@ describe('대화가 거래처 목록의 이름을 찾는다(PC)', () => {
     script((b) => fc('invoice_draft', { counterparty: tok(nowLine(b), 'BIZNO'), amount: null }), done);
     const byNo = await say(a, `${CPS[0]!.bizNo}에 끊어줘`);
     assert.deepEqual(drafted(byNo.calls), [id.일호1]);
+  });
+
+  it('같은 상호 두 곳은 방금 쓴 곳이 있어도 이름만으로는 묻고, 단추로 고른 거래처와 말한 사업자번호는 모델이 무엇을 넘기든 그대로 카드의 거래처가 된다', async () => {
+    const [no1, no2] = [bizNoText(CPS[0]!.bizNo), bizNoText(CPS[1]!.bizNo)];
+    const open: FrameCards = [{ ref: 'd9', counterpartyId: id.일호1!, amount: true, won: 300, vat: 'separate', item: true, state: 'approval' }];
+    const done = () => reply({ kind: 'did', text: '카드를 만들었어요.' });
+    const ask = () => reply({ kind: 'ask', text: '얼마로 할까요?', ask: 'amount' });
+    const toks = (t: string, k: string) => [...t.matchAll(new RegExp(`\\[${k}_\\d+\\]`, 'g'))].map((m) => m[0]);
+    const picks: Array<[string, (b: Item) => string]> = [
+      ['이름', (b) => toks(userText(b), 'NAME').at(-1)!],
+      ['앞서 쓴 번호', (b) => toks(userText(b), 'BIZNO')[0] ?? toks(userText(b), 'NAME').at(-1)!],
+      ['빈 값', () => ''],
+    ];
+    for (const [label, pick] of picks) {
+      const draft = (b: Item) => toks(nowLine(b), 'AMT').flatMap((amount) => fc('invoice_draft', { counterparty: pick(b), amount }));
+      const a = agent();
+      script((b) => fc('invoice_draft', { counterparty: tok(nowLine(b), 'BIZNO'), amount: tok(nowLine(b), 'AMT') }), done);
+      assert.deepEqual(drafted((await say(a, `일호유통 ${no1} 300원 계산서 끊어줘`)).calls), [id.일호1], label);
+
+      script(draft);
+      const byName = await say(a, '일호유통에 100원 계산서 끊어줘', null, open);
+      assert.deepEqual([byName.calls, byName.reply.ask, new Set(byName.reply.choices)], [[], 'counterparty', new Set([id.일호1, id.일호2])], label);
+
+      const b = agent();
+      script((x) => fc('invoice_draft', { counterparty: tok(nowLine(x), 'BIZNO'), amount: tok(nowLine(x), 'AMT') }), done);
+      await say(b, `일호유통 ${no1} 300원 계산서 끊어줘`);
+      script(ask);
+      await say(b, '일호유통에 세금계산서', id.일호2, open);
+      script(draft, done);
+      assert.deepEqual(drafted((await say(b, '100원', null, open)).calls), [id.일호2], label);
+
+      const c = agent();
+      script((x) => toks(nowLine(x), 'AMT').flatMap((amount) => fc('invoice_draft', { counterparty: label === '이름' ? tok(nowLine(x), 'NAME') : label === '빈 값' ? '' : `${tok(nowLine(x), 'NAME')} ${tok(nowLine(x), 'BIZNO')}`, amount })), done);
+      const three = await say(c, `일호유통 ${no2} 계산서 세 장, 100원 200원 300원 부가세 별도로`);
+      assert.deepEqual(drafted(three.calls), [id.일호2, id.일호2, id.일호2], label);
+    }
   });
 
   it('한 번에 두 곳을 말했는데 하나가 같은 상호 두 곳이면, 다른 한 곳은 만들고 모델에는 "목록에 없음"이 아니라 "여러 곳"으로 알려 고를 곳을 붙여 묻는다', async () => {
@@ -471,6 +508,21 @@ describe('대화가 거래처 목록의 이름을 찾는다(폰)', () => {
     assert.deepEqual([b.text, b.ask?.chips.length, b.show.map((x) => x.type === 'card' && x.draft.counterpartyId)], ['일호유통이 두 곳이에요. 어느 곳인가요?', 2, ['케이리뷰']]);
     const out = p.reqs.map((r) => [r.text, ...r.replay.map((x) => ('output' in x ? x.output : JSON.stringify(x.item)))].join('\n')).join('\n');
     for (const raw of RAW) assert.ok(!out.includes(raw), `모델에 원값이 나갔다: ${raw}`);
+  });
+
+  it('폰도 같은 상호는 방금 쓴 곳이 있어도 이름만으로는 묻고, 화면에서 고른 거래처는 그대로 카드의 거래처가 된다', async () => {
+    const p = phone((req, n) => {
+      if (req.replay.length) return phoneSay(n, '카드를 만들었어요.');
+      const amount = tok(said(req), 'AMT');
+      if (!amount) return { ...phoneSay(n, ''), output: { kind: 'ask', text: '얼마로 할까요?', show: [], ask: 'amount' } };
+      return phoneCall(n, { counterparty: tok(said(req), 'BIZNO') ?? tok(req.text, 'NAME'), amount });
+    });
+    const cardOf = (r: PhoneTurnResult) => phoneReply(r).show.flatMap((x) => (x.type === 'card' ? [[x.draft.counterpartyId, x.draft.amount]] : []));
+    assert.deepEqual(cardOf(await p.chat.send(`일호유통 ${bizNoText(CPS[0]!.bizNo)} 300원 계산서 끊어줘`)), [['일호1', 300]]);
+    const byName = phoneReply(await p.chat.send('일호유통에 100원 계산서 끊어줘'));
+    assert.deepEqual([byName.show.length, byName.ask?.chips.map((c) => c.counterpartyId)], [0, ['일호1', '일호2']]);
+    await p.chat.send('일호유통에 세금계산서', null, '일호2');
+    assert.deepEqual(cardOf(await p.chat.send('100원')), [['일호2', 100]]);
   });
 
   it('폰도 모델이 셈한 금액으로 카드를 채우지 않고, 띄어 줄여 말한 이름은 그 거래처인지 묻는다', async () => {

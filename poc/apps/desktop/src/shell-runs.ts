@@ -432,7 +432,7 @@ const kstHm = (at: number) => new Date(at + KST_MS).toISOString().slice(11, 16);
 const doneAtOf = (r: RunView): string => r.result?.doneAt ?? hm(r.endedAt === undefined ? undefined : new Date(r.endedAt));
 const issuedDoc = (r: RunView): Doc => r.cert
   ? { id: `d-${r.id}`, name: r.cert.name, kind: '증명서', docName: r.cert.name, profile: 'business', issuedOn: dayOffset(0), issuedAt: doneAtOf(r), source: '앱이 발급', noFile: true, purpose: r.cert.inputs.purpose, code: r.cert.code, portal: PORTAL_NAME[r.cert.portal] }
-  : { id: `d-${r.id}`, name: `세금계산서 ${r.counterparty.name}`, kind: '세금계산서', docName: '전자세금계산서', profile: 'business', issuedOn: kstToday(r.endedAt ?? Date.now()), issuedAt: doneAtOf(r), source: '앱이 발급', noFile: true };
+  : { id: `d-${r.id}`, name: `세금계산서 ${r.counterparty.name}`, counterpartyId: r.counterparty.id, kind: '세금계산서', docName: '전자세금계산서', profile: 'business', issuedOn: kstToday(r.endedAt ?? Date.now()), issuedAt: doneAtOf(r), source: '앱이 발급', noFile: true };
 
 const BATCH_APPROVAL_MAX_MS = 30 * 60_000;
 const RUN_HALT = /^(portal\.blocked|portal\.maintenance|policy\.|vault\.|engine\.|package\.|ir\.|ledger\.|token\.invalid|verify\.unknown|in_doubt|profile_missing|tax_kind\.|busy$)/;

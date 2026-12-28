@@ -107,8 +107,8 @@ function valueOf(whole: string): number | null {
 const RUN = new RegExp(`(?:${FIGURE}|[${WORDS}])(?: ?(?:${FIGURE}|[${WORDS}]))*(?:${WON})?`, 'gu');
 const COUNTER = `(?:${AMOUNT_COUNTER}|(?:박스|세트|매|병|통|포|롤|톤|호|층)(?=$|[^가-힣]|${AMOUNT_TAIL}))`;
 const COUNTED = new RegExp(`(?<![\\d,.])(?:\\d{1,3}|(?<![만억])\\d+|[${WORDS}]+) ?${COUNTER}`, 'gu');
-/** "3만 5000 박스"(35,000원인 박스인지 3만원에 5000박스인지) */
-const COUNT_OR_END = new RegExp(`(?<=[만억] )(?:\\d{4}|\\d{1,2},\\d{3}) ${COUNTER}`, 'gu');
+/** "3만 5000 박스", "삼십만 오천 장"(35,000원인 박스인지 3만원에 5000박스인지) */
+const COUNT_OR_END = new RegExp(`(?<=[만억] )(?:\\d{4}|\\d{1,2},\\d{3}|[일이삼사오육칠팔구십백천]+) ${COUNTER}`, 'gu');
 const LATIN_UNIT = '(?:ea|pcs?|sets?|box|rolls?|[cmk]?m[23]?|[mk]?g|t(?:on)?|m?l|cc|kwh?|[kmgt]b|p)(?![a-z\\d])';
 /** 수를 센 말. 건과 가구는 그 금액의 거래나 물건일 수 있어 뺀다. 조사가 붙어 다른 낱말이 되는 말(대가, 회로, 통로, 포도, 매도)은 조사 없이 끝나야 한다 */
 const COUNT_UNIT = `(?:(?:개|장|명|권|마리|세대|시간|개월|년|km|킬로|미터|박스|세트)${COUNTER_END}|(?:회|번|곳|대|평|분|매|병|통|포|롤|톤|호|층)${BARE_END}|개(?:소|사|국|입|들이)|년(?:차|치|식)|회(?:차|분)|(?:명|개월|시간)(?:분|치)|평형)`;
