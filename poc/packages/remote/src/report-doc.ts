@@ -168,7 +168,7 @@ h1{margin:0;font-size:20px;line-height:28px;font-weight:700}
 .strong.u{color:${C.attention}}
 .nw{white-space:nowrap}
 .sub{color:${C.ink2}}
-.total .sub,.total .strong{white-space:nowrap}
+.total .strong{white-space:nowrap}
 .total{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .total>div,.lines{display:flex;flex-direction:column;gap:2px;min-width:0}
 .meter{height:6px;border-radius:3px;background:${C.sunken};overflow:hidden}
