@@ -39,6 +39,8 @@ export interface FakeRequest {
 export interface FakeKnobs extends FakeReportKnobs {
   renderDelayMs: number;
   xhrDelayMs: number;
+  /** 공급가액이나 세액 칸을 떠난 뒤 홈택스가 세액과 합계를 다시 셀 때까지 걸리는 시간. 0이면 바로 센다. */
+  sumDelayMs: number;
   registry: Record<string, string>;
   /** 등록번호 [확인]이 정상일 때 홈택스가 공급받는자 성명·사업장 칸에 채우는 등록 값(등록번호별). */
   lookup: Record<string, { repName?: string; address?: string }>;
@@ -175,6 +177,7 @@ const CLIENT = String.raw`
   const perm = (screenId) => call('/permission.do?screenId=' + screenId, {});
   const act = (actionId, screenId, body, popup) => call('/wqAction.do?actionId=' + actionId + '&screenId=' + screenId + '&popupYn=' + (popup ? 'true' : 'false') + '&realScreenId=', body);
   const comma = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  const later = (f) => { if (C.sumDelayMs) setTimeout(f, C.sumDelayMs); else f(); };
   const digits = (s) => String(s || '').replace(/[^0-9]/g, '');
   const bizFmt = (d) => d.length === 10 ? d.slice(0, 3) + '-' + d.slice(3, 5) + '-' + d.slice(5) : d;
   const menuUrl = (extra) => location.pathname + '?w2xPath=/ui/pp/index_pp.xml' + extra;
@@ -339,18 +342,17 @@ ${REPORT_CLIENT}
       for (let k = 0; k < 4; k++) { sp += Number(digits(v('genEtxivLsatTop_' + k + '_edtLsatSplCftTop').value) || 0); tx += Number(digits(v('genEtxivLsatTop_' + k + '_edtLsatTxamtTop').value) || 0); }
       v('edtSumSplCftTop').textContent = comma(sp); v('edtSumTxamtTop').textContent = comma(tx); v('edtTotaAmtTop').textContent = comma(sp + tx);
     };
-    // 공급가액: 칸을 떠나야(blur) 쉼표·세액·합계를 계산한다. 세액 칸은 고칠 수 있다(아래쪽 세액 칸 실측 2026-12-23, 위쪽 칸과 합계가 따라오는 것은 가정).
+    // 공급가액: 칸을 떠나야(blur) 쉼표·세액·합계를 계산한다. 세액 칸은 고칠 수 있다(아래쪽은 실측 2026-12-23, 위쪽은 녹화 2026-12-22의 칸이 잠겨 있지 않다. 합계가 따라오는 것은 가정).
     for (let n = 0; n < 4; n++) {
       const c = v('genEtxivLsatTop_' + n + '_edtLsatSplCftTop');
       c.addEventListener('blur', () => {
         const a = Number(digits(c.value) || 0);
         if (!digits(c.value)) return;
         c.value = comma(a);
-        v('genEtxivLsatTop_' + n + '_edtLsatTxamtTop').value = comma(Math.floor(a / 10));
-        sums();
+        later(() => { v('genEtxivLsatTop_' + n + '_edtLsatTxamtTop').value = comma(Math.floor(a / 10)); sums(); });
         setTimeout(() => v('genEtxivLsatTop_' + n + '_edtLsatTxamtTop').focus(), 0);
       });
-      v('genEtxivLsatTop_' + n + '_edtLsatTxamtTop').addEventListener('change', (e) => { e.target.value = comma(Number(digits(e.target.value) || 0)); sums(); });
+      v('genEtxivLsatTop_' + n + '_edtLsatTxamtTop').addEventListener('change', (e) => { e.target.value = comma(Number(digits(e.target.value) || 0)); later(sums); });
     }
     const form = () => {
       const lines = [];
@@ -693,10 +695,10 @@ ${REPORT_CLIENT}
         const d = digits(c.value);
         if (!d) return;
         const a = num(c);
-        setTotals(side, a, Math.trunc(a / 10));
+        later(() => setTotals(side, a, Math.trunc(a / 10)));
       }, true);
       const t = v('genEtxivLsat' + side + '_0_edtLsatTxamt' + side);
-      t.addEventListener('change', (e) => { e.stopImmediatePropagation(); setTotals(side, num(c), num(t)); }, true);
+      t.addEventListener('change', (e) => { e.stopImmediatePropagation(); later(() => setTotals(side, num(c), num(t))); }, true);
     };
     signed('Top');
     C.amendSheet = () => ({ rmrk, rsn });
@@ -913,7 +915,7 @@ const t = setInterval(() => fetch(MAIN + '/_fx/cert').then((r) => r.json()).then
 
 export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: boolean; supplier?: Partial<typeof SUPPLIER>; invoices?: FakeInvoice[]; report?: Partial<FakeReportData> } = {}): Promise<HometaxFake> {
   const knobs: FakeKnobs = {
-    renderDelayMs: 1500, xhrDelayMs: 120, registry: { '2148651233': '정상적인 사업자번호입니다.' }, lookup: { '2148651233': { repName: '이대표', address: '부산광역시 가짜구 1' } }, tamperPreview: false, hangC05: false, listLagMs: 0, listDown: false, onList: null, mail: 'done', fieldLabels: false, syncConfirmAlert: false,
+    renderDelayMs: 1500, xhrDelayMs: 120, sumDelayMs: 0, registry: { '2148651233': '정상적인 사업자번호입니다.' }, lookup: { '2148651233': { repName: '이대표', address: '부산광역시 가짜구 1' } }, tamperPreview: false, hangC05: false, listLagMs: 0, listDown: false, onList: null, mail: 'done', fieldLabels: false, syncConfirmAlert: false,
     certPassword: 'fake-cert-pw-0000', certs: [{ cn: '가나다컴퍼니()0001234567891', policy: '사업자범용' }], certNoticePopup: true, mainNotice: false, realLoginNav: false, drives: ['HardDisk', 'Macintosh HD (0)'], maintenance: false, leaveAsk: false, certPwType: 'password', bulkClosedRow: 0, bulkTamperRow: 0,
     today: null, reportEmptyAlert: false, reportAlert: null, reportPagerStuck: false, reportLateInit: false, reportSumOff: 0,
     ...o,
@@ -969,7 +971,7 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
       state.lastScreen = { screen, at: Date.now() };
       const today = knobs.today ?? kstToday();
       if (screen === 'issue') state.issueDay = today;
-      return send(res, 200, 'text/html; charset=utf-8', page({ screen, teet: teetOrigin, uuid: 100 + Math.floor(Math.random() * 900), notice: knobs.certNoticePopup, mainNotice: knobs.mainNotice, renderDelayMs: knobs.renderDelayMs, formInitMs: Math.min(800, knobs.renderDelayMs), today, loggedIn: state.loggedIn, tamperPreview: knobs.tamperPreview, fieldLabels: knobs.fieldLabels, syncConfirmAlert: knobs.syncConfirmAlert, bulkClosedRow: knobs.bulkClosedRow, reportEmptyAlert: knobs.reportEmptyAlert, reportAlert: knobs.reportAlert, reportPagerStuck: knobs.reportPagerStuck, reportLateInit: knobs.reportLateInit, reportSumOff: knobs.reportSumOff, noAmendLink: knobs.noAmendLink, leaveAsk: knobs.leaveAsk }));
+      return send(res, 200, 'text/html; charset=utf-8', page({ screen, teet: teetOrigin, uuid: 100 + Math.floor(Math.random() * 900), notice: knobs.certNoticePopup, mainNotice: knobs.mainNotice, renderDelayMs: knobs.renderDelayMs, formInitMs: Math.min(800, knobs.renderDelayMs), today, sumDelayMs: knobs.sumDelayMs, loggedIn: state.loggedIn, tamperPreview: knobs.tamperPreview, fieldLabels: knobs.fieldLabels, syncConfirmAlert: knobs.syncConfirmAlert, bulkClosedRow: knobs.bulkClosedRow, reportEmptyAlert: knobs.reportEmptyAlert, reportAlert: knobs.reportAlert, reportPagerStuck: knobs.reportPagerStuck, reportLateInit: knobs.reportLateInit, reportSumOff: knobs.reportSumOff, noAmendLink: knobs.noAmendLink, leaveAsk: knobs.leaveAsk }));
     }
     if (u.pathname === '/MagicLine4XML/ML4Web/Child.html') return send(res, 200, 'text/html; charset=utf-8', CHILD(origin, knobs.certs, knobs.realLoginNav, knobs.certPwType, knobs.drives));
     if (u.pathname === '/_fx/certpw') {

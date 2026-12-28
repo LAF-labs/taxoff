@@ -1758,13 +1758,13 @@ export class RunService extends EventEmitter {
 
 /**
  * IR 실행 입력. 실화면 H-01은 이메일이 아이디·도메인 두 칸이고 품목 행의 일(日)을 따로 넣는다. 그래서 이메일 두 조각과 작성일자의 일을 더 준다
- * (값이 없으면 키를 넣지 않는다). 홈택스는 세액을 공급가액의 10%(원 미만 버림)로 채우므로, 그와 다른 세액만 `tax`로 넘겨 세액 칸에 넣게 한다. 공급받는자 성명·사업장 주소는 홈택스가 등록번호 [확인]으로 채운 값을 그대로 쓰므로 넘기지 않는다. 비고는 있을 때만 넘긴다.
+ * (값이 없으면 키를 넣지 않는다). 홈택스는 세액을 공급가액의 10%(원 미만 버림)로 채운다. 부가세 포함 금액을 나눈 값과 그 차액은 이와 1원 다를 수 있어, 그때만 `tax`로 넘겨 세액 칸에 넣게 한다. 더 다른 세액은 넘기지 않으므로 미리보기 대조에서 멈춘다. 공급받는자 성명·사업장 주소는 홈택스가 등록번호 [확인]으로 채운 값을 그대로 쓰므로 넘기지 않는다. 비고는 있을 때만 넘긴다.
  */
 export function irInputs(inputs: RunInputs): Record<string, unknown> {
   const at = inputs.email ? inputs.email.lastIndexOf('@') : -1;
   return {
     counterpart: inputs.counterpart, amounts: inputs.amounts, items: inputs.items, issueDate: inputs.issueDate, issueDay: inputs.issueDate.slice(8, 10),
-    ...(Number(inputs.amounts.tax) === Math.trunc(Number(inputs.amounts.supply) / 10) ? {} : { tax: inputs.amounts.tax }),
+    ...(Math.abs(Number(inputs.amounts.tax) - Math.trunc(Number(inputs.amounts.supply) / 10)) === 1 ? { tax: inputs.amounts.tax } : {}),
     ...(inputs.email ? { email: inputs.email } : {}),
     ...(inputs.remark ? { remark: inputs.remark } : {}),
     ...(inputs.email && at > 0 ? { emailLocal: inputs.email.slice(0, at), emailDomain: inputs.email.slice(at + 1) } : {}),

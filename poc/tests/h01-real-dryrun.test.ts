@@ -40,6 +40,12 @@ describe('H-01 실화면 패키지: 가짜 홈택스 건조 실행', { concurren
     assert.deepEqual(await issued(300_000), [['272,728', '27,272', '300,000'], false]);
   });
 
+  it('홈택스가 세액과 합계를 늦게 세도 부가세 포함 100,000원을 발급한다', async () => {
+    const o = await realDryRun({ loggedIn: true, included: 100_000, knobs: { sumDelayMs: 1500 } });
+    assert.equal(o.end?.status, 'success', show(o));
+    assert.deepEqual(o.fx.state.invoices.map((i) => [i.sumSplCftStr, i.sumTxamtStr, i.totaAmtStr]), [['90,909', '9,091', '100,000']]);
+  });
+
   it('한국어 Windows 인증서 창: 드라이브 이름이 "로컬 디스크 (C:)"여도 첫 드라이브를 눌러 인증서 비밀번호까지 간다(1214b 실기기)', async () => {
     const o = await realDryRun({ knobs: { drives: ['로컬 디스크 (C:)', '이동식 디스크 (E:)'] } });
     assert.equal(o.end?.status, 'success', show(o));

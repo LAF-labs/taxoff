@@ -75,7 +75,8 @@ function amendEntries(): Record<string, SelectorEntry> {
     'hometax.amend.new.item1.unitPrice': form(`${P}genEtxivLsatBot_0_edtLsatUtprcBot`, 'textbox', { ...shown, allowedConstants: [''] }),
     'hometax.amend.new.item1.supply': form(`${P}genEtxivLsatBot_0_edtLsatSplCftBot`, 'textbox', { ...shown, inputType: 'number' }),
     'hometax.amend.new.item1.tax': form(`${P}genEtxivLsatBot_0_edtLsatTxamtBot`, 'textbox', { ...shown, inputType: 'number' }),
-    'hometax.amend.new.total': form(`${P}edtTotaAmtBot`, 'generic', { namePattern: '^.{0,30}$' }),
+    'hometax.amend.new.supplySum': form(`${P}edtSumSplCftBot`, 'generic', { namePattern: '^.{0,30}$', fieldKey: 'newFormSupplyAmount', inputType: 'number' }),
+    'hometax.amend.new.total': form(`${P}edtTotaAmtBot`, 'generic', { namePattern: '^.{0,30}$', fieldKey: 'newFormTotalAmount', inputType: 'number' }),
   });
   return out;
 }
@@ -143,11 +144,25 @@ export function amendPackage(): PackageFiles {
   };
   const reasonClick = (what: string, id: string): Step => click(id, REASON_BUTTON[what]!.key);
   const totalShown = (id: string, target: string): Step => ({ id, type: 'repeat', max: 10, until: { textMatches: { target, patternRef: 'form.amountShown' } }, steps: [{ id: `${id.slice(0, -1)}z`, type: 'wait', for: 'idle', timeoutMs: 3000 }], onFail: { retry: 0, then: 'handoff' } } as Step);
-  const typedTax = ([on, type, leave]: [string, string, string], target: string, next: string): Step[] => [
-    { id: on, type: 'branch', on: { inputPresent: 'tax' }, cases: { true: type }, default: next } as Step,
-    fill(type, target, '$inputs.tax'),
-    { id: leave, type: 'press', key: 'Tab', target } as Step,
+  const until = (n: string, [at, loop, idleId, again]: readonly [string, string, string, string], field: string, ref: string): Step[] => [
+    { id: n + at, type: 'readback', fields: [field] } as Step,
+    {
+      id: n + loop, type: 'repeat', max: 10, until: { readbackEquals: { fieldKey: field, ref } },
+      steps: [{ id: n + idleId, type: 'wait', for: 'idle', timeoutMs: 3000 }, { id: n + again, type: 'readback', fields: [field] }],
+      code: 'assert.input_mismatch', onFail: { retry: 0, then: 'abort' },
+    } as Step,
   ];
+  /** H-01의 s17f~s17p와 같다. 홈택스가 새 공급가액을 다 센 뒤에 세액을 고치고, 합계가 카드와 같아진 뒤에 지나간다. 스텝 글자는 first부터 열하나를 쓴다. */
+  const typedTax = (n: string, first: string, side: { tax: string; supply: string; total: string }, next: string): Step[] => {
+    const at = (i: number) => String.fromCharCode(first.charCodeAt(0) + i);
+    return [
+      { id: n + first, type: 'branch', on: { inputPresent: 'tax' }, cases: { true: n + at(1) }, default: next } as Step,
+      ...until(n, [at(1), at(2), at(3), at(4)], side.supply, '$inputs.amounts.supply'),
+      fill(n + at(5), side.tax, '$inputs.tax'),
+      { id: n + at(6), type: 'press', key: 'Tab', target: side.tax } as Step,
+      ...until(n, [at(7), at(8), at(9), at(10)], side.total, '$inputs.amounts.total'),
+    ];
+  };
   const steps: Step[] = [
     ...H01_LOGIN_STEPS.map(byId),
     { id: 's10', type: 'goto', url: AMEND_URL } as Step,
@@ -202,7 +217,7 @@ export function amendPackage(): PackageFiles {
     fill('s72', 'hometax.amend.new.item1.supply', '$inputs.amounts.supply'),
     { id: 's72a', type: 'press', key: 'Tab', target: 'hometax.amend.new.item1.supply' } as Step,
     totalShown('s72b', 'hometax.amend.new.total'),
-    ...typedTax(['s72f', 's72g', 's72h'], 'hometax.amend.new.item1.tax', 's72c'),
+    ...typedTax('s72', 'f', { tax: 'hometax.amend.new.item1.tax', supply: 'newFormSupplyAmount', total: 'newFormTotalAmount' }, 's72c'),
     { id: 's72c', type: 'readback', fields: ['cancelTotalAmount'] } as Step,
     { id: 's72d', type: 'assert', cond: { readbackEquals: { fieldKey: 'cancelTotalAmount', ref: '$inputs.cancelTotal' } }, code: 'assert.cancel_mismatch', onFail: { retry: 0, then: 'abort' } } as Step,
     jump('s72e', 's15'),
@@ -213,7 +228,7 @@ export function amendPackage(): PackageFiles {
     fill('s75c', 'hometax.invoice.form.item1.supply', '$inputs.amounts.supply'),
     { id: 's75d', type: 'press', key: 'Tab', target: 'hometax.invoice.form.item1.supply' } as Step,
     totalShown('s75e', 'hometax.invoice.form.total'),
-    ...typedTax(['s75g', 's75h', 's75i'], 'hometax.invoice.form.item1.tax', 's75f'),
+    ...typedTax('s75', 'g', { tax: 'hometax.invoice.form.item1.tax', supply: 'formSupplyAmount', total: 'formTotalAmount' }, 's75f'),
     jump('s75f', 's15'),
     // 거래 취소: 계약 해제일만. 금액(전액 음수)과 비고(당초 작성일자, 승인번호)는 홈택스가 채운다.
     fill('s80', 'hometax.amend.form.writeDate', '$inputs.issueDate'),
