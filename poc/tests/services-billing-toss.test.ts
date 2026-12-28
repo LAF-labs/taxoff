@@ -262,6 +262,8 @@ describe('카드 정기결제(빌링키 PG)', () => {
     assert.ok(done.text.includes('구독을 시작했어요'), done.text);
     assert.equal((await st(e, ref)).status, 'active');
     assert.deepEqual((await e.db.all<{ mode: string; status: string }>('SELECT mode, status FROM payments ORDER BY mode')).map((p) => [p.mode, p.status]), [['live', 'paid'], ['test', 'charging']]);
+    await e.svc.refundSubscription({ accountId });
+    assert.deepEqual(await st(e, ref), { status: 'canceled', renewAt: e.clock.now() });
   });
 
   it('해지하고 다시 구독하면 이미 낸 기간이 끝난 뒤에 청구한다. 답을 못 받은 갱신 결제도 같다', async () => {
@@ -678,16 +680,18 @@ describe('토스페이먼츠 어댑터(가짜 fetch)', () => {
     }
   });
 
-  it('환불 조회: 남은 금액으로 그만큼 돌려줬는지 답하고, 값이 없거나 다른 결제면 모른다고 한다', async () => {
-    const ask = () => toss().billing.refunded({ paymentKey: 'pay_1', amountKrw: 15000 });
-    const left = (balanceAmount: number) => ({ paymentKey: 'pay_1', status: 'PARTIAL_CANCELED', totalAmount: 19900, balanceAmount });
+  it('환불 조회: 취소 이력에 그 금액이 있으면 돌려준 것이고, 이력이 남은 금액과 맞지 않거나 다른 결제면 모른다고 한다', async () => {
+    const ask = () => toss().billing.refunded({ paymentKey: 'pay_1', amountKrw: 9000 });
+    const payment = (balanceAmount: number, ...back: number[]) => ({ paymentKey: 'pay_1', totalAmount: 19900, balanceAmount, cancels: back.length ? back.map((cancelAmount) => ({ cancelAmount, cancelStatus: 'DONE' })) : null });
     calls.length = 0;
-    reply = () => Response.json(left(4900));
+    reply = () => Response.json(payment(900, 10000, 9000));
     assert.equal(await ask(), true);
     assert.deepEqual([calls[0]!.url, calls[0]!.init.method], ['https://api.tosspayments.com/v1/payments/pay_1', 'GET']);
-    reply = () => Response.json(left(19900));
-    assert.equal(await ask(), false);
-    for (const [body, status] of [[{ code: 'NOT_FOUND_PAYMENT' }, 404], [{ code: 'FAILED_INTERNAL_SYSTEM_PROCESSING' }, 500], [{ ...left(0), paymentKey: 'pay_2' }, 200], [{ ...left(0), balanceAmount: undefined }, 200]] as const) {
+    for (const body of [payment(19900), payment(9900, 10000)]) {
+      reply = () => Response.json(body);
+      assert.equal(await ask(), false, JSON.stringify(body));
+    }
+    for (const [body, status] of [[{ code: 'NOT_FOUND_PAYMENT' }, 404], [{ code: 'FAILED_INTERNAL_SYSTEM_PROCESSING' }, 500], [{ ...payment(10900, 9000), paymentKey: 'pay_2' }, 200], [payment(10900), 200], [{ paymentKey: 'pay_1' }, 200]] as const) {
       reply = () => Response.json(body, { status });
       assert.equal(await ask(), null, JSON.stringify(body));
     }

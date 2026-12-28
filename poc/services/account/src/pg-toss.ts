@@ -134,8 +134,13 @@ export class TossPaymentGateway implements PaymentGateway {
 
   private async isRefunded(o: { paymentKey: string; amountKrw: number }): Promise<boolean | null> {
     const r = await this.call(paymentPath(o.paymentKey), null);
-    if (r?.status !== 200 || r.json.paymentKey !== o.paymentKey || typeof r.json.totalAmount !== 'number' || typeof r.json.balanceAmount !== 'number') return null;
-    return r.json.totalAmount - r.json.balanceAmount >= o.amountKrw;
+    if (r?.status === 200 && r.json.paymentKey === o.paymentKey) {
+      const back = ((r.json.cancels ?? []) as Array<{ cancelAmount?: unknown }>).map((c) => Number(c.cancelAmount));
+      if (back.includes(o.amountKrw)) return true;
+      if (Number(r.json.totalAmount) - Number(r.json.balanceAmount) === back.reduce((a, x) => a + x, 0)) return false;
+    }
+    this.c.onEvent?.(`account.pg_refund_lookup_unknown.${r ? code(r.json) : 'network'}`);
+    return null;
   }
 }
 

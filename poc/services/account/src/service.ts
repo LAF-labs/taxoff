@@ -896,7 +896,7 @@ export class AccountService {
     const now = this.now();
     await this.db.tx(async (q) => {
       if (!(await q.run("UPDATE payments SET status = 'refunded', refund_at = $2 WHERE order_id = $1 AND status = 'refunding'", [orderId, now]))) return;
-      const ended = await q.run("UPDATE subscriptions SET status = 'canceled', billing_key_sealed = NULL, next_charge_at = NULL, renew_at = CASE WHEN EXISTS (SELECT 1 FROM payments WHERE account_id = $1 AND status = 'charging') THEN renew_at ELSE $3 END, last_payment_key = NULL WHERE account_id = $1 AND last_payment_key = $2", [pay.account_id, key, now]);
+      const ended = await q.run("UPDATE subscriptions SET status = 'canceled', billing_key_sealed = NULL, next_charge_at = NULL, renew_at = CASE WHEN EXISTS (SELECT 1 FROM payments WHERE account_id = $1 AND status = 'charging' AND mode = $4) THEN renew_at ELSE $3 END, last_payment_key = NULL WHERE account_id = $1 AND last_payment_key = $2", [pay.account_id, key, now, b!.mode]);
       if (ended) await this.enqueueNotice(q, pay.account_id, 'subscription_refunded', now);
       this.d.onEvent?.(`account.billing_refunded.${b!.mode}`);
     });
@@ -1271,7 +1271,6 @@ export class AccountService {
     await this.db.run('DELETE FROM sessions WHERE expires_at <= $1', [now]);
     await this.db.run('DELETE FROM refresh_tokens WHERE expires_at <= $1', [now]);
     await this.drainNotices();
-    await this.settleRefunds();
     await this.db.run('DELETE FROM admin_sessions WHERE expires_at <= $1', [now]);
     await this.db.run('DELETE FROM device_events WHERE day < $1', [kstDay(now - DEVICE.churnWindowDays * MS.D)]);
     await this.db.run("DELETE FROM devices WHERE state = 'pending' AND registered_at <= $1", [now - DEVICE.pendingTtlDays * MS.D]);
@@ -1288,6 +1287,7 @@ export class AccountService {
       await this.db.run('DELETE FROM accounts WHERE id = $1 AND delete_after IS NOT NULL AND delete_after <= $2', [a.id, now]);
       this.d.onEvent?.('account.deleted');
     }
+    await this.settleRefunds();
     return { revoked: due.map((d) => d.device_id) };
   }
 }
