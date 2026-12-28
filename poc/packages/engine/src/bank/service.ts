@@ -456,7 +456,7 @@ export class BankService {
       case 'db.query.bank.report':
         return this.report(this.profile(p.profileId), p.month, p.months, p.rolling === true);
       case 'db.query.bank.invoices':
-        return this.periodInvoices(this.profile(p.profileId), p.kind, p.month, p.months);
+        return this.periodInvoices(this.profile(p.profileId), p.kind, p.month, p.months, p.ofPartner === true);
       case 'db.query.bank.lastSales':
         return this.lastSales(this.profile(p.profileId));
       case 'db.query.bank.partnerSales':
@@ -2107,12 +2107,13 @@ export class BankService {
 
   /**
    * 그 기간의 매출이나 매입(ADR-072 결정 1). 숫자는 리포트(analyzeReport)의 그 칸이고, 줄은 세금계산서 칸을 이루는 장부 줄(앱 발급과 홈택스 목록, 지운 것 빼고)이다.
-   * 칸이 null이면 그 기간 홈택스 목록을 아직 못 받았다. 대화의 매출, 매입이 읽는다.
+   * 칸이 null이면 그 기간 홈택스 목록을 아직 못 받았다. 대화의 매출, 매입이 읽는다. 거래처 하나(ofPartner)를 물으면 세금계산서를 못 받은 달만 뺀다.
    */
-  private periodInvoices(pid: string, kind: unknown, month: unknown, months: unknown): { side: ReportSales | ReportPurchase; byMonth: Array<ReportSales | ReportPurchase>; without: LeftOut | null; lastAt: string | null; rows: Array<{ counterpartyId: string | null; counterparty: string | null; writtenOn: string; total: number; tax: number | null; item: string | null }> } {
+  private periodInvoices(pid: string, kind: unknown, month: unknown, months: unknown, ofPartner: boolean): { side: ReportSales | ReportPurchase; byMonth: Array<ReportSales | ReportPurchase>; without: LeftOut | null; lastAt: string | null; rows: Array<{ counterpartyId: string | null; counterparty: string | null; writtenOn: string; total: number; tax: number | null; item: string | null }> } {
     const k = kind === 'sale' || kind === 'purchase' ? kind : fail('bad_kind');
     const { m, n } = this.reportWindow(month, months);
-    const input = this.ledgerInput(pid);
+    const ledger = this.ledgerInput(pid);
+    const input = ofPartner ? { ...ledger, hometax: ledger.hometax?.filter((h) => h.kind === 'sale_invoice' || h.kind === 'purchase_invoice'), cardRanges: [] } : ledger;
     const r = analyzeReport(input, m, n);
     const without = k === 'sale' ? r.without.sales : r.without.purchase;
     const rows = input.invoices

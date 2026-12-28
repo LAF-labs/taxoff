@@ -191,8 +191,8 @@ export interface AgentChatPorts {
   issued(counterpartyId?: string): IssuedList | Promise<IssuedList>;
   receivables(): Promise<ReceivableRow[] | null>;
   payables(): Promise<ReceivableRow[] | null>;
-  /** month가 든 기간의 세금계산서(홈택스 목록과 앱 발급을 합친 장부, 리포트와 같은 줄). 매출은 sale, 매입은 purchase */
-  invoices(kind: 'sale' | 'purchase', month: string, months: ReportWindow): Promise<InvoicePeriod>;
+  /** month가 든 기간의 세금계산서(홈택스 목록과 앱 발급을 합친 장부, 리포트와 같은 줄). 매출은 sale, 매입은 purchase. ofPartner면 거래처 하나를 물은 것이라 세금계산서만 본다 */
+  invoices(kind: 'sale' | 'purchase', month: string, months: ReportWindow, ofPartner: boolean): Promise<InvoicePeriod>;
   cashFlow(month: string): Promise<CashFlowValues | null>;
   /** 다음에 낼 부가세 신고(리포트와 같은 장부) */
   vat(): Promise<VatDue>;
@@ -596,11 +596,10 @@ export class AgentChat {
         const sale = call.tool === 'sales_summary';
         const months = periodMonths(this.ports.today(), call.monthOffset, call.period);
         const month = months.at(-1)!;
-        const got = await this.ports.invoices(sale ? 'sale' : 'purchase', month, PERIOD_WINDOW[call.period]);
         const cp = cpOf(call.counterpartyId);
         if (cp === undefined) return out('unknown_counterparty');
-        const invoicesLeftOut = got.without?.months.length ? got.without : undefined;
-        const without = cp ? invoicesLeftOut : (got.without ?? undefined);
+        const got = await this.ports.invoices(sale ? 'sale' : 'purchase', month, PERIOD_WINDOW[call.period], cp !== null);
+        const without = got.without ?? undefined;
         const label = `${periodLabel(months, call.period)} ${sale ? '매출' : '매입'}${without ? `(${withoutText(without)})` : ''}`;
         if (cp) {
           if (got.line.amount === null) return out('not_received');
@@ -625,7 +624,7 @@ export class AgentChat {
           line.amount === 0 || (line.amount === null && optional) ? [] : [{ name: name === '세금계산서' && line.amount !== null ? `세금계산서 ${rows.length}건` : name, amount: line.amount }]);
         const trend = without ? `비교할 ${without.name} 자료가 없어요` : call.compareTo === null && this.ports.report ? trendText(this.ports.today(), call, sale, await this.ports.report(month, PERIOD_WINDOW[call.period])) : null;
         const ref = this.ref('r');
-        s.results.set(ref, { kind: sale ? 'sales' : 'purchases', title: `${label} ${won(total)}${book.total.partial && (!without || without.months.length) ? '(확인된 것만)' : ''}`, rows, without, book, sources: { list, month, asOf: got.asOf ?? null }, ...(got.line.amount === null ? { rowsUnknown: true as const } : {}), compareTo: without ? null : call.compareTo, trend });
+        s.results.set(ref, { kind: sale ? 'sales' : 'purchases', title: `${label} ${won(total)}${book.total.partial ? '(확인된 것만)' : ''}`, rows, without, book, sources: { list, month, asOf: got.asOf ?? null }, ...(got.line.amount === null ? { rowsUnknown: true as const } : {}), compareTo: without ? null : call.compareTo, trend });
         return { ref, status: book.total.partial || got.line.partial || without ? 'partial' : 'ok', fields: [...SLOT_FIELDS], needs: null };
       }
       case 'official_contact': {

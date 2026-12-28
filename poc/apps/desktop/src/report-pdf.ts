@@ -114,7 +114,7 @@ function summaryRows(r: ReportResult, key: 'sales' | 'purchase'): ReportDocLine[
   const received = r.series.filter((m) => m.inWindow && m.month <= r.today.slice(0, 7) && m[key].total.amount !== null).length;
   const avg = total.amount === null || !received ? null : total.amount / (r.months === 1 ? days : received);
   return [
-    ...(prev.amount === null || r.without[key] ? [] : [r.prev.comparable[key] || whole(prev) ? { label: `${names.row}${r.prev.cardless[key] ? ', 카드\u00a0빼고' : ''}`, amount: prev.amount } : { label: names.bare, amount: null, note: '비교할 자료가 없어요' }]),
+    ...(prev.amount === null || r.without[key] ? [] : [total.amount === null || r.prev.comparable[key] || whole(prev) ? { label: `${names.row}${r.prev.cardless[key] ? ', 카드\u00a0빼고' : ''}`, amount: prev.amount } : { label: names.bare, amount: null, note: '비교할 자료가 없어요' }]),
     { label: total.amount === null ? '평균' : r.months === 1 ? '하루 평균' : '한 달 평균', amount: avg },
   ];
 }

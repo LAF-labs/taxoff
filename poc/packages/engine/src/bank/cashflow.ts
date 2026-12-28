@@ -542,10 +542,9 @@ function cashFlowMonth(input: Omit<CfInput, 'month'>, ym: string, rules: Map<str
   const hole = (kind: HometaxKind) => {
     const ranges = [...(input.hometax ?? []).filter((h) => h.kind === kind), ...(kind === 'business_card' ? input.cardRanges : [])];
     const received = ranges.length > 0 || kind === 'sale_invoice' || kind === 'purchase_invoice';
-    if (!receivedOn || !received || knownBy(ranges, kind)) return false;
-    const settled = settledThrough(kind, receivedOn);
-    if (!rangesCover(ranges, from, from)) return settled >= from;
-    return settled >= to || !rangesCover(ranges, from, addDays(settled, -HOMETAX_STALE_DAYS));
+    if (!receivedOn || !received) return false;
+    const due = [to, settledThrough(kind, addDays(receivedOn, -HOMETAX_STALE_DAYS))].sort()[0]!;
+    return due >= from && !rangesCover(ranges, from, due);
   };
   const cardSalesRows = (input.cardSales ?? []).filter((c) => c.month === ym);
   const pay = input.payroll.filter((p) => p.month === ym);
