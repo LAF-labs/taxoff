@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { bulkRoute, issueRowsFrom, type IssueRow } from '../apps/desktop/src/bulk-issue.ts';
-import { editRow, issuePayload, makeBatch, parseDateInput, rowIssues } from '../apps/desktop/static/shell/bulk-model.js';
+import { partiesNamed, splitOf } from '@sax/chat-core';
+import { bulkRoute, issueRowsFrom, readBulkText, statusTargets, type BulkRow, type IssueRow } from '../apps/desktop/src/bulk-issue.ts';
+import { editRow, issuePayload, makeBatch, parseDateInput, partiesNamed as screenNamed, rowIssues, vatFits } from '../apps/desktop/static/shell/bulk-model.js';
 import { bulkPlan, type BulkStartRow } from '../packages/engine/src/bulk-run.ts';
 import { isBulkRows } from '../packages/engine/src/core/bulk.ts';
 import { businessKey } from '../packages/engine/src/h01/playbook.ts';
@@ -110,6 +111,25 @@ describe('여러 건 발급 경계값(ADR-059, ADR-063)', () => {
     const b = makeBatch([{ key: 'r1', line: 2, name: '새거래처', bizNo: BUYER, date: TODAY, item: '용역', supply: 1000, vat: 100, taxable: true, fileIssues: [] }], cps.slice(1), TODAY, 'b1');
     for (const name of ['거래처2', '새거래처']) editRow(b, b.rows[0], 'name', name, cps.slice(1));
     assert.deepEqual([b.rows[0].bizNo, b.rows[0].issues], [BUYER, []], '잘못 고쳤다가 되돌리면 파일의 번호로 돌아온다');
+  });
+
+  it('목록 화면의 이름과 부가세 규칙은 대화와 같다', () => {
+    const names = ['가나', '(주)가나', '㈜가나', '주식회사 가나', '가나 주식회사', '（주） 가나', '유한회사 가나', '(유)가나', '가나테크', '유한회사 가나테크', 'ABC', 'abc', '한빛 상사', '한빛상사', '(주)', ''];
+    const cps = names.map((name) => ({ name }));
+    for (const said of names) for (const list of [cps, cps.slice(1), cps.slice(6), cps.slice(9)]) assert.deepEqual(screenNamed(said, list), partiesNamed(said, list), said);
+    for (let supply = 1; supply < 3000; supply++) for (let vat = 0; vat < 310; vat++) if (vatFits(supply, vat) !== (splitOf(supply, vat) !== null)) assert.fail(`${supply} ${vat}`);
+  });
+
+  it('붙여 넣은 표: 법인 표기가 달라도 한 곳이면 찾고, 상호가 같은 곳이 둘이면 묻는다', () => {
+    const cps = [{ id: 'cp1', name: '유한회사 가나테크', bizNo: BUYER, item: '용역' }, { id: 'cp2', name: '(주)마루', bizNo: SUPPLIER.bizNo, item: '용역' }, { id: 'cp3', name: '유한회사 마루', bizNo: '1248100998', item: '용역' }];
+    const read = readBulkText(`거래처\t합계\n가나테크\t100,000\n(유)가나테크\t300,000\n주식회사 마루\t110,000\n마루\t110,000`, TODAY) as { rows: BulkRow[] };
+    const b = makeBatch(read.rows, cps, TODAY, 'b1');
+    const seen = [2, 3, 4, 5].map((line) => b.rows.find((r: { line: number }) => r.line === line));
+    assert.deepEqual(seen.map((r) => [r.cpId, r.supply + r.vat, r.issues]), [['cp1', 100_000, []], ['cp1', 300_000, []], ['cp2', 110_000, []], [null, 110_000, ['cp_ambiguous', 'item_missing']]]);
+    assert.deepEqual(statusTargets(read.rows, cps).sort(), [BUYER, SUPPLIER.bizNo].sort());
+    const sent = issueRowsFrom(JSON.stringify(issuePayload(b)), TODAY);
+    assert.equal(sent.ok && bulkRoute(sent.rows, TODAY), 'each');
+    assert.deepEqual(sent.ok && sent.rows.map((r) => splitOf(r.supply, r.vat)), [{ amount: 100_000, vat: 'included' }, { amount: 272_728, vat: 'separate' }, { amount: 100_000, vat: 'separate' }]);
   });
 
   it('목록 화면: 10건까지 체크된 줄은 main이 건별 길로 받는다(지난날, 영세율, 부가세 10% 아님은 뺀 채 시작)', () => {

@@ -10,6 +10,17 @@ export const nameCore = (name: string): string => normalizeForRedaction(name).re
 
 export const nameKey = (name: string): string => nameCore(name).replace(/ /g, '').toLowerCase();
 
+const FORM_SHORT: Record<string, string> = { 주식회사: '(주)', 유한회사: '(유)', 합자회사: '(합)', 사단법인: '(사)', 재단법인: '(재)' };
+const formsOf = (name: string): string => (normalizeForRedaction(name).replace(/\s/g, '').match(LEGAL_FORMS) ?? []).map((f) => FORM_SHORT[f] ?? f).sort().join();
+
+/** 표에 적은 이름이 가리키는 거래처들: 법인 표기까지 같은 곳, 없으면 상호가 같은 곳. 둘 이상이면 부르는 쪽이 묻는다. */
+export function partiesNamed<T extends { name: string }>(said: string, cps: readonly T[]): T[] {
+  const key = nameKey(said);
+  const hits = key ? cps.filter((c) => nameKey(c.name) === key) : [];
+  const exact = hits.filter((c) => formsOf(c.name) === formsOf(said));
+  return exact.length ? exact : hits;
+}
+
 /** 이름으로 고르게 띄우는 거래처 수의 끝. 이보다 많이 맞으면 상호를 더 묻는다. */
 export const CP_CHOICES_MAX = 8;
 

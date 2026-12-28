@@ -1,3 +1,4 @@
+import { parseKrw, splitVat } from '@sax/chat-core';
 import { parseCsvText } from './sandbox/csv.ts';
 import { emptyFlags, type Cell, type SheetOutput, type SheetTable } from './sandbox/sheet.ts';
 import { cellText, isTotalRow, roleOf, sheetWarnings, type RoleRule } from './table.ts';
@@ -125,53 +126,31 @@ export interface InvoiceBatchOptions {
 
 const MAX_ROWS = 5000;
 
-const DIGIT_UNIT: Record<string, number> = { 천: 1e3, 백: 1e2, 십: 10 };
-const GROUP_UNIT: Record<string, number> = { 억: 1e8, 만: 1e4 };
+const UNITS: Record<string, number> = { 십: 10, 백: 1e2, 천: 1e3, 만: 1e4, 억: 1e8 };
 
-/** 금액 칸 → 원. 숫자, "2,400,000원", "(3,000)", "330만원", "1억 2천만", "1.5억" */
+/**
+ * 금액 칸 → 원. 숫자, "2,400,000원", "(3,000)", "-330만원", "2400천원"은 여기서 읽고, 단위를 섞어 쓴 글은 대화와 같은 parseKrw가 읽는다.
+ * 단위 없이 끝난 한 자리("3만5")는 35,000인지 30,005인지 알 수 없어 읽지 않는다.
+ */
 export function parseAmountKo(raw: Cell | undefined): number | null {
   if (raw === null || raw === undefined || typeof raw === 'boolean') return null;
   const direct = parseWon(raw);
   if (direct !== null || typeof raw === 'number') return direct;
-  let s = normText(raw).replace(/[₩\\원\s,]/g, '').replace(/^KRW/i, '').replace(/정$/, '');
-  let neg = false;
-  if (s.startsWith('-')) {
-    neg = true;
-    s = s.slice(1);
+  const said = normText(raw).replace(/^(-?)(?:[₩\\]|KRW)/i, '$1').replace(/(원|[만억천백십].*)정$/, '$1');
+  if (!/\d/.test(said)) return /원$/.test(said) ? parseKrw(said) : null;
+  const s = said.replace(/\s|,(?!\d)|(?<!\d),/g, '');
+  const neg = s.startsWith('-');
+  const text = neg ? s.slice(1) : s;
+  const one = /^(\d[\d,]*(?:\.\d+)?)([천백십]?)([만억]?)원?$/.exec(text);
+  let n: number | null;
+  if (one && (one[2] || one[3])) {
+    const sum = Number(one[1]!.replace(/,/g, '')) * (UNITS[one[2]!] ?? 1) * (UNITS[one[3]!] ?? 1);
+    n = Math.abs(sum - Math.round(sum)) < 1e-6 && Number.isSafeInteger(Math.round(sum)) ? Math.round(sum) : null;
+  } else {
+    const grouped = text.replace(/\d{4,}(?=[십백천만억])/g, (v) => Number(v).toLocaleString('en-US'));
+    n = parseKrw(grouped) ?? (/\d{2,}$/.test(grouped) ? parseKrw(`${grouped}원`) : null);
   }
-  if (!s || !/[억만천백]/.test(s)) return null;
-  const re = /(\d+(?:\.\d+)?)([천백십])?([억만])?/y;
-  let sum = 0;
-  let group = 0;
-  let at = 0;
-  let lastDigit = Infinity;
-  let lastGroup = Infinity;
-  let lowest = Infinity;
-  while (at < s.length) {
-    re.lastIndex = at;
-    const m = re.exec(s);
-    if (!m) return null;
-    const digit = m[2] ? DIGIT_UNIT[m[2]]! : 1;
-    const value = Number(m[1]) * digit;
-    if (digit >= lastDigit || value >= lastDigit) return null;
-    lastDigit = digit;
-    group += value;
-    if (m[3]) {
-      const unit = GROUP_UNIT[m[3]]!;
-      if (unit > lastGroup || group * unit >= (unit === lastGroup ? lowest * unit : lastGroup)) return null;
-      lastGroup = unit;
-      lowest = digit;
-      sum += group * unit;
-      group = 0;
-      lastDigit = Infinity;
-    }
-    at = re.lastIndex;
-  }
-  if (group >= lastGroup) return null;
-  sum += group;
-  const n = Math.round(sum);
-  if (Math.abs(n - sum) > 1e-6 || !Number.isSafeInteger(n)) return null;
-  return neg ? -n : n;
+  return n !== null && neg ? -n : n;
 }
 
 const nearestYear = (today: string, m: number, d: number): string | null => {
@@ -260,6 +239,7 @@ function detectHeader(out: SheetOutput): { best: Found | null; others: number } 
   return { best, others: Math.max(0, matched - 1) };
 }
 
+const hasFigure = (c: Cell | undefined): boolean => /\d/.test(cellText(c)) && parseAmountKo(c) !== null;
 const near = (a: number, b: number, tol = 1) => Math.abs(a - b) <= tol;
 
 /** 머리글 줄이 없는 표: 칸의 내용으로 열을 짐작한다(사업자번호 꼴, 날짜 꼴, 숫자, 글자). */
@@ -274,7 +254,7 @@ function inferColumns(out: SheetOutput, today: string): Found | null {
     for (let i = 0; i < width; i++) {
       if (share(i, looksBizNo) >= 0.6) kind.push('biz');
       else if (share(i, (c) => (typeof c === 'string' || (typeof c === 'number' && c >= 20000101 && c <= 20991231)) && parseInvoiceDate(c, today) !== null) >= 0.6) kind.push('date');
-      else if (share(i, (c) => parseAmountKo(c) !== null) >= 0.6) kind.push('num');
+      else if (share(i, hasFigure) >= 0.6) kind.push('num');
       else if (share(i, (c) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cellText(c ?? null).trim())) >= 0.6) kind.push('email');
       else if (share(i, (c) => typeof c === 'string' && c.trim() !== '') >= 0.6) kind.push('text');
       else kind.push(null);
@@ -342,7 +322,7 @@ function inferColumns(out: SheetOutput, today: string): Found | null {
       }
     }
     if (!done) put('amount', nums[nums.length - 1]);
-    const first = sheet.rows.findIndex((row) => nums.some((i) => parseAmountKo(row[i]) !== null));
+    const first = sheet.rows.findIndex((row) => nums.some((i) => hasFigure(row[i])));
     return { sheet, headerRow: first - 1, columns, lineCols: [], inferred: true };
   }
   return null;
@@ -454,7 +434,8 @@ export function parseInvoiceBatch(out: SheetOutput, opts: InvoiceBatchOptions): 
     } else if (total0 !== null) {
       if (vat !== null) supply = total0 - vat;
       else {
-        supply = Math.round(total0 / 1.1);
+        const v = splitVat(Math.abs(total0), 'included');
+        supply = total0 < 0 ? -v.supply : v.supply;
         vat = total0 - supply;
       }
       total = total0;

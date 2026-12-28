@@ -26,7 +26,8 @@ describe('여러 건 발급 표 읽기(ADR-059)', () => {
     assert.equal(parseAmountKo('1억 2천만'), 120000000);
     assert.equal(parseAmountKo('1.5억'), 150000000);
     assert.equal(parseAmountKo('3백만'), 3000000);
-    assert.equal(parseAmountKo('만 3천'), null);
+    for (const [s, n] of [['만 3천', 13_000], ['1억2천', 120_000_000], ['10만오천원', 105_000], ['삼백만원', 3_000_000], ['240만원정', 2_400_000], ['-330만원', -3_300_000], ['2400천원', 2_400_000], ['100000만원', 1_000_000_000], ['1억2,000원', 100_002_000], ['5만900', 50_900]] as const) assert.equal(parseAmountKo(s), n, s);
+    for (const s of ['3만5', '1억2천원', '삼백만', '30정']) assert.equal(parseAmountKo(s), null, `${s}: 한 가지로 읽히지 않으면 묻는다`);
     assert.equal(parseAmountKo('(3,000)'), -3000);
     assert.equal(parseAmountKo('자재 납품'), null);
     assert.equal(parseAmountKo('만'), null);
@@ -65,6 +66,8 @@ describe('여러 건 발급 표 읽기(ADR-059)', () => {
     const a = parseInvoiceBatch(await xlsx([['상호', '청구금액(VAT포함)'], ['나래소프트', 990000], ['다온식품', '13,695,000원']]), { today: TODAY });
     assert.deepEqual(a.rows.map((r) => [r.supply, r.vat, r.total, r.date, r.dateSource]), [[900000, 90000, 990000, TODAY, 'default'], [12450000, 1245000, 13695000, TODAY, 'default']]);
     assert.equal(a.amountBasis, 'total');
+    const c = parseInvoiceText('상호\t합계\n나래소프트\t300,000\n다온식품\t100,000\n반품\t-300,000', { today: TODAY });
+    assert.deepEqual(c.rows.map((r) => [r.supply, r.vat]), [[272_728, 27_272], [90_909, 9_091], [-272_728, -27_272]]);
     const b = parseInvoiceBatch(await xlsx([['업체', '금액'], ['나래소프트', '90만원']]), { today: TODAY });
     assert.deepEqual([b.rows[0]!.supply, b.rows[0]!.vat, b.rows[0]!.total], [900000, 90000, 990000]);
     assert.equal(b.amountBasis, 'assumed_supply');

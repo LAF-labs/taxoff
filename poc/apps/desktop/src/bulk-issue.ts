@@ -1,4 +1,4 @@
-import { isIsoDay, splitVat } from '@sax/chat-core';
+import { isIsoDay, partiesNamed, splitOf, splitVat } from '@sax/chat-core';
 import { isValidBizNo } from '@sax/db';
 import { againDraft, type IssuedInvoice } from './board.ts';
 import { INVOICE_ROLES, parseInvoiceBatch, parseInvoiceText, sniffFormat, type InvoiceBatchParse, type InvoiceDraftRow, type InvoiceMapping, type SheetOutput } from '@sax/docparse';
@@ -162,14 +162,12 @@ export function issueRowsFrom(json: string, today: string): { ok: true; rows: Is
 
 /**
  * 홈택스 길 고르기(결정 1). 사장님은 고르지 않는다. 건별 화면은 작성일이 오늘이고(건별 플레이북이 작성일을 바꾸지 않는다),
- * 과세이며 부가세가 공급가액의 10%(원 아래 버림)인 건만 낼 수 있다. 10건 이하이고 모두 그러면 건별 묶음 승인, 아니면 홈택스 일괄발급이다.
+ * 과세이며 부가세가 공급가액의 10%(원 아래 버림)이거나 부가세 포함 금액을 나눈 값(splitOf)인 건만 낼 수 있다. 10건 이하이고 모두 그러면 건별 묶음 승인, 아니면 홈택스 일괄발급이다.
  */
 export function bulkRoute(rows: readonly IssueRow[], today: string): 'each' | 'sheet' {
   if (rows.length > EACH_MAX) return 'sheet';
-  return rows.every((r) => r.date === today && r.taxable && r.vat === Math.floor(r.supply / 10)) ? 'each' : 'sheet';
+  return rows.every((r) => r.date === today && r.taxable && splitOf(r.supply, r.vat) !== null) ? 'each' : 'sheet';
 }
-
-const compactName = (s: string) => s.replace(/\s+/g, '').replace(/\(주\)|㈜|주식회사/g, '').toLowerCase();
 
 /** 휴폐업 조회할 번호: 파일에 있는 번호와, 이름으로 거래처 목록에 맞는 곳의 번호(렌더러의 matchParty와 같은 규칙). */
 export function statusTargets(rows: readonly BulkRow[], cps: ReadonlyArray<{ name: string; bizNo: string }>): string[] {
@@ -177,9 +175,8 @@ export function statusTargets(rows: readonly BulkRow[], cps: ReadonlyArray<{ nam
   for (const r of rows) {
     if (r.bizNo) out.add(r.bizNo);
     else {
-      const k = compactName(r.name);
-      const hits = k ? cps.filter((c) => compactName(c.name) === k && c.bizNo) : [];
-      if (hits.length === 1) out.add(hits[0]!.bizNo);
+      const [hit, more] = partiesNamed(r.name, cps);
+      if (hit?.bizNo && !more) out.add(hit.bizNo);
     }
   }
   return [...out].filter(bizOk);

@@ -38,15 +38,27 @@ const CLEARS = {
 const ORDER = Object.keys(REASON);
 const FILE_KEEP = new Set(['bizno_invalid', 'bizno_not_business', 'duplicate_in_file', 'party_filled_down', 'amount_mismatch']);
 
-const compact = (s) => String(s ?? '').replace(/\s+/g, '').replace(/\(주\)|㈜|주식회사/g, '').toLowerCase();
+/** 화면은 패키지를 불러오지 못해 chat-core의 이름과 부가세 규칙(names.ts partiesNamed, fill.ts splitOf)을 옮겨 적는다. bulk-rows 시험이 둘을 대조한다. */
+const LEGAL_FORMS = /주식회사|유한책임회사|유한회사|합자회사|합명회사|영농조합법인|농업회사법인|영어조합법인|어업회사법인|사회적협동조합|협동조합|사회복지법인|의료법인|사단법인|재단법인|\((?:주|유|합|사|재)\)/gu;
+const FORM_SHORT = { 주식회사: '(주)', 유한회사: '(유)', 합자회사: '(합)', 사단법인: '(사)', 재단법인: '(재)' };
+const plain = (s) => String(s ?? '').normalize('NFKC').replace(/[\p{Default_Ignorable_Code_Point}\p{Cf}]/gu, '').replace(/[‐-―−﹘﹣－]/g, '-');
+const nameKey = (s) => plain(s).replace(LEGAL_FORMS, ' ').replace(/\s+/g, '').toLowerCase();
+const formsOf = (s) => (plain(s).replace(/\s/g, '').match(LEGAL_FORMS) ?? []).map((f) => FORM_SHORT[f] ?? f).sort().join();
+export function partiesNamed(said, cps) {
+  const key = nameKey(said);
+  const hits = key ? cps.filter((c) => nameKey(c.name) === key) : [];
+  const exact = hits.filter((c) => formsOf(c.name) === formsOf(said));
+  return exact.length ? exact : hits;
+}
 export const vatOf = (supply) => (supply == null ? null : Math.floor(supply / 10));
+/** 공급가액의 10%(원 아래 버림)이거나, 부가세 포함 금액(100,000원 = 90,909 + 9,091)을 나눈 값이다 */
+export const vatFits = (supply, vat) => vat === vatOf(supply) || (supply % 10 === 9 && vat === vatOf(supply) + 1);
 
 /** 거래처 목록과 맞춘다: 파일 번호(이름을 다른 거래처로 고치지 않았으면) → 같은 이름 한 곳 → 여럿이면 확인 */
 export function matchParty(row, cps) {
   if (row.fileBizNo && !row.renamed) return { bizNo: row.fileBizNo, cpId: cps.find((c) => c.bizNo === row.fileBizNo)?.id ?? null, issue: null };
-  const key = compact(row.name);
-  if (!key) return { bizNo: null, cpId: null, issue: 'party_missing' };
-  const hits = cps.filter((c) => compact(c.name) === key);
+  if (!nameKey(row.name)) return { bizNo: null, cpId: null, issue: 'party_missing' };
+  const hits = partiesNamed(row.name, cps);
   if (hits.length === 1) return { bizNo: hits[0].bizNo || null, cpId: hits[0].id, issue: hits[0].bizNo ? null : 'bizno_missing' };
   if (hits.length > 1) return { bizNo: null, cpId: null, issue: 'cp_ambiguous' };
   return { bizNo: null, cpId: null, issue: 'bizno_missing' };
@@ -73,7 +85,7 @@ export function rowIssues(row, cps, today, status = {}) {
   if (row.supply == null) out.add('amount_missing');
   else if (row.supply === 0) out.add('amount_zero');
   else if (row.supply < 0) out.add('amount_negative');
-  else if (row.taxable && row.vat !== vatOf(row.supply)) out.add('vat_unusual');
+  else if (row.taxable && !vatFits(row.supply, row.vat)) out.add('vat_unusual');
   if (!row.taxable) out.add('zero_rate');
   if (!row.date) out.add('date_invalid');
   else if (row.date > today) out.add('date_future');
@@ -101,7 +113,8 @@ export function editRow(batch, row, field, value, cps) {
   for (const c of CLEARS[field] ?? []) row.fileIssues = row.fileIssues.filter((x) => x !== c);
   if (field === 'name') {
     row.name = String(value).trim();
-    row.renamed = compact(row.name) !== compact(row.fileName) && !!matchParty({ name: row.name }, cps).bizNo;
+    const to = matchParty({ name: row.name }, cps);
+    row.renamed = !!to.bizNo && to.cpId !== matchParty({ name: row.fileName }, cps).cpId;
   } else if (field === 'item') {
     row.item = String(value).trim();
     row.itemOfCp = null;
@@ -135,7 +148,7 @@ export function summary(batch) {
   const largest = on.reduce((m, r) => (m && (totalOf(m) ?? 0) >= (totalOf(r) ?? 0) ? m : r), null);
   return {
     ready: on.length,
-    parties: new Set(on.map((r) => r.bizNo ?? compact(r.name))).size,
+    parties: new Set(on.map((r) => r.bizNo ?? nameKey(r.name))).size,
     supply: on.reduce((s, r) => s + (r.supply ?? 0), 0),
     vat: on.reduce((s, r) => s + (r.vat ?? 0), 0),
     total: on.reduce((s, r) => s + (totalOf(r) ?? 0), 0),
