@@ -133,7 +133,7 @@ describe('앱이 꺼졌다 켜진 뒤 이어하기', () => {
       const after = make();
       const first = after.restore((await reopened(before.list())).items);
       assert.deepEqual([first?.supply, after.list().map((r) => [r.supply, r.resumedFrom ?? null])], busy ? [200_000, [[400_000, null], [200_000, first?.resumedFrom]]] : [400_000, [[400_000, held.id]]]);
-      assert.deepEqual((await reopened([{ ...held, maintenance: { until: '12:45', restartedAs: 'r2' } }])).items, [], '이미 다시 시작한 건은 되살리지 않는다');
+      assert.deepEqual((await reopened([{ ...held, maintenance: { until: '12:45' }, restartedAs: 'r2' }])).items, [], '이미 다시 시작한 건은 되살리지 않는다');
     }
   });
 

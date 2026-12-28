@@ -60,7 +60,7 @@ interface ResumePort {
 }
 
 const running = (r: RunView) => ['preparing', 'turn', 'waiting', 'issuing'].includes(r.status);
-const waitsMaintenance = (r: RunView) => r.status === 'attention' && !!r.maintenance?.until && !r.maintenance.restartedAs && !r.inDoubt && !r.batch;
+const waitsMaintenance = (r: RunView) => r.status === 'attention' && !!r.maintenance?.until && !r.restartedAs && !r.inDoubt && !r.batch;
 
 export function pendingWork(
   list: RunView[],
