@@ -281,12 +281,16 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     }
     await refresh();
   }
+  const importedText = (r) => {
+    const already = r.merged + r.purchase - r.purchaseCreated;
+    return [`새로 ${r.created + r.purchaseCreated}건을 더했어요`, already ? `${already}건은 이미 있었어요` : null].filter(Boolean).join('. ');
+  };
   async function pickInvoices() {
     try {
       const r = await call('bank.pickInvoices');
       if (!r) return;
       if (!r.ok) tell('발급 목록 칸(작성일자/승인번호/합계금액)을 찾지 못했어요. 홈택스 [내려받기] 파일인지 확인해 주세요.', { bad: true });
-      else tell(`세금계산서 ${r.rows}건을 읽었어요.`, { extra: [`새로 ${r.created}건을 더했어요`, r.merged ? `${r.merged}건은 이미 있었어요` : null, r.purchase ? `매입 ${r.purchase}건은 아직 받지 않아요` : null].filter(Boolean).join('. ') });
+      else tell(`세금계산서 ${r.rows}건을 읽었어요.`, { extra: importedText(r) });
     } catch (e) {
       fail(e);
     }

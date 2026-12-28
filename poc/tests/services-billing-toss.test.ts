@@ -4,6 +4,7 @@ import type { Server } from 'node:http';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { Logger, TokenIssuer, TokenVerifier, createServer, ed25519RawPublic, listen, migrate, openSqlite, type Sql } from '../services/shared/src/index.ts';
 import { AccountService, BILLING, MIGRATIONS_DIR, MockBillingGateway, MockMailSender, TossPaymentGateway, accountRouter, addMonthKst, buildAccount, tossEndpointAllowed } from '../services/account/src/index.ts';
+import { kstDateLabel } from '../services/account/src/pg-toss.ts';
 import { Clock, D, H, client, edKey, internalAuth } from './services-kit.ts';
 import { MockPassProvider, type PassProvider } from '../services/account/src/pass.ts';
 import { SmsPassProvider, reviewLoginHash } from '../services/account/src/pass-sms.ts';
@@ -223,7 +224,7 @@ describe('카드 정기결제(빌링키 PG)', () => {
     const due = (await st(e, ref)).renewAt as number;
     await e.svc.cancelSubscription({ accountId });
     const second = await subscribe(e, s);
-    assert.ok(second.done.text.includes('구독 중이에요'));
+    assert.ok(second.done.text.includes(`${kstDateLabel(due).slice(6)}부터 매월 19,900원이 결제돼요.`), second.done.text);
     assert.deepEqual(await st(e, second.ref), { status: 'active', renewAt: due });
     assert.equal(e.pg.charges.length, 1);
 
@@ -237,7 +238,7 @@ describe('카드 정기결제(빌링키 PG)', () => {
     assert.equal((await card()).status, 202);
     e.clock.advance(20 * 60_000);
     e.pg.nextLookup.push({ state: 'paid', paymentKey: 'pay_renewal' });
-    assert.ok((await card()).text.includes('구독 중이에요'));
+    assert.ok((await card()).text.includes('카드를 등록했어요'));
     assert.deepEqual(await st(e, third), { status: 'active', renewAt: addMonthKst(due) });
     assert.equal(e.pg.charges.length, 2);
     e.clock.t = addMonthKst(due) + 1;
