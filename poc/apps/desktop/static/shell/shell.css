@@ -452,6 +452,7 @@ body[data-platform='darwin'] .onb-top { padding-left: 92px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .onb *, .onb *::before, .onb *::after { animation: none !important; transition: none !important; }
+  .onb .k-pend { visibility: hidden; }
 }
 .sx-meta.is-attention { color: var(--attention); }
 .sx-card .sx-replies { max-width: none; margin-top: 0; }

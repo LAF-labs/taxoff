@@ -242,9 +242,9 @@ const invoiceLine = (ms: Array<{ v: number; known: boolean }>): Line => {
   const l = line(ms.map((m) => (m.known || m.v !== 0 ? m.v : null)));
   return { amount: l.amount, partial: l.partial || (l.amount !== null && ms.some((m) => !m.known)) };
 };
-const cardSalesLine = (a: Array<CashFlowMonth['accrual']>): Line => {
-  const l = line(a.map((x) => x.cardSales));
-  return { amount: l.amount, partial: l.partial || (l.amount !== null && a.some((x) => !x.cardSalesKnown)) };
+const receivedLine = (ms: Array<{ v: number | null; known: boolean }>): Line => {
+  const l = line(ms.map((m) => m.v));
+  return { amount: l.amount, partial: l.partial || (l.amount !== null && ms.some((m) => !m.known)) };
 };
 const totalOf = (lines: Line[], strict: Line[]): Line => {
   if (strict.every((l) => l.amount === null) && lines.every((l) => !l.amount)) return { amount: null, partial: false };
@@ -255,12 +255,12 @@ const totalOf = (lines: Line[], strict: Line[]): Line => {
 function monthLines(ms: CashFlowMonth[], exempt: boolean): { sales: ReportSales; purchase: ReportPurchase; bank: ReportBank } {
   const a = ms.map((m) => m.accrual);
   const sInv = invoiceLine(a.map((x) => ({ v: x.salesInvoices, known: x.invoicesKnown.sale })));
-  const sCr = line(a.map((x) => x.cashReceiptsIn));
-  const sCard = cardSalesLine(a);
+  const sCr = receivedLine(a.map((x) => ({ v: x.cashReceiptsIn, known: x.cashReceiptsKnown.in })));
+  const sCard = receivedLine(a.map((x) => ({ v: x.cardSales, known: x.cardSalesKnown })));
   const sCash = optional(a.map((x) => x.cashSales));
   const pInv = invoiceLine(a.map((x) => ({ v: x.purchaseInvoices, known: x.invoicesKnown.purchase })));
   const pCard = line(a.map((x) => x.card));
-  const pCr = line(a.map((x) => x.cashReceiptsOut));
+  const pCr = receivedLine(a.map((x) => ({ v: x.cashReceiptsOut, known: x.cashReceiptsKnown.out })));
   const pRec = line(a.map((x) => x.receipts));
   const pPay = optional(a.map((x) => x.payroll));
   const cin = ms.reduce((s, m) => s + m.cash.in.total, 0);
@@ -275,9 +275,10 @@ function monthLines(ms: CashFlowMonth[], exempt: boolean): { sales: ReportSales;
 
 type Side = 'sales' | 'purchase';
 
-const DAILY_KNOWN: Record<Side, Array<(a: CashFlowMonth['accrual']) => boolean>> = {
-  sales: [(a) => a.invoicesKnown.sale, (a) => a.cashReceiptsIn !== null],
-  purchase: [(a) => a.invoicesKnown.purchase, (a) => a.cashReceiptsOut !== null],
+const wholeOrNone = (known: boolean, amount: number | null) => (known || amount === null ? known : null);
+const DAILY_KNOWN: Record<Side, Array<(a: CashFlowMonth['accrual']) => boolean | null>> = {
+  sales: [(a) => a.invoicesKnown.sale, (a) => wholeOrNone(a.cashReceiptsKnown.in, a.cashReceiptsIn)],
+  purchase: [(a) => a.invoicesKnown.purchase, (a) => wholeOrNone(a.cashReceiptsKnown.out, a.cashReceiptsOut)],
 };
 const CARD: Record<Side, { known: (a: CashFlowMonth['accrual']) => boolean; amount: (a: CashFlowMonth['accrual']) => number | null }> = {
   sales: { known: (a) => a.cardSalesKnown, amount: (a) => a.cardSales },
@@ -295,7 +296,7 @@ function comparison(pairs: ReturnType<typeof pairMonths>, side: Side): { compara
   const rest = pairs.filter((p) => !cardless.includes(p));
   return {
     cardless: new Set(cardless.map((p) => p.prev.month)),
-    comparable: pairs.every((p) => DAILY_KNOWN[side].every((known) => known(p.prev.accrual) === known(p.cur.accrual))) && rest.every((p) => card.known(p.prev.accrual) === card.known(p.cur.accrual)),
+    comparable: pairs.every((p) => DAILY_KNOWN[side].every((known) => known(p.cur.accrual) !== null && known(p.prev.accrual) === known(p.cur.accrual))) && rest.every((p) => card.known(p.prev.accrual) === card.known(p.cur.accrual)),
   };
 }
 
@@ -475,8 +476,8 @@ function vatEstimate(input: ReportInput, cfMonth: (m: string) => CashFlowMonth, 
   };
   const receipts = (side: 'in' | 'out') => (input.cashReceipts ?? []).filter((c) => c.side === side).map((c) => ({ ...c, vat: c.tax }));
   const card = taxOf(knownUpTo((a) => a.card !== null), input.cardTxns.filter((c) => !c.onInvoice));
-  const cashReceipts = taxOf(knownUpTo((a) => a.cashReceiptsOut !== null), receipts('out').filter((c) => !c.onInvoice));
-  const cashReceiptsIn = taxOf(knownUpTo((a) => a.cashReceiptsIn !== null), receipts('in'), true);
+  const cashReceipts = taxOf(knownUpTo((a) => a.cashReceiptsKnown.out), receipts('out').filter((c) => !c.onInvoice));
+  const cashReceiptsIn = taxOf(knownUpTo((a) => a.cashReceiptsKnown.in), receipts('in'), true);
   const cardSalesEnd = knownUpTo((a) => a.cardSalesKnown);
   const cardSales = taxOf(cardSalesEnd, (input.cardSales ?? []).map((c) => ({ day: `${c.month}-01`, vat: Math.round(c.amount / 11) })), true);
   const cash = input.cashSales.filter((c) => within(c.day));
@@ -485,12 +486,12 @@ function vatEstimate(input: ReportInput, cfMonth: (m: string) => CashFlowMonth, 
   const saleSide = [
     channel('sale_invoice', sale !== null, (a) => a.invoicesKnown.sale),
     channel('card_sales', cardSales.through === through, (a) => a.cardSalesKnown),
-    channel('cash_receipt_in', cashReceiptsIn.through === through, (a) => a.cashReceiptsIn !== null),
+    channel('cash_receipt_in', cashReceiptsIn.through === through, (a) => a.cashReceiptsKnown.in),
   ];
   const purchaseSide = [
     channel('purchase_invoice', purchase !== null, (a) => a.invoicesKnown.purchase),
     channel('business_card', card.through === through, (a) => a.card !== null),
-    channel('cash_receipt_out', cashReceipts.through === through, (a) => a.cashReceiptsOut !== null),
+    channel('cash_receipt_out', cashReceipts.through === through, (a) => a.cashReceiptsKnown.out),
   ];
   const periodEndArrivals = (side: typeof saleSide) =>
     through < to ? side.map(({ kind }) => ({ kind, day: arrivalOn(kind, p.lastM, input.today) })).filter((a) => a.day !== null) : [];

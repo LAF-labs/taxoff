@@ -9,7 +9,7 @@ const WORDS = `${DIGIT_WORDS}십백천만억조`;
 const FIGURE = '\\d[\\d,.]*\\d|\\d';
 
 /** "이 백만원"(이 돈인지 200만인지), "칠 백만원"(칠 값인지 700만인지), "십일 만원"(날짜인지 11만인지), "12 백만원"(12번지 뒤 백만원인지 1,200만인지)은 어느 쪽인지 알 수 없다 */
-const TWO_READINGS = /^(?:[이칠]|[이삼]?십일) (?=[십백천만억])|^\d{2,} [십백천]/u;
+const TWO_READINGS = /^(?:[이칠]|[이삼]?십일) (?=[십백천만억])|^\d[\d,]+ [십백천]/u;
 
 /** "12.5 백만원"(12월 5일에 100만인지 1,250만인지) */
 const DATE_OR_FIGURE = /^(?:0?[1-9]|1[0-2])\.(?:0?[1-9]|[12]\d|3[01]) [십백천]/u;
@@ -76,7 +76,7 @@ function valueOf(whole: string): number | null {
   }
   if ((num ?? 0) >= below) return null;
   let tail = section + (num ?? 0);
-  if (tail && bigBelow === BIG['만'] && !won && section === 0 && tail < 1000) return null;
+  if (tail && bigBelow !== Infinity && !won && tail < (section === 0 ? 1000 : 100)) return null;
   if (tail && bigBelow > BIG['만']! && bigBelow !== Infinity && !(won && atoms.at(-1)!.includes(','))) {
     if (won) return null;
     tail *= bigBelow / 1e4;
@@ -88,8 +88,8 @@ function valueOf(whole: string): number | null {
 }
 
 const RUN = new RegExp(`(?:${FIGURE}|[${WORDS}])(?: ?(?:${FIGURE}|[${WORDS}]))*(?: ?원)?`, 'gu');
-const COUNTED = new RegExp(`(?<![\\d,.])(?:\\d+|[${WORDS}]+) ?(?:${AMOUNT_COUNTER}|(?:박스|세트|매|병|통|포|롤|톤|호|층)(?:$|[^가-힣]|${AMOUNT_TAIL}))`, 'gu');
-const DAY = /(?<!\d)\d{1,4} ?(?:년|월|일(?!\d))|(?<![가-힣\d])[이삼]?십[일이삼사오육칠팔구]일(?= )|(?<![가-힣\d])[이삼]?십일(?= [\d일이삼사오육칠팔구])/gu;
+const COUNTED = new RegExp(`(?<![\\d,.])(?:(?:\\d{1,3}|(?<![만억] ?)\\d+|[${WORDS}]+) ?${AMOUNT_COUNTER}|(?:\\d+|[${WORDS}]+) ?(?:${AMOUNT_COUNTER}|박스|세트|매|병|통|포|롤|톤|호|층)(?:$|[^가-힣]|${AMOUNT_TAIL}))`, 'gu');
+const DAY = /(?<!\d|\d[.,](?=\d{3}(?!\d)))(?:(?:19|20)\d{2} ?년|\d{1,3} ?(?:년|월|일(?!\d)))|(?<![가-힣\d])(?:[영공일이삼사오육칠팔구십백천]{1,7}년|(?:십[일이]?|[일이삼사오육칠팔구])월|[이삼]?십[일이삼사오육칠팔구]일|[이삼]?십일(?=자|부로| [\d일이삼사오육칠팔구]))/gu;
 /** 금액과 띄어 쓴 날짜("12/5 300만원", "26.12.5 백만원"). "12.5 백만원"처럼 점 하나로 붙여 쓴 것은 12.5백만일 수도 있어 빼고, "10-20 만원"처럼 단위가 이어지는 수도 뺀다 */
 const SHORT_DATE = /(?<![A-Za-z\d./,-])(?<![\d./,-] )(?:(?:\d{4}|\d{2}) ?([./-]) ?(?:0?[1-9]|1[0-2]) ?\1|(?:0?[1-9]|1[0-2])(?:[/-]|\. ?(?=\d{1,2} \d)|\. )) ?(?:0?[1-9]|[12]\d|3[01])\.?(?= )(?! ?(?:[만억조원]|[십백천]+원))/gu;
 /** 날짜나 범위에 붙어 어디부터 금액인지 알 수 없는 앞 수와, 단위 없이 말한 보증금("12/5300만원", "10~20만원", "300에 30만원") */
