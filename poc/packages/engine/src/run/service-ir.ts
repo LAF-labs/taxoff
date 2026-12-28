@@ -179,6 +179,8 @@ const NO_DETAIL = '-';
 const addressVars = (a: CertAddress, settled: boolean) => ({ addressSearch: a.search, addressRoad: settled ? a.road : '', addressDetail: settled ? a.detail || NO_DETAIL : '' });
 type HandoffCommand = 'resume' | 'manual' | 'stop' | 'cap' | 'halted';
 const LISTED_SINCE = 'verify.listed_since';
+/** 승인 게이트의 발급목록 조회(읽기만 한다)가 실패하면 다시 읽는 횟수. 그래도 못 읽으면 verify.baseline_missing으로 넘긴다. */
+const BASELINE_RETRIES = 2;
 
 export interface IrRunResult {
   status: RunStatus;
@@ -842,7 +844,8 @@ export class IrRun {
     };
 
     const gateBaseline = async (g: StepOf<'gate'>, signal: AbortSignal): Promise<ActResult> => {
-      const result = await takeBaseline(verifyDeps, ir, g, signal);
+      let result = await takeBaseline(verifyDeps, ir, g, signal);
+      for (let again = 0; again < BASELINE_RETRIES && !result.ok && result.code === 'verify.baseline_missing' && !signal.aborted; again++) result = await takeBaseline(verifyDeps, ir, g, signal);
       if (!result.ok) return result;
       i.baselineFinished?.();
       if (!sole || !soleVerify || !book.baseline(soleVerify.id)) return result;

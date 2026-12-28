@@ -86,7 +86,8 @@ export function handoffTurn(phase: Phase, code: string | undefined, auth?: strin
   if (byCode && phase === 'login') return { kind: 'login', ...byCode, ...(byCode.note.includes('[다 했어요]') ? { note: HANDOFF_LOGIN.note } : {}) };
   if (byCode) return { kind: 'other', ...byCode };
   if (phase === 'login') return { kind: 'login', ...HANDOFF_LOGIN };
-  return { kind: 'other', text: `'${labels[PHASES.indexOf(phase)] ?? ''}'는 홈택스 창에서 직접 해 주세요`, note: code && NOTE[code] && !/아무것도 발급하지 않았어요/.test(NOTE[code]!) ? NOTE[code]! : HANDOFF_HINT };
+  const label = labels[PHASES.indexOf(phase)] ?? '';
+  return { kind: 'other', text: `'${label}'${(label.charCodeAt(label.length - 1) - 0xac00) % 28 > 0 ? '은' : '는'} 홈택스 창에서 직접 해 주세요`, note: code && NOTE[code] && !/아무것도 발급하지 않았어요/.test(NOTE[code]!) ? NOTE[code]! : HANDOFF_HINT };
 }
 
 type EngineEvent =
