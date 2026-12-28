@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
 import { createHash, createPrivateKey, createPublicKey, randomBytes, sign } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
+import http from 'node:http';
+import { createRequire } from 'node:module';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { after, describe, it } from 'node:test';
+import { after, describe, it, type TestContext } from 'node:test';
 import { jcs, type FeedInfo, type LogHeadMark, type ReleaseManifest, type Revocation, type Transparency, type TrustRoot, type VerifiedRelease } from '../packages/updater/src/index.ts';
-import { electronInstaller, feedUrl, type AppUpdaterLike } from '../apps/desktop/src/update-electron.ts';
+import { electronInstaller, feedUrl, type AppUpdaterLike, type ProviderBase } from '../apps/desktop/src/update-electron.ts';
 import { pickInstaller, startUpdateHost, updatePolicy, UpdaterStateFile, type UpdateHostOptions, type UpdateInstaller } from '../apps/desktop/src/update-host.ts';
 
 const PKCS8_ED25519 = Buffer.from('302e020100300506032b657004220420', 'hex');
@@ -82,6 +86,8 @@ function rig(over: Partial<UpdateHostOptions> = {}, stateDir = dir()): Rig {
       calls.push(`discard:${path.basename(f)}`);
       fs.rmSync(f, { force: true });
     },
+    setAside: async () => async () => {},
+    tidy: async () => {},
     install() {
       calls.push('install');
     },
@@ -397,6 +403,17 @@ describe('update-host: 배선 순서 1~5', () => {
     assert.equal(r2.stale, 0);
   });
 
+  it('받아 둔 판이 기다리는 동안에도 확인하므로, 오래 기다려도 "확인하지 못했어요" 알림이 뜨지 않는다', async () => {
+    const r = rig();
+    const h = startUpdateHost(r.opts);
+    await h.check();
+    r.now.t = NOW + 15 * DAY;
+    r.set({ doc: manifest('1.2.0', { issuedAt: new Date(r.now.t - DAY).toISOString(), expiresAt: new Date(r.now.t + DAY).toISOString() }) });
+    assert.deepEqual(await h.check(), { result: 'downloaded', installed: false });
+    assert.equal(r.stale, 0);
+    assert.equal(r.calls.filter((c) => c === 'download').length, 1);
+  });
+
   it('로그에는 결과·코드만(버전·경로·설치 id 없음)', async () => {
     const r = rig();
     r.set({ bytes: Buffer.alloc(3) });
@@ -542,6 +559,105 @@ describe('update-electron: electron-updater 어댑터', () => {
     assert.ok(!fs.existsSync(f));
     await ins.discard(f);
   });
+});
+
+describe('받아 둔 1.2.0이 있는데 1.3.0이 나왔을 때(진짜 electron-updater, 가짜 서버와 Squirrel)', () => {
+  const lib = createRequire(createRequire(path.join(import.meta.dirname, '../apps/desktop/package.json')).resolve('electron-updater'));
+  const squirrel = Object.assign(new EventEmitter(), { feed: { url: '', headers: {} }, staged: '', setFeedURL: (f: { url: string; headers: Record<string, string> }) => void (squirrel.feed = f), checkForUpdates: () => {}, quitAndInstall: () => {} });
+  const electron = lib.resolve('electron');
+  lib.cache[electron] = { id: electron, filename: electron, loaded: true, exports: { autoUpdater: squirrel, net: { request: (o: http.RequestOptions) => http.request(o) }, session: { fromPartition: () => ({}) } } } as never;
+  const { NsisUpdater, MacUpdater, Provider } = lib('./main.js') as Record<'NsisUpdater' | 'MacUpdater', new (feed: null, app: object) => AppUpdaterLike & { closeServerIfExists?(): void }> & { Provider: ProviderBase };
+  const { ElectronHttpExecutor } = lib('./electronHttpExecutor.js') as { ElectronHttpExecutor: new () => object };
+  type Trouble = 'cut' | 'wrong' | 'missing' | 'hang';
+
+  const bytesOf = (file: string) => Buffer.from(`${file}\n`.repeat(4000));
+  const release = (version: string) => manifest(version, { files: [`App-${version}.zip`, `App-Setup-${version}.exe`].map((url) => ({ url, sha512: sha512(bytesOf(url)), size: bytesOf(url).length })) });
+
+  const open = async (t: TestContext, platform: 'win32' | 'darwin', trouble?: Trouble) => {
+    const root = dir();
+    const asked: string[] = [];
+    const installed: string[] = [];
+    const server = http.createServer((q, res) => {
+      const file = path.basename(q.url!);
+      const body = bytesOf(file);
+      const how = file.includes('1.3.0') ? trouble : undefined;
+      asked.push(file);
+      if (how === 'missing') return void res.writeHead(404).end();
+      res.writeHead(200, { 'content-length': body.length });
+      if (how === 'wrong') return void res.end(Buffer.alloc(body.length));
+      if (!how) return void res.end(body);
+      res.write(body.subarray(0, 1000));
+      if (how === 'cut') setTimeout(() => res.destroy(), 20);
+    });
+    await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+    fs.writeFileSync(path.join(root, 'app-update.yml'), 'updaterCacheDirName: cache\n');
+    const app = { version: '1.1.0', name: 'x', isPackaged: true, appUpdateConfigPath: path.join(root, 'app-update.yml'), userDataPath: root, baseCachePath: root, whenReady: async () => {}, onQuit: () => {}, quit: () => void (platform === 'darwin' && installed.push(squirrel.staged)) };
+    squirrel.removeAllListeners();
+    squirrel.checkForUpdates = async () => {
+      const { url } = (await (await fetch(squirrel.feed.url, { headers: squirrel.feed.headers })).json()) as { url: string };
+      squirrel.staged = (await (await fetch(url)).text()).split('\n')[0]!;
+      squirrel.emit('update-downloaded');
+    };
+    squirrel.quitAndInstall = () => void installed.push(squirrel.staged);
+    const u = Object.assign(new (platform === 'win32' ? NsisUpdater : MacUpdater)(null, app), {
+      httpExecutor: new ElectronHttpExecutor(),
+      logger: null,
+      spawnLog: async (file: string) => installed.push(fs.readFileSync(file, 'utf8').split('\n')[0]!) > 0,
+    });
+    t.after(() => {
+      u.closeServerIfExists?.();
+      server.closeAllConnections();
+      server.close();
+    });
+    let doc = release('1.2.0');
+    const r = rig({ platform, installer: electronInstaller(u, { origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, channel: 'stable', Provider, loopback: true }) });
+    r.opts.sources.latest = async () => Buffer.from(JSON.stringify(doc));
+    const h = startUpdateHost(r.opts);
+    assert.deepEqual(await h.check(), { result: 'downloaded', installed: false });
+    doc = release('1.3.0');
+    const until = async (ok: () => boolean) => {
+      for (let i = 0; i < 500 && !ok(); i++) await new Promise((go) => setTimeout(go, 10));
+      assert.ok(ok(), JSON.stringify({ asked, installed, logs: r.logs }));
+    };
+    return {
+      h, asked, installed, until,
+      left: () => fs.readdirSync(path.join(root, 'cache')).filter((f) => f.startsWith('pending')),
+    };
+  };
+  const file = (platform: string, version: string) => (platform === 'win32' ? `App-Setup-${version}.exe` : `App-${version}.zip`);
+
+  for (const platform of ['win32', 'darwin'] as const) {
+    it(`${platform}: 새 판으로 바꿔 두고, 한 번 누르면 새 판을 깐다`, async (t) => {
+      const s = await open(t, platform);
+      assert.deepEqual(await s.h.check(), { result: 'downloaded', installed: false });
+      assert.equal(await s.h.requestInstall(), 'installing');
+      await s.until(() => s.installed.length > 0);
+      assert.deepEqual([s.installed, s.left()], [[file(platform, '1.3.0')], ['pending']]);
+    });
+
+    it(`${platform}: 새 판을 받다가 끊기거나 틀린 파일이 오거나 파일이 없으면, 받아 둔 판이 그대로 깔린다`, async (t) => {
+      for (const trouble of ['cut', 'wrong', 'missing'] as const) {
+        const s = await open(t, platform, trouble);
+        assert.deepEqual(await s.h.check(), { result: 'downloaded', installed: false }, trouble);
+        assert.equal(s.h.ready(), true, trouble);
+        assert.equal(await s.h.requestInstall(), 'installing', trouble);
+        await s.until(() => s.installed.length > 0);
+        assert.deepEqual(s.installed, [file(platform, '1.2.0')], trouble);
+      }
+    });
+
+    it(`${platform}: 새 판을 받는 중에 누르거나 앱을 끝내면, 받기를 멈추고 받아 둔 판을 깐다`, async (t) => {
+      for (const quit of [false, true]) {
+        const s = await open(t, platform, 'hang');
+        void s.h.check();
+        await s.until(() => s.asked.includes(file(platform, '1.3.0')));
+        assert.equal(s.h.ready(), true);
+        assert.equal(quit ? await s.h.installOnQuit() : (await s.h.requestInstall()) === 'installing', true);
+        await s.until(() => s.installed.length > 0);
+        assert.deepEqual(s.installed, [file(platform, '1.2.0')]);
+      }
+    });
+  }
 });
 
 describe('셸 배선(소스 검사)', () => {

@@ -38,8 +38,12 @@ export interface UpdateSources {
 
 export interface UpdateInstaller {
   check(release: VerifiedRelease, installer: ReleaseFile): Promise<FeedInfo | null>;
-  download(): Promise<string[]>;
+  download(stop?: AbortSignal): Promise<string[]>;
   discard(file: string): Promise<void>;
+  /** 받아 둔 판을 옆으로 옮긴다. electron-updater는 새 판을 받기 시작하거나 받다가 실패하면 받아 둔 판을 지운다. 돌려주는 함수가 되돌려 놓는다. */
+  setAside(file: string): Promise<() => Promise<void>>;
+  /** 옆으로 옮겨 둔 판을 지운다. */
+  tidy(file: string): Promise<void>;
   install(): void;
   installOnQuit(): void;
 }
@@ -179,6 +183,7 @@ export function startUpdateHost(o: UpdateHostOptions): UpdateHost {
   let file = store.load(log);
   let inflight: Promise<CheckOutcome> | null = null;
   let pending: { path: string; want: ReleaseFile; release: VerifiedRelease } | null = null;
+  let replacing: { stop: AbortController; done: Promise<unknown> } | null = null;
   let installed = false;
   let wanted = false;
 
@@ -208,7 +213,7 @@ export function startUpdateHost(o: UpdateHostOptions): UpdateHost {
 
   const decide = async (doc: unknown, reg: { trust: TrustRoot; revocation: Revocation }, transparency: Transparency): Promise<Decision> =>
     decideUpdate({
-      doc, channel: o.channel, trust: reg.trust, revocation: reg.revocation, installedVersion: o.installedVersion, platform: o.platform,
+      doc, channel: o.channel, trust: reg.trust, revocation: reg.revocation, installedVersion: pending?.release.manifest.version ?? o.installedVersion, platform: o.platform,
       state: file.channels[o.channel] ?? INITIAL_STATE, deviceId: file.installId, transparency, now: now(), policy: o.policy,
     });
 
@@ -232,10 +237,12 @@ export function startUpdateHost(o: UpdateHostOptions): UpdateHost {
   };
 
   const installNow = async (by: 'user' | 'away' | 'quit'): Promise<boolean> => {
-    const p = pending;
-    if (!p || installed) return false;
+    if (!pending || installed) return false;
     installed = true;
-    const ok = (await recheck(p)) && (by === 'quit' || installGate(o.idle()).install);
+    replacing?.stop.abort();
+    await replacing?.done;
+    const p = pending as typeof pending | null;
+    const ok = p !== null && (await recheck(p)) && (by === 'quit' || installGate(o.idle()).install);
     if (!ok) {
       installed = false;
       return false;
@@ -265,7 +272,7 @@ export function startUpdateHost(o: UpdateHostOptions): UpdateHost {
 
   const installOnQuit = (): Promise<boolean> => installNow('quit');
 
-  const download = async (release: VerifiedRelease, want: ReleaseFile): Promise<CheckOutcome> => {
+  const download = async (release: VerifiedRelease, want: ReleaseFile, stop?: AbortSignal): Promise<CheckOutcome> => {
     let info: FeedInfo | null;
     try {
       info = await o.installer.check(release, want);
@@ -279,7 +286,7 @@ export function startUpdateHost(o: UpdateHostOptions): UpdateHost {
     }
     let files: string[];
     try {
-      files = await o.installer.download();
+      files = await o.installer.download(stop);
     } catch {
       log('main.update_check', { result: 'download_failed' });
       return { result: 'download_failed' };
@@ -292,13 +299,27 @@ export function startUpdateHost(o: UpdateHostOptions): UpdateHost {
       return { result: 'bad_download', code: v.code };
     }
     pending = { path: got!, want, release };
+    await o.installer.tidy(got!);
     log('main.update_check', { result: 'downloaded' });
     o.onReady?.();
-    return { result: 'downloaded', installed: await tryInstall() };
+    return { result: 'downloaded', installed: false };
   };
 
-  const checkOnce = async (): Promise<CheckOutcome> => {
-    if (pending) return { result: 'downloaded', installed: await tryInstall() };
+  /** 받아 둔 판보다 새 판을 받는다. 받지 못했거나 그 사이 설치해야 하면 받아 둔 판으로 돌아간다. */
+  const replace = async (old: NonNullable<typeof pending>, release: VerifiedRelease, want: ReleaseFile, stop: AbortSignal): Promise<void> => {
+    let putBack: () => Promise<void>;
+    try {
+      putBack = await o.installer.setAside(old.path);
+    } catch {
+      log('main.update_check', { result: 'download_failed' });
+      return;
+    }
+    if ((await download(release, want, stop)).result === 'downloaded') return;
+    await putBack().catch(() => {});
+    if ((await download(old.release, old.want)).result !== 'downloaded') pending = null;
+  };
+
+  const look = async (): Promise<CheckOutcome> => {
     let bytes: Uint8Array;
     let reg: { trust: TrustRoot; revocation: Revocation };
     try {
@@ -327,7 +348,21 @@ export function startUpdateHost(o: UpdateHostOptions): UpdateHost {
       log('main.update_check', { result: d.reason });
       return { result: 'none', reason: d.reason };
     }
-    return download(d.release, d.file);
+    if (!pending) return download(d.release, d.file);
+    if (installed) return { result: 'busy' };
+    const stop = new AbortController();
+    replacing = { stop, done: replace(pending, d.release, d.file, stop.signal) };
+    try {
+      await replacing.done;
+    } finally {
+      replacing = null;
+    }
+    return { result: 'downloaded', installed: false };
+  };
+
+  const checkOnce = async (): Promise<CheckOutcome> => {
+    const out = await look();
+    return pending ? { result: 'downloaded', installed: await tryInstall() } : out;
   };
 
   const check = (): Promise<CheckOutcome> => {
