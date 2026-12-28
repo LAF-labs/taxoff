@@ -410,7 +410,7 @@ describe('청약철회 환불·유료 기능 권리(체험 1달)', () => {
     assert.equal(e.pg.charges.length, 1);
   });
 
-  it('첫 결제가 거절되거나 답을 모르거나, 나가 있던 갱신 결제가 됐다고 밝혀진 것으로는 탈퇴를 거두지 않는다. 답을 기다리는 결제가 있으면 계정을 지우지 않는다', async () => {
+  it('첫 결제가 거절되거나 답을 모르거나, 나가 있던 갱신 결제가 됐다고 밝혀진 것으로는 탈퇴를 거두지 않는다. 첫 결제를 다시 보내거나 답을 기다리는 동안에는 계정을 지우지 않는다', async () => {
     const leaving = async (email: string) => {
       const s = await login(e, email);
       const { accountId } = await e.svc.session(`Bearer ${s}`);
@@ -426,27 +426,41 @@ describe('청약철회 환불·유료 기능 권리(체험 1달)', () => {
     const renewing = await leaving('renewing@example.com');
     const { ref } = await subscribe(e, renewing.s);
     e.clock.t = (await st(e, ref)).renewAt! + 1;
-    e.pg.next.push({ ok: false, uncertain: true, code: 'network' });
-    await e.svc.chargeDue();
-    e.clock.advance(60_000);
+    e.pg.cancel = async () => {
+      e.clock.advance(1000);
+      e.pg.next.push({ ok: false, uncertain: true, code: 'network' });
+      await e.svc.chargeDue();
+    };
     const left = (await e.svc.requestAccountDelete(renewing.accountId)).deleteAfter;
+    e.pg.cancel = async () => {};
     e.clock.advance(BILLING.chargeLeaseMs + 1);
     e.pg.nextLookup.push({ state: 'paid', paymentKey: 'pay_renewal' });
     await e.svc.runCharges(Infinity);
     assert.equal(await renewing.after(), left);
 
-    const waiting = await leaving('waiting@example.com');
-    const due = (await e.svc.requestAccountDelete(waiting.accountId)).deleteAfter;
-    e.clock.t = due - 1;
-    e.pg.next.push({ ok: false, uncertain: true, code: 'network' });
-    const late = await subscribe(e, await login(e, 'waiting@example.com'));
-    assert.equal(await waiting.after(), due);
-    e.clock.advance(H);
+    const waiting = async (email: string) => {
+      const w = await leaving(email);
+      const due = (await e.svc.requestAccountDelete(w.accountId)).deleteAfter;
+      e.clock.t = due - 1;
+      e.pg.next.push({ ok: false, uncertain: true, code: 'network' });
+      const { ref } = await subscribe(e, await login(e, email));
+      assert.equal(await w.after(), due);
+      e.clock.advance(H);
+      return { ...w, state: async () => [await w.after(), (await st(e, ref)).status] };
+    };
+    const lost = await waiting('lost@example.com');
+    await e.svc.settleCharges();
     await e.svc.sweep();
-    e.pg.nextLookup.push({ state: 'paid', paymentKey: 'pay_waiting' });
+    await e.svc.runCharges(Infinity);
+    assert.deepEqual(await lost.state(), [null, 'active']);
+
+    const stopped = await waiting('stopped@example.com');
+    await e.svc.cancelSubscription({ accountId: stopped.accountId });
+    await e.svc.sweep();
+    e.pg.nextLookup.push({ state: 'paid', paymentKey: 'pay_stopped' });
     await e.svc.runCharges(Infinity);
     await e.svc.sweep();
-    assert.deepEqual([await waiting.after(), (await st(e, late.ref)).status], [null, 'active']);
+    assert.deepEqual(await stopped.state(), [null, 'canceled']);
     assert.deepEqual(await e.db.all("SELECT email FROM accounts WHERE email IN ('refused@example.com', 'renewing@example.com')"), []);
   });
 
