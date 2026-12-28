@@ -335,6 +335,7 @@ export interface VerifyOptions {
   /** 지금 읽은 목록이 발급했을 수 있는 때를 모두 보여 주는가. 아니면 목록에 없는 것이 커밋 없음의 근거가 아니다. */
   covers?: () => boolean;
   signal?: AbortSignal;
+  own?: (ref: string) => Promise<boolean>;
   onPass?: (p: VerifyPass) => void;
 }
 
@@ -378,7 +379,8 @@ async function judge(d: VerifyDeps, s: StepOf<'verify'>, o: VerifyOptions): Prom
   let fails = 0;
   let n = 0;
   let open: { ref: string; rows: readonly LookupRow[] } | null = null;
-  const commit = (ref: string, rows: readonly LookupRow[]): VerifyJudgement => {
+  const commit = async (ref: string, rows: readonly LookupRow[]): Promise<VerifyJudgement> => {
+    if (o.own && !(await released(d, o.signal).then(() => o.own!(ref)))) return { result: 'unknown' };
     bindRow(d, s, ref, rows);
     d.book.setRef(s.id, ref);
     return { result: 'committed', ref };

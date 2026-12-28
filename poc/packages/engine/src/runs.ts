@@ -19,7 +19,7 @@ import { type AddressTurn, CERT_CARDS, type CertAddress, certBusinessKey, certBy
 import { certByYear, readCertPaper, type CertPaperPort, type FiledBy } from './run/cert-paper.ts';
 import type { HumanPort } from './run/controller.ts';
 import type { SimpleAuthIdentity } from '@sax/platform';
-import { amendStates, amendmentOf } from './amend-state.ts';
+import { amendChain, amendLinks, amendStates, amendmentOf, withLinks } from './amend-state.ts';
 import { amendedOnHometax, readSaleList, type AmendedOriginal } from './run/amend-check.ts';
 import type { ActResult } from './core/page.ts';
 import { ratePolicyFrom, runSignalDict, type RunEnforcer } from './enforcer.ts';
@@ -995,7 +995,7 @@ export class RunService extends EventEmitter {
           return [...listed].filter((n) => !known.has(portalApprovalNo(n)));
         },
       } : {}),
-      ...(a.amend ? { takesBack, beforeFiling: (p, policy, signal) => this.amendStillSame(a, a.amend!.original, p, policy, signal) } : {}),
+      ...(a.amend ? { takesBack, beforeFiling: (p, policy, signal) => this.amendStillSame(a, a.amend!.original, p, policy, signal), ownSheet: (no, p, policy) => this.ownSheet(a, no, p, policy) } : {}),
       history: (rb, card, listed) => {
         if (a.kind === 'cert') return CERT_CARDS.has(card) ? this.certHistory(a, profile, playbookId) : null;
         if (a.bulk || card === BULK_CARD) return a.bulk && card === BULK_CARD ? this.bulkHistory(a, playbookId) : null;
@@ -1681,6 +1681,13 @@ export class RunService extends EventEmitter {
     return r;
   }
 
+  private async ownSheet(a: ActiveRun, approvalNo: string, page: Page, policy: RunEnforcer): Promise<boolean> {
+    const { originalApprovalNo, sheet } = a.amend!;
+    const read = await readSaleList({ page, ir: a.pkg!, policy, runId: a.runId, from: sheet.issueDate, today: sheet.issueDate, signal: new AbortController().signal });
+    const rows = (read ?? []).flatMap((x) => x.rows ?? []).map((r) => ({ approvalNo: String(r.approvalNo), amendOf: r.amendOf as string | null | undefined, total: Number(r.total) }));
+    return amendChain(approvalNo, withLinks(amendLinks(this.d.db), rows)).up.includes(originalApprovalNo.replace(/-/g, ''));
+  }
+
   private async readLogin(page: Page, policy: RunEnforcer): Promise<string | null> {
     const r = this.d.irSource?.();
     return r?.ok ? loggedInBizNo(page, r.ir, policy) : null;
@@ -1702,10 +1709,10 @@ export class RunService extends EventEmitter {
     if (suppliers.some((x) => x !== me)) return;
     const list = rows.flatMap((r): SaleListRow[] =>
       typeof r.approvalNo === 'string' && typeof r.writtenOn === 'string' && typeof r.buyerBizNo === 'string' && Number.isSafeInteger(r.supply) && Number.isSafeInteger(r.tax)
-        ? [{ approvalNo: r.approvalNo, writtenOn: r.writtenOn, buyerBizNo: r.buyerBizNo, supply: r.supply as number, tax: r.tax as number }]
+        ? [{ approvalNo: r.approvalNo, writtenOn: r.writtenOn, buyerBizNo: r.buyerBizNo, supply: r.supply as number, tax: r.tax as number, amendOf: r.amendOf === null || typeof r.amendOf === 'string' ? r.amendOf : undefined }]
         : [],
     );
-    settleInDoubtFromSaleList({ ...this.salePorts(), settle: (row, s) => this.settle(row, s), log: this.d.log, list: { from, to, rows: list, mine: mine || suppliers.length > 0 } });
+    settleInDoubtFromSaleList({ ...this.salePorts(), settle: (row, s) => this.settle(row, s), log: this.d.log, links: amendLinks(this.d.db), list: { from, to, rows: list, mine: mine || suppliers.length > 0 } });
   }
 
   get activeRunId(): string | null {

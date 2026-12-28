@@ -303,6 +303,18 @@ describe('agentPorts redraft(준비 중 카드 고치기)', () => {
     assert.deepEqual(runs.batchRuns(batch).map((r) => [r.id, r.supply, r.batch!.index]), [[copy, 600_000, 0], [second!.id, 300_000, 1]]);
   });
 
+  it('이미 누른 묶음 취소에서 차례를 기다리는 건은 열린 수정 카드로 세지 않는다', async () => {
+    const runs = new ShellRuns(Object.assign(new FakeHost(), { rpc: async () => ({}) }) as never, { counterparties: () => [CP], auth: () => '' });
+    const ports = agentPorts({ rpc: async () => ({}), profileId: () => 'pf-1', runs, setupMissing: () => false, onCreated: () => {}, onProgress: () => {} });
+    const source = (n: number) => ({ approvalNo: `20261105-41000012-0000000${n}`, issueDate: '2026-11-05', issuedOn: '2026-11-05', counterpartyId: 'cpA', counterpartName: 'A상사', counterpartBizNo: CP.bizNo, item: '컨설팅', supply: 1_000_000, tax: 100_000, adjusted: null, cancelled: false, replaced: false });
+    const card = runs.createAmend([source(1), source(2)], { many: 2, what: 'deal_cancelled' });
+    assert.equal(ports.drafts.openAmends!().length, 1);
+    runs.updateAmend(card.id, { set: true });
+    await runs.prepare(card.id);
+    assert.equal(runs.list().filter((r) => r.status === 'draft').length, 1);
+    assert.deepEqual(ports.drafts.openAmends!(), []);
+  });
+
   it('고쳐서 생긴 카드가 아직 시작 전이면, 앞 카드를 또 고치자는 말은 카드를 더 만들지 않고 그 카드를 고친다', () => {
     const runs = new ShellRuns(new FakeHost() as never, { counterparties: () => [CP], auth: () => '' });
     const created: string[] = [];
@@ -326,6 +338,7 @@ describe('agentPorts redraft(준비 중 카드 고치기)', () => {
     const source = (n: number) => ({ approvalNo: `20261105-41000012-0000000${n}`, issueDate: '2026-11-05', issuedOn: '2026-11-05', counterpartyId: 'cpA', counterpartName: 'A상사', counterpartBizNo: CP.bizNo, item: '컨설팅', supply: 1_000_000, tax: 100_000, adjusted: null, cancelled: false, replaced: false });
     const amend = (n: number, said: object) => ports.drafts.amend!([source(n)], said) as { runId: string; open?: true };
     const first = amend(1, { supply: 100_000, tax: 10_000, delta: 'less' });
+    runs.updateAmend(first.runId, { pick: 0 });
     runs.updateAmend(first.runId, { what: 'amount_changed' });
     runs.updateAmend(first.runId, { field: 'issueDate', value: '2026-11-10' });
     assert.equal(runs.get(first.runId)!.amend!.values!.supply, 900_000);

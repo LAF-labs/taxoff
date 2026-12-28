@@ -1,4 +1,4 @@
-import type { Db, GateRepo, Ledger, LedgerState } from '@sax/db';
+import { portalApprovalNo, type Db, type GateRepo, type Ledger, type LedgerState } from '@sax/db';
 import type { RunToken } from '@sax/model';
 import { Redactor } from '@sax/redaction';
 import { registerLedgerRecords } from '../ledger-records.ts';
@@ -132,6 +132,7 @@ export interface IrRunInput {
   /** 당초분을 줄이거나 없애는 장만 나간다. 같은 금액의 다른 장이 있어도 beforeFiling이 이 당초분을 확인했으면 같은 건이 아니다 */
   takesBack?: boolean;
   beforeFiling?: (page: Page, policy: RunEnforcer, signal: AbortSignal) => Promise<ActResult>;
+  ownSheet?: (approvalNo: string, page: Page, policy: RunEnforcer) => Promise<boolean>;
   readbackFixed?: (values: ReadonlyMap<string, string>, card: string) => void;
   manualRow: (stepId: string) => ArmRow | null;
   journal: (type: string, payload?: Record<string, string | number | boolean>) => void;
@@ -734,6 +735,8 @@ export class IrRun {
     }));
     const sole = kind !== 'report' && !i.rehearsal && commitSteps.length === 1 ? commitSteps[0]! : null;
     const soleVerify = sole ? verifyOfIrreversible(ir, sole) : null;
+    let shownNo = '';
+    const own = i.ownSheet && { own: async (no: string) => portalApprovalNo(no) === shownNo || i.ownSheet!(no, page, enforcer) };
     let approved = false;
     let approvedList: ReadonlySet<string> | undefined;
     let elsewhere = false;
@@ -826,6 +829,7 @@ export class IrRun {
         ...(handedBackAt === null || (kind === 'cert' && clicked) ? {} : { handedBackAt }),
         ...(signal ? { signal } : {}),
         ...byInput(),
+        ...own,
         covers,
       }).then((j) => j.result);
       const result = await look.finally(() => (this.checking = false));
@@ -990,6 +994,7 @@ export class IrRun {
       verifyStep: async (v, o) => {
         const j = await judgeVerify(verifyDeps, v, {
           ...o,
+          ...(v === soleVerify ? own : {}),
           covers,
           ...(kind === 'invoice' ? {} : { signal: this.stopAbort.signal, ...byInput() }),
           onPass: (p) => i.journal('verify.pass', { stepId: v.id, ...p }),
@@ -1005,6 +1010,7 @@ export class IrRun {
       ...(kind === 'invoice' ? {} : { pdfStop: this.stopAbort.signal }),
       verifyBook: book,
       journal: (type, payload) => {
+        if (type === 'signflow.done_seen' && typeof payload?.approvalNo === 'string') shownNo = portalApprovalNo(payload.approvalNo);
         if (type !== 'run.started') i.journal(type, payload);
       },
       onEffect: (effect, at) => {

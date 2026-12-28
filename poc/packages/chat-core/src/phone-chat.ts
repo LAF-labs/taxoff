@@ -36,8 +36,8 @@ import { isSoleProprietor } from './bizno.ts';
 import { asksForAmount, newCardVatSaid, vatTold, vatSaid } from './turn-said.ts';
 import { leftOverText } from './orders-said.ts';
 import { namedOrder, newInvoiceAsked, ordersFresh, wantsAnother } from './asked-new.ts';
-import { asksNew, asksTwice, ordersOwn, wantedAmounts, fieldToAsk, unsaidAmount, amendAmountSaid, amountRole, amountToken, answersChange, asksOrder, correctsIssued, fillingOrder, fixesDay, fixesIssued, followsChange, plainFix, isDraftAmount, leavesOutAmount, newInvoiceFor, picksByDate, picksInvoice, onlyAmount, JUST_ISSUED, saidInvoiceDay, saidNew, summedItem, takesBack, type AmendAmountSaid, type CardAmount, changeAnswer, amendDay } from './amend-said.ts';
-import { amendCardNew, amendCardOriginal, amendCardSay, amendKey, amendSaidMoney, heardFor, type AmendCard, type AmendSaid, type AmendSource, amendable, settleDay } from './amend-card.ts';
+import { asksNew, asksTwice, ordersOwn, wantedAmounts, fieldToAsk, unsaidAmount, amendAmountSaid, amountRole, amountToken, answersChange, asksOrder, correctsIssued, fillingOrder, fixesDay, fixesIssued, followsChange, plainFix, isDraftAmount, leavesOutAmount, newInvoiceFor, picksByDate, picksInvoice, onlyAmount, JUST_ISSUED, saidInvoiceDay, saidNew, summedItem, takesBack, type AmendAmountSaid, type CardAmount, changeAnswer, amendDay, asksFix, saysWhy } from './amend-said.ts';
+import { amendCardAgain, amendCardFits, amendCardNew, amendCardOriginal, amendSaidMoney, heardFor, type AmendCard, type AmendSaid, type AmendSource, amendable, settleDay } from './amend-card.ts';
 import { ACK_REPLY_HINT, REACTIONS, TurnRecorder, capStreak, isReaction, reactedLine, replayRounds, routeAck, type ReactionId, type RouteAck, type TurnEvent } from './turn.ts';
 
 /** 한 번 부를 때의 입력 상한(추정 토큰, 머리말·도구 정의 포함). 주간 한도(한 주 1,000원, ADR-067) 안에서 대화 횟수를 지키는 값이다. */
@@ -290,7 +290,7 @@ interface Turn {
   created: string[];
   /** 이번 턴에 빈 칸이 남아 새 카드를 못 만든 거래처 */
   wanting: Set<string>;
-  amends: Array<{ originals: AmendSource[]; said: AmendSaid }>;
+  amends: Array<{ originals: AmendSource[]; said: AmendSaid; named?: readonly string[] }>;
   certs: PhoneCertDraft[];
   personal: string[];
   /** 사장님이 쓴 말 그대로(가리기 전). 깎아 줌, 반품 같은 말을 읽는 데만 쓴다. */
@@ -1052,7 +1052,7 @@ export class PhoneChat {
   private amendCard(s: Session, turn: Turn, card: string, amount: DraftAmount, token: string | null, item: string | null = null, date: Extract<DomainCall, { tool: 'invoice_amend' }>['date'] = null): Extract<DomainCall, { tool: 'invoice_amend' }> {
     const said = token ?? (amount === null ? onlyAmount(turn.user) : null);
     const value = said ? parseKrw(s.red.map.valueOf(said) ?? '') : null;
-    return { tool: 'invoice_amend', card, invoice: null, counterpartyId: null, amount: value === null ? amount : { value }, heard: amendAmountSaid(said && turn.user.includes(said) ? [turn.user] : turn.said, said), item, date, issued: null };
+    return { tool: 'invoice_amend', card, invoice: null, counterpartyId: null, amount: value === null ? amount : { value }, heard: amendAmountSaid(said && turn.user.includes(said) ? [turn.user] : turn.said, said), item, date, issued: saidInvoiceDay(turn.user, kstDate(this.ports.now())) };
   }
 
   private amendNamed(s: Session, turn: Turn, counterpartyId: string | null, token: string | null): Extract<DomainCall, { tool: 'invoice_amend' }> {
@@ -1204,8 +1204,9 @@ export class PhoneChat {
    */
   private amend(copy: PhoneCopy | null, now: number, call: Extract<DomainCall, { tool: 'invoice_amend' }>, turn: Turn): ToolOutput {
     const card = call.card ? turn.open.get(call.card)?.card : undefined;
-    if (card) {
-      turn.amends.push({ originals: card.originals, said: this.amendSaid(copy, now, call, [], null) });
+    if (card && !call.amount && !call.item && !call.date && asksFix(turn.user) && copy?.issued) call = { ...call, counterpartyId: card.originals[0]!.counterpartyId };
+    else if (card) {
+      turn.amends.push({ originals: card.originals, said: this.amendSaid(copy, now, call, [], null, turn) });
       return out('amend_card_shown');
     }
     if (!copy?.issued) return out('not_on_phone');
@@ -1217,20 +1218,25 @@ export class PhoneChat {
     const pool = newestFirst(res ? res.rows : copy.issued);
     const ofCp = (xs: readonly CopyRow[]) => (cp ? xs.filter((x) => x.counterpartyId === cp.id || (x.counterpartyId === null && x.counterparty === cp.name)) : xs);
     const just = call.issued === JUST_ISSUED ? justIssued(ofCp(newestFirst(copy.issued)), kstDate(now)) : null;
-    const rows = cp || res ? ofCp(pool) : just ? [just] : pool.filter((x) => [x.date, x.issueDate].some((d) => d?.endsWith(call.issued!)));
-    if (!res && !cp && rows.length !== 1) return out('needs_input', null, ['counterparty']);
+    const day = call.issued && call.issued !== JUST_ISSUED ? call.issued : null;
+    const onIt = (xs: readonly CopyRow[]) => (day ? xs.filter((x) => [x.date, x.issueDate].some((d) => d?.endsWith(day))) : xs);
+    const rows = cp ? ofCp(pool) : just ? [just] : onIt(pool);
+    if (!cp && new Set(rows.map((x) => x.counterpartyId ?? x.counterparty)).size > 1) return out('needs_input', null, ['counterparty']);
+    if (day && !onIt(rows).length) return out('empty');
     if (!rows.length) return out(copy.issuedFrom ? 'partial' : 'empty');
-    const sources = amendSourcesOf(copy, rows);
+    const who = cp?.id ?? (new Set(rows.map((x) => x.counterpartyId)).size === 1 ? rows[0]!.counterpartyId : null);
+    const rest = who ? newestFirst(copy.issued).filter((x) => x.counterpartyId === who && x.approvalNo && !rows.some((r) => r.approvalNo === x.approvalNo)) : [];
+    const sources = amendSourcesOf(copy, [...rows, ...rest]);
     if (!sources.length && rows.every((r) => !copy.counterparties.some((c) => c.id === r.counterpartyId))) return out('unknown_counterparty');
     const open = sources.filter((x) => !x.cancelled && !x.replaced);
     if (!open.length) return out('not_amendable');
     if (open.length === 1 && amendCurrent(open[0]!).total <= 0) return out('nothing_left');
-    const last = open.filter((x) => x.approvalNo === just?.approvalNo);
-    turn.amends.push({ originals: last.length ? last : open, said: settleDay(rows, this.amendSaid(copy, now, call, open, just?.approvalNo ?? null)) });
+    const named = just ? [just.approvalNo!] : res || !cp ? rows.map((x) => x.approvalNo ?? '') : [];
+    turn.amends.push({ originals: sources, named, said: settleDay(rows, this.amendSaid(copy, now, call, open, just?.approvalNo ?? null, turn)) });
     return out('amend_card_shown');
   }
 
-  private amendSaid(copy: PhoneCopy | null, now: number, call: Extract<DomainCall, { tool: 'invoice_amend' }>, open: readonly AmendSource[], just: string | null): AmendSaid {
+  private amendSaid(copy: PhoneCopy | null, now: number, call: Extract<DomainCall, { tool: 'invoice_amend' }>, open: readonly AmendSource[], just: string | null, turn: Turn): AmendSaid {
     const said: AmendSaid = {};
     const today = kstDate(now);
     const d = call.date ? draftDate(today, call.date.monthOffset, call.date.day) : null;
@@ -1240,6 +1246,8 @@ export class PhoneChat {
     const item = call.item === null ? null : cleanItem(call.item);
     if (item) said.item = item;
     if (call.issued && call.issued !== JUST_ISSUED) said.issued = call.issued;
+    const what = saysWhy(turn.user);
+    if (what) said.what = what;
     return said;
   }
 
@@ -1382,14 +1390,16 @@ export class PhoneChat {
 
   private async amendCards(turn: Turn, today: string): Promise<PhoneAmend[]> {
     if (!turn.amends.length) return [];
-    const open = new Map((await this.ports.openAmends()).map((x) => [amendKey(x.card), x]));
-    const made = new Map<string, PhoneAmend>();
-    for (const { originals, said } of turn.amends) {
-      const card = amendCardNew(originals, said, today);
-      const up = made.get(amendKey(card)) ?? open.get(amendKey(card));
-      made.set(amendKey(card), up ? { id: up.id, card: amendCardSay(up.card, said, today) } : { id: this.ports.newId(), card });
+    const open = await this.ports.openAmends();
+    const made: PhoneAmend[] = [];
+    for (const { originals, said, named } of turn.amends) {
+      const at = made.findIndex((x) => amendCardFits(x.card, originals, named));
+      const up = made[at] ?? open.find((x) => !made.some((m) => m.id === x.id) && amendCardFits(x.card, originals, named));
+      const next = up ? { id: up.id, card: amendCardAgain(up.card, originals, said, today, named) } : { id: this.ports.newId(), card: amendCardNew(originals, said, today, named) };
+      if (at < 0) made.push(next);
+      else made[at] = next;
     }
-    return [...made.values()];
+    return made;
   }
 
   private chips(st: State, copy: PhoneCopy | null, ask: AgentAsk, choices?: readonly string[]): AskChip[] {

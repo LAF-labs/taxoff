@@ -73,7 +73,7 @@ export function issuedToday(n: number): FakeInvoice[] {
   }));
 }
 
-const PDF: PdfPort = {
+export const PDF: PdfPort = {
   print: async () => ({ ok: true, fileId: 'a'.repeat(32) }),
   original: async () => ({ ok: false, reason: 'unused' }),
   armDownload: async () => ({ armed: false, reason: 'n/a' }),

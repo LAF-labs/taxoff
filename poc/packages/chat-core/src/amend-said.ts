@@ -1,3 +1,4 @@
+import type { AmendWhat } from './amend.ts';
 import { PICKED, refused } from './rules.ts';
 import { draftDate } from './draft-extra.ts';
 import { SLOT_MONEY_PATHS, slotPattern } from './tables.ts';
@@ -483,7 +484,7 @@ export function amendDay<T extends { monthOffset: number | null; day: string | n
   const away = (Date.parse(today) - Date.parse(d)) / 86_400_000;
   const day = `(?:(?<!\\d)0?${Number(d.slice(8, 10))} ?일${away === 0 ? '|오늘' : away === 1 ? '|어제' : ''})`;
   const says = (after: string) => new RegExp(after, 'u').test(line);
-  if (says(`${day}(?:자| ?날짜)?(?:로|으로)(?! ?(?:끊은|끊었|된|돼|되어|나간|찍|(?:발급|발행)[한했된됐]))|(?:작성일|날짜)[^\\d]{0,12}(?:\\d+ ?년 ?)?(?:\\d+ ?월 ?)?${day}(?!자? ?(?:거|건|것|꺼|인|짜리|세금|계산서|\\[))`)) return { ...date, to: true };
+  if (says(`${day}(?:자| ?날짜)?(?:로|으로)(?! ?(?:끊은|끊었|된|돼|되어|나간|찍|(?:발급|발행)[한했된됐]|[가-힣]{1,6}(?<![줘고해서할꿀칠될낼]) ?(?:세금)?(?:계산서|거|건|것)))|(?:작성일|날짜)[^\\d]{0,12}(?:\\d+ ?년 ?)?(?:\\d+ ?월 ?)?${day}(?!자? ?(?:거|건|것|꺼|인|짜리|세금|계산서|\\[))`)) return { ...date, to: true };
   return picksByDate(line) || says(`${day}자? ?(?:\\[(?:NAME|AMT)_\\d+\\](?:짜리)? ?)*(?:세금)?계산서(?!로)`) ? null : date;
 }
 
@@ -547,3 +548,29 @@ const understood = (line: string): boolean => {
 
 /** 말 전체를 알아들었는가("10원 줄여 줘", "금액 고쳐줘"). 목록에 없는 거래처나 다른 계산서를 부른 말은 아니다 */
 export const plainFix = (line: string): boolean => understood(line) && !(onlyAmount(line) && /번째|\d ?월|지난|이번 ?달/u.test(line));
+
+const COUNT = '(?<![\\d가-힣])(\\d{1,2}|두|세|네|다섯|여섯|일곱|여덟|아홉|열) ?(?:개(?!월)|장|건)';
+/** 계산서를 센 수만 읽는다("계산서 3장", "다섯 개 취소해 줘"). "사과 10개 취소됐어"의 수는 아니다 */
+const MANY = new RegExp(`계산서(?:를|들)? ?${COUNT}|${COUNT}(?:만|을|를)? ?(?:다|모두|전부|좀)? ?취소(?!됐|되|된)`, 'u');
+const MANY_WORD = ['두', '세', '네', '다섯', '여섯', '일곱', '여덟', '아홉', '열'];
+/** 여러 장을 취소해 달라는 말이면 그 장 수, "모두"처럼 수가 없으면 0. 아니면 undefined. */
+export function saysMany(line: string): number | undefined {
+  if (!/취소/u.test(line)) return undefined;
+  const n = /중에|중 ?(?:하나|한)|하나만|(?:^|\s)한 ?(?:개|장|건)/u.test(line) ? undefined : MANY.exec(line)?.slice(1).find((x) => x !== undefined);
+  if (n !== undefined) return /\d/.test(n) ? (Number(n) > 1 ? Number(n) : undefined) : MANY_WORD.indexOf(n) + 2;
+  return /(?:계산서|거|것)(?:들|를|을)? ?(?:모두|전부|싹|다(?= ?취소))/u.test(line) && !/(?:^|\s)(?:이|그|저|방금) ?(?:세금)?(?:계산서|거|것)/u.test(line) ? 0 : undefined;
+}
+
+const WHY: ReadonlyArray<[AmendWhat, RegExp]> = [
+  ['deal_cancelled', /(?:거래|계약|주문)(?:가|이|은|는|를|을)? ?(?:취소|해제|해지|파기|무산) ?(?:됐|되었|된|돼서|했|한 ?거)|(?:거래|계약|주문)(?:가|이|은|는)? ?(?:깨졌|없던 ?일)/u],
+  ['duplicate', /(?:두|2) ?번 ?(?:발급|발행|끊)(?:했|됐|되었|된|한|었|은)|(?:중복|이중)(?:으로)? ?(?:발급|발행|끊)/u],
+  ['returned', /반품 ?(?:됐|되었|된|받았|받은|들어왔)|물건(?:을|이)? ?(?:돌려받았|돌아왔)/u],
+];
+/** 수정 사유를 분명히 말했으면 그 사유. 둘을 말했거나 묻거나 아니라고 한 말이면 undefined이고 카드에서 고른다. */
+export function saysWhy(line: string): AmendWhat | undefined {
+  const said = /[?？]|아니|아닌|않|말고|지 ?(?:마|말)|빼고|빼면/u.test(line) ? [] : WHY.filter(([, re]) => re.test(line));
+  return said.length === 1 ? said[0]![0] : undefined;
+}
+
+/** 이미 끊은 계산서를 고치거나 취소해 달라고 시킨 말. 열린 카드가 있어도 계산서 고르기를 다시 연다. 방법을 묻는 말은 아니다. */
+export const asksFix = (line: string): boolean => /계산서.*(?:(?:취소|수정|정정) ?(?:해(?!도)|할래|할게|좀|부탁|시켜)|고쳐 ?(?:줘|주)|바꿔 ?(?:줘|주))/u.test(line) && !/[?？]|어떻게|방법/u.test(line) && !asksNew(line);
