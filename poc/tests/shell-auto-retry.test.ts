@@ -115,6 +115,17 @@ describe('[다시 준비]로 만든 새 카드를 지우면', () => {
     assert.deepEqual([runs.get(id)!.restartedAs, card(runs.get(id)!).buttons], [undefined, ['다시 준비']]);
     assert.notEqual(runs.redraft(id).id, next.id);
   });
+
+  it('새 카드를 [취소]해도 앞 카드가 다시 펴지고, 다시 누르면 또 새 카드가 이어 받는다', async () => {
+    const { host, runs, id } = await started();
+    host.emit('run', { runId: id, type: 'end', status: 'failed', code: 'counterpart.bizno_rejected' });
+    await tick();
+    const next = runs.redraft(id);
+    await runs.stop(next.id);
+    assert.deepEqual([runs.get(next.id)!.status, runs.get(id)!.restartedAs, card(runs.get(id)!).buttons], ['stopped', undefined, ['다시 준비']]);
+    const third = runs.redraft(id);
+    assert.deepEqual([third.id !== next.id, runs.get(id)!.restartedAs, card(runs.get(id)!).buttons], [true, third.id, []]);
+  });
 });
 
 describe('승인한 뒤 보낸 것 없이 끝난 건', () => {

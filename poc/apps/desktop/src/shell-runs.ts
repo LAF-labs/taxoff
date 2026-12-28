@@ -875,17 +875,20 @@ export class ShellRuns extends EventEmitter implements Drafts {
     this.runs.delete(id);
     const shown = { ...r, discarded: true };
     this.emit('update', shown);
-    const prev = [...this.runs.values()].find((x) => x.restartedAs === id);
-    if (prev) {
-      prev.restartedAs = undefined;
-      this.nextOf.delete(prev.id);
-      if (prev.maintenance?.until) {
-        prev.maintenance = { until: null };
-        prev.stoppedNote = MAINTENANCE_UNKNOWN_NOTE;
-      }
-      this.emit('update', prev);
-    }
+    this.unfoldBefore(id);
     return shown;
+  }
+
+  private unfoldBefore(id: string): void {
+    const prev = [...this.runs.values()].find((x) => x.restartedAs === id);
+    if (!prev) return;
+    prev.restartedAs = undefined;
+    this.nextOf.delete(prev.id);
+    if (prev.maintenance?.until) {
+      prev.maintenance = { until: null };
+      prev.stoppedNote = MAINTENANCE_UNKNOWN_NOTE;
+    }
+    this.emit('update', prev);
   }
 
   private mustDraft(id: string): RunView {
@@ -1504,6 +1507,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       r.info = undefined;
       r.stoppedNote = '취소했어요.';
       this.emit('update', r);
+      this.unfoldBefore(id);
       return r;
     }
     if (!['preparing', 'turn', 'waiting'].includes(r.status)) {
