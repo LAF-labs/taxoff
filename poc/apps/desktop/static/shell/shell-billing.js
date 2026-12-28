@@ -45,8 +45,9 @@ export function createBilling(ctx) {
     );
     try {
       const v = await ctx.call('billing.view', {});
-      const live = v.subscription?.status === 'active';
-      put({ view: v, loading: false, ...(s.paying && live ? { paying: false, msg: null } : {}) });
+      const paid = g === gen && s.paying && v.subscription?.status === 'active';
+      put({ view: v, loading: false, ...(paid ? { paying: false, msg: null } : {}) });
+      if (paid) ctx.subscribed();
     } catch (e) {
       put({ loading: false, err: code(e) });
     }

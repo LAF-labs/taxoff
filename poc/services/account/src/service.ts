@@ -440,15 +440,15 @@ export class AccountService {
   }
 
   async requestAccountDelete(accountId: string): Promise<{ deleteAfter: number }> {
-    const after = this.now() + ACCOUNT.deleteGraceDays * MS.D;
     const sub = await this.db.one<{ pg_customer_ref: string; status: string }>('SELECT pg_customer_ref, status FROM subscriptions WHERE account_id = $1', [accountId]);
     if (sub && sub.status !== 'canceled') await this.d.payments.cancel(sub.pg_customer_ref);
-    const n = await this.db.tx(async (q) => {
-      const first = await q.run('UPDATE accounts SET delete_after = $1 WHERE id = $2 AND delete_after IS NULL', [after, accountId]);
+    const after = await this.db.tx(async (q) => {
+      await q.one(`SELECT id FROM accounts WHERE id = $1${q.forUpdate}`, [accountId]);
       await q.run("UPDATE subscriptions SET status = 'canceled', billing_key_sealed = NULL, next_charge_at = NULL WHERE account_id = $1", [accountId]);
-      return first;
+      const at = this.now() + ACCOUNT.deleteGraceDays * MS.D;
+      return (await q.run('UPDATE accounts SET delete_after = $1 WHERE id = $2 AND delete_after IS NULL', [at, accountId])) ? at : null;
     });
-    if (!n) {
+    if (after === null) {
       const a = await this.account(accountId);
       return { deleteAfter: Number(a.delete_after) };
     }
@@ -576,26 +576,28 @@ export class AccountService {
     const key = await b.issueBillingKey({ authKey, customerKey });
     if (!key) return bad();
     const now = this.now();
-    const ent = sub.status === 'pending' ? await this.entitlement(sub.account_id) : null;
-    const until = ent?.until ?? null;
     const saved = await this.db.tx(async (q) => {
+      await q.one(`SELECT id FROM accounts WHERE id = $1${q.forUpdate}`, [sub.account_id]);
       const s = await q.one<{ status: string }>(`SELECT status FROM subscriptions WHERE pg_customer_ref = $1${q.forUpdate}`, [customerKey]);
       if (s?.status !== sub.status) return 'changed' as const;
       if (await this.chargeOpen(q, sub.account_id)) return 'open' as const;
+      const { state, until } = s.status === 'pending' ? await this.entitlement(sub.account_id, q) : { state: 'none', until: null };
       await q.run("UPDATE subscriptions SET billing_key_sealed = $2, charge_attempts = 0, next_charge_at = NULL, renew_at = CASE WHEN status = 'pending' THEN $3 ELSE renew_at END, status = $4 WHERE pg_customer_ref = $1", [
         customerKey,
         sealAead(this.d.billingKeySealKey!, bkAad(customerKey), Buffer.from(key.billingKey, 'utf8')),
         until ?? now,
         until === null ? s.status : 'active',
       ]);
-      return 'saved' as const;
+      if (until !== null) await q.run('UPDATE accounts SET delete_after = NULL WHERE id = $1 AND delete_after IS NOT NULL', [sub.account_id]);
+      return { state, until };
     });
     if (saved === 'open') return this.chargeOpenPage(nonce);
     if (saved === 'changed') return bad();
+    const { state, until } = saved;
     if (until !== null) {
       await this.db.run('INSERT INTO consents (account_id, version, at) VALUES ($1, $2, $3) ON CONFLICT (account_id, version) DO NOTHING', [sub.account_id, TERMS_VERSION, now]);
       this.d.onEvent?.(`account.billing_key_issued_trial.${b.mode}`);
-      if (ent!.state === 'paid') return { status: 200, html: this.resultPage('카드를 등록했어요', `${kstDateLabel(until).slice(6)}부터 매월 ${PLAN.amountKrw.toLocaleString('ko-KR')}원이 결제돼요.`, nonce) };
+      if (state === 'paid') return { status: 200, html: this.resultPage('카드를 등록했어요', `${kstDateLabel(until).slice(6)}부터 매월 ${PLAN.amountKrw.toLocaleString('ko-KR')}원이 결제돼요.`, nonce) };
       return { status: 200, html: this.resultPage('카드를 등록했어요', `무료 체험은 그대로 이어져요. ${kstDateLabel(until)}부터 매월 ${PLAN.amountKrw.toLocaleString('ko-KR')}원이 자동 결제돼요. 그 전에 해지하면 결제되지 않아요.`, nonce) };
     }
     await this.db.run('INSERT INTO consents (account_id, version, at) SELECT account_id, $2, $3 FROM subscriptions WHERE pg_customer_ref = $1 ON CONFLICT (account_id, version) DO NOTHING', [customerKey, TERMS_VERSION, now]);
@@ -693,6 +695,7 @@ export class AccountService {
     const cus = `cus_${ref!}`;
     const now = this.now();
     await this.db.tx(async (q) => {
+      await q.one(`SELECT id FROM accounts WHERE id = $1${q.forUpdate}`, [accountId]);
       if (!(await q.run("UPDATE payments SET status = 'failed' WHERE order_id = $1 AND status = 'charging' AND at = $2", [orderId, at]))) return;
       this.d.onEvent?.(`account.billing_charge_declined.${code}`);
       const s = await q.one<{ status: string; charge_attempts: number }>(`SELECT status, charge_attempts FROM subscriptions WHERE pg_customer_ref = $1 AND renew_at = $2 AND status <> 'canceled'${q.forUpdate}`, [cus, parseInt(start!, 36)]);
@@ -712,18 +715,19 @@ export class AccountService {
     this.kickNotices();
   }
 
-  /** 됐다고 확인한 청구를 적고 구독을 한 달 늘린다. 프로모션이 더 길면 다음 결제는 그 뒤다. 그 사이 다시 구독하러 온 계정이면 낸 기간만 옮겨 적는다. */
+  /** 됐다고 확인한 청구를 적고 구독을 한 달 늘린다. 프로모션이 더 길면 다음 결제는 그 뒤다. 그 사이 다시 구독하러 온 계정이면 낸 기간만 옮겨 적는다. 탈퇴를 청한 뒤에 낸 것이면 탈퇴를 거둔다. */
   private async settlePaid(orderId: string, accountId: string, key: string | null, at: number): Promise<void> {
     const b = this.billingOrFail();
     const [, ref, start] = CHARGE_ORDER.exec(orderId)!;
     const period = parseInt(start!, 36);
     await this.db.tx(async (q) => {
-      const a = await q.one<{ promo_until: number | null }>('SELECT promo_until FROM accounts WHERE id = $1', [accountId]);
+      const a = await q.one<{ promo_until: number | null }>(`SELECT promo_until FROM accounts WHERE id = $1${q.forUpdate}`, [accountId]);
       await this.recordPayment(q, orderId, accountId, b.mode, key, 'paid', at);
       await q.run(
         "UPDATE subscriptions SET status = CASE WHEN status = 'canceled' OR pg_customer_ref <> $1 THEN status ELSE 'active' END, renew_at = $2, charge_attempts = 0, next_charge_at = NULL, last_payment_key = $4, last_paid_at = $5, last_paid_amount = $6 WHERE account_id = $7 AND ((pg_customer_ref = $1 AND renew_at = $3) OR (pg_customer_ref <> $1 AND billing_key_sealed IS NULL))",
         [`cus_${ref!}`, Math.max(addMonthKst(period), Number(a?.promo_until ?? -1) + 1), period, key, at, PLAN.amountKrw, accountId],
       );
+      await q.run('UPDATE accounts SET delete_after = NULL WHERE id = $1 AND delete_after < $2', [accountId, at + ACCOUNT.deleteGraceDays * MS.D]);
     });
     this.d.onEvent?.(`account.billing_charged.${b.mode}`);
   }
@@ -774,6 +778,7 @@ export class AccountService {
       const pushed = a.promo_until !== null && [0, 1].includes(renew - Number(a.promo_until));
       const owed = pushed ? Math.max(trialEnd(Number(a.created_at)), s.last_paid_at === null ? 0 : addMonthKst(Number(s.last_paid_at))) : renew;
       await q.run("UPDATE subscriptions SET status = 'active', renew_at = $2, charge_attempts = 0, next_charge_at = NULL WHERE account_id = $1", [id, Math.max(owed, until + 1)]);
+      await q.run('UPDATE accounts SET delete_after = NULL WHERE id = $1 AND delete_after IS NOT NULL', [id]);
     }
     return true;
   }
@@ -815,6 +820,7 @@ export class AccountService {
     if (!sub || sub.status === 'canceled') fail('request.param_rejected');
     await this.d.payments.cancel(sub!.pg_customer_ref);
     await this.db.tx(async (q) => {
+      await q.one(`SELECT id FROM accounts WHERE id = $1${q.forUpdate}`, [s.accountId]);
       await q.run("UPDATE subscriptions SET status = 'canceled', billing_key_sealed = NULL, next_charge_at = NULL WHERE account_id = $1", [s.accountId]);
       await this.enqueueNotice(q, s.accountId, 'subscription_canceled', this.now());
       await within?.(q);
@@ -898,6 +904,7 @@ export class AccountService {
     }
     const now = this.now();
     await this.db.tx(async (q) => {
+      await q.one(`SELECT id FROM accounts WHERE id = $1${q.forUpdate}`, [pay.account_id]);
       if (!(await q.run("UPDATE payments SET status = 'refunded', refund_at = $2 WHERE order_id = $1 AND status = 'refunding'", [orderId, now]))) return;
       const ended = await q.run("UPDATE subscriptions SET status = 'canceled', billing_key_sealed = NULL, next_charge_at = NULL, renew_at = CASE WHEN EXISTS (SELECT 1 FROM payments WHERE account_id = $1 AND status = 'charging' AND mode = $4) THEN renew_at ELSE $3 END, last_payment_key = NULL WHERE account_id = $1 AND last_payment_key = $2", [pay.account_id, key, now, b!.mode]);
       if (ended) await this.enqueueNotice(q, pay.account_id, 'subscription_refunded', now);
@@ -918,10 +925,10 @@ export class AccountService {
       });
   }
 
-  async entitlement(accountId: string): Promise<{ state: 'trial' | 'paid' | 'none'; until: number | null }> {
+  async entitlement(accountId: string, q: Sql = this.db): Promise<{ state: 'trial' | 'paid' | 'none'; until: number | null }> {
     const now = this.now();
-    const a = await this.db.one<{ created_at: number; promo_until: number | null }>('SELECT created_at, promo_until FROM accounts WHERE id = $1', [accountId]);
-    const sub = await this.db.one<{ status: string; renew_at: number | null }>('SELECT status, renew_at FROM subscriptions WHERE account_id = $1', [accountId]);
+    const a = await q.one<{ created_at: number; promo_until: number | null }>('SELECT created_at, promo_until FROM accounts WHERE id = $1', [accountId]);
+    const sub = await q.one<{ status: string; renew_at: number | null }>('SELECT status, renew_at FROM subscriptions WHERE account_id = $1', [accountId]);
     const free = a ? freeUntil(a) : 0;
     const renew = sub?.renew_at === null || sub?.renew_at === undefined ? null : Number(sub.renew_at);
     if (sub && renew !== null) {
@@ -1285,9 +1292,15 @@ export class AccountService {
     }
     const gone = await this.db.all<{ id: string }>('SELECT id FROM accounts WHERE delete_after IS NOT NULL AND delete_after <= $1', [now]);
     for (const a of gone) {
-      const devs = await this.db.all<{ device_id: string }>("SELECT device_id FROM devices WHERE account_id = $1 AND state <> 'revoked'", [a.id]);
+      const devs = await this.db.tx(async (q) => {
+        await q.one(`SELECT id FROM accounts WHERE id = $1${q.forUpdate}`, [a.id]);
+        const s = await q.one<{ status: string; billing_key_sealed: Buffer | null }>(`SELECT status, billing_key_sealed FROM subscriptions WHERE account_id = $1${q.forUpdate}`, [a.id]);
+        if ((s?.status === 'pending' && s.billing_key_sealed) || (await this.chargeOpen(q, a.id))) return null;
+        const rows = await q.all<{ device_id: string }>("SELECT device_id FROM devices WHERE account_id = $1 AND state <> 'revoked'", [a.id]);
+        return (await q.run('DELETE FROM accounts WHERE id = $1 AND delete_after <= $2', [a.id, now])) ? rows : null;
+      });
+      if (!devs) continue;
       for (const d of devs) await this.stopped(d.device_id);
-      await this.db.run('DELETE FROM accounts WHERE id = $1 AND delete_after IS NOT NULL AND delete_after <= $2', [a.id, now]);
       this.d.onEvent?.('account.deleted');
     }
     await this.settleRefunds();
