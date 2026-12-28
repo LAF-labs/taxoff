@@ -59,11 +59,12 @@ export function ordersAnother(red: Redactor, s: AskedNew, user: string, recs: re
   const [token, ...more] = wantedAmounts(user);
   const given = Object.entries(on.edit ?? {}).flatMap(([k, v]) => (k === 'draft' || (v ?? null) === null ? [] : [amountToken(v)]));
   if (answer || token === undefined || more.length || user.split(token).length > 2) return answer;
+  if (new Set(user.match(/\[AMT_\d+\]/g)).size > 1) return null;
   const said = on.of === undefined ? user : amountAsk(user);
   const named = new Set(saidCounterparties(red, said, recs).flat());
   const id = named.size === 1 ? [...named][0]! : null;
   if (on.of === undefined) {
-    if ((takesBack(user) && !addsInvoice(user)) || new Set(user.match(/\[AMT_\d+\]/g)).size > 1) return null;
+    if (takesBack(user) && !addsInvoice(user)) return null;
     const whole = named.size > 0 ? ordersFresh(s, user) : on.amending && ordersUnnamed(user);
     const fills = !on.amending && (asksNew(user) || (named.size > 0 && !correctsIssued(user) && amountRole([user], []).role === 'order'));
     return (whole && !(on.amending && picksInvoice(user))) || fills ? { counterpartyId: id, token } : null;

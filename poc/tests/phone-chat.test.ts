@@ -604,6 +604,7 @@ describe('폰 대화: 도구와 카드', () => {
       const { drafts } = JSON.parse(t.saved()!) as { drafts: Array<{ amount: number; state: string }> };
       return drafts.filter((d) => d.state === 'open').map((d) => d.amount);
     };
+    assert.deepEqual(await run('한빛전자 200원에서 300원으로 끊어줘', 'draft_edit'), [300]);
     for (const tool of ['draft_edit', 'invoice_draft']) {
       for (const line of ['300원 끊어줘', '300원으로 끊어줘', '아니 300원 끊어줘', '아니 한빛전자 300원 끊어줘', '200원 말고 300원 끊어줘', '잘못 말했어 300원 끊어줘', '한빛전자 200원 아니고 300원 끊어줘']) assert.deepEqual(await run(line, tool), [300], `${tool} ${line}`);
       for (const line of ['한빛전자 300원 끊어줘', '한빛전자 300원 하나 더 끊어줘', '300원짜리도 하나 끊어줘']) assert.deepEqual(await run(line, tool), [200, 300], `${tool} ${line}`);
