@@ -329,7 +329,7 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
           return open ? { runId: open.id, open: true as const } : { runId: w.runs.createAmend!(originals, said, named).id };
         },
         ...(w.runs.sayAmendCard ? {
-          openAmends: () => w.runs.list().filter((r) => r.amend && r.status === 'draft' && !w.runs.batchWaiting?.(r)).map((r) => ({ runId: r.id, counterpartyId: r.counterparty.id })),
+          openAmends: () => w.runs.list().filter((r) => r.amend && r.status === 'draft' && !w.runs.batchWaiting?.(r)).map((r) => ({ runId: r.id, counterpartyId: r.counterparty.id, ...(r.starting ? { pressed: true as const } : {}) })),
           amendSay: (runId: string, said: AmendSaid) => {
             const was = w.runs.list().find((r) => r.id === runId)!.amend!;
             return amendCardMoved(was, w.runs.sayAmendCard!(runId, said).amend!);

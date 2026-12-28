@@ -242,6 +242,21 @@ it('열린 수정 카드를 닫아 달라면 그 카드만 버린다', async () 
   assert.equal(t.runs.list().some((r) => r.id === card.id), false);
 });
 
+it('[발급하기]를 누르고 앞 건을 기다리는 수정 카드는 모델이 그 번호로 불러도 그대로 두고 새 카드를 연다. 하지 말라면 거둔다', async () => {
+  const t = app(undefined, [{ cp: 0, at: '2026-12-21', no: '20261221-41000012-00000003', supply: 300_000, tax: 30_000 }]);
+  const number = (b: Item) => /카드 (d\d+)\(수정세금계산서/.exec(nowText(b))![1];
+  await t.say('가람유통 거래가 취소됐어. 계산서 취소해줘', (b) => amend({ counterparty: name1(b) }));
+  const { id } = t.cards()[0]!;
+  t.runs.updateAmend(id, { pick: 0 });
+  t.runs.markStarting(id, true);
+  const { originals, pick, what } = t.runs.get(id)!.amend!;
+  await t.say('12월 7일 거도 취소해 줘', (b) => amend({ invoice: number(b) }));
+  const now = t.runs.get(id)!.amend!;
+  assert.deepEqual([now.originals, now.pick, now.what, t.cards().length], [originals, pick, what, 2]);
+  await t.say('아까 누른 취소 하지 마', (b) => fc('draft_discard', { draft: number(b) }));
+  assert.deepEqual([t.runs.get(id), t.cards().length], [undefined, 1]);
+});
+
 it('날짜로 부른 계산서가 하나뿐이면 모델이 거래처를 물어도 그 계산서의 수정 카드를 연다. 그날 것이 없으면 묻는다', async () => {
   for (const kind of ['counterparty', 'which_card']) {
     const t = app();

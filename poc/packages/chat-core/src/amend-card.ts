@@ -223,7 +223,11 @@ function viewOf(card: Omit<AmendCard, 'view'>): AmendView {
   };
 }
 
-const withView = (c: Omit<AmendCard, 'view'>): AmendCard => ({ ...c, view: viewOf(c) });
+const withView = (c: Omit<AmendCard, 'view'>): AmendCard => {
+  const o = amendCardOriginal(c);
+  const card = o && c.what && AMEND_FULL_CANCEL.has(c.what) && reduced(o) ? { ...c, ...rewhat(o, c, c.what, c.today) } : c;
+  return { ...card, view: viewOf(card) };
+};
 
 /** 말로 부른 것을 앞에 둔다. 부른 것이 없거나 전부면 그대로다. */
 function nameFirst(os: readonly AmendSource[], named: ReadonlySet<string>): Pick<AmendCard, 'originals' | 'named'> {

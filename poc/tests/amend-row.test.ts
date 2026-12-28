@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { describe, it } from 'node:test';
-import { amendCardNew, amendCardSay, amendCardUpdate, amendDay, saysMany, saysWhy, type AmendSaid, type AmendSource } from '@sax/chat-core';
+import { amendCardNew, amendCardPlan, amendCardSay, amendCardToday, amendCardUpdate, amendDay, amendStart, saysMany, saysWhy, type AmendSaid, type AmendSource } from '@sax/chat-core';
 import { buildGateRequest, type GateRequest } from '@sax/engine/gate';
 import { pendingWork, resumePlan, RunResumeStore } from '../apps/desktop/src/run-resume.ts';
 import { dayOffset, type Counterparty, type RunView } from '../apps/desktop/src/shell-model.ts';
@@ -154,6 +154,16 @@ describe('말로 고치고 취소하기', () => {
   it('금액을 이미 줄인 계산서에 두 번 발급을 골라도 앞서 줄인 금액이 남지 않게 0원으로 둔다', () => {
     const c = amendCardUpdate(amendCardUpdate(amendCardNew([src(1, 100, { adjusted: { supply: -50, tax: -5 } })], {}, dayOffset(0)), { pick: 0 }), { what: 'duplicate' });
     assert.deepEqual([c.what, c.values!.supply, c.values!.tax, c.view.ready], ['amount_changed', 0, 0, true]);
+  });
+
+  it('금액을 이미 줄인 계산서의 전부 취소가 폰이나 저장해 둔 카드에서 와도 남은 금액만 뺀다', () => {
+    const less = src(1, 100, { adjusted: { supply: -50, tax: -5 } });
+    for (const [what, date] of [['duplicate', dayOffset(0)], ['deal_cancelled', dayOffset(-1)]] as const) {
+      const values = amendStart(less, what, dayOffset(0), { issueDate: dayOffset(-1) });
+      const phone = make().runs.createAmendFrom(less, what, values);
+      const saved = amendCardToday({ ...phone.amend!, what, values }, dayOffset(0));
+      for (const c of [phone.amend!, saved]) assert.deepEqual([c.what, amendCardPlan(c)!.main.total, c.values!.issueDate, c.view.ready], ['amount_changed', -55, date, true], what);
+    }
   });
 
   it('분명한 말만 사유로 읽는다', () => {

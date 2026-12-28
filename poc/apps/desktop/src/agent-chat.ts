@@ -87,6 +87,7 @@ export type DraftPatch = { amount?: number; vat?: Vat; item?: string } & DraftEx
 export interface AmendDraft {
   runId: string;
   counterpartyId: string;
+  pressed?: true;
 }
 
 export interface AgentDrafts {
@@ -1003,8 +1004,9 @@ export class AgentChat {
     if (call.card && !anew) {
       const runId = s.runOfRef.get(call.card);
       if (runId) s.raised.add(runId);
-      if (!runId || !this.ports.drafts.openAmends?.().some((d) => d.runId === runId)) return out('no_such_draft');
-      return out(this.ports.drafts.amendSay!(runId, this.amendSaid(s, call, [], null)) ? 'card_updated' : 'amend_card_shown', call.card);
+      const open = this.ports.drafts.openAmends?.().find((d) => d.runId === runId);
+      if (!open) return out('no_such_draft');
+      if (!open.pressed) return out(this.ports.drafts.amendSay!(open.runId, this.amendSaid(s, call, [], null)) ? 'card_updated' : 'amend_card_shown', call.card);
     }
     const res = call.invoice ? s.results.get(call.invoice) : undefined;
     if (!res && !cp && !call.issued) return out('needs_input', null, ['counterparty']);

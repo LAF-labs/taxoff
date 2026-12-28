@@ -425,6 +425,7 @@ describe('현금흐름 조회(엔진, 실제 DB)', () => {
     const row = (n: number, supply: number | null, amendOf?: number) => ({ approvalNo: approval(n), writtenOn: '2026-11-07', supplierBizNo: me, buyerBizNo: biz, buyerName: '한국상사', supply, tax: supply === null ? null : supply / 10, total: supply === null ? -11_000 : supply + supply / 10, ...(amendOf ? { amendOf: approval(amendOf) } : {}) });
     await call('bank.importInvoices', { rows: [
       row(41, 100_000), row(42, 200_000), row(43, -200_000, 42), row(44, 300_000), row(45, -300_000, 44), row(46, 250_000, 44), row(47, 400_000), row(48, -50_000, 47), row(49, 500_000), row(50, null, 49),
+      row(51, 600_000), row(52, 100_000, 51), row(53, -30_000, 52), row(54, 700_000), row(55, 100_000, 54), row(56, -800_000, 55),
     ] });
     const { rows } = await call<{ rows: OutsideSale[] }>('db.query.bank.outsideSales', { counterpartyId: cp });
     const no = (n: number) => portalApprovalNo(approval(n));
@@ -434,6 +435,7 @@ describe('현금흐름 조회(엔진, 실제 DB)', () => {
     assert.deepEqual(of(42).amend, { cancelled: true, replaced: false, unconfirmed: false, adjusted });
     assert.deepEqual(of(44).amend, { cancelled: false, replaced: true, unconfirmed: false, adjusted });
     assert.deepEqual(of(47).amend, { cancelled: false, replaced: false, unconfirmed: false, adjusted: { supply: -50_000, tax: -5_000 } });
+    assert.deepEqual([of(51).amend?.adjusted, of(54).amend?.cancelled], [{ supply: 70_000, tax: 7_000 }, true], '올린 뒤 그 장을 고치거나 취소해도 당초 계산서에 모인다');
     assert.equal(of(49).amend?.unconfirmed, true, '금액을 모르는 수정분이 있으면 아는 척하지 않는다');
     assert.deepEqual([of(46).amendOf, of(42).supply, of(42).tax], [no(44), 200_000, 20_000]);
   });

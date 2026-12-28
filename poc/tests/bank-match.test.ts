@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { ColumnCipher, CounterpartyRepo, FileCipher, openDatabase, ProfileRepo, RunRepo, syntheticBizNo, type Db } from '@sax/db';
+import { ColumnCipher, CounterpartyRepo, FileCipher, openDatabase, portalApprovalNo, ProfileRepo, RunRepo, syntheticBizNo, type Db } from '@sax/db';
 import { parseBankStatement, parseHometaxIssueList, type Cell } from '@sax/docparse';
 import { readCsv, type SheetOutput } from '@sax/docparse/sandbox';
 import { BANK_WEB_PROVIDER, bankWebConnect, BankService, dueDate, rowKeys, runMatch, sourceRowCounts, sourceRowsToInput, SourceError, type OutsideSale, type ReceivableView, type RefreshJob, type SourceRow, type TxnSource, type TxnView } from '@sax/engine';
@@ -506,6 +506,21 @@ describe('BankService(엔진, 실제 DB)', () => {
     assert.ok(o.unpaid.some((v) => v.total === 550_000), '홈택스에서 직접 낸 계산서도 앱에서 고친 만큼 받을 돈이 줄어든다');
     const sales = await call<{ rows: OutsideSale[] }>('db.query.bank.outsideSales');
     assert.deepEqual(sales.rows.filter((v) => v.approvalNo === no).map((v) => [v.supply, v.tax, v.amend]), [[600_000, 60_000, { cancelled: false, replaced: false, unconfirmed: false, adjusted: { supply: -100_000, tax: -10_000 } }]], '당초 금액은 그대로고 고친 만큼은 따로 센다');
+
+    const sheet = (n: number, item: string, supply: number, amendOf?: number) => ({ approvalNo: approval(n), writtenOn: '2026-11-12', supplierBizNo: me, buyerBizNo: aBiz, buyerName: '(주)에이상사', item, supply, tax: supply / 10, total: supply + supply / 10, ...(amendOf ? { amendOf: approval(amendOf) } : {}) });
+    const twins = [sheet(41, '보수', 700_000), sheet(42, '보수', 700_000)];
+    await call('bank.importInvoices', { rows: twins });
+    issue('run-amend-twin', 43, { supply: -700_000, tax: -70_000, item: '보수' }, { of: portalApprovalNo(approval(41)), what: 'deal_cancelled' });
+    await call('bank.importInvoices', { rows: [...twins, sheet(43, '보수', -700_000, 41), sheet(44, '보수', -700_000, 42)] });
+    const after = await call<{ rows: OutsideSale[] }>('db.query.bank.outsideSales');
+    assert.equal(after.rows.find((v) => v.approvalNo === portalApprovalNo(approval(42)))?.amend?.cancelled, true, '같은 날 같은 금액 둘 가운데 하나는 앱에서, 이것은 홈택스에서 직접 취소했다');
+
+    const raised = [sheet(45, '증축', 300_000), sheet(46, '증축', 100_000, 45)];
+    await call('bank.importInvoices', { rows: raised });
+    issue('run-amend-raised', 47, { supply: -400_000, tax: -40_000, item: '증축' }, { of: portalApprovalNo(approval(45)), what: 'deal_cancelled' });
+    await call('bank.importInvoices', { rows: [...raised, sheet(47, '증축', -400_000, 45)] });
+    o = await call<Overview>('db.query.bank.overview');
+    assert.deepEqual(o.unpaid.filter((v) => v.item === '증축' && v.remaining).map((v) => v.remaining), [], '홈택스에서 직접 올린 만큼까지 앱에서 취소하면 받을 돈이 남지 않는다');
   });
 
   it('계좌를 지우면 그 입출금과 맞춤이 함께 지워지고 건은 못 받음으로 돌아간다', async () => {
