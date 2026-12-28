@@ -103,6 +103,18 @@ describe('앱이 꺼졌다 켜진 뒤 이어하기', () => {
     }
   });
 
+  it('묶음의 첫 건을 멈추라고 하고 엔진이 멈추기 전에 앱이 꺼지면, 남은 건은 스스로 이어 하지 않고 작성 카드로 돌아온다', async () => {
+    const before = make();
+    const [first] = [1, 2, 3].map((n) => before.createDraft(CP, n * 100_000, 'separate', null));
+    before.makeBatch(before.list().map((r) => r.id));
+    await before.prepare(first!.id);
+    const left = () => pendingWork(before.list(), (r) => before.batchWaiting(r), () => CP).items.map((it) => [it.amount, it.draft === true, it.batch !== undefined]);
+    assert.deepEqual(left(), [[100_000, false, true], [200_000, false, true], [300_000, false, true]]);
+    await before.stop(first!.id);
+    assert.equal(first!.status, 'preparing');
+    assert.deepEqual(left(), [[200_000, true, false], [300_000, true, false]]);
+  });
+
   it('승인한 건은 그 뒤 부가세 기본값이나 거래처 이메일이 바뀌어도 승인한 값 그대로 보인다', async () => {
     const run = at(make().createDraft(CP, 100_000, null, null), 'issuing');
     const { unsure } = resumePlan(await reopened([run]), [{ runId: run.id, kind: 'issued', approvalNo: '20261222-10000001-00000001' }]);

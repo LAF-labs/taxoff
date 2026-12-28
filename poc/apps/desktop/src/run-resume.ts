@@ -77,10 +77,12 @@ export function pendingWork(
   const mine = list.filter((r) => !r.rehearsal && !r.cert);
   const failed = (r: RunView) => (waitsMaintenance(r) || (r.status === 'attention' && r.redo === true && !r.inDoubt)) && !followed(r) && !mine.some((x) => ordered(x, r));
   const next = mine.some(going) ? undefined : (mine.find((r) => r.status === 'draft' && r.starting && !r.batch) ?? mine.find((r) => waitsMaintenance(r) && failed(r)));
+  const halted = new Set(mine.filter((r) => running(r) && !going(r)).flatMap((r) => (r.batch ? [r.batch.id] : [])));
+  const queued = (r: RunView) => batchWaiting(r) && !halted.has(r.batch!.id);
   const itemOf = (r: RunView): ResumeItem => ({
     from: r.id,
     madeAt: r.madeAt,
-    ...((r.status === 'draft' || failed(r)) && r !== next && !batchWaiting(r) ? { draft: true } : {}),
+    ...((r.status === 'draft' || failed(r)) && r !== next && !queued(r) ? { draft: true } : {}),
     ...(r.amend ? { amend: r.amend } : {}),
     counterpartyId: r.counterparty.id,
     amount: r.amount,
@@ -89,7 +91,7 @@ export function pendingWork(
     ...draftExtraOf(r),
     ...(r.email.value !== (book(r.counterparty.id)?.email ?? '') ? { email: r.email.value } : {}),
     ...((r.remark ?? '') !== (book(r.counterparty.id)?.remark ?? '') ? { remark: r.remark ?? '' } : {}),
-    ...(r.batch && !r.batch.skipped && !r.batch.halted && !failed(r) ? { batch: r.batch.id, index: r.batch.index } : {}),
+    ...(r.batch && !r.batch.skipped && !r.batch.halted && !halted.has(r.batch.id) && !failed(r) ? { batch: r.batch.id, index: r.batch.index } : {}),
   });
   const items = mine.filter((r) => !r.replaced && ((going(r) && !maybeIssued(r)) || failed(r) || r.status === 'draft')).map(itemOf);
   const approved = mine
