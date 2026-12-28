@@ -116,8 +116,8 @@ describe('여러 건 발급 경계값(ADR-059, ADR-063)', () => {
 
   it('목록 화면: 파일에 같은 건이 또 있는 줄은 고쳤다가 되돌리면 이유가 다시 붙고 체크가 꺼진다', () => {
     const cps = [{ id: 'cp1', name: '거래처1', bizNo: BUYER, item: '용역' }, { id: 'cp2', name: '거래처2', bizNo: SUPPLIER.bizNo, item: '용역' }];
-    for (const [field, other, first] of [['name', '거래처2', '거래처1'], ['item', '용역비', '용역'], ['supply', 2000, 1000], ['date', '2026-11-23', TODAY]] as const) {
-      const b = makeBatch([{ key: 'r1', line: 3, name: '거래처1', bizNo: BUYER, date: TODAY, item: '용역', supply: 1000, vat: 100, taxable: true, fileIssues: ['duplicate_in_file'] }], cps, TODAY, 'b1');
+    for (const [field, other, first, item] of [['name', '거래처2', '거래처1', '용역'], ['item', '용역비', '용역', '용역'], ['item', '용역비', '용역', ''], ['supply', 2000, 1000, '용역'], ['date', '2026-11-23', TODAY, '용역']] as const) {
+      const b = makeBatch([{ key: 'r1', line: 3, name: '거래처1', bizNo: BUYER, date: TODAY, item, supply: 1000, vat: 100, taxable: true, fileIssues: ['duplicate_in_file'] }], cps, TODAY, 'b1');
       editRow(b, b.rows[0], field, other, cps);
       assert.equal(b.rows[0].issues.includes('duplicate_in_file'), false, field);
       editRow(b, b.rows[0], field, first, cps);
