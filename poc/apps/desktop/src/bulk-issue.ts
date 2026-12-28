@@ -1,7 +1,7 @@
 import { isIsoDay, partiesNamed, splitOf, splitVat } from '@sax/chat-core';
 import { isValidBizNo } from '@sax/db';
 import { againDraft, type IssuedInvoice } from './board.ts';
-import { INVOICE_ROLES, parseInvoiceBatch, parseInvoiceText, sniffFormat, type InvoiceBatchParse, type InvoiceDraftRow, type InvoiceMapping, type SheetOutput } from '@sax/docparse';
+import { INVOICE_ROLES, parseAmountKo, parseInvoiceBatch, parseInvoiceText, sniffFormat, type InvoiceBatchParse, type InvoiceDraftRow, type InvoiceMapping, type SheetOutput } from '@sax/docparse';
 
 /** 여러 건 발급(ADR-059 결정 2): 입력창에 붙인 파일이나 붙여 넣은 표를 읽어 묶음 카드의 행으로 바꾼다. 발급은 하지 않는다. */
 
@@ -37,7 +37,7 @@ export type BulkRead =
 export function bulkRows(p: InvoiceBatchParse, source: 'file' | 'text', ask: boolean): BulkRead {
   if (p.warnings.includes('header_not_found')) {
     const [name, bizNo] = (['name', 'biz_no'] as const).map((role) => p.columns.find((c) => c.role === role)?.index);
-    const nameElsewhere = p.sample.slice(1).some((r) => r.some((c, i) => /^[^\d]*\p{L}[^\d]*$/u.test(c) && !p.columns.some((x) => x.index === i)));
+    const nameElsewhere = p.sample.slice(1).some((r) => r.some((c, i) => /\p{L}/u.test(c) && parseAmountKo(c) === null && !p.columns.some((x) => x.index === i)));
     const party = name !== undefined ? { role: 'name' as const, index: name } : bizNo !== undefined && !nameElsewhere ? { role: 'biz_no' as const, index: bizNo } : null;
     if (ask && p.sheet && (source === 'file' || name !== undefined || bizNo !== undefined) && p.sample.some((r) => r.length >= 2)) return { kind: 'pick', sheet: p.sheet, party, headers: p.headers.slice(0, 40), sample: p.sample.map((r) => r.slice(0, 40)) };
     return { kind: 'none', reason: 'header_not_found' };

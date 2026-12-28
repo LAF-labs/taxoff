@@ -151,10 +151,10 @@ function totalRowOf(row: Cell[], columns: InvoiceColumn[]): 'total' | 'unclear' 
 }
 
 /** 표 위에 적은 "단위: 천원", "(금액 단위 만원)". "결제단위 만원 이상", "단위: 만원 절사"는 아니다 */
-const UNIT_LABEL = /(?:단위 ?:|(?:^|[ ([])단위) ?(천|만|백만) ?원(?! ?(?:이상|이하|미만|초과|절사|버림|올림|반올림))/;
+const UNIT_LABEL = /(?:단위 ?:|(?:^|[ ([])단위) ?1?(천|만|백만) ?원(?! ?(?:이상|이하|미만|초과|절사|버림|올림|반올림))/;
 
 /** 숫자 뒤의 "50만원"은 단위가 아니라 금액이다 */
-const unitOf = (header: string, above: string | undefined): string | undefined => /(?<![\d십백천만억])(천|만|백만)원/.exec(compact(header))?.[1] ?? (/[([]원[,)\]]|원$/.test(normText(header).replace(/ /g, '')) ? undefined : above);
+const unitOf = (header: string, above: string | undefined): string | undefined => /(?:^|[^\d십백천만억]|단위:?1)(천|만|백만)원/.exec(normText(header).replace(/ /g, ''))?.[1] ?? (/[([]원[,)\]]|원$/.test(normText(header).replace(/ /g, '')) ? undefined : above);
 
 const UNITS: Record<string, number> = { 십: 10, 백: 1e2, 천: 1e3, 만: 1e4, 억: 1e8 };
 

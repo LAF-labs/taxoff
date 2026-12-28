@@ -303,6 +303,7 @@ describe('여러 건 발급 표 읽기(ADR-059)', () => {
     const read = (s: string, o: Partial<InvoiceBatchOptions> = {}) => parseInvoiceText(s, { today: TODAY, ...o }).rows.map((r) => `${r.name}/${r.lines[0]?.item ?? ''} ${r.supply}+${r.vat} ${r.issues.join()}`.trim()).join(' | ');
     assert.equal(read('단위: 천원\n거래처\t공급가액\n가온\t₩1,000,000\n나래\tKRW 20,000\n다온\t30'), '가온/ null+null amount_missing | 나래/ null+null amount_missing | 다온/ 30000+3000');
     assert.equal(read('이름\t품목\t금액(천원)\n가온\t컵\t1,500\n나래\t컵\t2,500'), '가온/컵 1500000+150000 | 나래/컵 2500000+250000');
+    for (const head of ['금액1(천원)', '공급가액 2026 (천원)', '금액(단위: 1천원)', '금액 천원']) assert.equal(read(`거래처\t품목\t${head}\n가온\t컵\t1,500`), '가온/컵 1500000+150000', head);
     assert.equal(read('가온\t컵\t약 50만원\n나래\t컵\t200,000\n다온\t컵\t300,000'), '나래/컵 200000+20000 | 다온/컵 300000+30000');
     assert.equal(read('단위: 천원\n거래처\t공급가액\t합계\n가온\t1,000\t₩1,200,000'), '가온/ null+null amount_missing');
     assert.equal(read('거래처\t단가(천원)\t\t\n\t\t공급가액\t세액\n가온\t\t1,000,000\t100,000'), '가온/ 1000000+100000');
