@@ -155,6 +155,17 @@ describe('묶음 카드', () => {
     assert.notEqual(mark(card), mark(V.batchCard([{ ...rows[0]!, status: 'done' }, rows[1]!, rows[2]!], act) as FakeEl));
   });
 
+  it('승인했던 묶음에서 한 줄을 취소한 뒤 새 승인을 기다리게 되면, 발급하고 있다고 말하지 않는다', async () => {
+    const runs = new ShellRuns(new FakeHost(), { counterparties: () => CPS, auth: () => '공동인증서' });
+    const drafts = [100_000, 200_000, 300_000].map((n) => runs.createDraft(CPS[0]!, n, 'separate'));
+    runs.makeBatch(drafts.map((d) => d.id));
+    const gone = runs.discardDraft(drafts[1]!.id);
+    const rows = [runs.get(drafts[0]!.id)!, { ...gone, batch: { ...gone.batch!, approved: true } }, runs.get(drafts[2]!.id)!];
+    const text = shownText(V.batchCard(rows, act) as FakeEl).join(' ');
+    assert.match(text, /한 번 승인하면 차례로 발급해요/);
+    assert.doesNotMatch(text, /차례로 발급하고 있어요/);
+  });
+
   it('취소한 줄은 눌러도 열리지 않는다. 열 카드가 없기 때문이다', async () => {
     const runs = new ShellRuns(new FakeHost(), { counterparties: () => CPS, auth: () => '공동인증서' });
     const drafts = [100_000, 200_000, 300_000].map((n) => runs.createDraft(CPS[0]!, n, 'separate'));
