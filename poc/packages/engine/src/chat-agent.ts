@@ -1475,6 +1475,7 @@ export class ChatAgent {
       now: turn.frameAmounts.get(ref) ?? null,
       valueOf: (tok) => parseKrw(s.red.map.valueOf(tok) ?? ''),
       row: turn.frameRows.get(ref) ?? null,
+      others: [...turn.frameRows].filter(([r]) => r !== ref).map(([, no]) => no),
       mine: (said) => namesCard(saidCounterparties(s.red, said, recs), turn.frameRefs.get(ref)),
     });
     const leftOut = [a.amount, a.unit_price].every((v) => (v ?? null) === null) && turn.frameRefs.size === 1 && leavesOutAmount(spoken, s.asked, cardAmount([...turn.frameRefs.keys()][0]!));

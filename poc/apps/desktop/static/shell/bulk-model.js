@@ -231,13 +231,13 @@ export function parseDateInput(text, today) {
 }
 const EOK_MAN = /^(?!.*\..*[억만].)(?:(\d{1,4}(?:\.\d{1,2})?)억)?(?:(\d{1,4}(?:\.\d{1,2})?|\d{1,2}(?:\.\d)?[천백])만(?:(\d)천|(\d{4}))?)?$/u;
 const SMALL = { 천: 1000, 백: 100 };
-const LOOSE_COMMA = /(?<!\d),|,(?!\d{3}(?!\d))/;
+const LOOSE = /(?<!\d),|,(?!\d{3}(?!\d))|\d\s+\d/;
 /** 표 칸에 친 금액: 숫자와 쉼표, "30만원", "1억 2천만"처럼 억과 만으로 쓴 금액. 비우면 null, 못 읽으면 undefined. bulk-rows 시험이 chat-core의 parseKrw와 대조한다 */
 export function parseAmountInput(text) {
   const s = String(text ?? '').replace(/[,\s원₩]/g, '');
   if (!s) return null;
   if (/^-?\d{1,13}$/.test(s)) return Number(s);
-  const m = LOOSE_COMMA.test(text) ? null : EOK_MAN.exec(s);
+  const m = LOOSE.test(text) ? null : EOK_MAN.exec(s);
   if (!m) return undefined;
   const [, eok = '0', man = '0', cheon = '0', rest = '0'] = m;
   return Math.round(parseFloat(eok) * 1e8 + parseFloat(man) * (SMALL[man.at(-1)] ?? 1) * 1e4 + Number(cheon) * 1e3 + Number(rest));

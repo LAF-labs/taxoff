@@ -194,11 +194,12 @@ function amountsIn(text: string, order: boolean): Array<{ token: string; after: 
   });
 }
 
-/** 고치려는 열린 카드. now는 지금 적힌 금액(비었으면 null), row는 화면에 적힌 번호(없으면 null), mine은 말에 나온 거래처 가운데 이 카드의 거래처가 있는가(나온 거래처가 없으면 null) */
+/** 고치려는 열린 카드. now는 지금 적힌 금액(비었으면 null), row는 화면에 적힌 번호(없으면 null), others는 열린 다른 카드에 적힌 번호들, mine은 말에 나온 거래처 가운데 이 카드의 거래처가 있는가(나온 거래처가 없으면 null) */
 export interface CardAmount {
   now: number | null;
   valueOf: (token: string) => number | null;
   row: number | null;
+  others: readonly number[];
   mine: (said: string) => boolean | null;
 }
 
@@ -232,7 +233,15 @@ function picksCard(said: string, card: CardAmount): boolean | null {
   const named = rows.filter((r) => !r.not);
   return named.length ? mine !== false && named.some((r) => r.mine) : mine;
 }
-const picksOther = (said: string | undefined, card: CardAmount): boolean => said !== undefined && picksCard(card.row === null ? said.replace(ROW_SAID, '') : said, card) === false;
+/** 앱이 물은 카드 가운데 하나를 누른 답("2번째 카드([NAME_1] [AMT_2])"). 단추에 적힌 금액이 이 카드의 금액이어야 이 카드다 */
+const CHIP = /^\d+번째 카드\([^()]*?(\[AMT_\d+\])?\)$/;
+function picksOther(said: string | undefined, card: CardAmount): boolean {
+  if (said === undefined) return false;
+  const chip = CHIP.exec(said.trim());
+  if (chip && (chip[1] ? card.valueOf(chip[1]) : null) !== card.now) return true;
+  if (card.row !== null) return picksCard(said, card) === false;
+  return [...said.matchAll(ROW_SAID)].some((m) => m[1] === undefined && card.others.includes(rowNo(m[0]))) || picksCard(said.replace(ROW_SAID, ''), card) === false;
+}
 
 /** 이 금액을 말하면서 번호나 거래처로 다른 카드를 불렀는가. "1번은 30만원 2번은 50만원"이면 바로 앞에 부른 카드다. 앱이 물은 뒤 금액만 답했으면 바로 앞의 말이 부른 카드로 본다 */
 export function saysOtherCard(lines: readonly string[], token: string, asked: AgentAsk | null, card: CardAmount): boolean {

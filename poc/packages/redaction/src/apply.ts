@@ -207,7 +207,11 @@ export class Redactor {
         add(start, start + name.length, 'NAME');
       }
     }
-    if (!opts.needsAmounts) for (const m of t.matchAll(AMOUNT_RE)) add(m.index!, m.index! + m[0].length, 'AMT');
+    if (!opts.needsAmounts) {
+      const rest = t.split('');
+      for (const s of out) if (!/\d[,.]?$/.test(t.slice(0, s.start))) rest.fill('\n', s.start, s.end);
+      for (const m of rest.join('').matchAll(AMOUNT_RE)) add(m.index, m.index + m[0].length, 'AMT');
+    }
     for (const f of this.finders) for (const s of f(t)) {
       if (s.kind === 'NAME') listed.add(s.start);
       if (!(s.kind === 'AMT' && opts.needsAmounts)) add(s.start, s.end, s.kind);

@@ -65,6 +65,28 @@ describe('앱이 꺼졌다 켜진 뒤 이어하기', () => {
     await fs.rm(dir, { recursive: true, force: true });
   });
 
+  it('저장에 실패해 옛 기록이 남았을 수 있으면 다음 저장이 꼭 덮어써, 이미 발급한 옛 카드를 되살리지 않는다', async () => {
+    const run = make();
+    const work = (amount: number | null) => {
+      if (amount) run.createDraft(CP, amount, 'separate', null);
+      return pendingWork(amount ? run.list() : [], () => false, () => CP);
+    };
+    for (const queued of [false, true]) {
+      let disk: string | null = null;
+      let fails = 0;
+      const port = { save: async (v: string | null) => (fails-- > 0 ? Promise.reject(new Error('disk full')) : void (disk = v)), load: async () => disk };
+      await new RunResumeStore(port).save(work(100_000), Date.now());
+      const store = new RunResumeStore(port);
+      assert.ok((await store.load(Date.now())).items.length);
+      fails = queued ? 1 : 2;
+      const first = store.save(work(200_000), Date.now());
+      if (queued) await store.save(work(300_000), Date.now());
+      await first;
+      await store.save(work(null), Date.now());
+      assert.deepEqual((await new RunResumeStore(port).load(Date.now())).items, [], queued ? '실패한 저장 뒤에 줄 선 저장' : '두 번 다 실패');
+    }
+  });
+
   it('묶음이 멈춘 뒤에 다시 켜거나 PC 시계가 뒤로 가도 남은 건은 작성 카드로 돌아온다', async () => {
     const host = new FakeHost();
     const before = make(host);

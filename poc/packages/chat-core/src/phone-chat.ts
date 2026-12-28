@@ -887,7 +887,7 @@ export class PhoneChat {
     const unread = unreadAmount(s.red, turn.user.split(PICKED)[0]!, s.asked === null || s.asked === 'amount') || ownAmountWord(a.amount, turn.said) || (unsaid && (c.name !== 'invoice_amend' || /\[AMT_\d+\]/.test(turn.user))) || this.goodsSaid(turn, a.amount);
     const cardAmount = (ref: string | undefined): CardAmount => {
       const d = st.drafts.find((x) => x.ref === ref);
-      return { now: d?.amount ?? null, valueOf: (tok) => parseKrw(s.red.map.valueOf(tok) ?? ''), row: null, mine: (said) => namesCard(saidCounterparties(s.red, said, recs), d?.counterpartyId) };
+      return { now: d?.amount ?? null, valueOf: (tok) => parseKrw(s.red.map.valueOf(tok) ?? ''), row: null, others: [], mine: (said) => namesCard(saidCounterparties(s.red, said, recs), d?.counterpartyId) };
     };
     const cards = this.openCards(st, copy);
     const leftOut = (a.amount ?? null) === null && cards.length === 1 && leavesOutAmount(turn.said, s.asked, cardAmount(cards[0]!.ref));

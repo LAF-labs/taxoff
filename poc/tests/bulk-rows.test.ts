@@ -136,7 +136,7 @@ describe('여러 건 발급 경계값(ADR-059, ADR-063)', () => {
     const man = ['', '30만', '3백만', '1.5천만', '2,000만', '1.5만', '150만5000', '150만 5천'];
     for (const e of eok) for (const m of man) for (const won of ['', '원']) if (e || m) assert.equal(parseAmountInput(`${e} ${m}${won}`) ?? null, parseKrw(`${e}${m.replace(' ', '')}${won}`), `${e} ${m}${won}`);
     assert.deepEqual(['', '300,000원', '-1,000'].map(parseAmountInput), [null, 300_000, -1000]);
-    for (const t of ['12abc', '30만 5', '1억 2천', '삼십만원', '만', '1.234만', '20260만원', '30만원 40만원', '1,5만', '3만,500']) assert.equal(parseAmountInput(t), undefined, t);
+    for (const t of ['12abc', '30만 5', '1억 2천', '삼십만원', '만', '1.234만', '20260만원', '30만원 40만원', '1,5만', '1,5만원', '3 0 만원', '3만,500']) assert.equal(parseAmountInput(t), undefined, t);
   });
 
   it('목록 화면의 이름과 부가세 규칙은 대화와 같다', () => {

@@ -154,6 +154,7 @@ const certOk = (x: unknown): x is ResumeCert => {
 
 export class RunResumeStore {
   private readonly port: ResumePort;
+  /** 저장된 글. 무엇이 남아 있는지 모르면 null이고, 다음에 꼭 다시 쓴다 */
   private last: string | null = '';
   private chain: Promise<void> = Promise.resolve();
   constructor(port: ResumePort) {
@@ -170,7 +171,7 @@ export class RunResumeStore {
       .then(
         () => undefined,
         async () => {
-          this.last = '';
+          this.last = null;
           await this.port.save(null).catch(() => {});
         },
       );

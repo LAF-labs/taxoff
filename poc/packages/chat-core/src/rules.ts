@@ -7,8 +7,8 @@ const SINO = '영일이삼사오육칠팔구십백천만억';
 const NUM_TAIL = '(?=$|[^가-힣]|(?:원|건|월|일|년|개월|번째|에|에서|으로|로|을|를|이|가|은|는|도|만|짜리|정도|쯤|씩|예요|이에요|였|이었))';
 const CHAT_MASKS = new WeakMap<Redactor, { names: Array<{ re: RegExp }>; emails: RegExp[] }>();
 const TYPO_OF = new WeakMap<Redactor, Map<string, string>>();
-const BARE_AMOUNT = /(?<![\dA-Za-z.,\-/_])(?:\d{1,3}(?:,\d{3})+|\d{5,})(?![\dA-Za-z\-/_]|[.,]\d)/gu;
-const SPLIT_AMOUNT = /(?<![\dA-Za-z.,\-/_])(?:\d{1,3}(?:[ .]\d{3})+|\d{1,4} 0000)(?![\dA-Za-z,\-/_]|\.\d)/gu;
+const BARE_AMOUNT = /(?<![\dA-Za-z.\-/_]|\d,)(?:\d{1,3}(?:,\d{3})+|\d{5,})(?![\dA-Za-z\-/_]|[.,]\d)/gu;
+const SPLIT_AMOUNT = /(?<![\dA-Za-z.\-/_]|\d,)(?:\d{1,3}(?:[ .]\d{3})+|\d{1,4} 0000)(?![\dA-Za-z,\-/_]|\.\d)/gu;
 const CURRENCY_AMOUNT = /(?<![A-Za-z\d])(?:(?:KRW|₩|x)\s?(?:\d{1,3}(?:,\d{3})+|\d{4,})|(?:\d{1,3}(?:,\d{3})+|\d{4,})\s?KRW)(?![A-Za-z\d])/giu;
 const UNIT_AMOUNT = /(?<![가-힣\d.,])[백천만억]\s?원(?!래|칙|인)/gu;
 const BIZNO_SLASH = /(?<![\d,])\d{3} ?[/_,:] ?\d{2} ?[/_,:] ?\d{5}(?![\d,])/gu;
@@ -40,7 +40,7 @@ const NOT_AMOUNT = (m: string, after: string, before: string) => (m === '이만'
 const ONE_THING = /(?<![가-힣])하나(?= ?더(?:요|만)?(?![가-힣]))|(?<![가-힣])(?<!(?:랑|와|과|하고|말고|아니고|아니라|대신|및|,) ?)하나(?=만(?![가-힣]))|(?<=(?:계산서|증명서|확인서|등록증|서류|짜리) ?)하나(?![가-힣])/gu;
 
 /** 띄어 쓴 자릿수("1 100 000원", "55 0000"). 앞 수가 날짜나 규격이거나 뒤 수가 따로 금액이면("12/5 300만원", "M10 100만원", "볼트 5 300,000원") 잇지 않는다 */
-const DIGITS_ALONE = '(?<![\\d.,] ?)(?<![A-Za-z/:~*#-])';
+const DIGITS_ALONE = '(?<![\\d.] ?|\\d, ?)(?<![A-Za-z/:~*#-])';
 const NOT_OWN_AMOUNT = '(?! ?\\d|[.,]\\d| ?[십백천만억조])';
 const SPACED_THOUSANDS = new RegExp(`${DIGITS_ALONE}\\d{1,3}(?: \\d{3})*(?: 000|(?<= \\d{3}) \\d{3})${NOT_OWN_AMOUNT}`, 'gu');
 const SPACED_MYRIAD = new RegExp(`${DIGITS_ALONE}\\d{1,4} 0000${NOT_OWN_AMOUNT}`, 'gu');
