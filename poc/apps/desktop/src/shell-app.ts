@@ -60,7 +60,7 @@ import { WebBrowser, type WebNav } from './web-browser.ts';
 import { boardTabs, siteUrl } from './web-sites.ts';
 import { engineIntentResolver, INTENT_UNAVAILABLE_TEXT, MODEL_CONSENT_FIRST_TEXT, routed, type IntentResolver } from './intent-route.ts';
 import { CHAT_ERROR_TEXT, engineChatResponder, suggestChips, type ChatErrorCode, type ChatResponder } from './chat-reply.ts';
-import { answersPending, emptyDocStore, NO_AUTH, SETUP_LABEL, setupMissing, setupText, type SetupItem, SIGN_LABEL, chatCardOf, interpret, parseRegex, QUICK, sentFromGateway, type Counterparty, type DocStore, g24DocOf, type Parsed, type Profile, type RunView, type SentTo, EMPTY_REQUEST_TEXT } from './shell-model.ts';
+import { answersPending, emptyDocStore, lastDocDay, NO_AUTH, SETUP_LABEL, setupMissing, setupText, type SetupItem, SIGN_LABEL, chatCardOf, interpret, parseRegex, QUICK, sentFromGateway, type Counterparty, type DocStore, g24DocOf, type Parsed, type Profile, type RunView, type SentTo, EMPTY_REQUEST_TEXT } from './shell-model.ts';
 import { engineDocsProvider, type DocsProvider } from './shell-docs.ts';
 import { AMEND_PLAYBOOK, readPastRuns, type PastRun } from './run-history.ts';
 import { IssueCheck, issueUnsure } from './issue-check.ts';
@@ -376,13 +376,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         (e: Error) => log.event('main.tax_kind', { code: e.message.slice(0, 40) }),
       );
     }
-    const lastDoc = (name: string) => store.docs.filter((d) => d.kind === '세금계산서' && d.name.replace(/^세금계산서 (?:\u00b7 )?/, '') === name).reduce<string | null>((m, d) => (d.issuedOn && (!m || d.issuedOn > m) ? d.issuedOn : m), null);
     const rows = (await host.rpc('db.query.counterparties.list')) as DbCounterparty[];
     const firsts = await Promise.all(rows.map((c) => host.rpc('counterparty.getItems', { id: c.id }).then((r) => (Array.isArray(r) ? (r[0] as { name?: string } | undefined)?.name : undefined), () => undefined)));
     // 최근 발급: 앱 발급 기록, 문서함, 홈택스에서 받은 매출(앱 밖에서 끊은 것)에서 가장 늦은 날(대형 사업자 시험 11-28 B5).
     const sold = new Map((businessId ? ((await host.rpc('db.query.bank.lastSales', { profileId: businessId })) as Array<{ counterpartyId: string; day: string }>) : []).map((x) => [x.counterpartyId, x.day]));
     const latest = (...ds: Array<string | null | undefined>) => ds.reduce<string | null>((m, d) => (d && (!m || d > m) ? d : m), null);
-    cps = rows.map((c, i) => counterpartyView(c, fixture?.itemHints ?? {}, firsts[i])).map((c) => ({ ...c, lastIssuedOn: latest(c.lastIssuedOn, lastDoc(c.name), sold.get(c.id)) }));
+    cps = rows.map((c, i) => counterpartyView(c, fixture?.itemHints ?? {}, firsts[i])).map((c) => ({ ...c, lastIssuedOn: latest(c.lastIssuedOn, lastDocDay(store.docs, c.id), sold.get(c.id)) }));
     saleScale = businessId ? ((await host.rpc('db.query.bank.saleScale', { profileId: businessId })) as { count: number; max: number }) : null;
     vatDefault = (await host.rpc('vatDefault.load', {})) as Vat;
     notify = (await host.rpc('notify.load', {})) as NotifyPrefs;
@@ -1743,7 +1742,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     runs,
     setupMissing: setupBlocked,
     onCreated: (run) => agentCreated.push(run),
-    onReplaced: (id) => stopReplaced(id),
+    onReplaced: (id, by) => stopReplaced(id, by),
     receivables: () => bank.receivables(),
     payables: () => bank.payables(),
     invoices: (kind, month, months, ofPartner) => bank.invoices(kind, month, months, ofPartner),
@@ -2961,7 +2960,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         const mark = gwSeq;
         agentCreated = [];
         lockAfter = false;
-        const r = await agent.turn(text);
+        const r = await agent.turn(text, typeof p.counterpartyId === 'string' ? p.counterpartyId : null);
         if (lockAfter) {
           lockAfter = false;
           setImmediate(() => void lockHost.lockNow().then(() => log.event('main.lock_now', { result: lockHost.view().locked ? 'locked' : 'not_guarded', via: 'agent' }), (e: Error) => log.event('main.lock_now', { result: 'failed', via: 'agent', code: e.message.slice(0, 40) })));

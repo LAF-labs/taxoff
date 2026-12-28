@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { describe, it } from 'node:test';
 import { buildGateRequest } from '@sax/engine/gate';
 import { eventOf } from '../apps/desktop/src/phone-issue.ts';
-import { interpret, type Counterparty } from '../apps/desktop/src/shell-model.ts';
+import { interpret, lastDocDay, type Counterparty, type Doc } from '../apps/desktop/src/shell-model.ts';
 import { ShellRuns } from '../apps/desktop/src/shell-runs.ts';
 
 const CPS: Counterparty[] = [{ id: 'cp-c', name: 'C테크', bizNo: '4182577343', rep: '최다라', email: 'billing@ctech.example', item: '교육 용역', status: '계속사업자', checkedOn: '', lastIssuedOn: null }];
@@ -58,6 +58,15 @@ describe('발급 확정 즉시 완료: PDF·메일 확인을 기다리지 않는
     assert.equal(done.result?.mailConfirmed, true);
     assert.equal(done.result?.noFile, false);
     assert.equal(runs.anyActive(), false);
+  });
+
+  it('마지막 발급일은 계산서를 받은 거래처에만 붙는다. 이름이 같은 다른 거래처에는 붙지 않는다', async () => {
+    const { host, runs, id } = await approvedRun();
+    const docs: Doc[] = [];
+    runs.on('doc', (d: Doc) => docs.push(d));
+    host.emit('run', { runId: id, type: 'issued', approvalNo: APPROVAL });
+    host.emit('run', { runId: id, type: 'end', status: 'success', approvalNo: APPROVAL, mailConfirmed: true });
+    assert.deepEqual([docs.length, lastDocDay(docs, 'cp-c'), lastDocDay(docs, 'cp-c2')], [1, docs[0]!.issuedOn, null]);
   });
 
   it('확정 뒤 뒷정리가 실패로 끝나도 완료는 그대로다', async () => {

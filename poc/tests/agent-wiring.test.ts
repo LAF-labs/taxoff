@@ -277,24 +277,47 @@ describe('agentPorts redraft(준비 중 카드 고치기)', () => {
     );
     assert.equal(runs.get(old.id)!.status, 'preparing');
     assert.deepEqual(created.map((x) => x.id), [r.runId]);
+    const near = runs.createDraft(CP, 100_010, 'included', '사무용품');
+    runs.get(near.id)!.status = 'preparing';
+    const won = ports.drafts.redraft(near.id, { amount: 100_011 });
+    assert.deepEqual([won.runId !== near.id, runs.get(won.runId)!.supply + runs.get(won.runId)!.tax], [true, 100_011], '공급가액이 같아도 세액이 다르면 다른 계산서다');
     runs.get(old.id)!.approvedPending = true;
     assert.throws(() => ports.drafts.redraft(old.id, { vat: 'separate' }), /not_draft/);
   });
 
   it('묶음에서 승인을 기다리는 카드를 고치면 새 초안이 묶음의 그 자리를 이어받고 앞 카드는 바로 멈춘다. 바뀐 값이 없으면 그대로 둔다', () => {
     const runs = new ShellRuns(new FakeHost() as never, { counterparties: () => [CP], auth: () => '' });
-    const replaced: string[] = [];
-    const ports = agentPorts({ rpc: async () => ({}), profileId: () => 'pf-1', runs, setupMissing: () => false, onCreated: () => {}, onReplaced: (id) => replaced.push(id), onProgress: () => {} });
+    const replaced: string[][] = [];
+    const ports = agentPorts({ rpc: async () => ({}), profileId: () => 'pf-1', runs, setupMissing: () => false, onCreated: () => {}, onReplaced: (id, by) => replaced.push([id, by]), onProgress: () => {} });
     const [first, second] = [500_000, 300_000].map((n) => runs.createDraft(CP, n, 'separate', '컨설팅'));
     const batch = runs.makeBatch([first!.id, second!.id])!;
     first!.status = 'waiting';
     const offer = runs.batchOffer(first!.id)!;
-    ports.drafts.redraft(first!.id, { amount: 500_000 });
-    assert.deepEqual([replaced, runs.batchRuns(batch).map((r) => r.id)], [[], [first!.id, second!.id]]);
+    const cards = () => runs.list().filter((r) => r.status !== 'discarded').map((r) => r.id);
+    const before = cards();
+    assert.equal(ports.drafts.redraft(first!.id, { amount: 500_000 }).runId, first!.id);
+    assert.deepEqual([replaced, runs.batchRuns(batch).map((r) => r.id), cards()], [[], [first!.id, second!.id], before]);
     const copy = ports.drafts.redraft(first!.id, { amount: 600_000 }).runId;
-    assert.deepEqual(replaced, [first!.id]);
+    assert.deepEqual(replaced, [[first!.id, copy]]);
     assert.equal(runs.batchApproved(first!.id, offer), false);
     assert.deepEqual(runs.batchRuns(batch).map((r) => [r.id, r.supply, r.batch!.index]), [[copy, 600_000, 0], [second!.id, 300_000, 1]]);
+  });
+
+  it('고쳐서 생긴 카드가 아직 시작 전이면, 앞 카드를 또 고치자는 말은 카드를 더 만들지 않고 그 카드를 고친다', () => {
+    const runs = new ShellRuns(new FakeHost() as never, { counterparties: () => [CP], auth: () => '' });
+    const created: string[] = [];
+    const replaced: string[][] = [];
+    const ports = agentPorts({ rpc: async () => ({}), profileId: () => 'pf-1', runs, setupMissing: () => false, onCreated: (r) => created.push(r.id), onReplaced: (id, by) => replaced.push([id, by]), onProgress: () => {} });
+    const old = runs.createDraft(CP, 100_000, 'separate', '용역');
+    runs.get(old.id)!.status = 'preparing';
+    const first = ports.drafts.redraft(old.id, { amount: 120_000 }).runId;
+    const again = [ports.drafts.redraft(old.id, { item: '교재비' }), ports.drafts.redraft(old.id, { amount: 150_000 })];
+    assert.deepEqual(again.map((r) => [r.runId, r.replaced]), [[first, true], [first, true]]);
+    assert.deepEqual(runs.list().filter((r) => r.status === 'draft').map((r) => [r.id, r.supply, r.item]), [[first, 150_000, '교재비']]);
+    assert.deepEqual([created, replaced], [[first], [[old.id, first], [old.id, first], [old.id, first]]]);
+    runs.discardDraft(first);
+    const fresh = ports.drafts.redraft(old.id, { amount: 130_000 }).runId;
+    assert.deepEqual([fresh !== first, runs.get(fresh)!.supply, runs.get(fresh)!.item], [true, 130_000, '용역']);
   });
 
   it('같은 계산서를 고치자는 말이 이어지면 열린 수정 카드 하나에 새로 말한 값만 더한다. 고른 사유와 카드에서 고친 날은 그대로고, 다른 계산서나 이미 시작한 카드에는 새 카드를 만든다', () => {

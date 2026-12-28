@@ -103,7 +103,8 @@ export const ADDRESS_RE = new RegExp(
 );
 
 const HONORIFIC = '(?:님|씨|대표님|대표|사장님|사장|이사님|이사|과장님|과장|부장님|부장|팀장님|팀장|실장님|실장|원장님|원장|선생님|세무사님|세무사|고객님)';
-export const NAME_AFTER_RE = new RegExp(`(?<![가-힣])(?!(?:[일이삼사오육칠팔구]?[십백천만억])+원?\\s?${HONORIFIC})([가-힣]{2,4}?)\\s?(?=${HONORIFIC}(?![가-힣]))`, 'gu');
+/** 호칭 앞 말이 금액이면 이름이 아니다("35만 오천원에 이사 비용", "3만원이야 사장님"). "백은 원장님"처럼 숫자로 읽히는 글자가 하나뿐이면 이름이다 */
+export const NAME_AFTER_RE = new RegExp(`(?<![가-힣])(?!(?:[일이삼사오육칠팔구]?[십백천만억])+(?:${WON_END}|(?:(?<=[일이삼사오육칠팔구십백천만억]{2})${AMOUNT_TAIL})?\\s?${HONORIFIC}))([가-힣]{2,4}?)\\s?(?=${HONORIFIC}(?![가-힣]))`, 'gu');
 export const NAME_LABEL_RE = /(?<=(?:성명|이름|대표자|대표자명|예금주|담당자|수신자|신청인|세대주|세대원|받는\s?사람|보내는\s?사람)(?:\s|\s?[:：]\s?))([가-힣]{2,4})(?![가-힣])/gu;
 /** 호칭·라벨 문맥이어도 이름이 아닌 일반 명사(확실히 아닌 것). */
 export const NAME_STOPWORDS = new Set([
@@ -131,6 +132,15 @@ export interface Span {
 
 const WON_AFTER = /^(?:원|\s원(?![가-힣]))/u;
 
+/** 앞에 쓴 금액의 끝자리("12만5000 26.12.28", "15,000 110-1234567")에서 계좌번호가 시작할 수 없다 */
+const TAIL_BEFORE = /(?:\d|(?<![가-힣])[일이삼사오육칠팔구십백천]*)[십백천만억조] ?$/u;
+const AMOUNT_HEAD = /(?<![\d.-]|\d[ ,])[1-9]\d{0,2}(?:,\d{3})*,$/;
+const inAmountTail = (text: string, start: number, said: string): boolean => {
+  const before = text.slice(0, start);
+  if (/^\d{3}(?!\d)/.test(said) && AMOUNT_HEAD.test(before)) return true;
+  return /^[1-9]\d{0,3} /.test(said) && TAIL_BEFORE.test(before) && (!before.endsWith(' ') || /^\d+ \d+-/.test(said) || dateSpans(said.slice(said.indexOf(' ') + 1)).length > 0);
+};
+
 export const dateSpans = (text: string) => [...text.matchAll(DATE_RE)].map((m) => [m.index, m.index + m[0].length] as const);
 
 /** 숫자형 식별자 구간(겹치면 앞 규칙 우선). 구분자 없는 숫자나 띄어 쓴 끝 숫자에 원이 붙으면 금액이라 식별자로 보지 않는다. */
@@ -145,7 +155,7 @@ export function numericSpans(text: string): Span[] {
     while ((m = re.exec(text))) {
       const start = m.index;
       const end = start + m[0].length;
-      if (r.reject?.(m[0]) || (/(?:^| )\d+$/.test(m[0]) && WON_AFTER.test(text.slice(end, end + 3))) || taken(start, end) || (!r.allowDates && inDate(start, end))) {
+      if (r.reject?.(m[0]) || (r.kind === 'ACCT' && inAmountTail(text, start, m[0])) || (/(?:^| )\d+$/.test(m[0]) && WON_AFTER.test(text.slice(end, end + 3))) || taken(start, end) || (!r.allowDates && inDate(start, end))) {
         re.lastIndex = start + 1;
         continue;
       }

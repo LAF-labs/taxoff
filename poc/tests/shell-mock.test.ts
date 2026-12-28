@@ -227,9 +227,10 @@ describe('셸 목업', () => {
     };
     const q = runs.prepare(b.run.id);
     await new Promise((r) => setImmediate(r));
-    await runs.stop(b.run.id);
+    const stopped = runs.stop(b.run.id);
     releaseStart();
     await q;
+    await stopped;
     const calls = host.calls.map(([m]) => m);
     assert.deepEqual(calls.slice(calls.lastIndexOf('run.start')), ['run.start', 'run.stop']);
   });

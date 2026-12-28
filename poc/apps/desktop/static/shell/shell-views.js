@@ -1015,9 +1015,9 @@ export const serverRow = (sent) => {
 export function batchCard(runs, act) {
   const live = (r) => ['preparing', 'turn', 'waiting', 'issuing'].includes(r.status);
   const done = runs.filter((r) => r.status === 'done').length;
-  const total = runs.reduce((n, r) => n + (r.discarded ? 0 : Number(r.total) || 0), 0);
+  const total = runs.reduce((n, r) => n + (r.discarded || ['stopped', 'attention'].includes(r.status) ? 0 : Number(r.total) || 0), 0);
   const focus = runs.find(live) ?? runs.find((r) => r.status === 'draft' && !r.discarded) ?? null;
-  const approved = runs.some((r) => r.batch?.approved);
+  const approved = runs.some((r) => r.batch?.approved && !r.discarded);
   const halted = runs.some((r) => r.batch?.halted) || (focus?.status === 'draft' && runs.every((r) => r.status !== 'draft' || r.discarded || r.batch?.skipped));
   const ended = !focus;
   const extra = runs.filter((r) => r !== focus && !r.discarded && (r.status === 'attention' || (r.status === 'stopped' && (r.redo || r.browserClosed))));
@@ -1027,7 +1027,7 @@ export function batchCard(runs, act) {
       ? h('li', { class: 'is-card', 'data-batch-row': r.id, 'data-status': shownStatus(r) }, taskCard(r, act))
       : h(
           'li',
-          { 'data-batch-row': r.id, 'data-status': r.discarded ? 'discarded' : shownStatus(r), onclick: () => act.open(r.id) },
+          { 'data-batch-row': r.id, 'data-status': r.discarded ? 'discarded' : shownStatus(r), onclick: r.discarded ? null : () => act.open(r.id) },
           h('span', { class: 'sx-batch-name' }, `${(r.batch?.index ?? 0) + 1}. ${r.counterparty.name}`),
           h('span', { class: 'sx-batch-amt' }, `${num(r.total)}원`),
           r.discarded ? chip('discarded') : chip(shownStatus(r)),
@@ -1044,7 +1044,7 @@ export function batchCard(runs, act) {
   return h(
     'article',
     { class: 'sx-card sx-batch', 'data-batch': runs[0].batch.id, 'data-done': done },
-    h('div', { class: 'sx-card-hd' }, titleWithIcon(ended ? 'doneCircle' : 'doc', `세금계산서 ${runs.length}건, 차례로 발급`), h('span', { class: `sx-chip${ended ? ' is-done' : ''}` }, `${done}/${runs.length} 발급`)),
+    h('div', { class: 'sx-card-hd' }, titleWithIcon(ended && done ? 'doneCircle' : 'doc', `세금계산서 ${runs.length}건, 차례로 발급`), h('span', { class: `sx-chip${ended && done ? ' is-done' : ''}` }, `${done}/${runs.length} 발급`)),
     h('p', { class: 'sx-meta' }, lead),
     h('ol', { class: 'sx-batch-list' }, rows),
     focus && !inRow.has(focus) ? taskCard(focus, act) : null,

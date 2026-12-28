@@ -39,6 +39,7 @@ const state = {
   profile: 'business',
   sending: false,
   runs: new Map(),
+  batchGone: new Map(),
   g24: new Map(),
   docs: [],
   cps: [],
@@ -488,7 +489,7 @@ const act = {
   again: (run) => {
     if (run.cert) return act.restart(run.id);
     state.vat = run.vat;
-    sendPrompt(`${run.counterparty.name}에 ${num(run.amount)}원 세금계산서 끊고 메일 보내 줘`);
+    sendPrompt(`${run.counterparty.name}에 ${num(run.amount)}원 세금계산서 끊고 메일 보내 줘`, run.counterparty.id);
   },
   go: (v) => go(v),
   g24Saved: (id) => {
@@ -1228,9 +1229,9 @@ function renderQuick() {
   }
 }
 
-function sendPrompt(text) {
+function sendPrompt(text, cp) {
   if (state.view !== 'chat') go('chat');
-  void send(text);
+  void send(text, cp);
   chat.input.focus();
 }
 
@@ -1285,7 +1286,7 @@ function cpAskForm(name, again) {
           const same = errText(err) === 'duplicate_biz_no' ? state.cps.find((x) => x.bizNo === bizNo) : null;
           if (same) {
             form.remove();
-            return sendPrompt(same.name);
+            return sendPrompt(same.name, same.id);
           }
           const at = inputs[CP_ERR_FIELD[errText(err)]];
           if (at) fieldError(at, human(err, CP_ERR));
@@ -1306,7 +1307,7 @@ function cpAskForm(name, again) {
   return form;
 }
 
-async function send(said) {
+async function send(said, cp) {
   const typed = said === undefined;
   const text = (typed ? chat.input.value : said).trim();
   if (typed && bulk.pending()) return sendBulk(text);
@@ -1326,7 +1327,7 @@ async function send(said) {
   const was = { clock: { ...clock }, lastMe: state.lastMe };
   appendThread(me, true, true);
   state.lastMe = me;
-  if (await ask(text, vat)) return;
+  if (await ask(text, vat, null, cp)) return;
   unsend(me, was);
   state.vat ??= vat;
   const putBack = () => {
@@ -1401,14 +1402,14 @@ function reactTo(el, reaction) {
   el.append(h('span', { class: 'sx-react', role: 'img', 'aria-label': REACTION_LABEL[reaction] }, REACTION_EMOJI[reaction]));
 }
 
-async function ask(text, vat, retryBox = null) {
+async function ask(text, vat, retryBox = null, cp = undefined) {
   let r;
   state.sending = true;
   const waitEl = h('div', { class: 'sx-app sx-typing', role: 'status', 'aria-label': PROGRESS_TEXT.thinking, 'data-agent-progress': 'thinking' }, h('i'), h('i'), h('i'));
   state.waitEl = waitEl;
   const waitTimer = setTimeout(() => waitEl.isConnected || appendThread(waitEl), 180);
   try {
-    r = await call('request.send', { text, vat, retry: retryBox !== null });
+    r = await call('request.send', { text, vat, retry: retryBox !== null, ...(cp ? { counterpartyId: cp } : {}) });
   } catch (e) {
     toast(human(e));
     if (retryBox) appendThread(retryBox);
@@ -1419,7 +1420,7 @@ async function ask(text, vat, retryBox = null) {
     state.waitEl = null;
     state.sending = false;
   }
-  showReply(r, (box) => void ask(text, vat, box));
+  showReply(r, (box) => void ask(text, vat, box, cp));
   return true;
 }
 
@@ -1573,7 +1574,7 @@ function renderAgent(r, again) {
   if (r.setup?.length) box.append(replyOptions(r.setup.map((m) => ({ label: m.label, onPick: () => reopenSetup(m.id), act: `setup-${m.id}`, lock: false }))));
   if (r.unknown) box.append(cpAskForm(r.unknown.name, again));
   if (r.ask) {
-    const opts = r.ask.chips.map((c) => ({ label: c.label, onPick: () => sendPrompt(c.text), attrs: { 'data-agent-chip': r.ask.kind } }));
+    const opts = r.ask.chips.map((c) => ({ label: c.label, onPick: () => sendPrompt(c.text, c.counterpartyId), attrs: { 'data-agent-chip': r.ask.kind } }));
     if (r.ask.kind === 'counterparty' && !r.unknown) opts.push({ label: '새 거래처 추가', onPick: () => addCpFromAsk(''), act: 'ask-cp-add', lock: false });
     if (opts.length) box.append(replyOptions(opts));
   }
@@ -1670,6 +1671,7 @@ function renderHandoff() {
 
 function putRun(run) {
   if (run.discarded) {
+    if (run.batch) state.batchGone.set(run.id, run);
     renderRun(run);
     state.runs.delete(run.id);
     if (state.panel?.kind === 'run' && state.panel.id === run.id) openPanel(null);
@@ -1705,7 +1707,7 @@ function renderRun(run) {
   const wasNear = nearEnd();
   const cardAct = { ...act, amendEdit: state.amendEdit, editing: state.editing, editingFields: state.editingFields, editingFocus: state.editingFocus, draftErr: state.draftErr, editingCp: state.editingCp, counterparties: state.cps, stepsOpen: state.stepsOpen, toggleSteps: (id, open) => (open ? state.stepsOpen.add(id) : state.stepsOpen.delete(id)) };
   if (run.batch) {
-    const mates = [...state.runs.values()].filter((x) => x.batch?.id === run.batch.id && x.id !== run.id);
+    const mates = [...state.runs.values(), ...state.batchGone.values()].filter((x) => x.batch?.id === run.batch.id && x.id !== run.id);
     const all = [...mates, run].sort((a, b) => a.batch.index - b.batch.index);
     const el = batchCard(all, cardAct);
     const alone = [...chat.thread.querySelectorAll(`[data-run="${run.id}"]`)].find((x) => !x.closest('[data-batch]'));
@@ -2549,7 +2551,7 @@ function cpCard(c, due) {
     'section',
     { class: 'pg-detail cp-detail', 'data-panel-cp': c.id, 'aria-label': c.name },
     detailHead(c.name, null, stCls ? [st, 'attention'] : null),
-    h('div', { class: 'sx-actions' }, btn('세금계산서 발급', () => sendPrompt(`${c.name}에 세금계산서`), 'sx-btn-primary'), btn('수정', () => openPanel({ kind: 'cp-edit', id: c.id }), 'sx-btn-quiet', { 'data-act': 'cp-edit' }), btn('삭제', () => ((state.cpAsk = c), render()), 'sx-btn-quiet', { 'data-act': 'cp-delete' })),
+    h('div', { class: 'sx-actions' }, btn('세금계산서 발급', () => sendPrompt(`${c.name}에 세금계산서`, c.id), 'sx-btn-primary'), btn('수정', () => openPanel({ kind: 'cp-edit', id: c.id }), 'sx-btn-quiet', { 'data-act': 'cp-edit' }), btn('삭제', () => ((state.cpAsk = c), render()), 'sx-btn-quiet', { 'data-act': 'cp-delete' })),
     kv([
       ['사업자번호', h('button', { type: 'button', class: 'pg-val-btn', title: '눌러서 복사', onclick: () => act.copy(fmtBiz(c.bizNo)) }, fmtBiz(c.bizNo))],
       ['대표자', c.rep],
@@ -2648,7 +2650,7 @@ function cpEditPanel(c, add = null) {
           if (!c && add?.ask) {
             await go('chat');
             toast('거래처를 추가했어요', 'done');
-            sendPrompt(state.cps.find((x) => x.id === r.id)?.name ?? savedName);
+            sendPrompt(state.cps.find((x) => x.id === r.id)?.name ?? savedName, r.id);
             return;
           }
           render();

@@ -72,7 +72,7 @@ export const SHELL_METHODS = {
   'vatDefault.set': { vat: { t: 'enum', of: ['separate', 'included'], required: true } },
   'theme.set': { theme: { t: 'enum', of: THEMES, required: true } },
   'notify.set': { key: { t: 'enum', of: NOTIFY_KEYS, required: true }, on: { t: 'boolean', required: true } },
-  'request.send': { text: { t: 'string', max: CHAT_TEXT_MAX, required: true }, vat: { t: 'enum', of: ['separate', 'included'], nullable: true }, retry: { t: 'boolean' } },
+  'request.send': { text: { t: 'string', max: CHAT_TEXT_MAX, required: true }, vat: { t: 'enum', of: ['separate', 'included'], nullable: true }, retry: { t: 'boolean' }, counterpartyId: { ...ID, required: false } },
   'doc.request': { doc: { t: 'string', max: 64, required: true } },
   'board.again': { counterpartyId: { t: 'string', max: 128, required: true } },
   'board.againAll': {},
