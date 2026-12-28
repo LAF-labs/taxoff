@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import type { AddressTurn } from '@sax/engine';
 import { retryingOnWindows } from '@sax/platform';
-import { certChoices, certDocByCode, certInputsFor, CERT_PERIOD_VALUE, CERT_PICK_KEYS, type CertCode } from '@sax/chat-core';
+import { certChoices, certDocByCode, certInputsFor, CERT_PERIOD_VALUE, CERT_PICK_KEYS, splitOf, type CertCode, type Vat } from '@sax/chat-core';
 import { AMEND_PLAYBOOK, CERT_PLAYBOOK, checkIssueRequest, COUNTERPARTY_SAVE, ISSUE_PLAYBOOK, parseAmendInputs, parseCounterpartySave, parseVatDefault, ulid, VAT_DEFAULT_PLAYBOOK, type VatDefault, type CmdAckBody, type CmdRejectReason, type CmdRunBody, type PhoneAmendRequest, type PhoneCounterpartySave, type PhoneIssueRequest, type RunEventBody, type RunPhase } from '@sax/remote';
 import { kstToday } from './approval-gate.ts';
 import { issueUnsure } from './issue-check.ts';
@@ -170,7 +170,7 @@ export interface PhoneIssuePorts {
   counterparty: (ref: string) => Counterparty | null;
   /** 폰이 보낸 거래처 넣기, 고치기(ADR-066). 저장한 거래처 ID, 고칠 거래처가 없으면 'unknown', 값이 맞지 않으면 'invalid'. */
   putCounterparty?: (s: PhoneCounterpartySave, o: { blanksOnly: boolean }) => Promise<string | 'unknown' | 'invalid'>;
-  createDraft: (cp: Counterparty, supply: number, item: string) => RunView;
+  createDraft: (cp: Counterparty, amount: number, vat: Vat, item: string) => RunView;
   /** 폰에서 바꾼 금액 부가세 기본값(prefs.v1). 저장한 뒤 바뀐 사본이 폰에 간다. */
   setVatDefault?: (vat: VatDefault) => Promise<void>;
   /** 폰이 고른 수정세금계산서(ADR-058 결정 8): 승인번호로 당초분을 찾아 사유와 값을 채운 수정 카드를 만든다. 당초분이 없으면 null. */
@@ -515,7 +515,8 @@ export class PhoneIssue {
     const seen = await this.#o.cmds.get(body.cmdId);
     if (seen) return reject('duplicate', seen);
     const req = parseIssueInputs(body.inputs);
-    if (!req || req.day !== kstToday(this.#now()) || req.tax !== Math.floor(req.supply / 10)) return reject('input_invalid');
+    const said = req && splitOf(req.supply, req.tax);
+    if (!req || !said || req.day !== kstToday(this.#now())) return reject('input_invalid');
     let cp: Counterparty | null;
     if (req.newCounterparty) {
       if (!this.#o.putCounterparty) return reject('counterparty_unknown');
@@ -526,7 +527,7 @@ export class PhoneIssue {
     if (!cp) return reject('counterparty_unknown');
     if (this.#o.anyActive()) return reject('pc_busy');
     const runId = ulid(this.#now());
-    const draft = this.#o.createDraft(cp, req.supply, req.item.trim());
+    const draft = this.#o.createDraft(cp, said.amount, said.vat, req.item.trim());
     await this.#o.cmds.put(body.cmdId, runId, this.#now());
     return this.#start(pairId, body, runId, draft);
   }
