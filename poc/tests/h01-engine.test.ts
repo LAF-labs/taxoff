@@ -374,4 +374,17 @@ describe('H-01 실행(가짜 페이지, 금고 중계 위 Playwright)', () => {
     runs.stop(again);
     assert.equal((await endOf(again)).status, 'stopped');
   });
+
+  it('한 건이 나가는 동안 거래처를 지우고 맞는 번호로 다시 넣으면, 그 거래처의 다음 건은 지운 번호로 나가지 않는다', async () => {
+    const posts = fx.posts();
+    const first = start(cpC, 200_000);
+    const req = await gateFor(first);
+    data.counterparties.delete(cpC);
+    const { id } = data.counterparties.create({ ...C, bizNo: '2208162517' });
+    assert.deepEqual(runs.answer(approval(req)), { ok: true });
+    assert.equal((await endOf(first)).status, 'success');
+    assert.deepEqual(data.counterparties.list().filter((c) => c.name === C.name).map((c) => c.id), [id], '지운 거래처는 돌아오지 않는다');
+    assert.throws(() => start(cpC, 210_000), /counterparty_missing/);
+    assert.equal(fx.posts(), posts + 1);
+  });
 });

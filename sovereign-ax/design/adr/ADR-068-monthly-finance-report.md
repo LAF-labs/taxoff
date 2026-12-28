@@ -5,6 +5,7 @@
 > 잇는 결정: [ADR-045](ADR-045-cash-flow-analysis.md)(계산은 PC 안 규칙으로만, 예측 없음, 발생과 현금을 합쳐 이익을 만들지 않음, 모르는 것은 0으로 세지 않음), [11](../../11-cash-flow.md) §3(지표와 갈래), [ADR-044](ADR-044-bank-auto-link-codef-opt-in.md)(계좌 자동 연결), [ADR-061](ADR-061-passwordless-phone-unlock-server-holds-ciphertext.md)(인증서 비밀번호는 사람 확인 없이 풀리지 않음), [ADR-048](ADR-048-multi-device-three-pcs-three-phones.md)(폰은 PC 사본을 본다).
 > 고치는 결정: [ADR-032](ADR-032-tax-accountant-bundle.md) 결정 3(홈택스 조회는 사람이 누른 실행만)을 결정 6의 범위에서 고친다. [ADR-026](ADR-026-human-secret-device-bound-session-vault.md)의 "금고는 `trigger=daemon`을 거부한다"는 그대로 두고, 사람이 잠금을 푼 직후의 읽기 전용 조회 하나를 새 실행 근거 `unlock`으로 더한다(결정 6).
 > 고치는 것: 11 §3.7의 "D-10 돈 흐름(새 화면, 제안)"을 이 ADR의 리포트 화면으로 구체화한다. 11 §9 결정 필요 4는 (가) 새 화면으로 닫는다.
+> 2026-12-28 메모(결정 5): 거래처 목록은 거래처 화면이 닫혀 있어도 다시 읽는다. 대화에 넣은 표가 이 목록에서 사업자번호를 찾는데, 홈택스에서 거래처를 받거나 처음 보는 거래처에 발급한 뒤 거래처 화면을 열기 전까지는 목록에 있는 거래처를 "사업자번호가 없어요"로 물었다.
 
 ## 맥락
 

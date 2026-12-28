@@ -479,7 +479,7 @@ export class CounterpartyRepo {
     this.db.prepare('UPDATE counterparties SET use_count = use_count + 1, last_used_at = ? WHERE id = ?').run(now(), id);
   }
 
-  /** 이 번호로 계산서를 냈으면 삭제한 거래처도 목록으로 돌아온다 */
+  /** 이 번호가 든 표를 발급했으면 삭제한 거래처도 목록으로 돌아온다 */
   restore(bizNos: readonly string[]): void {
     const put = this.db.prepare('UPDATE counterparties SET deleted_at = NULL WHERE biz_no = ? AND deleted_at IS NOT NULL');
     for (const b of bizNos) put.run(normalizeBizNo(b));

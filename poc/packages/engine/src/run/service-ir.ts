@@ -843,9 +843,13 @@ export class IrRun {
       return result;
     };
 
+    const readAgain = async (signal: AbortSignal, read: () => Promise<ActResult>): Promise<ActResult> => {
+      let result = await read();
+      for (let again = 0; again < BASELINE_RETRIES && !result.ok && result.code === 'verify.baseline_missing' && !signal.aborted; again++) result = await read();
+      return result;
+    };
     const gateBaseline = async (g: StepOf<'gate'>, signal: AbortSignal): Promise<ActResult> => {
-      let result = await takeBaseline(verifyDeps, ir, g, signal);
-      for (let again = 0; again < BASELINE_RETRIES && !result.ok && result.code === 'verify.baseline_missing' && !signal.aborted; again++) result = await takeBaseline(verifyDeps, ir, g, signal);
+      const result = await readAgain(signal, () => takeBaseline(verifyDeps, ir, g, signal));
       if (!result.ok) return result;
       i.baselineFinished?.();
       if (!sole || !soleVerify || !book.baseline(soleVerify.id)) return result;
@@ -951,7 +955,8 @@ export class IrRun {
         baseline: async (g: StepOf<'gate'>, signal: AbortSignal): Promise<ActResult> => {
           const r = await gateBaseline(g, signal);
           if (!i.beforeFiling || !(r.ok || r.code === PORTAL_EXISTING)) return r;
-          const more = await i.beforeFiling(page, enforcer, AbortSignal.any([signal, this.stopAbort.signal]));
+          const stop = AbortSignal.any([signal, this.stopAbort.signal]);
+          const more = await readAgain(stop, () => i.beforeFiling!(page, enforcer, stop));
           if (!more.ok) return more;
           if (!r.ok && !i.takesBack) return r;
           if (!r.ok) {
@@ -964,7 +969,7 @@ export class IrRun {
       baselineAfterApproval: !!i.issuedElsewhere,
       baselineDiagnosticFailed: i.baselineDiagnosticFailed,
       ...(lock ? { beforeCommit: async (): Promise<ActResult> => (this.lockAsked ? lock.renew().catch((): ActResult => ({ ok: false, code: ISSUE_LOCK_LOST })) : { ok: false, code: ISSUE_LOCK_LOST }) } : {}),
-      ...(kind === 'cert' && soleVerify && soleGate ? { beforeCommit: () => readList(this.stopAbort.signal) } : {}),
+      ...(kind === 'cert' && soleVerify && soleGate ? { beforeCommit: () => readAgain(this.stopAbort.signal, () => readList(this.stopAbort.signal)) } : {}),
       wmaxMs: (x) => wmaxMs(analysis, x, 30_000),
       commitWindowMs: 600_000,
       gate: {

@@ -16,7 +16,7 @@ const CARD: Readonly<Record<CertCode, [string, string, string, string]>> = {
 };
 describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이지)', () => {
   const t = certRuns();
-  const { svc, start, gateFor, endOf, approval, card, diag, row, noApply, now, events, gateMsgs, pdfCalls } = t;
+  const { svc, start, next, gateFor, endOf, approval, card, diag, row, noApply, now, events, gateMsgs, pdfCalls } = t;
   let fx: CertFixture;
   let db: Db;
   let data: DataService;
@@ -161,6 +161,25 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
     }
   });
 
+
+  it('승인한 뒤 신청 직전에 읽는 목록이 한 번 실패하면 다시 읽고 한 번만 신청한다', async () => {
+    const runId = start(runs, 'H-08', { ...INPUTS['H-08'], purpose: '신용카드발급용' });
+    try {
+      const req = await gateFor(runId);
+      const [lists, posts] = [fx.lists(), fx.posts()];
+      fx.knobs.lookupDown = true;
+      assert.deepEqual(runs.answer(approval(req)), { ok: true });
+      await next(() => (fx.lists() > lists ? true : undefined));
+      fx.knobs.lookupDown = false;
+      const end = await endOf(runId);
+      assert.deepEqual([end.status, fx.posts()], ['success', posts + 1]);
+    } catch (e) {
+      await diag(runs, runId);
+      throw e;
+    } finally {
+      fx.knobs.lookupDown = false;
+    }
+  });
 
   it('접수 뒤 처리결과 조회가 안 되면 in_doubt. 다음 같은 신청은 목록에서 앞 신청을 찾아 새로 신청하지 않고 원본을 받고, 앞 실행의 원장도 정리한다', async () => {
     const inputs = { ...INPUTS['H-08'], purpose: '수금용' };
