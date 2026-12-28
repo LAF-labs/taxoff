@@ -1,6 +1,6 @@
 import type { DraftResultCard, OutsideSale, ReactionId, RouteStep, ChatStartParams, StepParams, StepResult, VatDue } from '@sax/engine';
 import { kstToday } from './approval-gate.ts';
-import type { AgentChatPorts, AgentPhase, BoardFacts, CashFlowValues, DraftCard, DraftExtraValues, DraftPatch, IssuedAmend, IssuedList, IssuedRow, InvoiceMonth, ReceivableRow } from './agent-chat.ts';
+import type { AgentChatPorts, AgentPhase, BoardFacts, CashFlowValues, DraftCard, DraftExtraValues, DraftPatch, IssuedAmend, IssuedList, IssuedRow, ReceivableRow } from './agent-chat.ts';
 import { amendCardMoved, type AmendSaid, type AmendSource } from '@sax/chat-core';
 import { BACKGROUND_STOP, BOARD_AGAIN_MAX, BOARD_DOCS_MAX, BOARD_DONE_MAX, BOARD_REDO_MAX, BOARD_RUNNING_MAX, certDocOf, certInputsFor, needsPersonalLogin, type BackgroundJob, type BoardDone, type BoardRedo, type BoardRun, type BoardTabs, type CertCode, type InboxKind, type RunState, type StopWay } from '@sax/chat-core';
 import type { ToolOutput } from '@sax/engine';
@@ -61,7 +61,7 @@ interface AgentWiring {
   onReaction?(reaction: ReactionId): void;
   receivables: () => Promise<ReceivableRow[] | null>;
   payables: () => Promise<ReceivableRow[] | null>;
-  invoices: (kind: 'sale' | 'purchase', month: string) => Promise<InvoiceMonth>;
+  invoices: AgentChatPorts['invoices'];
   cashFlow: (month: string) => Promise<CashFlowValues | null>;
   vat: () => Promise<VatDue>;
   outsideSales: (counterpartyId?: string) => Promise<{ rows: OutsideSale[]; complete: boolean }>;

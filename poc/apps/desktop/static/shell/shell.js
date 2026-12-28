@@ -1743,7 +1743,7 @@ async function loadMonthSum() {
   if (state.boot.profiles.business.placeholder) return;
   const [r, s] = await Promise.all([call('bank.report', { months: 1 }).catch(() => null), call('bank.summary').catch(() => null)]);
   const left = s?.hasAccounts ? s.unpaidTotal : null;
-  state.monthSum = r || left ? { month: r?.month ?? null, sales: r && !neverFetched(r) ? r.sales.total.amount : null, left } : null;
+  state.monthSum = r || left ? { month: r?.month ?? null, sales: r && !neverFetched(r) && !r.without.sales ? r.sales.total.amount : null, left } : null;
   renderToday();
 }
 // 홈택스나 은행 받기 중에는 장부 소식이 잇달아 온다. 잠깐 모아 한 번만 다시 읽는다

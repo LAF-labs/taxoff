@@ -9,7 +9,7 @@ import { amendStates, type RunHistoryAmend } from '../amend-state.ts';
 import { SOURCE_NEEDS_USER, SourceError, type SourceProgress, type SourceRow, type TxnSource } from './source.ts';
 import { analyzeCashFlow, cashFlowMonths, classifyTxns, coveredThrough, HUMAN_CATEGORIES, isOwnerAccount, isPayout, isReturned, lastDay, onInvoices, paidPairs, rangesCover, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfCardTxn, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
 import { coveredTo, partnerStep, syncPlan, syncDue, SYNC_KINDS, type SyncRecord } from './hometax-sync.ts';
-import { analyzeReport, periodEnd, REPORT_WINDOWS, reportLines, reportMonthOk, vatDue, type Line, type ReportLineRow, type ReportInput, type ReportPurchase, type VatRegime, type ReportResult, type ReportSales, type ReportWindow, type VatDue } from './report.ts';
+import { analyzeReport, periodEnd, REPORT_WINDOWS, reportLines, reportMonthOk, vatDue, type LeftOut, type ReportLineRow, type ReportInput, type ReportPurchase, type VatRegime, type ReportResult, type ReportSales, type ReportWindow, type VatDue } from './report.ts';
 import { addDays, FEE_TOLERANCE, nearReceipt, otherPayer, runMatch, type Arrival, type Candidate, type SplitSuggestion, type MatchCounterparty, type MatchReceivable, type MatchTxn, type Side } from './match.ts';
 
 export class BankError extends Error {
@@ -456,7 +456,7 @@ export class BankService {
       case 'db.query.bank.report':
         return this.report(this.profile(p.profileId), p.month, p.months, p.rolling === true);
       case 'db.query.bank.invoices':
-        return this.monthInvoices(this.profile(p.profileId), p.kind, p.month);
+        return this.periodInvoices(this.profile(p.profileId), p.kind, p.month, p.months);
       case 'db.query.bank.lastSales':
         return this.lastSales(this.profile(p.profileId));
       case 'db.query.bank.partnerSales':
@@ -2106,18 +2106,19 @@ export class BankService {
   }
 
   /**
-   * 그달 세금계산서 칸(ADR-072 결정 1). 숫자는 리포트(analyzeReport)의 그 칸이고, 줄은 그 칸을 이루는 장부 줄(앱 발급과 홈택스 목록, 지운 것 빼고)이다.
-   * 칸이 null이면 그달 홈택스 목록을 아직 못 받았다. 대화의 매출, 매입이 읽는다.
+   * 그 기간의 매출이나 매입(ADR-072 결정 1). 숫자는 리포트(analyzeReport)의 그 칸이고, 줄은 세금계산서 칸을 이루는 장부 줄(앱 발급과 홈택스 목록, 지운 것 빼고)이다.
+   * 칸이 null이면 그 기간 홈택스 목록을 아직 못 받았다. 대화의 매출, 매입이 읽는다.
    */
-  private monthInvoices(pid: string, kind: unknown, month: unknown): { line: Line; side: ReportSales | ReportPurchase; lastAt: string | null; rows: Array<{ counterpartyId: string | null; counterparty: string | null; writtenOn: string; total: number; tax: number | null; item: string | null }> } {
+  private periodInvoices(pid: string, kind: unknown, month: unknown, months: unknown): { side: ReportSales | ReportPurchase; without: LeftOut | null; lastAt: string | null; rows: Array<{ counterpartyId: string | null; counterparty: string | null; writtenOn: string; total: number; tax: number | null; item: string | null }> } {
     const k = kind === 'sale' || kind === 'purchase' ? kind : fail('bad_kind');
-    const { m } = this.reportWindow(month, 1);
+    const { m, n } = this.reportWindow(month, months);
     const input = this.ledgerInput(pid);
-    const r = analyzeReport(input, m, 1);
+    const r = analyzeReport(input, m, n);
+    const without = k === 'sale' ? r.without.sales : r.without.purchase;
     const rows = input.invoices
-      .filter((v) => v.kind === k && v.writtenOn.startsWith(`${m}-`))
+      .filter((v) => v.kind === k && v.writtenOn >= r.from && v.writtenOn <= r.to && !without?.months.includes(v.writtenOn.slice(0, 7)))
       .map((v) => ({ counterpartyId: v.counterpartyKey.includes(':') ? null : v.counterpartyKey, counterparty: v.cpName, writtenOn: v.writtenOn, total: v.total, tax: v.tax ?? null, item: v.item ?? null }));
-    return { ...(k === 'sale' ? { line: r.sales.invoices, side: r.sales } : { line: r.purchase.invoices, side: r.purchase }), lastAt: input.hometaxLastAt, rows };
+    return { side: k === 'sale' ? r.sales : r.purchase, without, lastAt: input.hometaxLastAt, rows };
   }
 
   /** 다음에 낼 부가세 신고의 기한과 세금계산서 세액(대화 vat_summary). 법인이면 석 달마다다 */

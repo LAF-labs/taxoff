@@ -293,10 +293,13 @@ export function copyReport(byWindow: ReadonlyMap<number, ReportResult>, biz?: { 
     total: sure(sw(r.total)),
   });
   const months = year.series.slice(-12).map((m) => {
+    // 폰은 달을 더해 기간 합을 낸다. 합계를 모르는 달은 받은 칸까지 모름으로 실어야 그 일부가 합계에 섞이지 않는다
+    const of = (side: { total: { amount: number | null } }, l: { amount: number | null; partial: boolean }) => line(side.total.amount === null ? UNKNOWN_LINE : l);
+    const { sales: s, purchase: p } = m;
     const row: CopyReport['months'][number] = {
       month: m.month,
-      sales: { inv: line(m.sales.invoices), cr: line(m.sales.cashReceipts), card: line(m.sales.cardSales), cash: line(m.sales.cashSales) },
-      purchase: { inv: line(m.purchase.invoices), card: line(m.purchase.card), cr: line(m.purchase.cashReceipts), rcpt: line(m.purchase.receipts), pay: line(m.purchase.payroll) },
+      sales: { inv: of(s, s.invoices), cr: of(s, s.cashReceipts), card: of(s, s.cardSales), cash: of(s, s.cashSales) },
+      purchase: { inv: of(p, p.invoices), card: of(p, p.card), cr: of(p, p.cashReceipts), rcpt: of(p, p.receipts), pay: of(p, p.payroll) },
     };
     const bankIn = rw(m.bank.in);
     const bankOut = rw(m.bank.out);
