@@ -1,4 +1,4 @@
-import { amountAsk, amountRole, asksInTurn, leavesOutAmount, wantedAmounts } from './amend-said.ts';
+import { amountAsk, amountRole, asksTwice, leavesOutAmount } from './amend-said.ts';
 import { VAT_PLAINLY_RE, BARE_VAT_RE, PICKED, VAT_NAMED_RE } from './rules.ts';
 
 const saidVat = (line: string): boolean => VAT_NAMED_RE.test(line) || BARE_VAT_RE.test(line.trim());
@@ -19,8 +19,8 @@ function vatHeard(lines: readonly string[], asked: string | null): 'separate' | 
   const answers = (i: number) => i === lines.length - 1 && asked === 'vat';
   const at = lines.findLastIndex((line, i) => saidVat(line.split(PICKED)[0]!) || (answers(i) && /포함|별도/u.test(line)));
   const line = lines[at]?.split(PICKED)[0] ?? '';
-  if (asksInTurn(line) || wantedAmounts(line).length > 1) return null;
   const said = amountAsk(line);
+  if (said === line && asksTwice(line)) return null;
   if (new Set(said.match(/\[(?:NAME|BIZNO)_\d+\](?! ?\[BIZNO_)/g)).size > 1) return null;
   const near = [...said.matchAll(VAT_NEAR)].map((m) => m[1]!);
   const words = new Set(near.length ? near : BARE_VAT_RE.test(said.trim()) || answers(at) ? (said.match(/포함|별도/gu) ?? []) : []);
