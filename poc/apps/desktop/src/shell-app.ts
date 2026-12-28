@@ -60,12 +60,13 @@ import { WebBrowser, type WebNav } from './web-browser.ts';
 import { boardTabs, siteUrl } from './web-sites.ts';
 import { engineIntentResolver, INTENT_UNAVAILABLE_TEXT, MODEL_CONSENT_FIRST_TEXT, routed, type IntentResolver } from './intent-route.ts';
 import { CHAT_ERROR_TEXT, engineChatResponder, suggestChips, type ChatErrorCode, type ChatResponder } from './chat-reply.ts';
-import { answersPending, emptyDocStore, NO_AUTH, SETUP_LABEL, setupMissing, setupText, type SetupItem, SIGN_LABEL, interpret, parseRegex, QUICK, sameDetail, sameInvoice, sentFromGateway, type Counterparty, type DocStore, g24DocOf, type Parsed, type Profile, type RunView, type SentTo, EMPTY_REQUEST_TEXT } from './shell-model.ts';
+import { answersPending, emptyDocStore, NO_AUTH, SETUP_LABEL, setupMissing, setupText, type SetupItem, SIGN_LABEL, chatCardOf, interpret, parseRegex, QUICK, sentFromGateway, type Counterparty, type DocStore, g24DocOf, type Parsed, type Profile, type RunView, type SentTo, EMPTY_REQUEST_TEXT } from './shell-model.ts';
 import { engineDocsProvider, type DocsProvider } from './shell-docs.ts';
 import { AMEND_PLAYBOOK, readPastRuns, type PastRun } from './run-history.ts';
 import { IssueCheck, issueUnsure } from './issue-check.ts';
 import { pendingWork, resumePlan, RunResumeStore } from './run-resume.ts';
-import { BATCH_AUTO_NOTE, BATCH_CHANGED_NOTE, CERT_ISSUE_NOTE, DOC_REFRESH_NOTE, fatalText, handsInWindow, REHEARSAL, ShellRuns, vaultNotice, type SimpleIdentity, QUEUED_NOTE, REPLACED_NOTE, REPLACING_NOTE, SAME_NOTE } from './shell-runs.ts';
+import { BATCH_AUTO_NOTE, BATCH_CHANGED_NOTE, CERT_ISSUE_NOTE, DOC_REFRESH_NOTE, fatalText, handsInWindow, REHEARSAL, ShellRuns, vaultNotice, type SimpleIdentity } from './shell-runs.ts';
+import { prepareQueue } from './prepare-queue.ts';
 import { AgentChat, type AgentPhase, type AuthChoices } from './agent-chat.ts';
 import { AGENT_HISTORY_LIMIT, agentPorts } from './agent-wiring.ts';
 import { DOC_TYPE_CHOICES, type DocPhoneRow, type DocumentView, type ReportResult, type RunHistoryRow, type StepParams, type StepResult } from '@sax/engine';
@@ -590,17 +591,10 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   };
   const carded = new Set<string>();
   const keepRunCard = (run: RunView) => {
-    if ((run.status !== 'done' && run.status !== 'stopped') || run.replaced || run.discarded || carded.has(run.id)) return;
+    const kept = carded.has(run.id) ? null : chatCardOf(run);
+    if (!kept) return;
     carded.add(run.id);
-    const title = run.cert ? run.cert.name : run.amend ? run.amend.view.title : `${run.counterparty.name} 세금계산서`;
-    keepChat('app', `${title} ${run.status === 'done' ? '발급 완료' : '중지함'}`, {
-      id: run.id,
-      status: run.status,
-      total: run.cert ? null : run.total,
-      cert: run.cert ? { name: run.cert.name, portal: run.cert.portal } : null,
-      amend: run.amend ? { view: { title: run.amend.view.title, icon: run.amend.view.icon } } : null,
-      counterparty: { name: run.counterparty.name },
-    });
+    keepChat('app', kept.text, kept.card);
   };
   const chatPage = async (before: number | null) => (await host.rpc('chat.page', { before, limit: CHAT_PAGE })) as ChatLogPage;
   const send = (ev: ShellEvent) => {
@@ -1904,77 +1898,14 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (!r || r.status !== 'draft' || (!r.cert && !String(r.item ?? '').trim())) return;
     setImmediate(() => {
       log.event('main.prepare_auto', {});
-      if (queueIfBusy(id)) return;
-      prepareNow(id).catch((e: Error) => log.event('main.prepare_auto_failed', { code: e.message.slice(0, 60) }));
+      const failed = (e: Error) => log.event('main.prepare_auto_failed', { code: e.message.slice(0, 60) });
+      try {
+        if (queueIfBusy(id)) return;
+      } catch (e) {
+        return failed(e as Error);
+      }
+      prepareNow(id).catch(failed);
     });
-  };
-  let nextUp: string | null = null;
-  const sameAs = new Set<string>();
-  const replacing = new Set<string>();
-  const stopReplaced = (id: string): void => {
-    if (replacing.has(id)) return;
-    replacing.add(id);
-    runs.stop(id).then(
-      () => {
-        const prev = runs.get(id);
-        if (prev) prev.replaced = true;
-        runs.say(id, REPLACED_NOTE);
-      },
-      (e: Error) => log.event('main.prepare_replace_failed', { code: e.message.slice(0, 60) }),
-    ).finally(() => replacing.delete(id));
-  };
-  const queueIfBusy = (id: string): boolean => {
-    const active = runs.activeRun();
-    const d = runs.get(id);
-    if (!active || !d || active.id === id) return false;
-    if (sameInvoice(active, d) && (!runs.replaceable(active.id) || sameDetail(active, d))) {
-      log.event('main.prepare_same', {});
-      sameAs.add(id);
-      runs.say(id, SAME_NOTE);
-      return true;
-    }
-    if (nextUp && nextUp !== id) {
-      runs.unsay(nextUp, QUEUED_NOTE);
-      runs.markStarting(nextUp, false);
-    }
-    nextUp = id;
-    runs.markStarting(id, true);
-    if (runs.replaceable(active.id) && active.counterparty.id === d.counterparty.id) {
-      log.event('main.prepare_replace', {});
-      runs.say(id, REPLACING_NOTE);
-      stopReplaced(active.id);
-    } else {
-      log.event('main.prepare_queued', {});
-      runs.say(id, QUEUED_NOTE);
-    }
-    return true;
-  };
-  runs.on('update', () => {
-    if (runs.anyActive()) return;
-    const same = [...sameAs];
-    sameAs.clear();
-    for (const id of same) runs.unsay(id, SAME_NOTE);
-  });
-  runs.on('update', () => {
-    if (!nextUp || runs.anyActive()) return;
-    const id = nextUp;
-    nextUp = null;
-    runs.unsay(id, QUEUED_NOTE);
-    runs.unsay(id, REPLACING_NOTE);
-    if (runs.get(id)?.status !== 'draft') return;
-    setImmediate(() => prepareNow(id).catch((e: Error) => log.event('main.prepare_next_failed', { code: e.message.slice(0, 60) })));
-  });
-  // 준비가 시작을 기다리는 동안(미리 로그인·지난 발급 확인) 같은 건의 [준비]를 다시 눌러도 횟수를 쓰지 않고 그 준비를 이어 준다(대표 지적 2026-11-24).
-  const preparing = new Map<string, Promise<unknown>>();
-  const prepareNow = (id: string): Promise<unknown> => {
-    const going = preparing.get(id);
-    if (going) return going;
-    const p = prepareOnce(id).finally(() => {
-      preparing.delete(id);
-      runs.markStarting(id, false);
-    });
-    preparing.set(id, p);
-    return p;
   };
   const prepareOnce = async (id: string) => {
     const now = performance.now();
@@ -2007,6 +1938,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     await keepItem(id);
     return r;
   };
+  const { prepareNow, queueIfBusy, stopReplaced } = prepareQueue(runs, (name, data) => log.event(name, data), prepareOnce);
   let remoteKeys: Promise<DesktopKeys> | null = null;
   const keysOf = (): Promise<DesktopKeys> => {
     const f = opts.remote?.keys;
