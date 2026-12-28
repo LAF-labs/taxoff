@@ -914,7 +914,6 @@ export function amendCard(run, act) {
     return card;
   }
   const editing = act.amendEdit?.id === run.id ? act.amendEdit.field : null;
-  const fields = [...v.rows.filter((r) => r.edit), ...(v.amounts ?? [])].map((x) => x.field);
   const editor = (field, value, kind) => {
     const input = kind === 'date' ? dateInput({ name: field, value, compact: true }) : kind === 'biz' ? bizNoInput({ name: field, value, compact: true }) : kind === 'amount' ? amountInput({ name: field, value, required: false, compact: true }) : textInput({ name: field, value, max: LIMITS.item, compact: true });
     let done = false;
@@ -929,13 +928,11 @@ export function amendCard(run, act) {
       act.amendEditOff(run.id);
     };
     input.addEventListener('keydown', keys(() => save(), cancel));
-    input.addEventListener('keydown', (e) => {
-      const next = e.key === 'Tab' && !e.isComposing ? fields[fields.indexOf(field) + (e.shiftKey ? -1 : 1)] : undefined;
-      if (!next) return;
-      e.preventDefault();
-      save(next);
+    input.addEventListener('blur', (e) => {
+      const next = e.relatedTarget?.closest?.(`[data-run="${run.id}"] [data-act=amend-edit]`)?.dataset.field;
+      // 카드를 다시 그려 칸이 빠질 때도 blur가 온다. 그때는 저장하지 않는다
+      queueMicrotask(() => input.isConnected && save(next));
     });
-    input.addEventListener('blur', () => save());
     // 금액은 치는 동안 나머지 두 칸이 그 자리에서 따라 바뀐다(저장은 칸을 벗어날 때 한 번)
     if (kind === 'amount') input.addEventListener('input', () => act.amendPreview(run.id, field, input.value));
     input.classList.add('sx-amend-input');
@@ -972,7 +969,7 @@ export function amendCard(run, act) {
         ),
       )
     : null;
-  const first = v.amounts?.[0]?.field ?? fields[0] ?? null;
+  const first = v.amounts?.[0]?.field ?? v.rows.find((r) => r.edit)?.field ?? null;
   card.append(
     hd,
     h(

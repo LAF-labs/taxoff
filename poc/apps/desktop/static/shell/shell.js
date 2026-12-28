@@ -2820,8 +2820,8 @@ function activityView() {
   );
 }
 
-/** 멈춘 까닭에서 카드의 단추나 카드 아래를 가리키는 문장은 뺀다. 활동 기록에는 그 단추가 없다 */
-const factsOf = (note) => note?.split(/(?<=\.)\s+/).filter((s) => !/\[|아래|다시 준비/.test(s)).join(' ');
+/** 활동 기록에는 카드의 [다시 ...] 단추도, 카드 아래 홈택스 안내도 없다 */
+const factsOf = (note) => note?.split(/(?<=\.)\s+/).filter((s) => !/\[다시 |아래 홈택스 안내/.test(s)).join(' ');
 
 function activityDetail(row) {
   const r = row.run;
@@ -3578,9 +3578,12 @@ function keepFocus(cur, next, swap) {
   const key = cur.contains(at) && FIELD_KEYS.find((k) => at.hasAttribute(k));
   const sel = key && `[${key}="${CSS.escape(at.getAttribute(key))}"]`;
   const shown = at.matches(':focus-visible');
-  const i = sel ? [...cur.querySelectorAll(sel)].indexOf(at) : -1;
+  const runOf = (e) => e.closest('[data-run]')?.dataset.run;
+  const run = sel && runOf(at);
+  const same = (card) => [...card.querySelectorAll(sel)].filter((e) => runOf(e) === run);
+  const i = sel ? same(cur).indexOf(at) : -1;
   swap();
-  if (i >= 0) next.querySelectorAll(sel)[i]?.focus({ preventScroll: true, focusVisible: shown });
+  if (i >= 0) same(next)[i]?.focus({ preventScroll: true, focusVisible: shown });
 }
 const pairedWith = (c, keep) => !!keep.id && c.id?.startsWith(`${keep.id}-`);
 function graft(cur, next, keep) {

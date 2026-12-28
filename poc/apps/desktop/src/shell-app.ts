@@ -616,7 +616,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       })
     : null;
   host.on('browser', (m: unknown) => eb?.feed(m));
-  win.once('closed', () => eb?.closeAll('window'));
+  win.once('closed', () => {
+    // 탭이 먼저 닫히면 엔진이 하던 실행을 "브라우저가 닫힘"으로 적는다
+    void host.shutdown();
+    eb?.closeAll('window');
+  });
   const web = new WebBrowser({ win, log, changed: (st) => send({ type: 'web', ...st }) });
   win.once('closed', () => web.closeAll());
   if (eb) {
@@ -2385,8 +2389,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   if (process.platform === 'darwin') nativeUpdater.on('before-quit-for-update', onBeforeQuit);
   win.on('close', (e) => {
     const act = closeAction({ phones: pairedPhones(), quitting, platform: process.platform });
-    // 창과 함께 홈택스 탭이 닫히면 엔진이 브라우저가 닫힌 것으로 적는다. 엔진을 먼저 끈다
-    if (act === 'quit') return void host.shutdown();
+    if (act === 'quit') return;
     e.preventDefault();
     if (act === 'hide') win.hide();
     else win.minimize();
