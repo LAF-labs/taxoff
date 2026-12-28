@@ -24,7 +24,7 @@ import { osOcrText } from './paper-ocr.ts';
 import { readKeypadImage } from './keypad-ocr.ts';
 import { prepareExistingExports, writeOpenCopy } from './private-exports.ts';
 import { batchAllowed, issueLocalApproval, kstToday, verifyLocalApproval, verifyLocalAttestation, type LocalApproval } from './approval-gate.ts';
-import { CERT_DOCS_SHOWN, CHAT_TEXT_MAX, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, isSoleProprietor, parseKrw, splitOf, won, type CertCode, type CertDocDef, type CertPickKey } from '@sax/chat-core';
+import { amendable, CERT_DOCS_SHOWN, CHAT_TEXT_MAX, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, isSoleProprietor, parseKrw, splitOf, won, type CertCode, type CertDocDef, type CertPickKey } from '@sax/chat-core';
 import { normalizeForRedaction, numericSpans } from '@sax/redaction';
 import { certRows, keepIssuedOn, nextToRun, refreshEndKey, refreshEndOf, settleRefresh, type DocRefresh, type RefreshEnd } from './doc-refresh.ts';
 import { ACTIVE_RUN, addMonths, againCps, againDraft, againFor, boardIds, buildBoard, dismissSeen, groupAgain, issuedFromSales, lastMonthIssued, readSeen, stampSeen, type Board, type BoardItem, type BoardKind, type BoardSeen, type BoardSetup, type PartnerSale } from './board.ts';
@@ -1741,7 +1741,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     onReplaced: (id) => stopReplaced(id),
     receivables: () => bank.receivables(),
     payables: () => bank.payables(),
-    invoices: (kind, month) => bank.invoices(kind, month),
+    invoices: (kind, month, months, ofPartner) => bank.invoices(kind, month, months, ofPartner),
     cashFlow: (month) => bank.cashFlowValues(month),
     vat: () => bank.vat(),
     report: (month, months) => bank.report(month, months),
@@ -2175,7 +2175,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       createCert: (code, inputs) => runs.createCertDraft(code, inputs),
       certOffered: (code) => runs.certOffered(code),
       createAmend: async (req) => {
-        const row = (await agentReads.issued()).find((x) => x.approvalNo === req.original && !x.amendOf);
+        const issued = await agentReads.issued();
+        const row = issued.find((x) => x.approvalNo === req.original && amendable(x, issued));
         const cp = row?.counterpartyId ? cps.find((c) => c.id === row.counterpartyId) : undefined;
         if (!row || !cp || typeof row.supply !== 'number' || typeof row.tax !== 'number') return null;
         const a = row.amend ?? null;

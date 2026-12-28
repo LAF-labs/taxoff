@@ -1,5 +1,5 @@
 import { normalizePayerName, payerWords } from '@sax/db';
-import { settledThrough } from './hometax-sync.ts';
+import { HOMETAX_STALE_DAYS, kstDayOf, settledThrough } from './hometax-sync.ts';
 import { addDays } from './match.ts';
 
 type OutCategory = 'payable' | 'own_transfer' | 'tax' | 'card_payment' | 'payroll' | 'interest' | 'other';
@@ -128,6 +128,7 @@ export interface CfInput {
   cashReceipts?: Array<{ side: 'in' | 'out'; day: string; amount: number; cpBizNo?: string | null; tax?: number | null; deductible?: boolean | null; onInvoice?: boolean }>;
   /** 홈택스 신용카드 매출자료(달마다 합계) */
   cardSales?: Array<{ month: string; amount: number; count: number }>;
+  hometaxLastAt?: string | null;
   /** 홈택스 자료 덮은 구간. 다 들어온 데까지로 줄인 것(coveredTo) */
   hometax?: Array<{ kind: HometaxKind; from: string; to: string }>;
 }
@@ -165,6 +166,7 @@ export interface CashFlowMonth {
     /** 그 달 카드 매출자료가 다 들어왔나. 카드사 자료가 먼저 오고 판매대행 자료는 분기 다음 달에 오니, 줄이 있어도 아니면 리포트는 "일부" */
     cardSalesKnown: boolean;
   };
+  holes: { sales: HometaxKind[]; purchase: HometaxKind[] };
   collectionRate: number | null;
   unknown: { inTotal: number; outTotal: number; inCount: number; outCount: number; topIds: string[] };
 }
@@ -536,6 +538,14 @@ function cashFlowMonth(input: Omit<CfInput, 'month'>, ym: string, rules: Map<str
   const htKnown = (kind: HometaxKind) => knownBy((input.hometax ?? []).filter((h) => h.kind === kind), kind);
   const sum = (xs: Array<{ amount: number }>) => xs.reduce((a, x) => a + x.amount, 0);
   const cashReceiptsKnown = { in: htKnown('cash_receipt_in'), out: htKnown('cash_receipt_out') };
+  const receivedOn = input.hometaxLastAt ? kstDayOf(input.hometaxLastAt) : null;
+  const hole = (kind: HometaxKind) => {
+    const ranges = [...(input.hometax ?? []).filter((h) => h.kind === kind), ...(kind === 'business_card' ? input.cardRanges : [])];
+    const received = ranges.length > 0 || kind === 'sale_invoice' || kind === 'purchase_invoice';
+    if (!receivedOn || !received) return false;
+    const due = [to, settledThrough(kind, addDays(receivedOn, -HOMETAX_STALE_DAYS))].sort()[0]!;
+    return due >= from && !rangesCover(ranges, from, due);
+  };
   const cardSalesRows = (input.cardSales ?? []).filter((c) => c.month === ym);
   const pay = input.payroll.filter((p) => p.month === ym);
 
@@ -558,6 +568,7 @@ function cashFlowMonth(input: Omit<CfInput, 'month'>, ym: string, rules: Map<str
       cardSales: htKnown('card_sales') || cardSalesRows.length ? sum(cardSalesRows) : null,
       cardSalesKnown: htKnown('card_sales'),
     },
+    holes: { sales: (['sale_invoice', 'cash_receipt_in', 'card_sales'] as const).filter(hole), purchase: (['purchase_invoice', 'cash_receipt_out', 'business_card'] as const).filter(hole) },
     collectionRate, unknown,
   };
 }

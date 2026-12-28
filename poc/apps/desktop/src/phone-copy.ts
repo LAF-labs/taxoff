@@ -293,10 +293,12 @@ export function copyReport(byWindow: ReadonlyMap<number, ReportResult>, biz?: { 
     total: sure(sw(r.total)),
   });
   const months = year.series.slice(-12).map((m) => {
+    const onlyIfTotalKnown = (side: { total: { amount: number | null } }, l: { amount: number | null; partial: boolean }) => line(side.total.amount === null ? UNKNOWN_LINE : l);
+    const { sales: s, purchase: p } = m;
     const row: CopyReport['months'][number] = {
       month: m.month,
-      sales: { inv: line(m.sales.invoices), cr: line(m.sales.cashReceipts), card: line(m.sales.cardSales), cash: line(m.sales.cashSales) },
-      purchase: { inv: line(m.purchase.invoices), card: line(m.purchase.card), cr: line(m.purchase.cashReceipts), rcpt: line(m.purchase.receipts), pay: line(m.purchase.payroll) },
+      sales: { inv: onlyIfTotalKnown(s, s.invoices), cr: onlyIfTotalKnown(s, s.cashReceipts), card: onlyIfTotalKnown(s, s.cardSales), cash: onlyIfTotalKnown(s, s.cashSales) },
+      purchase: { inv: onlyIfTotalKnown(p, p.invoices), card: onlyIfTotalKnown(p, p.card), cr: onlyIfTotalKnown(p, p.cashReceipts), rcpt: onlyIfTotalKnown(p, p.receipts), pay: onlyIfTotalKnown(p, p.payroll) },
     };
     const bankIn = rw(m.bank.in);
     const bankOut = rw(m.bank.out);

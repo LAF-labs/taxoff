@@ -18,6 +18,8 @@ export interface AmendedOriginal {
   bizNo: string;
   supply: number;
   tax: number;
+  /** 이 계산서가 잘못 적음으로 새로 끊은 것이면 앞선 당초분 */
+  amendOf: string | null;
   /** 앱이 아는, 이미 나간 금액 바뀜과 반품 수정분의 합 */
   adjusted: { supply: number; tax: number };
 }
@@ -57,8 +59,9 @@ export function amendedOnHometax(o: AmendedOriginal, rows: readonly Row[]): ActR
   const no = key(o.approvalNo);
   const originals = rows.filter((r) => key(r.approvalNo) === no);
   const [original] = originals;
-  if (!original || originals.length > 1 || original.supply !== o.supply || original.tax !== o.tax || original.buyerBizNo !== o.bizNo || original.amendOf) return { ok: false, code: 'assert.original_mismatch' };
+  if (!original || originals.length > 1 || original.supply !== o.supply || original.tax !== o.tax || original.buyerBizNo !== o.bizNo) return { ok: false, code: 'assert.original_mismatch' };
   if (original.amendOf === undefined) return { ok: false, code: 'verify.baseline_missing' };
+  if (key(original.amendOf) !== key(o.amendOf)) return { ok: false, code: 'assert.original_mismatch' };
   if (rows.some((r) => r.buyerBizNo === o.bizNo && !r.amendOf && (r.amendOf === undefined || (won(r.total) ?? -1) < 0))) return { ok: false, code: 'amend.unconfirmed' };
   const now = foldSheets(o, rows.filter((r) => key(r.amendOf) === no).map((r) => ({ supply: won(r.supply), tax: won(r.tax) })));
   if (now.unconfirmed) return { ok: false, code: 'amend.unconfirmed' };

@@ -1,5 +1,5 @@
 import { balanceOf, bankGap, cashFlowMonths, classifyTxns, creditOf, shiftMonth, weightedDays, type BankGap, type CashFlowMonth, type CashFlowSnapshot, type CfAccount, type CfInput, type CfInvoice, type HometaxKind } from './cashflow.ts';
-import { kstDayOf, settledThrough, SYNC_KINDS, type SyncKind } from './hometax-sync.ts';
+import { HOMETAX_STALE_DAYS, kstDayOf, settledThrough, SYNC_KINDS, type SyncKind } from './hometax-sync.ts';
 import { dueDay } from '@sax/chat-core';
 
 /**
@@ -164,6 +164,11 @@ export interface ReportArrival {
   missing: boolean;
 }
 
+export interface LeftOut {
+  months: string[];
+  name: string;
+}
+
 export interface ReportResult {
   today: string;
   month: string;
@@ -175,6 +180,8 @@ export interface ReportResult {
   bank: ReportBank;
   /** 바로 앞 같은 길이 기간의 합계(지난달보다). comparable이 false면 두 기간에 받은 자료가 달라 늘고 줄었다고 말하지 않는다. cardless면 이번 기간에 카드 자료가 아직 없어 앞 기간에서도 카드 금액을 모두 뺐다. 앞 기간 일부 달의 카드만 빼야 하면 비교하지 않는다. sameDays는 이번 기간이 아직 끝나지 않아 앞 기간에서 같은 날수만 센 날들이고, 앞 기간 전체를 세면 null이다 */
   prev: { sales: Line; purchase: Line; comparable: { sales: boolean; purchase: boolean }; cardless: { sales: boolean; purchase: boolean }; sameDays: { from: string; to: string } | null };
+  /** 받지 못해 합계, 칸, 순위에서 통째로 뺀 달("4~6월"). 모든 달에 못 받은 것이 있으면 달 대신 그 자료("세금계산서")를 빼고 months는 비어 있다. 다 받았거나 합계를 모르면 null */
+  without: { sales: LeftOut | null; purchase: LeftOut | null };
   /** 앞 기간(lastYearSales는 작년 같은 달들)보다 얼마나 바뀌었나. 비교할 수 없으면 null */
   change: { sales: Change | null; purchase: Change | null; lastYearSales: Change | null };
   receivable: ReportReceivable;
@@ -192,7 +199,7 @@ export interface ReportResult {
   hometaxAt: string | null;
   notes: ReportNote[];
   arrivals: ReportArrival[];
-  /** 홈택스 자료를 받은 가장 앞 달(YYYY-MM). 받은 적이 없으면 null. 화면은 이 달 앞으로 넘기지 않는다 */
+  /** 홈택스 세금계산서를 다 받은 가장 앞 달(YYYY-MM). 받은 적이 없으면 null. 화면은 이 달 앞이 드는 기간으로 넘기지 않는다 */
   since: string | null;
 }
 
@@ -207,8 +214,6 @@ export interface ReportInput extends Omit<CfInput, 'month'> {
   regime?: VatRegime;
 }
 
-/** 자료가 묵었다고 알리는 날수. 자동 받기가 돌면 하루를 넘지 않는다(결정 6) */
-export const HOMETAX_STALE_DAYS = 3;
 const TOP = 10;
 
 const lastDay = (month: string) => {
@@ -252,28 +257,56 @@ const totalOf = (lines: Line[], strict: Line[]): Line => {
   return { amount, partial: strict.some((l) => l.amount === null || l.partial) };
 };
 
-function monthLines(ms: CashFlowMonth[], exempt: boolean): { sales: ReportSales; purchase: ReportPurchase; bank: ReportBank } {
+const UNKNOWN: Line = { amount: null, partial: false };
+
+function monthLines(ms: CashFlowMonth[], exempt: boolean, skip: ReadonlySet<HometaxKind> = new Set()): { sales: ReportSales; purchase: ReportPurchase; bank: ReportBank } {
   const a = ms.map((m) => m.accrual);
-  const sInv = invoiceLine(a.map((x) => ({ v: x.salesInvoices, known: x.invoicesKnown.sale })));
-  const sCr = receivedLine(a.map((x) => ({ v: x.cashReceiptsIn, known: x.cashReceiptsKnown.in })));
-  const sCard = receivedLine(a.map((x) => ({ v: x.cardSales, known: x.cardSalesKnown })));
+  const got = (kind: HometaxKind, l: Line): Line => (skip.has(kind) ? UNKNOWN : l);
+  const whole = (side: Side, total: Line): Line => (ms.some((m) => m.holes[side].some((k) => !skip.has(k))) || (skip.size && !total.amount) ? UNKNOWN : total);
+  const sInv = got('sale_invoice', invoiceLine(a.map((x) => ({ v: x.salesInvoices, known: x.invoicesKnown.sale }))));
+  const sCr = got('cash_receipt_in', receivedLine(a.map((x) => ({ v: x.cashReceiptsIn, known: x.cashReceiptsKnown.in }))));
+  const sCard = got('card_sales', receivedLine(a.map((x) => ({ v: x.cardSales, known: x.cardSalesKnown }))));
   const sCash = optional(a.map((x) => x.cashSales));
-  const pInv = invoiceLine(a.map((x) => ({ v: x.purchaseInvoices, known: x.invoicesKnown.purchase })));
-  const pCard = line(a.map((x) => x.card));
-  const pCr = receivedLine(a.map((x) => ({ v: x.cashReceiptsOut, known: x.cashReceiptsKnown.out })));
+  const pInv = got('purchase_invoice', invoiceLine(a.map((x) => ({ v: x.purchaseInvoices, known: x.invoicesKnown.purchase }))));
+  const pCard = got('business_card', line(a.map((x) => x.card)));
+  const pCr = got('cash_receipt_out', receivedLine(a.map((x) => ({ v: x.cashReceiptsOut, known: x.cashReceiptsKnown.out }))));
   const pRec = line(a.map((x) => x.receipts));
   const pPay = optional(a.map((x) => x.payroll));
   const cin = ms.reduce((s, m) => s + m.cash.in.total, 0);
   const cout = ms.reduce((s, m) => s + m.cash.out.total, 0);
   return {
     // 면세사업자의 전자계산서는 아직 홈택스에서 받지 않는다. 받기 전에는 매출 합계를 다 안 것으로 두지 않는다
-    sales: { invoices: sInv, cashReceipts: sCr, cardSales: sCard, cashSales: sCash, total: totalOf([sInv, sCr, sCard, sCash], [sInv, sCr, sCard, ...(exempt ? [{ amount: null, partial: true }] : [])]) },
-    purchase: { invoices: pInv, card: pCard, cashReceipts: pCr, receipts: pRec, payroll: pPay, total: totalOf([pInv, pCard, pCr, pRec, pPay], [pInv, pCard, pCr]) },
+    sales: { invoices: sInv, cashReceipts: sCr, cardSales: sCard, cashSales: sCash, total: whole('sales', totalOf([sInv, sCr, sCard, sCash], [sInv, sCr, sCard, ...(exempt ? [{ amount: null, partial: true }] : [])])) },
+    purchase: { invoices: pInv, card: pCard, cashReceipts: pCr, receipts: pRec, payroll: pPay, total: whole('purchase', totalOf([pInv, pCard, pCr, pRec, pPay], [pInv, pCard, pCr])) },
     bank: { in: cin, out: cout, net: cin - cout, ownOut: ms.reduce((s, m) => s + m.cash.ownOut, 0), complete: ms.every((m) => m.complete), hasAccounts: ms.some((m) => m.hasAccounts) },
   };
 }
 
 type Side = 'sales' | 'purchase';
+
+const KIND_NAME: Record<HometaxKind, string> = { sale_invoice: '세금계산서', purchase_invoice: '세금계산서', cash_receipt_in: '현금영수증', cash_receipt_out: '현금영수증', card_sales: '카드', business_card: '카드' };
+
+function monthNames(months: string[]): string {
+  const runs: Array<[string, string]> = [];
+  for (const m of months) {
+    const last = runs.at(-1);
+    if (last && shiftMonth(last[1], 1) === m) last[1] = m;
+    else runs.push([m, m]);
+  }
+  const no = (m: string) => Number(m.slice(5));
+  return runs.map(([a, b]) => `${a === b ? '' : `${no(a)}~`}${no(b)}월`).join(', ');
+}
+
+function received(ms: CashFlowMonth[], side: Side): { months: CashFlowMonth[]; skip: ReadonlySet<HometaxKind>; without: LeftOut | null } {
+  const months = ms.filter((m) => !m.holes[side].length);
+  if (months.length === ms.length) return { months, skip: new Set(), without: null };
+  if (months.length) {
+    const out = ms.filter((m) => m.holes[side].length).map((m) => m.month);
+    return { months, skip: new Set(), without: { months: out, name: monthNames(out) } };
+  }
+  const skip = new Set(ms.flatMap((m) => m.holes[side]));
+  return { months: ms, skip, without: { months: [], name: [...skip].map((k) => KIND_NAME[k]).join(', ') } };
+}
 
 const wholeOrNone = (known: boolean, amount: number | null) => (known || amount === null ? known : null);
 const DAILY_KNOWN: Record<Side, Array<(a: CashFlowMonth['accrual']) => boolean | null>> = {
@@ -296,7 +329,7 @@ function comparison(pairs: ReturnType<typeof pairMonths>, side: Side): { compara
   const rest = pairs.filter((p) => !cardless.includes(p));
   return {
     cardless: new Set(cardless.map((p) => p.prev.month)),
-    comparable: pairs.every((p) => DAILY_KNOWN[side].every((known) => known(p.cur.accrual) !== null && known(p.prev.accrual) === known(p.cur.accrual))) && rest.every((p) => card.known(p.prev.accrual) === card.known(p.cur.accrual)),
+    comparable: pairs.every((p) => !p.cur.holes[side].length && DAILY_KNOWN[side].every((known) => known(p.cur.accrual) !== null && known(p.prev.accrual) === known(p.cur.accrual))) && rest.every((p) => card.known(p.prev.accrual) === card.known(p.cur.accrual)),
   };
 }
 
@@ -556,13 +589,14 @@ function arrivalsOf(input: ReportInput, month: string, lines: { sales: ReportSal
 /** top: 순위마다 몇 줄까지 따로 둘지. 나머지는 rest 한 줄로 묶는다. 전체 목록 모달은 Infinity로 부른다 */
 export function analyzeReport(input: ReportInput, month: string, months: ReportWindow, top = TOP): ReportResult {
   const today = input.today;
+  const exempt = input.regime === 'exempt';
   const span = Math.max(6, months);
   const seriesMonths = Array.from({ length: span }, (_, i) => shiftMonth(month, i - span + 1));
   const windowMonths = new Set(seriesMonths.slice(span - months));
   const cfMonth = cashFlowMonths(input);
   const results = new Map(seriesMonths.map((m) => [m, cfMonth(m)] as const));
   const lastYearOf = (m: string, cf = cfMonth) => {
-    const t = monthLines([cf(shiftMonth(m, -12))], input.regime === 'exempt');
+    const t = monthLines([cf(shiftMonth(m, -12))], exempt);
     // 그해 자료를 하나도 받지 않은 달은 0이 아니라 모름이다
     const none = (ls: Line[]) => ls.every((l) => l.amount === null);
     return {
@@ -570,19 +604,22 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
       purchase: none([t.purchase.invoices, t.purchase.card, t.purchase.cashReceipts]) ? { amount: null, partial: false } : t.purchase.total,
     };
   };
-  const series: ReportMonth[] = seriesMonths.map((m) => ({ month: m, inWindow: windowMonths.has(m), ...monthLines([results.get(m)!], input.regime === 'exempt'), bankLines: linesOf([results.get(m)!]), lastYear: lastYearOf(m) }));
+  const series: ReportMonth[] = seriesMonths.map((m) => ({ month: m, inWindow: windowMonths.has(m), ...monthLines([results.get(m)!], exempt), bankLines: linesOf([results.get(m)!]), lastYear: lastYearOf(m) }));
   // 기간 합계는 오늘이 든 달까지(이번 분기의 남은 달은 아직 오지 않은 달이라 일부라고 하지 않는다)
   const inWinMonths = seriesMonths.filter((m) => windowMonths.has(m) && m <= today.slice(0, 7));
   const inWin = inWinMonths.map((m) => results.get(m)!);
-  const totals = monthLines(inWin, input.regime === 'exempt');
+  const saleSide = received(inWin, 'sales');
+  const purchaseSide = received(inWin, 'purchase');
+  const totals = { ...monthLines(inWin, exempt), sales: monthLines(saleSide.months, exempt, saleSide.skip).sales, purchase: monthLines(purchaseSide.months, exempt, purchaseSide.skip).purchase };
 
   const from = `${[...windowMonths][0]}-01`;
   const end = lastDay(month);
   const to = end < today ? end : today;
-  const inRange = (d: string) => d >= from && d <= to;
+  const leftOut = { sale: saleSide.without, purchase: purchaseSide.without };
+  const inRange = (v: CfInvoice) => v.writtenOn >= from && v.writtenOn <= to && !leftOut[v.kind]?.months.includes(v.writtenOn.slice(0, 7));
 
   // 거래처, 품목, 매출 나눔은 낸 계산서 전부(filed)로, 받을 돈은 받을 돈에서 빼지 않은 것(live)으로 센다(F8)
-  const filed = input.invoices.filter((v) => inRange(v.writtenOn));
+  const filed = input.invoices.filter(inRange);
   const live = filed.filter((v) => v.state !== 'excluded');
   // 음수분 중 당초분에 붙인 만큼은 당초분 남은 돈에서 이미 빠졌다. 음수 줄의 remaining은 붙이지 못한 만큼이라 그만큼만 거래처 남은 돈에서 뺀다
   const owed = (v: CfInvoice) => (v.state === 'excluded' ? 0 : v.remaining);
@@ -634,7 +671,8 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
   const cardSalesCannotBeCut = (cf: (m: string) => CashFlowMonth, cutTo: string) => cutTo < lastDay(cutTo.slice(0, 7)) && !!cf(cutTo.slice(0, 7)).accrual.cardSales;
   const pairs = pairMonths(prevCf, inWin);
   const prevSide = (side: Side) => {
-    const all = monthLines(prevCf, input.regime === 'exempt')[side].total;
+    if (prevCf.some((m) => m.holes[side].length)) return { total: { amount: null, partial: false }, comparable: false, cardless: false };
+    const all = monthLines(prevCf, exempt)[side].total;
     const full = side === 'sales' && sameDays && cardSalesCannotBeCut(prevCfMonth, prevTo) ? { ...all, partial: true } : all;
     const { comparable, cardless } = comparison(pairs, side);
     if (!comparable) return { total: full, comparable, cardless: false };
@@ -642,7 +680,7 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
     const cut = cashFlowMonths({ ...input, cardTxns: input.cardTxns.filter((c) => !inCardless(c.day)), cardSales: (input.cardSales ?? []).filter((c) => !inCardless(c.month)) }, prevTo);
     const cf = prevCf.map((m) => cut(m.month));
     if (side === 'sales' && sameDays && cardSalesCannotBeCut(cut, prevTo)) return { total: full, comparable: false, cardless: false };
-    const total = monthLines(cf, input.regime === 'exempt')[side].total;
+    const total = monthLines(cf, exempt)[side].total;
     if (total.amount === full.amount) return { total, comparable, cardless: false };
     const cardRemains = cf.some((m) => CARD[side].amount(m.accrual));
     const onlyCardKnown = !prevCf.some((m) => DAILY_KNOWN[side].some((known) => known(m.accrual)));
@@ -696,11 +734,12 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
 
   const lastYearTo = end > today ? yearAgo(to) : null;
   const lastYearCfMonth = lastYearTo ? cashFlowMonths(input, lastYearTo) : cfMonth;
-  const lastYearSales = lastYearTo && cardSalesCannotBeCut(lastYearCfMonth, lastYearTo) ? null : lastYearSalesChange(totals.sales.total, inWinMonths.map((m) => lastYearOf(m, lastYearCfMonth).sales));
+  const lastYearSales = saleSide.without || (lastYearTo && cardSalesCannotBeCut(lastYearCfMonth, lastYearTo)) ? null : lastYearSalesChange(totals.sales.total, inWinMonths.map((m) => lastYearOf(m, lastYearCfMonth).sales));
   return {
     today, month, months, from, to,
     ...totals,
     prev: { sales: prev.sales.total, purchase: prev.purchase.total, comparable, cardless: { sales: prev.sales.cardless, purchase: prev.purchase.cardless }, sameDays },
+    without: { sales: totals.sales.total.amount === null ? null : saleSide.without, purchase: totals.purchase.total.amount === null ? null : purchaseSide.without },
     change: { sales: changeOf(totals.sales.total, prev.sales.total, comparable.sales), purchase: changeOf(totals.purchase.total, prev.purchase.total, comparable.purchase), lastYearSales },
     receivable,
     why: comparable.sales ? why : [],
@@ -714,7 +753,7 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
     notes,
     hometaxAt: input.hometaxLastAt,
     arrivals: arrivalsOf(input, now, totals),
-    since: [...(input.hometax ?? []), ...input.cardRanges].map((r) => r.from).sort()[0]?.slice(0, 7) ?? null,
+    since: (input.hometax ?? []).filter((r) => r.kind === 'sale_invoice' || r.kind === 'purchase_invoice').map((r) => (r.from.endsWith('-01') ? r.from.slice(0, 7) : shiftMonth(r.from.slice(0, 7), 1))).sort()[0] ?? null,
   };
 }
 

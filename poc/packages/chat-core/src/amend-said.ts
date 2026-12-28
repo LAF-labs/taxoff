@@ -1,3 +1,4 @@
+import { draftDate } from './draft-extra.ts';
 import { PICKED } from './rules.ts';
 import { SLOT_MONEY_PATHS, slotPattern } from './tables.ts';
 import type { AgentAsk, Vat } from './tables.ts';
@@ -389,6 +390,21 @@ export function changeAnswer(lines: readonly string[]): string | null {
 
 /** "11월 5일 거"처럼 날짜로 계산서를 고른 말인가. 이런 날짜는 바꿀 작성일이 아니다. */
 export const picksByDate = (line: string): boolean => /(?:\d ?일|오늘|어제)(?:자|에)? ?(?:거|건|것|꺼|계산서|끊은|발급한)(?!로)/u.test(line) && (line.match(/\d ?일/gu) ?? []).length < 2 && !/작성일|날짜|(?:일|오늘|어제)(?:자)?(?:로|으로)/u.test(line);
+
+/**
+ * 수정 카드에 넘길 날짜. 계산서를 부른 날짜면 null이다. to는 작성일로 하라고 분명히 말한 날짜("27일로", "작성일은 27일")이고,
+ * to가 없으면 그날 끊은 계산서가 있을 때 카드가 작성일로 쓰지 않는다(settleDay).
+ */
+export function amendDay<T extends { monthOffset: number | null; day: string | null }>(line: string, date: T | null, today: string): (T & { to?: true }) | null {
+  if (!date) return null;
+  const d = draftDate(today, date.monthOffset, date.day);
+  if (d === null || d === 'bad') return date;
+  const away = (Date.parse(today) - Date.parse(d)) / 86_400_000;
+  const day = `(?:(?<!\\d)0?${Number(d.slice(8, 10))} ?일${away === 0 ? '|오늘' : away === 1 ? '|어제' : ''})`;
+  const says = (after: string) => new RegExp(after, 'u').test(line);
+  if (says(`${day}(?:자| ?날짜)?(?:로|으로)(?! ?(?:끊은|끊었|된|돼|되어|나간|찍|(?:발급|발행)[한했된됐]))|(?:작성일|날짜)[^\\d]{0,12}(?:\\d+ ?년 ?)?(?:\\d+ ?월 ?)?${day}(?!자? ?(?:거|건|것|꺼|인|짜리|세금|계산서|\\[))`)) return { ...date, to: true };
+  return picksByDate(line) || says(`${day}자? ?(?:\\[(?:NAME|AMT)_\\d+\\](?:짜리)? ?)*(?:세금)?계산서(?!로)`) ? null : date;
+}
 
 /** saidInvoiceDay가 "방금 발급한 것"에 주는 값. 어느 것인지는 발급 기록으로 정한다(ledger.ts justIssued) */
 export const JUST_ISSUED = 'just_issued';

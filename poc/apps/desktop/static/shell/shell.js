@@ -1746,7 +1746,7 @@ async function loadMonthSum() {
   if (state.boot.profiles.business.placeholder) return;
   const [r, s] = await Promise.all([call('bank.report', { months: 1 }).catch(() => null), call('bank.summary').catch(() => null)]);
   const left = s?.hasAccounts ? s.unpaidTotal : null;
-  state.monthSum = r || left ? { month: r?.month ?? null, sales: r && !neverFetched(r) ? r.sales.total.amount : null, left } : null;
+  state.monthSum = r || left ? { month: r?.month ?? null, sales: r && !neverFetched(r) && !r.without.sales ? r.sales.total.amount : null, left } : null;
   renderToday();
 }
 // 홈택스나 은행 받기 중에는 장부 소식이 잇달아 온다. 잠깐 모아 한 번만 다시 읽는다
@@ -2857,7 +2857,7 @@ const SETTINGS_NAV = [
   ],
 ];
 const feedback = createFeedback({ call, toast, rerender: () => renderModal() });
-const billing = createBilling({ call, rerender: () => render(), errText: (e) => errText(e), relogin });
+const billing = createBilling({ call, rerender: () => render(), errText: (e) => errText(e), relogin, subscribed: () => void loadDeletion() });
 const devices = createDevices({
   call,
   toast,
@@ -3015,6 +3015,7 @@ async function deletionAct(method) {
     const r = await call(method, {});
     state.deletion = { deleteAfter: r.deleteAfter ?? null, confirm: false };
     toast(r.deleteAfter ? '탈퇴를 요청했어요. 7일 안에 취소할 수 있어요.' : '탈퇴를 취소했어요.', 'done');
+    void billing.load();
   } catch (err) {
     toast(accountErrText(errText(err)));
   }
