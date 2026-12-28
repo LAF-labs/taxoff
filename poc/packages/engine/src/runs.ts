@@ -302,7 +302,7 @@ export class RunService extends EventEmitter {
     const bulk = new BulkRepo(this.d.db);
     const amendRuns = amends.runningRunIds();
     const bulkRuns = bulk.runningRunIds();
-    for (const runId of amendRuns) amends.finish(runId, stateOf(runId), null);
+    for (const runId of amendRuns) amends.finish(runId, stateOf(runId), this.ledger.committedRefOf(runId));
     for (const runId of bulkRuns) bulk.finish(runId, stateOf(runId), null);
     return amendRuns.length + bulkRuns.length;
   }
