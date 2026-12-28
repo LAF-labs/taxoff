@@ -1,4 +1,4 @@
-import { AMOUNT_MAX, askWithoutPick, PHONE_NUMBER_TEXT, type AskChip, counterpartyChips, OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, finalOf, fixJosa, koDate, monthOf, newestFirst, justIssued, JUST_ISSUED, periodLabel, periodMonths, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOfRow, tally, VAT_DATE_FIELDS, won, type CashField, type InfoField, type SummaryPeriod, type VatField } from '@sax/chat-core';
+import { AMOUNT_MAX, askWithoutPick, PHONE_NUMBER_TEXT, type AskChip, counterpartyChips, OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, finalOf, fixJosa, koDate, monthOf, newestFirst, justIssued, JUST_ISSUED, periodLabel, periodMonths, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOfRow, tally, VAT_DATE_FIELDS, won, type CashField, type InfoField, type SummaryPeriod, type VatField, amendable, settleDay } from '@sax/chat-core';
 import { calcAnywhere, calcParts, certDocOf, type CpInfoAbout, draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, TurnRecorder, INBOX_KINDS, type BackgroundJob, type BoardDone, type BoardLinks, type BoardRedo, type BoardRun, type BoardTabs, type CertCode, type ChatBoard, type InboxKind, type OpenSite, type SettingKey, type SettingValue } from '@sax/chat-core';
 import { vatNet } from '@sax/engine/report';
 import type { AgentReply, DomainCall, DraftExtra, DraftResultCard, FrameCardState, LeftOut, ReactionId, ReportResult, ReportWindow, RouteStep, ScreenFrame, ShownReply, ChatStartParams, StepParams, StepResult, ToolOutput, TurnEvent, Vat, VatDue } from '@sax/engine';
@@ -1008,10 +1008,11 @@ export class AgentChat {
     if (!res && !cp && rows.length !== 1) return out('needs_input', null, ['counterparty']);
     if (!rows.length) return out('empty');
     const issued = new Map(history.filter((x) => x.approvalNo).map((x) => [x.approvalNo!, x]));
+    const all = cp && rows.some((x) => x.amendOf) ? await this.ports.issued() : history;
     const sources = rows.flatMap((r): AmendSource[] => {
       const x = r.approvalNo ? (issued.get(r.approvalNo) ?? r) : null;
       const c = x?.counterpartyId ? book.find((b) => b.id === x.counterpartyId) : undefined;
-      if (!x || !c || x.amendOf || typeof x.supply !== 'number' || typeof x.tax !== 'number' || x.supply <= 0) return [];
+      if (!x || !c || typeof x.supply !== 'number' || typeof x.tax !== 'number' || !amendable(x, all)) return [];
       const a = x.amend ?? null;
       return [{
         approvalNo: x.approvalNo!, issueDate: x.issueDate ?? x.date, issuedOn: x.date, counterpartyId: c.id, counterpartName: c.name, counterpartBizNo: c.bizNo ?? '',
@@ -1024,7 +1025,7 @@ export class AgentChat {
     if (!open.length) return out('not_amendable');
     if (open.length === 1 && amendCurrent(open[0]!).total <= 0) return out('nothing_left');
     const last = open.filter((x) => x.approvalNo === just?.approvalNo);
-    const r = this.ports.drafts.amend(last.length ? last : open, this.amendSaid(s, call, open, just?.approvalNo ?? null));
+    const r = this.ports.drafts.amend(last.length ? last : open, settleDay(rows, this.amendSaid(s, call, open, just?.approvalNo ?? null)));
     if ('setup' in r) return out('setup_missing');
     if (!r.open) created.push(r.runId);
     return out('amend_card_shown', this.cardRef(s, r.runId));
@@ -1040,7 +1041,7 @@ export class AgentChat {
     const today = this.ports.today();
     const said: AmendSaid = {};
     const d = call.date ? draftDate(today, call.date.monthOffset, call.date.day) : null;
-    if (d && d !== 'bad') said.issueDate = d;
+    if (d && d !== 'bad') Object.assign(said, { issueDate: d }, call.date!.to ? { dateTo: true } : {});
     const a = this.amount(s, call.amount);
     if (a) Object.assign(said, amendSaidMoney(a.value, heardFor(call.heard, open, call.issued, just), this.ports.drafts.vatDefault?.() ?? 'separate'));
     const item = call.item === null ? null : cleanItem(call.item);

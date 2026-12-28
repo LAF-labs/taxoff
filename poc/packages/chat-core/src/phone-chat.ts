@@ -35,8 +35,8 @@ import { isSoleProprietor } from './bizno.ts';
 import { asksForAmount, newCardVatSaid, vatSaid } from './turn-said.ts';
 import { leftOverText } from './orders-said.ts';
 import { newInvoiceAsked, ordersNotAmend, orderHeard, ordersAnother, ordersFresh, wantsAnother } from './asked-new.ts';
-import { wantedAmounts, fieldToAsk, unsaidAmount, amendAmountSaid, amountRole, amountToken, answersChange, asksOrder, correctsIssued, fillingOrder, fixesDay, fixesIssued, followsChange, plainFix, isDraftAmount, leavesOutAmount, newInvoiceFor, picksByDate, picksInvoice, onlyAmount, JUST_ISSUED, saidInvoiceDay, saidNew, summedItem, type AmendAmountSaid, type CardAmount, changeAnswer } from './amend-said.ts';
-import { amendCardNew, amendCardOriginal, amendCardSay, amendKey, amendSaidMoney, heardFor, type AmendCard, type AmendSaid, type AmendSource } from './amend-card.ts';
+import { wantedAmounts, fieldToAsk, unsaidAmount, amendAmountSaid, amountRole, amountToken, answersChange, asksOrder, correctsIssued, fillingOrder, fixesDay, fixesIssued, followsChange, plainFix, isDraftAmount, leavesOutAmount, newInvoiceFor, picksByDate, picksInvoice, onlyAmount, JUST_ISSUED, saidInvoiceDay, saidNew, summedItem, type AmendAmountSaid, type CardAmount, changeAnswer, amendDay } from './amend-said.ts';
+import { amendCardNew, amendCardOriginal, amendCardSay, amendKey, amendSaidMoney, heardFor, type AmendCard, type AmendSaid, type AmendSource, amendable, settleDay } from './amend-card.ts';
 import { ACK_REPLY_HINT, REACTIONS, TurnRecorder, capStreak, isReaction, reactedLine, replayRounds, routeAck, type ReactionId, type RouteAck, type TurnEvent } from './turn.ts';
 
 /** 한 번 부를 때의 입력 상한(추정 토큰, 머리말·도구 정의 포함). 주간 한도(한 주 1,000원, ADR-067) 안에서 대화 횟수를 지키는 값이다. */
@@ -155,14 +155,14 @@ export interface PhoneCopy {
 
 /**
  * 사본의 발급 줄을 수정 카드의 원본으로 바꾼다(대화의 invoice_amend와 기록 화면의 [고치기], [취소]가 같이 쓴다).
- * 수정분 줄, 금액을 모르는 줄, 거래처를 모르는 줄은 뺀다. rows가 표 결과 줄이면 승인번호로 사본의 줄을 다시 찾는다.
+ * 고칠 수 없는 수정분 줄(amendable), 금액을 모르는 줄, 거래처를 모르는 줄은 뺀다. rows가 표 결과 줄이면 승인번호로 사본의 줄을 다시 찾는다.
  */
 export function amendSourcesOf(copy: PhoneCopy, rows: readonly CopyRow[]): AmendSource[] {
   const byNo = new Map((copy.issued ?? []).filter((x) => x.approvalNo).map((x) => [x.approvalNo!, x]));
   return rows.flatMap((r): AmendSource[] => {
     const x = r.approvalNo ? (byNo.get(r.approvalNo) ?? r) : null;
     const c = x?.counterpartyId ? copy.counterparties.find((b) => b.id === x.counterpartyId) : undefined;
-    if (!x || !c || x.amendOf || typeof x.supply !== 'number' || typeof x.tax !== 'number' || x.supply <= 0) return [];
+    if (!x || !c || typeof x.supply !== 'number' || typeof x.tax !== 'number' || !amendable(x, copy.issued ?? [])) return [];
     const a = x.amend ?? null;
     return [{
       approvalNo: x.approvalNo!, issueDate: x.issueDate ?? x.date, issuedOn: x.date, counterpartyId: c.id, counterpartName: c.name, counterpartBizNo: (c.bizNo ?? '').replace(/\D/g, ''),
@@ -271,7 +271,7 @@ type DomainCall =
   | { tool: 'draft_discard'; draft: string }
   | { tool: 'open_screen'; screen: PhoneScreen }
   | { tool: 'cert_draft'; doc: string; purpose: string | null }
-  | { tool: 'invoice_amend'; card?: string; invoice: string | null; counterpartyId: string | null; amount: DraftAmount; heard: AmendAmountSaid; item: string | null; date: { monthOffset: number | null; day: string | null } | null; issued: string | null };
+  | { tool: 'invoice_amend'; card?: string; invoice: string | null; counterpartyId: string | null; amount: DraftAmount; heard: AmendAmountSaid; item: string | null; date: { monthOffset: number | null; day: string | null; to?: true } | null; issued: string | null };
 
 interface OpenAmend {
   card: AmendCard;
@@ -917,7 +917,7 @@ export class PhoneChat {
       const mo = a.date_month_offset;
       const day = a.date_day;
       const none = (mo === null || mo === undefined) && (day === null || day === undefined);
-      return none || picksByDate(turn.user) ? null : { monthOffset: typeof mo === 'number' ? mo : null, day: day === null || day === undefined ? null : String(day).trim() };
+      return none ? null : amendDay(turn.user, { monthOffset: typeof mo === 'number' ? mo : null, day: day === null || day === undefined ? null : String(day).trim() }, kstDate(this.ports.now()));
     };
     const onAmend = (ref: string) => this.amendCard(s, turn, ref, unsaid ? null : amount(a.amount ?? null), amountToken(a.amount), ownItem(a.item ?? null), amendDate());
     const pcOnly = () => ['date_month_offset', 'date_day', 'quantity', 'unit_price'].some((k) => a[k] !== null && a[k] !== undefined);
@@ -1198,7 +1198,7 @@ export class PhoneChat {
   }
 
   /**
-   * 수정세금계산서 카드(ADR-058 결정 3, 8). 사본의 발급 기록에서 당초분 후보를 찾는다(승인번호와 금액이 있는 것, 수정분과 이미 취소하거나 다시 발급한 것은 뺀다).
+   * 수정세금계산서 카드(ADR-058 결정 3, 8). 사본의 발급 기록에서 당초분 후보를 찾는다(승인번호와 금액이 있는 것, 새로 끊은 계산서가 아닌 수정분과 이미 취소하거나 다시 발급한 것은 뺀다).
    * 사유는 비워 둔다. 사장님이 카드에서 고른다.
    */
   private amend(copy: PhoneCopy | null, now: number, call: Extract<DomainCall, { tool: 'invoice_amend' }>, turn: Turn): ToolOutput {
@@ -1225,7 +1225,7 @@ export class PhoneChat {
     if (!open.length) return out('not_amendable');
     if (open.length === 1 && amendCurrent(open[0]!).total <= 0) return out('nothing_left');
     const last = open.filter((x) => x.approvalNo === just?.approvalNo);
-    turn.amends.push({ originals: last.length ? last : open, said: this.amendSaid(copy, now, call, open, just?.approvalNo ?? null) });
+    turn.amends.push({ originals: last.length ? last : open, said: settleDay(rows, this.amendSaid(copy, now, call, open, just?.approvalNo ?? null)) });
     return out('amend_card_shown');
   }
 
@@ -1233,7 +1233,7 @@ export class PhoneChat {
     const said: AmendSaid = {};
     const today = kstDate(now);
     const d = call.date ? draftDate(today, call.date.monthOffset, call.date.day) : null;
-    if (d && d !== 'bad') said.issueDate = d;
+    if (d && d !== 'bad') Object.assign(said, { issueDate: d }, call.date!.to ? { dateTo: true } : {});
     const amt = this.amount(call.amount);
     if (amt) Object.assign(said, amendSaidMoney(amt.value, heardFor(call.heard, open, call.issued, just), copy?.vatDefault ?? 'separate'));
     const item = call.item === null ? null : cleanItem(call.item);
