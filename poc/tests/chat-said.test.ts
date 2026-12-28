@@ -12,7 +12,7 @@ import { vatOf, vatTold } from '../packages/chat-core/src/turn-said.ts';
 const table = <V>(rows: Array<[string, V]>, read: (said: string) => unknown) => assert.deepEqual(rows.map(([said]) => [said, read(said)]), rows);
 
 describe('사장님 말에서 읽는 값', () => {
-  it('계산서를 끊어 달라며 부른 하나뿐인 금액은 카드 금액이고, 배송비나 비고에 적을 돈은 아니다', () => {
+  it('열린 카드는 카드 금액이 분명한 말로만 고친다. 새로 끊을 금액일 수 있거나 배송비, 비고에 적을 돈이면 아니다', () => {
     const known = { now: 3_000_000, valueOf: (t: string) => (t === '[AMT_1]' ? 50_000 : null), mine: () => true, others: [], row: null };
     table([
       ['배송비 [AMT_1] 넣어서 끊어줘', false],
@@ -21,14 +21,14 @@ describe('사장님 말에서 읽는 값', () => {
       ['선금 [AMT_1] 받았다고 써서 끊어줘', false],
       ['택배비 [AMT_1]도 포함해서 끊어줘', false],
       ['[AMT_1] 끊어줘', true],
-      ['아니 볼펜 [AMT_1] 끊어줘', true],
-      ['[AMT_1]짜리 볼펜 세금계산서 끊어줘', true],
+      ['아니 볼펜 [AMT_1] 끊어줘', false],
+      ['[AMT_1]짜리 볼펜 세금계산서 끊어줘', false],
       ['아니 [AMT_1]으로 끊어줘', true],
       ['품목은 볼펜으로 하고 [AMT_1] 끊어줘', true],
-      ['볼펜으로 [AMT_1] 발행 부탁드려요', true],
-      ['[AMT_1]짜리 하나 더 끊어줘', true],
-      ['계산서 끊어줘 [AMT_1]으로', true],
-      ['[AMT_1]으로 하고 끊어줘', true],
+      ['볼펜으로 [AMT_1] 발행 부탁드려요', false],
+      ['[AMT_1]짜리 하나 더 끊어줘', false],
+      ['계산서 끊어줘 [AMT_1]으로', false],
+      ['[AMT_1]으로 하고 끊어줘', false],
       ['끊어줘 배송비 [AMT_1]', false],
     ], (said) => isDraftAmount([said], '[AMT_1]', null, known as never));
   });
@@ -104,7 +104,7 @@ describe('사장님 말에서 읽는 값', () => {
       [['[NAME_1] [AMT_1] 부가세 포함하면 [AMT_2]인데 끊어줘'], null, null],
       [['[NAME_1] [AMT_1] 부가세 별도인 거 아니야 끊어줘'], null, null],
       [['[NAME_1] 부가세 포함해서 [AMT_1]으로 끊어줘'], null, 'included'],
-      [['[NAME_1] [AMT_1] 끊어줘 부가세 포함이에요'], null, 'included'],
+      [['[NAME_1] [AMT_1] 끊어줘 부가세 포함이에요'], null, null],
       [['[NAME_1]에 [AMT_1] 부가세 별도로 끊어주세요'], null, 'separate'],
       [['[NAME_1] 끊어줘', '배송비 포함 [AMT_1]'], 'amount', null],
       [['[NAME_1] 부가세 포함으로 끊어줘', '배송비 포함 [AMT_1]'], 'amount', 'included'],
