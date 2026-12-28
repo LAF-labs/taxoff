@@ -26,6 +26,30 @@ describe('수정세금계산서 패키지: 가짜 홈택스 건조 실행(ADR-05
     assert.ok(o.steps.includes('s72d'), '취소분 합계 대조');
   });
 
+  it('홈택스의 10% 셈과 1원 다른 세액도 카드 값대로 발급한다(잘못 적음은 부가세 포함 100,000원, 금액 바뀜은 차액 -299,995원과 -30,000원)', async () => {
+    const issued = async (what: string, supply: number, tax: number) => {
+      const o = await realDryRun({ loggedIn: true, amend: { what, values: { supply, tax } } });
+      assert.equal(o.end?.status, 'success', show(o));
+      return amends(o).map((i) => [i.sumSplCftStr, i.sumTxamtStr]);
+    };
+    assert.deepEqual(await issued('wrong_entry', 90_909, 9_091), [['-3,300,000', '-330,000'], ['90,909', '9,091']]);
+    assert.deepEqual(await issued('amount_changed', 3_000_005, 300_000), [['-299,995', '-30,000']]);
+  });
+
+  it('홈택스가 세액과 합계를 늦게 세도 1원 다른 세액이 다시 10%로 덮이지 않는다', async () => {
+    for (const what of ['wrong_entry', 'amount_changed']) {
+      const o = await realDryRun({ loggedIn: true, knobs: { sumDelayMs: 1500 }, amend: { what, values: what === 'wrong_entry' ? { supply: 90_909, tax: 9_091 } : { supply: 3_000_005, tax: 300_000 } } });
+      assert.equal(o.end?.status, 'success', show(o));
+      assert.deepEqual([amends(o).at(-1)?.sumSplCftStr, amends(o).at(-1)?.sumTxamtStr], what === 'wrong_entry' ? ['90,909', '9,091'] : ['-299,995', '-30,000']);
+    }
+  });
+
+  it('잘못 적은 세액(공급가액 1,000,000원에 10,000원)은 홈택스에 넣지 않고 전처럼 승인 전에 멈춘다', async () => {
+    const o = await realDryRun({ loggedIn: true, amend: { what: 'wrong_entry', values: { supply: 1_000_000, tax: 10_000 } } });
+    assert.equal(o.end?.code, 'assert.input_mismatch', show(o));
+    assert.equal(amends(o).length, 0);
+  });
+
   it('두 번 발급: 값 입력 없이 당초 작성일자로 전액 음수 1장', async () => {
     const o = await realDryRun({ loggedIn: true, amend: { what: 'duplicate' } });
     assert.equal(o.end?.status, 'success', show(o));

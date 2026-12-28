@@ -273,6 +273,26 @@
     "editable": true
    }
   },
+  "hometax.invoice.form.item1.tax": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "#mf_txppWframe_genEtxivLsatTop_0_edtLsatTxamtTop"
+    }
+   ],
+   "role": "textbox",
+   "namePattern": "^.{0,60}$",
+   "frame": "main",
+   "landmark": "hometax.invoice.form.root",
+   "commits": false,
+   "lastVerified": "2026-12-22",
+   "inputType": "number",
+   "expect": {
+    "visible": true,
+    "enabled": true,
+    "editable": true
+   }
+  },
   "hometax.invoice.form.remark": {
    "candidates": [
     {
@@ -294,6 +314,22 @@
     "editable": true
    }
   },
+  "hometax.invoice.form.supplySum": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "#mf_txppWframe_edtSumSplCftTop"
+    }
+   ],
+   "role": "generic",
+   "namePattern": "^$",
+   "frame": "main",
+   "landmark": "hometax.invoice.form.root",
+   "commits": false,
+   "lastVerified": "2026-12-22",
+   "fieldKey": "formSupplyAmount",
+   "inputType": "number"
+  },
   "hometax.invoice.form.total": {
    "candidates": [
     {
@@ -306,7 +342,9 @@
    "frame": "main",
    "landmark": "hometax.invoice.form.root",
    "commits": false,
-   "lastVerified": "2026-11-11"
+   "lastVerified": "2026-11-11",
+   "fieldKey": "formTotalAmount",
+   "inputType": "number"
   },
   "hometax.invoice.form.previewButton": {
    "candidates": [

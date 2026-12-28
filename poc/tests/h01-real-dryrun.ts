@@ -13,7 +13,7 @@ import { clearOfMidnight } from './day-end.ts';
 import { startHarness, untilIdle } from './harness.ts';
 import { kstToday, startHometaxFake, type FakeInvoice, type FakeKnobs, type HometaxFake } from './hometax-fake.ts';
 import type { FakeReportData } from './hometax-fake-report.ts';
-import { amendStart, type AmendValues } from '@sax/chat-core';
+import { amendStart, splitVat, type AmendValues } from '@sax/chat-core';
 
 export const AMEND_ORIGINAL: FakeInvoice = {
   etan: '20261117-10000001-00000001', wrtDt: kstToday(), dmnrTxprDscmNo: '214-86-51233', tnmNm: '에이상사', rprsFnm: '이대표', lsatNm: '유지보수',
@@ -89,6 +89,8 @@ export interface Scenario {
   bizNo?: string;
   email?: string | null;
   supply?: number;
+  /** 부가세 포함 금액이면 준다. 공급가액과 세액은 splitVat로 나눈다. */
+  included?: number;
   human?: (fx: HometaxFake) => void;
   /** 시작 전부터 홈택스 발급 목록에 있는 계산서. */
   listed?: FakeInvoice[];
@@ -199,7 +201,8 @@ export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
     } as never);
     const runs = restart();
     runs.on('event', (e: RunEvent) => events.push(e));
-    const draft = { counterpartyId: cp, supply: sc.supply ?? 1000, tax: Math.floor((sc.supply ?? 1000) / 10), itemName: '테스트', ...(email === null ? { email: null } : {}) };
+    const { supply, tax } = sc.included ? splitVat(sc.included, 'included') : splitVat(sc.supply ?? 1000, 'separate');
+    const draft = { counterpartyId: cp, supply, tax, itemName: '테스트', ...(email === null ? { email: null } : {}) };
     const lc = sc.ladder;
     const issueKey = parseIssueKey(ulid())!;
     const ledger = new Ledger(db);

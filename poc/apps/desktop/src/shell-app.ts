@@ -2231,7 +2231,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         log.event('phone.counterparty_saved', { added: r.added });
         return r.id;
       },
-      createDraft: (cp, supply, item) => runs.createDraft(cp, supply, 'separate', item),
+      createDraft: (cp, amount, vat, item) => runs.createDraft(cp, amount, vat, item),
       setVatDefault: (vat) => setVatDefault(vat, 'phone'),
       createCert: (code, inputs) => runs.createCertDraft(code, inputs),
       certOffered: (code) => runs.certOffered(code),
