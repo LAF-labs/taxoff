@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fixJosa } from '@sax/chat-core';
-import type { ReportChange, ReportResult } from '@sax/engine';
+import type { LeftOut, ReportChange, ReportResult } from '@sax/engine';
 import { bigWon, reportDocHtml, shortWon, type ReportDoc, type ReportDocLine, type ReportDocRank } from '@sax/remote';
 import { invoiceFonts, place, type HtmlToPdf } from './invoice-pdf.ts';
 import { writePrivateExport } from './private-exports.ts';
@@ -72,13 +72,15 @@ export function trendText(months: number, cur: Amount, prev: Amount, change: Rep
   return `${label} ${sign}${bigWon(Math.abs(change.diff))}${change.pct === null ? '' : ` (${sign}${Math.abs(change.pct)}%)`}`;
 }
 
+export const withoutText = (without: LeftOut) => `${without.name}\u00a0빼고`;
+
 const spanText = (r: ReportResult) => spanName(r.month, r.months);
 
 /** 화면 달마다 카드의 한 줄(shell-report.js headline, 작년과 비교를 끈 모양) */
 export function headlineText(r: ReportResult): string | null {
   const total = r.sales.total.amount;
   if (total === null) return null;
-  const what = `${spanText(r)} 매출은 ${shortWon(total)}`;
+  const what = `${spanText(r)} 매출은 ${r.without.sales ? `${withoutText(r.without.sales)} ` : ''}${shortWon(total)}`;
   const change = r.change.sales;
   if (!change || r.prev.cardless.sales) return `${what}이에요`;
   const name = prevNames(r.months, r.prev.sameDays).than;
@@ -110,9 +112,9 @@ function summaryRows(r: ReportResult, key: 'sales' | 'purchase'): ReportDocLine[
   const end = r.to < r.today ? r.to : r.today;
   const days = Math.round((Date.parse(end) - Date.parse(r.from)) / 86_400_000) + 1;
   const received = r.series.filter((m) => m.inWindow && m.month <= r.today.slice(0, 7) && m[key].total.amount !== null).length;
-  const avg = total.amount === null ? null : r.months === 1 ? total.amount / days : received ? total.amount / received : null;
+  const avg = total.amount === null || !received ? null : total.amount / (r.months === 1 ? days : received);
   return [
-    ...(prev.amount === null ? [] : [r.prev.comparable[key] || whole(prev) ? { label: `${names.row}${r.prev.cardless[key] ? ', 카드\u00a0빼고' : ''}`, amount: prev.amount } : { label: names.bare, amount: null, note: '비교할 자료가 없어요' }]),
+    ...(prev.amount === null || r.without[key] ? [] : [total.amount === null || r.prev.comparable[key] || whole(prev) ? { label: `${names.row}${r.prev.cardless[key] ? ', 카드\u00a0빼고' : ''}`, amount: prev.amount } : { label: names.bare, amount: null, note: '비교할 자료가 없어요' }]),
     { label: total.amount === null ? '평균' : r.months === 1 ? '하루 평균' : '한 달 평균', amount: avg },
   ];
 }
@@ -197,8 +199,8 @@ export function reportDoc(r: ReportResult, biz: { name: string; bizNo: string | 
     balanceDay: heldOn.size === 1 && heldDay ? md(heldDay) : null,
     salesRows: summaryRows(r, 'sales'),
     purchaseRows: summaryRows(r, 'purchase'),
-    salesTrend: trendText(r.months, r.sales.total, r.prev.sales, r.change.sales, r.prev.sameDays),
-    purchaseTrend: trendText(r.months, r.purchase.total, r.prev.purchase, r.change.purchase, r.prev.sameDays),
+    salesTrend: r.without.sales ? withoutText(r.without.sales) : trendText(r.months, r.sales.total, r.prev.sales, r.change.sales, r.prev.sameDays),
+    purchaseTrend: r.without.purchase ? withoutText(r.without.purchase) : trendText(r.months, r.purchase.total, r.prev.purchase, r.change.purchase, r.prev.sameDays),
     vat: r.vat.regime !== 'general' ? null : { title: `부가세 ${r.vat.half}기${r.vat.final === false ? ' 예정' : ''}`, deadline: `${md(r.vat.deadline)}${dday(r.today, r.vat.deadline)}`, sale: r.vat.saleComplete ? r.vat.saleAll : null, purchase: r.vat.purchaseComplete ? r.vat.purchaseAll : null, soFar: r.vat.soFar, due: r.vat.due, waiting: r.vat.waiting, ...(r.vat.nextArrival ? { arrival: `${md(r.vat.nextArrival)}쯤 나와요` } : {}) },
     headline: headlineText(r),
     why: whyOf(r),

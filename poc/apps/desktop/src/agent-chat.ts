@@ -1,12 +1,12 @@
 import { AMOUNT_MAX, askWithoutPick, PHONE_NUMBER_TEXT, type AskChip, counterpartyChips, OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, finalOf, fixJosa, koDate, monthOf, newestFirst, justIssued, JUST_ISSUED, periodLabel, periodMonths, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOfRow, tally, VAT_DATE_FIELDS, won, type CashField, type InfoField, type SummaryPeriod, type VatField } from '@sax/chat-core';
 import { calcAnywhere, calcParts, certDocOf, type CpInfoAbout, draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, TurnRecorder, INBOX_KINDS, type BackgroundJob, type BoardDone, type BoardLinks, type BoardRedo, type BoardRun, type BoardTabs, type CertCode, type ChatBoard, type InboxKind, type OpenSite, type SettingKey, type SettingValue } from '@sax/chat-core';
 import { vatNet } from '@sax/engine/report';
-import type { AgentReply, DomainCall, DraftExtra, DraftResultCard, FrameCardState, ReactionId, ReportResult, ReportWindow, RouteStep, ScreenFrame, ShownReply, ChatStartParams, StepParams, StepResult, ToolOutput, TurnEvent, Vat, VatDue } from '@sax/engine';
+import type { AgentReply, DomainCall, DraftExtra, DraftResultCard, FrameCardState, LeftOut, ReactionId, ReportResult, ReportWindow, RouteStep, ScreenFrame, ShownReply, ChatStartParams, StepParams, StepResult, ToolOutput, TurnEvent, Vat, VatDue } from '@sax/engine';
 import { chatDayOf } from '@sax/redaction';
 import { CHAT_ERROR_TEXT } from './chat-reply.ts';
 import { g24DocOf, type BizState, type G24Doc } from './shell-model.ts';
 import type { AgainDraft } from './board.ts';
-import { dayRange } from './report-pdf.ts';
+import { dayRange, withoutText } from './report-pdf.ts';
 import { amendSaidMoney, heardFor, amendStateText, type AmendSaid, type AmendSource, type WebBank } from '@sax/chat-core';
 
 export type BankStart = { bank: WebBank | null } & ({ state: 'fetching'; accountId: string } | { state: 'connect'; banks: WebBank[] } | { state: 'unsupported' });
@@ -147,17 +147,18 @@ export type ReceivableRow = IssuedRow & { unconfirmed?: boolean };
 /** complete가 false면 조건에 맞는 발급 기록이 더 있었으나 오래된 쪽을 덜었다(없으면 다 읽은 것) */
 export type IssuedList = IssuedRow[] & { complete?: false };
 type BookLine = { amount: number | null; partial: boolean };
-/** 리포트의 그달 매출이나 매입 묶음(ADR-072): 합계와 갈래(세금계산서, 카드, 현금영수증 …) */
+/** 리포트의 그 기간 매출이나 매입 묶음(ADR-072): 합계와 갈래(세금계산서, 카드, 현금영수증 …) */
 export interface InvoiceBook {
   total: BookLine;
   /** optional: 사장님이 넣은 달만 있는 갈래(현금 매출, 급여). 비어 있으면 없음이다 */
   parts: Array<{ name: string; line: BookLine; optional?: true }>;
 }
-/** line.amount가 null이면 그달 홈택스 목록을 아직 못 받았다. partial이면 받은 것만의 값이다 */
-export interface InvoiceMonth {
+/** line.amount가 null이면 그 기간 홈택스 목록을 아직 못 받았다. partial이면 받은 것만의 값이다 */
+export interface InvoicePeriod {
   line: BookLine;
   rows: IssuedRow[];
   book?: InvoiceBook;
+  without?: LeftOut | null;
   /** 마지막으로 홈택스 자료를 받은 시각 */
   asOf?: string | null;
 }
@@ -191,8 +192,8 @@ export interface AgentChatPorts {
   issued(counterpartyId?: string): IssuedList | Promise<IssuedList>;
   receivables(): Promise<ReceivableRow[] | null>;
   payables(): Promise<ReceivableRow[] | null>;
-  /** 그달 세금계산서(홈택스 목록과 앱 발급을 합친 장부, 리포트와 같은 줄). 매출은 sale, 매입은 purchase */
-  invoices(kind: 'sale' | 'purchase', month: string): Promise<InvoiceMonth>;
+  /** month가 든 기간의 세금계산서(홈택스 목록과 앱 발급을 합친 장부, 리포트와 같은 줄). 매출은 sale, 매입은 purchase. ofPartner면 거래처 하나를 물은 것이라 세금계산서만 본다 */
+  invoices(kind: 'sale' | 'purchase', month: string, months: ReportWindow, ofPartner: boolean): Promise<InvoicePeriod>;
   cashFlow(month: string): Promise<CashFlowValues | null>;
   /** 다음에 낼 부가세 신고(리포트와 같은 장부) */
   vat(): Promise<VatDue>;
@@ -304,28 +305,12 @@ interface Result {
   vat?: Record<VatField, string | number | null>;
   sources?: { list: TableSource[]; month: string; asOf: string | null };
   rowsUnknown?: true;
+  without?: LeftOut;
   compareTo?: number | null;
   trend?: string | null;
   contact?: Record<ContactField, string>;
   info?: Partial<Record<InfoField, string>>;
   inbox?: Record<InboxKind, number>;
-}
-const addLine = (a: BookLine, b: BookLine, optional = false): BookLine => ({
-  amount: optional ? (a.amount === null && b.amount === null ? null : (a.amount ?? 0) + (b.amount ?? 0)) : a.amount === null || b.amount === null ? null : a.amount + b.amount,
-  partial: a.partial || b.partial,
-});
-const joinBooks = (a: InvoiceBook, b: InvoiceBook): InvoiceBook => ({
-  total: addLine(a.total, b.total),
-  parts: a.parts.map((p) => ({ ...p, line: addLine(p.line, b.parts.find((q) => q.name === p.name)?.line ?? { amount: null, partial: false }, p.optional) })),
-});
-/** 여러 달을 한 묶음으로 더한다. 한 달이라도 모르는 갈래는 기간 전체도 모른다(사장님이 넣는 갈래는 빈 달이 없음이다) */
-function joinMonths(ms: InvoiceMonth[]): InvoiceMonth {
-  return ms.reduce((a, m) => ({
-    line: addLine(a.line, m.line),
-    rows: [...a.rows, ...m.rows],
-    ...(a.book && m.book ? { book: joinBooks(a.book, m.book) } : {}),
-    asOf: m.asOf ?? a.asOf ?? null,
-  }));
 }
 const TABLE_KINDS: ReadonlySet<ResultKind> = new Set(['sales', 'purchases', 'history', 'receivables', 'payables', 'info', 'documents', 'promised', 'card']);
 const CASH_KEY: Record<CashField, Exclude<keyof CashFlowValues, 'complete'>> = { in: 'in', out: 'out', net: 'net', balance: 'balance', next_in: 'nextIn', next_out: 'nextOut' };
@@ -614,16 +599,18 @@ export class AgentChat {
         const sale = call.tool === 'sales_summary';
         const months = periodMonths(this.ports.today(), call.monthOffset, call.period);
         const month = months.at(-1)!;
-        const got = joinMonths(await Promise.all(months.map((m) => this.ports.invoices(sale ? 'sale' : 'purchase', m))));
-        const label = `${periodLabel(months, call.period)} ${sale ? '매출' : '매입'}`;
         const cp = cpOf(call.counterpartyId);
         if (cp === undefined) return out('unknown_counterparty');
+        const got = await this.ports.invoices(sale ? 'sale' : 'purchase', month, PERIOD_WINDOW[call.period], cp !== null);
+        const without = got.without ?? undefined;
+        const label = `${periodLabel(months, call.period)} ${sale ? '매출' : '매입'}${without ? `(${withoutText(without)})` : ''}`;
         if (cp) {
           if (got.line.amount === null) return out('not_received');
+          const cut = got.line.partial || !!without;
           const rows = newestFirst(got.rows.filter((x) => x.counterpartyId === cp.id || (x.counterpartyId === null && x.counterparty === cp.name)));
-          if (!rows.length) return out(got.line.partial ? 'partial' : 'empty');
-          const o = this.remember(s, { kind: sale ? 'sales' : 'purchases', title: `${cp.name} ${label} ${tally(rows)}`, rows });
-          return got.line.partial ? { ...o, status: 'partial' } : o;
+          if (!rows.length) return out(cut ? 'partial' : 'empty');
+          const o = this.remember(s, { kind: sale ? 'sales' : 'purchases', title: `${cp.name} ${label} ${tally(rows)}`, rows, without });
+          return cut ? { ...o, status: 'partial' } : o;
         }
         const book = got.book;
         // 장부가 있으면 세금계산서 목록을 못 받았어도 카드, 현금영수증 매출로 답한다. 장부 전체를 모를 때만 not_received다
@@ -634,14 +621,14 @@ export class AgentChat {
           const o = this.remember(s, { kind: sale ? 'sales' : 'purchases', title: `${label} ${tally(rows)}`, rows });
           return got.line.partial && o.status === 'ok' ? { ...o, status: 'partial' } : o;
         }
-        if (!rows.length && !total) return out('empty');
+        if (!rows.length && !total) return out(without ? 'partial' : 'empty');
         // 0인 갈래는 빼고, 아직 못 받은 갈래는 "확인 못 함" 줄로 남긴다(사장님이 넣는 현금 매출, 급여는 비면 뺀다)
         const list = book.parts.flatMap(({ name, line, optional }) =>
           line.amount === 0 || (line.amount === null && optional) ? [] : [{ name: name === '세금계산서' && line.amount !== null ? `세금계산서 ${rows.length}건` : name, amount: line.amount }]);
-        const trend = call.compareTo === null && this.ports.report ? trendText(this.ports.today(), call, sale, await this.ports.report(month, PERIOD_WINDOW[call.period])) : null;
+        const trend = without ? `비교할 ${without.name} 자료가 없어요` : call.compareTo === null && this.ports.report ? trendText(this.ports.today(), call, sale, await this.ports.report(month, PERIOD_WINDOW[call.period])) : null;
         const ref = this.ref('r');
-        s.results.set(ref, { kind: sale ? 'sales' : 'purchases', title: `${label} ${won(total)}${book.total.partial ? '(확인된 것만)' : ''}`, rows, book, sources: { list, month, asOf: got.asOf ?? null }, ...(got.line.amount === null ? { rowsUnknown: true as const } : {}), compareTo: call.compareTo, trend });
-        return { ref, status: book.total.partial || got.line.partial ? 'partial' : 'ok', fields: [...SLOT_FIELDS], needs: null };
+        s.results.set(ref, { kind: sale ? 'sales' : 'purchases', title: `${label} ${won(total)}${book.total.partial ? '(확인된 것만)' : ''}`, rows, without, book, sources: { list, month, asOf: got.asOf ?? null }, ...(got.line.amount === null ? { rowsUnknown: true as const } : {}), compareTo: without ? null : call.compareTo, trend });
+        return { ref, status: book.total.partial || got.line.partial || without ? 'partial' : 'ok', fields: [...SLOT_FIELDS], needs: null };
       }
       case 'official_contact': {
         const ref = this.ref('r');
@@ -1086,6 +1073,8 @@ export class AgentChat {
     const m = new RegExp(`^${SLOT_RE.source}$`).exec(a.slot);
     const field = m?.[2]!.split('.')[1];
     if (!m || (field !== 'supply' && field !== 'total')) return null;
+    const ofOneRow = /^(?:first|last)\./.test(m[2]!);
+    if (!ofOneRow && s.results.get(m[1]!)?.without) return null;
     const v = this.slotValue(s, m[1]!, m[2]!);
     return typeof v === 'number' && wholeWon(v) ? { value: v, vat: field === 'total' ? 'included' : 'separate' } : null;
   }
@@ -1117,10 +1106,11 @@ export class AgentChat {
     const today = this.ports.today();
     let missing = false;
     let cashMissing = false;
+    const saidWithout = new Set<string>();
     const filled = fillWithJosa(reply.text, new RegExp(`${TOKEN_RE.source}|${calcAnywhere().source}|${SLOT_RE.source}`, 'g'), (m) => {
       if (m[1] !== undefined) {
         const calc = calcParts(m[1]);
-        const vs = calc?.parts.map((x) => this.slotValue(s, x.ref, x.path)) ?? [null];
+        const vs = calc?.parts.map((x) => (s.results.get(x.ref)?.without ? null : this.slotValue(s, x.ref, x.path))) ?? [null];
         if (!calc || vs.some((v) => typeof v !== 'number')) {
           missing = true;
           return '';
@@ -1136,7 +1126,12 @@ export class AgentChat {
         return '';
       }
       const date = m[3]!.endsWith('.date') || (m[3]!.startsWith('vat.') && VAT_DATE_FIELDS.includes(m[3]!.slice(4) as VatField));
-      return m[3] === 'count' || m[3]!.startsWith('inbox.') ? String(v) : typeof v === 'number' ? won(v) : date ? koDate(v, today) : v;
+      const text = m[3] === 'count' || m[3]!.startsWith('inbox.') ? String(v) : typeof v === 'number' ? won(v) : date ? koDate(v, today) : v;
+      const without = s.results.get(m[2])?.without;
+      const cut = m[3] === 'book.total' || (m[3] !== 'book.compare' && !!without?.months.length);
+      if (!without || !cut || saidWithout.has(m[2])) return text;
+      saidWithout.add(m[2]);
+      return `${withoutText(without)} ${text}`;
     });
     return missing ? AGENT_SLOT_MISSING_TEXT : cashMissing ? AGENT_CASH_MISSING_TEXT : filled;
   }

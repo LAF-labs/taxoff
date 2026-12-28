@@ -1740,7 +1740,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     onReplaced: (id) => stopReplaced(id),
     receivables: () => bank.receivables(),
     payables: () => bank.payables(),
-    invoices: (kind, month) => bank.invoices(kind, month),
+    invoices: (kind, month, months, ofPartner) => bank.invoices(kind, month, months, ofPartner),
     cashFlow: (month) => bank.cashFlowValues(month),
     vat: () => bank.vat(),
     report: (month, months) => bank.report(month, months),
