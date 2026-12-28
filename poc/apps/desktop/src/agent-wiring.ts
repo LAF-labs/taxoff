@@ -6,7 +6,7 @@ import { BACKGROUND_STOP, BOARD_AGAIN_MAX, BOARD_DOCS_MAX, BOARD_DONE_MAX, BOARD
 import type { ToolOutput } from '@sax/engine';
 import { isInvoicePlaybook } from './run-history.ts';
 import type { Vat } from '@sax/chat-core';
-import { bizState, draftExtraOf, maybeIssued, pastGate, sameDetail, sameInvoice, type Counterparty, type RunView } from './shell-model.ts';
+import { bizState, draftExtraOf, maybeIssued, partyOf, pastGate, sameDetail, sameInvoice, type Counterparty, type RunView } from './shell-model.ts';
 import { emailOk } from './onboarding.ts';
 import { invoiceDraftError } from './shell-runs.ts';
 
@@ -217,9 +217,9 @@ export async function boardOf(w: AgentWiring): Promise<BoardFacts> {
     });
   const redo = w.runs
     .list()
-    .filter((r) => (r.status === 'attention' || r.status === 'stopped') && !r.inDoubt && (r.cert ? !r.certEnd || (r.certEnd.kind === 'missing' && r.certEnd.again) : r.redo === true && known.has(r.counterparty.id)) && r.endedAt !== undefined && kstToday(r.endedAt) === today)
+    .filter((r) => (r.status === 'attention' || r.status === 'stopped') && !r.inDoubt && (r.cert ? !r.certEnd || (r.certEnd.kind === 'missing' && r.certEnd.again) : r.redo === true && partyOf(w.runs.counterparties, r.counterparty)) && r.endedAt !== undefined && kstToday(r.endedAt) === today)
     .sort((a, b) => a.endedAt! - b.endedAt!)
-    .map((r): BoardRedo => (r.cert ? { id: r.id, kind: 'cert', doc: r.cert.code } : { id: r.id, kind: r.amend ? 'amend' : 'invoice', counterpartyId: r.counterparty.id }));
+    .map((r): BoardRedo => (r.cert ? { id: r.id, kind: 'cert', doc: r.cert.code } : { id: r.id, kind: r.amend ? 'amend' : 'invoice', counterpartyId: partyOf(w.runs.counterparties, r.counterparty)!.id }));
   const facts = w.boardFacts ? await w.boardFacts() : { payroll: null, inbox: null, bank: null, phone: false, tabs: { front: null, behind: [] }, certsToday: [] };
   const got = (await w.rpc('db.query.runs.issued', {})) as { rows?: unknown } | null;
   const issuedToday = issuedRows(got?.rows).filter((r) => r.date === today && r.counterpartyId !== null && known.has(r.counterpartyId));

@@ -6,7 +6,7 @@ import { ISSUED_OR_UNKNOWN, kstToday, summarize, type BatchLine } from './approv
 import type { AttestAnswerResult, AttestWithdrawn, EngineHost, GateAnswerResult } from './engine-host.ts';
 import { certChoices, certDocByCode, needsPersonalLogin, PORTAL_NAME, type CertCode, type CertPickKey } from '@sax/chat-core';
 import { AMEND_TEXT, cleanItem, issueDateRule, parseKrw, splitVat, type Vat } from '@sax/chat-core';
-import { dayOffset, draftExtraOf, SIGN_LABEL, emptyPending, hm, maybeIssued, pastGate, RUN_STATUS_NEXT, type Counterparty, type Doc, type Drafts, type Pending, type RunStatus, type RunView, type StepState } from './shell-model.ts';
+import { dayOffset, draftExtraOf, SIGN_LABEL, emptyPending, hm, maybeIssued, partyOf, pastGate, RUN_STATUS_NEXT, type Counterparty, type Doc, type Drafts, type Pending, type RunStatus, type RunView, type StepState } from './shell-model.ts';
 import { emailOk } from './onboarding.ts';
 import { cleanRemark } from '@sax/db';
 import type { IssueCheckState } from './issue-check.ts';
@@ -86,7 +86,8 @@ export function handoffTurn(phase: Phase, code: string | undefined, auth?: strin
   if (byCode && phase === 'login') return { kind: 'login', ...byCode, ...(byCode.note.includes('[다 했어요]') ? { note: HANDOFF_LOGIN.note } : {}) };
   if (byCode) return { kind: 'other', ...byCode };
   if (phase === 'login') return { kind: 'login', ...HANDOFF_LOGIN };
-  return { kind: 'other', text: `'${labels[PHASES.indexOf(phase)] ?? ''}'는 홈택스 창에서 직접 해 주세요`, note: code && NOTE[code] && !/아무것도 발급하지 않았어요/.test(NOTE[code]!) ? NOTE[code]! : HANDOFF_HINT };
+  const label = labels[PHASES.indexOf(phase)] ?? '';
+  return { kind: 'other', text: `'${label}'${(label.charCodeAt(label.length - 1) - 0xac00) % 28 > 0 ? '은' : '는'} 홈택스 창에서 직접 해 주세요`, note: code && NOTE[code] && !/아무것도 발급하지 않았어요/.test(NOTE[code]!) ? NOTE[code]! : HANDOFF_HINT };
 }
 
 type EngineEvent =
@@ -344,7 +345,7 @@ export const ATTEST_NOTE = {
   unknown: '확인이 기록됐는지 알 수 없어요. 앱을 다시 연 뒤 이 건을 다시 확인해 주세요.',
 } as const;
 
-const TIMED_OUT: ReadonlySet<string> = new Set(['gate.expired', 'run.handoff_timeout']);
+const REDO_STOPPED: ReadonlySet<string> = new Set(['gate.expired', 'run.handoff_timeout', 'counterparty_missing']);
 export const REHEARSAL_NEXT = "실제 발급에서는 앱이 여기서 기다려 드려요. 다시 해 보려면 도구 메뉴에서 '홈택스 예행(발급 안 함)'을 누르세요.";
 export const REHEARSAL = { name: '일호유통', bizNo: '6495800524', item: '예행', supply: 1 } as const;
 
@@ -961,6 +962,15 @@ export class ShellRuns extends EventEmitter implements Drafts {
     }
   }
   private goneAt = Number.NEGATIVE_INFINITY;
+
+  counterpartyGone(id: string): void {
+    for (const r of this.runs.values()) {
+      if (r.counterparty.id !== id || r.cert || r.amend || pastGate(r) || !['preparing', 'turn', 'waiting'].includes(r.status)) continue;
+      this.endCodes.set(r.id, 'counterparty_missing');
+      void this.stop(r.id).catch(() => {});
+    }
+  }
+
   private markClosed(r: RunView): void {
     r.browserClosed = true;
     this.to(r, 'stopped');
@@ -1346,11 +1356,13 @@ export class ShellRuns extends EventEmitter implements Drafts {
     if (r?.cert && (r.status === 'done' || ((r.status === 'attention' || r.status === 'stopped') && !r.inDoubt))) return this.markRestarted(r, this.createCertDraft(r.cert.code, r.cert.inputs));
     if (!r || !r.redo || !(r.status === 'attention' || r.status === 'stopped')) throw new Error('not_redoable');
     if (r.amend) return this.markRestarted(r, this.amendAgain(src ? freshOf(r.amend, src) : r.amend));
-    const cp = this.src.counterparties().find((c) => c.id === r.counterparty.id);
+    const cp = partyOf(this.src.counterparties(), r.counterparty);
     if (!cp) throw new Error('no_counterparty');
     const d = this.createDraft(cp, r.amount, r.vatGuessed ? null : r.vat, r.itemGuessed ? null : r.item, draftExtraOf(r));
-    if (emailOk(r.email.value)) d.email = { value: r.email.value };
-    d.remark = r.remark;
+    if (cp.id === r.counterparty.id) {
+      if (emailOk(r.email.value)) d.email = { value: r.email.value };
+      d.remark = r.remark;
+    }
     return this.markRestarted(r, d);
   }
 
@@ -1936,7 +1948,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     } else if (e.status === 'stopped' || e.status === 'expired') {
       this.to(r, 'stopped');
       r.stoppedNote = note(r.cert && (looked || r.checkOnly) ? 'run.stopped_after_apply' : code, r);
-      if (TIMED_OUT.has(code ?? '') && !past && !r.rehearsal) r.redo = true;
+      if (REDO_STOPPED.has(code ?? '') && !past && !r.rehearsal) r.redo = true;
       if (r.rehearsal && code === 'rehearsal.handoff') {
         const at = r.steps.findLast((s) => s.state === 'attention' || s.state === 'now');
         const what = lastTurn?.text ? `(${lastTurn.text.replace(/[.。]$/, '')})` : '';

@@ -50,7 +50,7 @@ export interface FakeKnobs extends FakeReportKnobs {
   /** 목록 화면 자료에 당초 승인번호 열이 없다(홈택스가 화면을 바꾼 것을 흉내 낸다). */
   noAmendLink?: boolean;
   /** 발급목록 조회 요청이 실패한다(500). 화면 표는 비어 보인다. */
-  listDown: boolean;
+  listDown: boolean | number;
   /** 발급목록 조회 요청에 답하기 직전마다 부른다. 조회하는 사이 다른 곳에서 발급한 것을 흉내 낸다. */
   onList: (() => void) | null;
   mail: 'done' | 'sending';
@@ -1096,7 +1096,7 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
         return { etans };
       }
       case 'ATEETBDA001R01': {
-        if (knobs.listDown) return DOWN;
+        if (knobs.listDown === true || (typeof knobs.listDown === 'number' && knobs.listDown-- > 0)) return DOWN;
         knobs.onList?.();
         const from = String(body.from ?? today);
         const to = String(body.to ?? today);

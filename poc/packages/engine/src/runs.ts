@@ -341,6 +341,7 @@ export class RunService extends EventEmitter {
     const issueKey = p.issueKey === undefined ? null : parseIssueKey(p.issueKey);
     if (p.issueKey !== undefined && !issueKey) throw new RunEnd('failed', 'issue.bad_key');
     const { profile, inputs } = this.draft(p);
+    if (!this.d.data.counterparties.listed(inputs.counterpart.id)) throw new RunEnd('failed', 'counterparty_missing');
     if (inputs.remark && this.engine !== 'ir') throw new RunEnd('failed', 'remark.unsupported');
     if (issueKey) this.refuseIssued(issueKey);
     const intentId = ulid();
@@ -875,10 +876,10 @@ export class RunService extends EventEmitter {
         const done = result.status === 'success' || result.status === 'completed_with_issues';
         new AmendRepo(this.d.db).finish(a.runId, done ? 'committed' : result.status === 'in_doubt' ? 'in_doubt' : 'failed', done ? (result.approvalNo ?? null) : null);
       }
-      if (!a.amend && !a.rehearsal && ['success', 'completed_with_issues', 'in_doubt'].includes(result.status)) this.d.data.counterparties.restore(a.bulk ? a.bulk.plan.rows.map((r) => r.buyer.bizNo) : inputs ? [inputs.counterpart.bizNo] : []);
+      if (a.bulk && !a.rehearsal && ['success', 'completed_with_issues', 'in_doubt'].includes(result.status)) this.d.data.counterparties.restore(a.bulk.plan.rows.map((r) => r.buyer.bizNo));
       if (inputs && (result.status === 'success' || result.status === 'completed_with_issues')) {
         this.d.data.counterparties.markUsed(inputs.counterpart.id);
-        if (a.kind === 'invoice' && !a.amend && !a.bulk && !a.rehearsal) this.d.data.counterparties.setRemark([inputs.counterpart.id], inputs.remark ?? null);
+        if (a.kind === 'invoice' && !a.amend && !a.bulk && !a.rehearsal && this.d.data.counterparties.listed(inputs.counterpart.id)) this.d.data.counterparties.setRemark([inputs.counterpart.id], inputs.remark ?? null);
       }
     } catch (e) {
       this.endUnwritten = true;

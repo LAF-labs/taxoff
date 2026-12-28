@@ -29,6 +29,13 @@ describe('하루에 여러 건 발급한 날: 오늘 발급 목록을 끝까지 
     });
   }
 
+  for (const [down, issued] of [[1, 1], [2, 1], [3, 0]] as const) {
+    it(`승인 게이트의 발급목록 조회가 ${down}번 실패하면 ${issued ? '다시 읽어 한 번만 발급한다' : '발급하지 않고 사람 차례로 넘긴다'}`, async () => {
+      const o = await run(2, { knobs: { listDown: down }, handoffCapMs: 3000 });
+      assert.deepEqual([issues(o), o.fx.state.invoices.length, o.steps.includes('s20!verify.baseline_missing')], [issued, 2 + issued, !issued], show(o));
+    });
+  }
+
   it('둘째 쪽을 읽지 못하면 발급하지 않고 사람 차례로 넘긴다', async () => {
     const o = await run(60, { knobs: { reportPagerStuck: true }, handoffCapMs: 3000 });
     assert.equal(o.end?.stoppedAt?.stepId, 's20', show(o));

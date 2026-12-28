@@ -27,6 +27,14 @@ describe('수정세금계산서: 발급 직전에 홈택스 목록을 다시 읽
     it(`${name} 발급하지 않는다`, async () => blocked(await realDryRun({ loggedIn: true, listed: [...listed], amend: { what: 'deal_cancelled' } }), code));
   }
 
+  for (const [down, end, sheets] of [[1, 'success', 1], [3, 'handoff', 0]] as const) {
+    it(`이 목록이 ${down}번 실패하면 ${sheets ? '다시 읽어 한 번만 취소한다' : '발급하지 않고 사람 차례로 넘긴다'}`, async () => {
+      let reads = 0;
+      const o = await realDryRun({ loggedIn: true, amend: { what: 'deal_cancelled' }, handoffCapMs: 3000, knobs: { onList() { if (++reads === 1) this.listDown = down; } } });
+      assert.deepEqual([o.end?.status, o.fx.state.invoices.filter((i) => i.amendOf).length], [end, sheets], show(o));
+    });
+  }
+
   it('앱이 아는 줄임 뒤에 홈택스에서 그 수정분을 한 번 더 줄였으면 0원까지 줄이지 않는다', async () => {
     const less = byHand(-330_000);
     const o = await realDryRun({

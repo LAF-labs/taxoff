@@ -3406,6 +3406,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'counterparty.delete': async (p) => {
       needGesture(3_000);
       await cpBook.remove(String(p.id));
+      runs.counterpartyGone(String(p.id));
       await refresh();
       pushBoard();
       return { counterparties: cps };

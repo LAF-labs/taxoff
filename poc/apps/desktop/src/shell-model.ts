@@ -1,6 +1,7 @@
 import { amendCardOriginal, type AmendCard } from '@sax/chat-core';
 import { BIZNO_OK_STATUS, type ChatCard, type ChatCardStatus } from '@sax/db';
 import { cleanItem, fixJosa, type Vat } from '@sax/chat-core';
+import { normalizeForRedaction } from '@sax/redaction';
 import type { DraftExtraValues } from './agent-chat.ts';
 import { kstToday } from './approval-gate.ts';
 import type { IssueCheckState } from './issue-check.ts';
@@ -447,6 +448,13 @@ export const draftExtraOf = (r: Pick<RunViewBase, 'writeDate' | 'writeDateSet' |
   ...(r.writeDateSet ? { writeDate: r.writeDate } : {}),
   ...(r.quantity && r.unitPrice ? { quantity: r.quantity, unitPrice: r.unitPrice } : {}),
 });
+
+export function partyOf(book: readonly Counterparty[], was: RunView['counterparty']): Counterparty | undefined {
+  const same = book.find((c) => c.id === was.id);
+  const name = normalizeForRedaction(was.name);
+  const named = same ? [same] : book.filter((c) => normalizeForRedaction(c.name) === name);
+  return named.length === 1 ? named[0] : undefined;
+}
 
 function keptEnd(r: RunView): ChatCardStatus | null {
   if (r.replaced || r.discarded) return null;

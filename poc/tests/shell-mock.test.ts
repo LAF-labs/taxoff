@@ -405,6 +405,7 @@ describe('셸 목업', () => {
 
   it('사람 차례(#278 셸 계약): 로그인·서명·그 밖 문구, 서명 차례는 [다 했어요]만, 엔진이 거절하면 그대로', async () => {
     assert.deepEqual(handoffTurn('login', 'step.timeout'), { kind: 'login', ...HANDOFF_LOGIN });
+    assert.equal(handoffTurn('gate', 'verify.baseline_missing').text, "'사장님 승인'은 홈택스 창에서 직접 해 주세요");
     assert.deepEqual(handoffTurn('login', undefined), { kind: 'login', ...HANDOFF_LOGIN });
     assert.equal(handoffTurn('login', 'portal.captcha').kind, 'login');
     for (const code of ['step.assert_failed', 'portal.unexpected_page']) assert.deepEqual([handoffTurn('login', code).kind, handoffTurn('login', code).note, handoffTurn('form', code).note.includes('[다 했어요]')], ['login', HANDOFF_LOGIN.note, true], code);
