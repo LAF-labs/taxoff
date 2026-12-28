@@ -122,6 +122,8 @@ export interface IssueRow {
 export const EACH_MAX = 10;
 export const ISSUE_ROWS_MAX = 5000;
 export const BULK_ROWS_MAX = 4_000_000;
+export const BULK_LIST_MAX = 16_000_000;
+export const BULK_KEEP_MS = 3 * 24 * 3_600_000;
 const ISSUE_JSON_MAX = BULK_ROWS_MAX;
 
 const bizOk = (b: string) => isValidBizNo(b);
