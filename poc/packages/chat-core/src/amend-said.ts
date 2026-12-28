@@ -269,7 +269,7 @@ export function saysOtherCard(lines: readonly string[], token: string, asked: Ag
  * 열린 새 계산서 카드의 금액을 이 금액으로 바꿔도 되는가. 지금 한 말이 새 금액을 분명히 말할 때만이고, 나머지는 얼마인지 묻는다.
  * 바꿀 만큼도 함께 말했으면("10만원 더해서 310만원으로") 셈이 카드 금액과 맞을 때만이다.
  * asked는 앱이 막 물은 것이다. 금액을 물었으면 줄이거나 늘릴 만큼만 아니면 앞뒤에 품목 이름이 와도 그 금액이다.
- * 끊어 달라면서 부른 하나뿐인 금액은 새 카드에 적을 때처럼 그대로 그 금액이다. 번호나 거래처로 다른 카드를 불렀으면 아니다. 금액만 말했으면 바로 앞의 말이, 어느 카드인지 물었으면 그 답이 부른 카드로 본다.
+ * 번호나 거래처로 다른 카드를 불렀으면 아니다. 금액만 말했으면 바로 앞의 말이, 어느 카드인지 물었으면 그 답이 부른 카드로 본다.
  */
 export function isDraftAmount(lines: readonly string[], token: string, asked: AgentAsk | null, card: CardAmount): boolean {
   if (amountRole(lines, [token]).diff) return false;
@@ -286,21 +286,9 @@ export function isDraftAmount(lines: readonly string[], token: string, asked: Ag
   const [before, after] = [line.slice(0, at), line.slice(at + token.length)];
   if (asked === 'amount') return !PART_BEFORE.test(before) && !saysOtherCard(lines, token, asked, card);
   if (picksCard(before, card) === false || saysOtherCard(lines, token, asked, card)) return false;
-  if (wantedAmounts(line).join() === token && ordersWhole(before, after)) return (picksCard(before, card) ?? picksCard(line, card)) !== false;
   const field = FIELD_AFTER.exec(after);
   return before.length <= LINE_MAX && after.length <= LINE_MAX && (TOTAL_BEFORE.test(before) || TOTAL_BEFORE.test(withoutFields(before)) || (SUM_BEFORE.test(before) && TO.test(after)) || (/^\[AMT_\d+\]원?에서 $/u.test(before) && TO.test(after))) && TOTAL_AFTER.test((field ? after.slice(0, field.index) : after).trimEnd());
 }
-
-/** 끊어 달라면서 부른 하나뿐인 금액이 계산서의 금액인가. 다른 칸에 적을 돈("비고에 계약금 5만원이라고")이나 더해 넣을 돈("배송비 5만원 넣어서 끊어줘")이면 아니다 */
-function ordersWhole(before: string, after: string): boolean {
-  if (OTHER_FIELD.test(withoutFields(before)) || PART_BEFORE.test(before)) return false;
-  const [first, tail, more] = clauses(before);
-  if (first!.order) return !more && /^[가-힣]*[ ,.!~]*$/u.test(tail!.text) && /^원?(?:으로|로|이?요|이에요)?[.!~ ]*$/u.test(after);
-  const rest = after.replace(/^원?(?:으로|로) ?(?:하고|해서) /u, ' ');
-  const order = [...rest.matchAll(ORDER)][0];
-  return order !== undefined && !JOINED_VERB.test(rest.slice(0, order.index));
-}
-const JOINED_VERB = /(?<!계산)서 |[가-힣](?:다|라)고 |[가-힣]고 |도 (?=[가-힣]+서 )|입금|받[은았]/u;
 
 function withoutFields(before: string): string {
   const rest = before.replace(FIELD_BEFORE, '');
@@ -314,7 +302,7 @@ export function fieldToAsk(line: string): 'amount' | 'date' | 'item' | null {
   if (/금액|가격|합계|총액|단가|공급가/u.test(said)) return 'amount';
   if (/작성일|날짜/u.test(said)) return 'date';
   if (/품목/u.test(said)) return 'item';
-  return said === plain(line) && !VAT_NAMED.test(said) ? 'amount' : null;
+  return said === plain(line) ? 'amount' : null;
 }
 
 /** "배송비 10만원 더해서 310만원으로"에서 더하거나 뺀 것의 이름. 카드의 품목이 아니다. */
@@ -380,7 +368,7 @@ const TAKES_BACK = /잘못|실수|미안|죄송|(?:고쳐|바꿔|수정해|변�
 /** 앞의 말을 물리거나 고치는 말인가("아니", "말고", "잘못 말했어", "300원으로 바꿔서") */
 export const takesBack = (line: string): boolean => {
   const said = amountAsk(line);
-  return refused(said) || TAKES_BACK.test(said);
+  return refused(said) || TAKES_BACK.test(said) || new Set(said.match(/\[AMT_\d+\]/g)).size > wantedAmounts(said).length;
 };
 const HAS_NAME = /\[(?:NAME|BIZNO)_\d+\]/;
 const NAMES = /\[(?:NAME|BIZNO)_\d+\]/gu;
@@ -410,21 +398,14 @@ export function amountAsk(line: string): string {
 }
 export const asksInTurn = (line: string): boolean => line.split(AFTER_ASK).length > 1;
 export const asksTwice = (line: string): boolean => amountAsk(line) !== line || (wantedAmounts(line).length > 1 && asksInTurn(line));
-/** 열린 카드를 두지 않고 새로 끊어 달라는 말인가. 거래처를 불렀으면(named) 끊어 달라고만 해도, "200원 계산서"라고만 해도 그렇고, 앞의 말을 물리거나 고치는 말("아니", "말고", "잘못 말했어", "300원으로 바꿔서")이면 아니다 */
+/** 열린 카드를 두지 않고 새로 끊어 달라는 말인가. 거래처를 불렀으면(named) 끊어 달라고만 해도 그렇고, 앞의 말을 물리거나 고치는 말("아니", "말고", "잘못 말했어", "300원으로 바꿔서")이면 아니다 */
 export function ordersOwn(line: string, named: boolean): boolean {
   if (addsInvoice(line)) return true;
   if (!named || takesBack(line)) return false;
   const last = wantedAmounts(line).at(-1);
-  const [before, after] = last ? [line.slice(0, line.lastIndexOf(last)), line.slice(line.lastIndexOf(last) + last.length)] : ['', ''];
-  return !FIX.test(after) && (asksOrder(line) || (last !== undefined && line.includes('계산서') && !TO.test(after) && !SUM_NAME.test(before) && !correctsIssued(line)));
+  const after = last ? line.slice(line.lastIndexOf(last) + last.length) : '';
+  return !FIX.test(after) && asksOrder(line);
 }
-const SUM_NAME = new RegExp(`${TOTAL} ?$`, 'u');
-/** 거래처 없이 새로 끊어 달라는 말인가("200원 끊어줘"). "300원으로 끊어줘"는 열린 카드의 금액일 수 있어 아니다 */
-export const ordersUnnamed = (line: string): boolean => {
-  const { role, token } = amountRole([line], []);
-  return role === 'order' && ordersOwn(line, true) && !TO.test(line.slice(line.lastIndexOf(token ?? wantedAmounts(line).at(-1) ?? '')).replace(/^\[AMT_\d+\]/, ''));
-};
-
 /** 이 품목을 끊어 달라는 말인가("볼펜 300원 끊어줘"). "볼펜으로 해서 끊어줘"나 "아니 볼펜"은 품목을 고치는 말이다 */
 export const ordersItem = (line: string, item: string): boolean => asksOrder(line) && !refused(line) && new RegExp(`${item.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?! ?(?:으로|로)(?![가-힣]))`, 'u').test(line);
 const DONE = /고마|감사|됐어|됐습|수고|완료/u;
