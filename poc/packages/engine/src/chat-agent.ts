@@ -699,6 +699,8 @@ interface Turn {
   carded: Map<string, Set<number>>;
   /** 이번 턴에 빈 칸이 남아 새 카드를 못 만든 거래처 */
   wanting: Set<string>;
+  /** 이번 달에 이미 발급했거나 지난달 발급이 없어 만들지 않은 거래처 */
+  told: Set<string>;
   /** 부탁한 계산서 가운데 카드가 없는 것이 남아 모델을 더 부른 자리의 답 */
   unfinished?: { reply: AgentReply; left: string };
 }
@@ -984,7 +986,7 @@ export class ChatAgent {
     } catch {
       throw new ChatError('chat.unavailable');
     }
-    s.turn = { user, message: this.compose(s, user, frameLine, boardLines, memory), frameRefs: new Map(cards.map((c) => [c.ref, c.counterpartyId])), frameAmounts: new Map(cards.map((c) => [c.ref, c.won ?? null])), frameRows: new Map(cards.flatMap((c) => (c.row ? [[c.ref, c.row] as const] : []))), amends: new Map(amends.map((c) => [c.ref, c.counterpartyId])), replay: [], pending: null, done: new Map(), made: [], cards: new Map(), cardResults: new Map(), ledgerAsked: s.ledgerAsked, memory, payroll: p.board?.payroll === true, commits: [], tasks, certs: new Set((p.frame.certs ?? []).map((c) => c.ref)), redoCerts: new Map((p.board?.redo ?? []).flatMap((r) => (r.kind === 'cert' ? [[r.id, r.doc] as const] : []))), looked: new Set(), startedAt: this.now(), books: new Map(), carded: new Map(), wanting: new Set() };
+    s.turn = { user, message: this.compose(s, user, frameLine, boardLines, memory), frameRefs: new Map(cards.map((c) => [c.ref, c.counterpartyId])), frameAmounts: new Map(cards.map((c) => [c.ref, c.won ?? null])), frameRows: new Map(cards.flatMap((c) => (c.row ? [[c.ref, c.row] as const] : []))), amends: new Map(amends.map((c) => [c.ref, c.counterpartyId])), replay: [], pending: null, done: new Map(), made: [], cards: new Map(), cardResults: new Map(), ledgerAsked: s.ledgerAsked, memory, payroll: p.board?.payroll === true, commits: [], tasks, certs: new Set((p.frame.certs ?? []).map((c) => c.ref)), redoCerts: new Map((p.board?.redo ?? []).flatMap((r) => (r.kind === 'cert' ? [[r.id, r.doc] as const] : []))), looked: new Set(), startedAt: this.now(), books: new Map(), carded: new Map(), wanting: new Set(), told: new Set() };
     s.ledgerAsked = true;
     return this.run(s, () => this.advance(s));
   }
@@ -1045,7 +1047,7 @@ export class ChatAgent {
 
   /** 세금계산서 카드를 만든 턴에 끊어 달라고 불렀는데 카드가 없는 거래처나 금액을 알리는 말 */
   private leftOver(s: Session, turn: Turn): string | null {
-    return turn.carded.size && !correctsIssued(turn.user) ? leftOverText(s.red, turn.user, ledgerRecords(this.db), turn.carded) : null;
+    return turn.carded.size && !correctsIssued(turn.user) ? leftOverText(s.red, turn.user, ledgerRecords(this.db), turn.carded, turn.told) : null;
   }
 
   /** 카드를 만든 답으로 끝내기 전에, 부탁한 계산서가 남았으면 모델을 더 부른다('more'). 더 불러도 줄지 않으면 남은 것을 말하고 끝낸다 */
@@ -1392,6 +1394,7 @@ export class ChatAgent {
         turn.made.push(o.ref);
       }
       if (o.status !== 'repeated') turn.done.set(c.key, o);
+      if ((c.call?.tool === 'invoice_draft' || c.call?.tool === 'invoice_again') && (o.status === 'issued_this_month' || o.status === 'no_last_month')) turn.told.add(c.call.counterpartyId);
       if ((c.call?.tool === 'invoice_draft' || c.call?.tool === 'invoice_again') && (o.status === 'issued_this_month' || o.status === 'no_last_month' || (o.status === 'needs_input' && o.ref === null))) turn.wanting.add(c.call.counterpartyId);
       if (CARDED.has(o.status) && (c.call?.tool === 'invoice_draft' || c.call?.tool === 'invoice_again' || c.call?.tool === 'draft_edit')) {
         const card = o.ref ? turn.cardResults.get(o.ref)?.card : undefined;

@@ -7,6 +7,7 @@ import { isDraftAmount } from '../packages/chat-core/src/amend-said.ts';
 import { saidEditDay } from '../packages/chat-core/src/draft-extra.ts';
 import { leftOverText } from '../packages/chat-core/src/orders-said.ts';
 import { choiceSaid, pricedGoods } from '../packages/chat-core/src/rules.ts';
+import { vatOf } from '../packages/chat-core/src/turn-said.ts';
 
 const table = <V>(rows: Array<[string, V]>, read: (said: string) => unknown) => assert.deepEqual(rows.map(([said]) => [said, read(said)]), rows);
 
@@ -26,6 +27,9 @@ describe('사장님 말에서 읽는 값', () => {
       ['품목은 볼펜으로 하고 [AMT_1] 끊어줘', true],
       ['볼펜으로 [AMT_1] 발행 부탁드려요', true],
       ['[AMT_1]짜리 하나 더 끊어줘', true],
+      ['계산서 끊어줘 [AMT_1]으로', true],
+      ['[AMT_1]으로 하고 끊어줘', true],
+      ['끊어줘 배송비 [AMT_1]', false],
     ], (said) => isDraftAmount([said], '[AMT_1]', null, known as never));
   });
 
@@ -42,6 +46,9 @@ describe('사장님 말에서 읽는 값', () => {
       ['네 첫 번째요', 0],
       ['두 번째 거로 해주세요', 1],
       ['2번째 거래처', 1],
+      ['두 번째꺼요', 1],
+      ['저는 두 번째요', 1],
+      ['둘 중 첫 번째 거', 0],
     ], (said) => {
       const picked = choiceSaid(said, shown);
       return picked ? shown.indexOf(picked) : null;
@@ -63,6 +70,9 @@ describe('사장님 말에서 읽는 값', () => {
       ['계산서는 12월 26일로 부탁해요', '2026-12-26'],
       ['12월 26일 날짜로 바꿔줘', '2026-12-26'],
       ['잔금을 12월 26일로 미뤘어', null],
+      ['발행일을 12월 26일로 바꿔줘', '2026-12-26'],
+      ['12월 26일로 작성일 바꿔줘', '2026-12-26'],
+      ['12월 26일로 발급된 거 고쳐줘', null],
     ], (said) => saidEditDay(said, '2026-12-28', false));
   });
 
@@ -71,14 +81,28 @@ describe('사장님 말에서 읽는 값', () => {
     assert.equal(sheets('[NAME_1] [AMT_1]짜리 하나랑 [AMT_1]짜리 하나 끊어줘'), 2);
     assert.equal(sheets('[NAME_1] [AMT_1]짜리 하나랑 [AMT_2]짜리 하나 끊어줘'), 1);
     assert.equal(sheets('[NAME_1] [AMT_1]짜리 50장 [AMT_2]짜리 2장 끊어줘'), null);
+    assert.deepEqual([1, 2].map((n) => sheets(`[NAME_1] [AMT_1]짜리 하나랑 [NAME_${n}] [AMT_1]짜리 하나 끊어줘`)), [2, 1]);
+  });
+
+  it('부가세는 부가세를 두고 한 말에서만 읽는다. 마다했거나 배송비를 말했거나 여러 거래처를 함께 부른 줄이면 비운다', () => {
+    const rows: Array<[string[], 'amount' | 'vat' | null, 'separate' | 'included' | null]> = [
+      [['[NAME_1] 부가세 포함 [AMT_1] 끊어줘'], null, 'included'],
+      [['[NAME_1] 부가세 포함 안 된 금액으로 [AMT_1] 끊어줘'], null, null],
+      [['[NAME_1] 끊어줘', '배송비 포함 [AMT_1]'], 'amount', null],
+      [['[NAME_1] 부가세 포함으로 끊어줘', '배송비 포함 [AMT_1]'], 'amount', 'included'],
+      [['[NAME_1] 끊어줘', '[AMT_1] 포함이요'], 'amount', 'included'],
+      [['별도로 해줘'], 'vat', 'separate'],
+      [['[NAME_1]는 부가세 포함 [AMT_1], [NAME_2]는 [AMT_2] 끊어줘'], null, null],
+    ];
+    assert.deepEqual(rows.map(([lines, asked]) => [lines, asked, vatOf(lines, asked)]), rows);
   });
 
   it('부탁한 계산서가 남았을 때만 남았다고 한다. 물건값, 견줄 거래처, 미룬 건은 남은 계산서가 아니다', () => {
     const books = ['A상사', 'B상사', '다라상사'].map((name, i) => ({ recordId: `cp:${'abc'[i]}`, names: [name], bizNos: [syntheticBizNo(300 + i)], deleted: false }));
-    const left = (said: string, made: Record<string, number[]>) => {
+    const left = (said: string, made: Record<string, number[]>, told?: Set<string>) => {
       const red = new Redactor({ chatSessionId: 'left' }, { names: [] });
       const masked = red.apply(said.replace(/A상사|B상사|다라상사/g, (n) => red.map.token('NAME', n)), { frame: 'none' }).redacted;
-      const text = leftOverText(red, masked, books as never, new Map(Object.entries(made).map(([k, v]) => [k, new Set(v)])));
+      const text = leftOverText(red, masked, books as never, new Map(Object.entries(made).map(([k, v]) => [k, new Set(v)])), told);
       return text && text.replace(/\[(?:NAME|AMT)_\d+\]/g, (k) => red.map.valueOf(k) ?? k).replace(/ 계산서는 아직.*/, '');
     };
     const rows: Array<[string, Record<string, number[]>, string | null]> = [
@@ -96,7 +120,8 @@ describe('사장님 말에서 읽는 값', () => {
       ['A상사 10만원이랑 20만원 끊어줘', { a: [100000] }, '20만원'],
       ['A상사랑 B상사 20만원씩 끊어줘', { a: [200000] }, 'B상사'],
       ['A상사, B상사 지난달처럼 끊어줘', { a: [5] }, 'B상사'],
-      ['A상사 20만원 끊고 B상사도 끊어줘', { a: [200000] }, null],
+      ['A상사 20만원 끊고 B상사도 끊어줘', { a: [200000] }, 'B상사'],
+      ['A상사 10만원짜리 하나랑 20만원짜리 하나랑 30만원짜리 하나 끊어줘', { a: [100000, 200000] }, '30만원'],
       ['A상사 20만원 끊어주고 B상사 30만원 끊어줘', { a: [200000] }, 'B상사'],
       ['A상사 말고 B상사 20만원 끊어줘', { b: [200000] }, null],
       ['A상사 5만원 5만원 10만원 끊어줘', { a: [100000] }, null],
@@ -109,6 +134,7 @@ describe('사장님 말에서 읽는 값', () => {
       ['A상사 재료비 6만원이랑 인건비 4만원 끊어줘', { a: [100000] }, null],
     ];
     assert.deepEqual(rows.map(([said, made]) => [said, made, left(said, made)]), rows);
+    assert.equal(left('A상사, B상사 지난달처럼 끊어줘', { a: [5] }, new Set(['b'])), null);
   });
 
   it('고를 것이 없으면 "골라 주세요"를 빼고 묻는다', () => {

@@ -360,7 +360,7 @@ export const refused = (text: string): boolean => /말고|아(?:니|닌|님|닙|
 const YES = /^(?:응+|어|엉|네+|넵|넹|예|그래요?|그렇지|맞(?:아|어|네|다|습니다)?요?|ㅇㅇ|오케이|ok)(?![가-힣a-z])/iu;
 
 /** 몇 번째 곳인지만 답한 말. "2월 2번째 주에 끊은 거", "두 번째 계산서"는 고른 말이 아니다 */
-const ROW_ONLY = /^((?:(?:네|응|아|음|그럼|아니) ?)?[^ ]+ ?(?:번째|째|번)(?: ?(?:거래처|거|것|곳|데|줄))?)(?=$|[ .,!~]|이?요|이에요|으?로|에|한테)(?! ?(?:세금)?계산서)(?:이?요|이에요|으?로요?|에|한테)?(.*)$/u;
+const ROW_ONLY = /^((?:(?:네|응|아|음|그럼|아니|저는|나는|전|난|위에서|여기서|거기서|[둘그] ?중에서?|[둘그] ?중에?)[ ,]+)*[^ ]+ ?(?:번째|째|번)(?: ?(?:거래처|거|것|꺼|걸|곳|데|줄))?)(?=$|[ .,!~]|이?요|이에요|으?로|에|한테)(?! ?(?:세금)?계산서)(?:이?요|이에요|으?로요?|에|한테)?(.*)$/u;
 
 /** 고를 거래처를 보인 뒤 몇 번째인지로 답한 말("두 번째 거")이나 상호 일부로 답한 말("상사에", "식품이요")이 그중 한 곳에만 맞거나, 하나만 보였는데 "응"이면 그 곳. "식품 말고"처럼 빼는 말이면 null */
 export function choiceSaid<T extends { name: string }>(text: string, choices: readonly T[]): T | null {
@@ -554,11 +554,11 @@ function countOf(said: string): number | null {
 
 const SHEET_PART = new RegExp(`^원? ?짜리 ?(?:(?:세금)?계산서 ?)?(?:하나|(${COUNT}) ?([장건개]))(?=[ ,.!~]|이?랑|하고|이고|만|$)`, 'u');
 const SHEET_JOIN = /^(?:이?랑|하고|이고|그리고|및|[ ,]|\[(?:NAME|BIZNO)_\d+\](?:에게|에|한테|은|는)?)*$/u;
-/** "200원짜리 하나랑 300원짜리 하나"처럼 금액마다 하나씩, 몇 장씩 센 말에서 이 금액의 장 수. 물건을 둘 이상 셌거나 다른 말이 섞였으면 null이다 */
+/** "200원짜리 하나랑 300원짜리 하나"처럼 금액마다 하나씩, 몇 장씩 센 말에서 한 거래처가 부른 이 금액의 장 수. 물건을 둘 이상 셌거나 다른 말이 섞였으면 null이다 */
 function listedSheets(said: string, token: string): number | null {
   const all = [...said.matchAll(/\[AMT_\d+\]/g)];
   if (all.length < 2 || new RegExp(COUNTED, 'iu').test(said.slice(0, all[0]!.index))) return null;
-  let mine: number | null = null;
+  const mine = new Map<string, number>();
   for (const [i, m] of all.entries()) {
     const rest = said.slice(m.index + m[0].length, all[i + 1]?.index);
     const part = SHEET_PART.exec(rest);
@@ -566,9 +566,11 @@ function listedSheets(said: string, token: string): number | null {
     if (!part || !n || n > INVOICE_COPIES_MAX || (part[2] === '개' && n !== 1)) return null;
     const tail = rest.slice(part[0].length);
     if (all[i + 1] ? !SHEET_JOIN.test(tail) : !orderOnly(tail)) return null;
-    if (m[0] === token) mine = (mine ?? 0) + n;
+    const whose = said.slice(0, m.index).match(/\[NAME_\d+\]/g)?.at(-1) ?? '';
+    if (m[0] === token) mine.set(whose, (mine.get(whose) ?? 0) + n);
   }
-  return mine !== null && mine <= INVOICE_COPIES_MAX ? mine : null;
+  const [sheets, ...others] = new Set(mine.values());
+  return sheets !== undefined && !others.length && sheets <= INVOICE_COPIES_MAX ? sheets : null;
 }
 
 /**

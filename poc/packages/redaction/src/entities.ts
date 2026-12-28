@@ -138,7 +138,7 @@ const AMOUNT_HEAD = /(?<![\d.-]|\d[ ,])[1-9]\d{0,2}(?:,\d{3})*,$/;
 const inAmountTail = (text: string, start: number, said: string): boolean => {
   const before = text.slice(0, start);
   if (/^\d{3}(?!\d)/.test(said) && AMOUNT_HEAD.test(before)) return true;
-  return /^[1-9]\d{0,3} /.test(said) && TAIL_BEFORE.test(before) && (!before.endsWith(' ') || dateSpans(said.slice(said.indexOf(' ') + 1)).length > 0);
+  return /^[1-9]\d{0,3} /.test(said) && TAIL_BEFORE.test(before) && (!before.endsWith(' ') || /^\d+ \d+-/.test(said) || dateSpans(said.slice(said.indexOf(' ') + 1)).length > 0);
 };
 
 export const dateSpans = (text: string) => [...text.matchAll(DATE_RE)].map((m) => [m.index, m.index + m[0].length] as const);

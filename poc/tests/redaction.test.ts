@@ -172,7 +172,8 @@ describe('M1-5 엔티티 확장(D06 §4)', () => {
   it('금액 옆의 날짜나 계좌번호는 금액에 붙지 않고, 쉼표 뒤의 계좌도 가린다. 숫자로 읽히는 한 글자 이름도 이름이다', () => {
     const mask = (s: string) => apply(s, { runId: 'r' }, { frame: 'none' }).redacted;
     for (const s of ['110-123-456789,220-456-789012 계좌야', '계좌 110-123-456789, 1002-123-456789', '5만 1002 123 456789로 보내줘']) assert.doesNotMatch(mask(s), /456|789/, s);
-    for (const s of ['12만5000 26.12.28 끊어줘', '12만 5000 26.12.28', '15,000 110-1234567로 받았어']) assert.match(mask(s), /^\[AMT_1\]/, s);
+    for (const s of ['12만5000 26.12.28 끊어줘', '12만 5000 26.12.28', '15,000 110-1234567로 받았어', '12만 5000 110-1234567 계좌']) assert.match(mask(s), /^\[AMT_1\]/, s);
+    assert.doesNotMatch(mask('12만 5000 110-1234567 계좌'), /5000|1234567/);
     for (const s of ['백은 원장님', '천이 대표님', '백도 사장님']) assert.match(mask(s), /\[NAME_1\]/, s);
     for (const s of ['35만 오천원에 이사 비용', '3만원이야 사장님', '오천에 사장님', '삼십만원 대표님']) assert.doesNotMatch(mask(s), /\[NAME/, s);
   });

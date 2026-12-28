@@ -291,8 +291,12 @@ export function isDraftAmount(lines: readonly string[], token: string, asked: Ag
 
 /** 끊어 달라면서 부른 하나뿐인 금액이 계산서의 금액인가. 다른 칸에 적을 돈("비고에 계약금 5만원이라고")이나 더해 넣을 돈("배송비 5만원 넣어서 끊어줘")이면 아니다 */
 function ordersWhole(before: string, after: string): boolean {
-  const order = [...after.matchAll(ORDER)][0];
-  return order !== undefined && !OTHER_FIELD.test(withoutFields(before)) && !PART_BEFORE.test(before) && !JOINED_VERB.test(after.slice(0, order.index));
+  if (OTHER_FIELD.test(withoutFields(before)) || PART_BEFORE.test(before)) return false;
+  const [first, tail, more] = clauses(before);
+  if (first!.order) return !more && /^[가-힣]*[ ,.!~]*$/u.test(tail!.text) && /^원?(?:으로|로|이?요|이에요)?[.!~ ]*$/u.test(after);
+  const rest = after.replace(/^원?(?:으로|로) ?(?:하고|해서) /u, ' ');
+  const order = [...rest.matchAll(ORDER)][0];
+  return order !== undefined && !JOINED_VERB.test(rest.slice(0, order.index));
 }
 const JOINED_VERB = /(?<!계산)서 |[가-힣](?:다|라)고 |[가-힣]고 |도 (?=[가-힣]+서 )|입금|받[은았]/u;
 
