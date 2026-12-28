@@ -1,0 +1,126 @@
+# 한 번만 쓰는 확인: Windows 설치본을 깔고 앱이 열리는지 본다. main에 합치지 않고, 끝나면 이 브랜치를 지운다.
+name: tmp-win-open
+on:
+  push:
+    branches: [claude/project-thread-hpzj3i]
+permissions:
+  actions: read
+concurrency:
+  group: tmp-win-open
+  cancel-in-progress: true
+jobs:
+  open:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      INSTALLER_RUN: '52204767618'
+      INSTALLER_NAME: windows-installer-0.1.58
+      WANT_COMMIT: 7005e743632105defbecbf4e079ed1f70bf535ac
+      WANT_VERSION: 0.1.58
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: 설치본 받기
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download $env:INSTALLER_RUN -R $env:GITHUB_REPOSITORY -n $env:INSTALLER_NAME -D in
+          if ($LASTEXITCODE) { throw 'download failed' }
+          Get-ChildItem in -Recurse -File | Select-Object FullName, Length | Format-Table -AutoSize
+          $exe = @(Get-ChildItem in -Recurse -Filter *.exe)
+          if ($exe.Count -ne 1) { throw "installers: $($exe.Count)" }
+          $report = Get-Content (Get-ChildItem in -Recurse -Filter report.json).FullName -Raw | ConvertFrom-Json
+          $sha = (Get-FileHash $exe[0].FullName -Algorithm SHA256).Hash.ToLower()
+          "commit $($report.buildInfo.commit) version $($report.buildInfo.version) dirty $($report.buildInfo.dirty) signing $($report.buildInfo.signing) sha256 $sha"
+          if ($sha -ne $report.installer.sha256) { throw 'sha256 differs' }
+          if ($report.buildInfo.commit -ne $env:WANT_COMMIT -or $report.buildInfo.version -ne $env:WANT_VERSION) { throw 'not the wanted build' }
+          "SETUP=$($exe[0].FullName)" >> $env:GITHUB_ENV
+      - name: 조용히 설치
+        run: |
+          (Get-CimInstance Win32_OperatingSystem).Caption
+          $p = Start-Process -FilePath $env:SETUP -ArgumentList '/S' -PassThru -Wait
+          "installer exit $($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { throw 'install failed' }
+          $app = Join-Path $env:LOCALAPPDATA 'Programs\SovereignAX\TaxOff.exe'
+          if (-not (Test-Path $app)) { throw "no $app" }
+          "installed version $((Get-Item $app).VersionInfo.ProductVersion)"
+          Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object DisplayName -like 'TaxOff*' | Select-Object DisplayName, DisplayVersion | Format-List
+          "desktop shortcut $(Test-Path (Join-Path ([Environment]::GetFolderPath('Desktop')) 'TaxOff.lnk')), start menu $(Test-Path (Join-Path ([Environment]::GetFolderPath('Programs')) 'TaxOff.lnk'))"
+          if (Get-Process TaxOff -ErrorAction SilentlyContinue) { throw 'running right after a silent install' }
+          "APP=$app" >> $env:GITHUB_ENV
+      - name: 열고 닫고 다시 열기
+        run: |
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing, System.Windows.Forms
+          $data = Join-Path $env:LOCALAPPDATA 'SovereignAX'
+          New-Item -ItemType Directory -Force shots | Out-Null
+          $AE = [Windows.Automation.AutomationElement]; $all = [Windows.Automation.Condition]::TrueCondition; $down = [Windows.Automation.TreeScope]::Descendants
+          function LogRows($file, $since) {
+            $roots = @(Get-ChildItem $env:LOCALAPPDATA -Directory -Filter 'SovereignAX*' | ForEach-Object FullName)
+            foreach ($r in $roots) { $f = Join-Path $r "logs\$file"; if (Test-Path $f) { Get-Content $f | ForEach-Object { $_ | ConvertFrom-Json -DateKind Utc } | Where-Object { $_.at -ge $since } } }
+          }
+          function Names($proc) {
+            $proc.Refresh()
+            if ($proc.HasExited -or $proc.MainWindowHandle -eq [IntPtr]::Zero) { return @() }
+            @($AE::FromHandle($proc.MainWindowHandle).FindAll($down, $all) | ForEach-Object { [pscustomobject]@{ type = $_.Current.ControlType.ProgrammaticName -replace '^ControlType\.', ''; name = $_.Current.Name; el = $_ } } | Where-Object name)
+          }
+          function Shot($name) {
+            $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = [Drawing.Bitmap]::new($b.Width, $b.Height); $g = [Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size); $bmp.Save("$PWD\shots\$name.png"); $g.Dispose(); $bmp.Dispose()
+          }
+          $bad = @()
+          foreach ($round in 1, 2) {
+            "::group::open $round"
+            $p = Start-Process -FilePath $env:APP -PassThru
+            $since = $p.StartTime.ToUniversalTime().AddSeconds(-1); $sw = [Diagnostics.Stopwatch]::StartNew()
+            $seen = [ordered]@{ window = $null; vault = $null; engine = $null; screen = $null }
+            while ($sw.Elapsed.TotalSeconds -lt 120 -and -not $p.HasExited -and ($seen.Values -contains $null)) {
+              $t = [math]::Round($sw.Elapsed.TotalSeconds, 1)
+              $p.Refresh()
+              if ($null -eq $seen.window -and $p.MainWindowHandle -ne [IntPtr]::Zero) { $seen.window = $t }
+              if ($null -eq $seen.vault -and (LogRows 'vault.log' $since | Where-Object code -eq 'vault.started')) { $seen.vault = $t }
+              if ($null -eq $seen.engine -and (LogRows 'engine.log' $since | Where-Object code -eq 'engine.db_opened')) { $seen.engine = $t }
+              if ($null -eq $seen.screen -and $seen.window -and (Names $p | Where-Object { $_.type -eq 'Button' -and $_.name -eq '다음' })) { $seen.screen = $t }
+              Start-Sleep -Milliseconds 500
+            }
+            "seconds after start: $($seen | ConvertTo-Json -Compress)"
+            foreach ($k in $seen.Keys) { if ($null -eq $seen[$k]) { $bad += "open ${round}: no $k" } }
+            Start-Sleep -Seconds 10
+            Shot "open-$round"
+            if ($p.HasExited) { $bad += "open ${round}: exited by itself with $($p.ExitCode)"; "::endgroup::"; continue }
+            $names = Names $p
+            "window title: $($p.MainWindowTitle)"
+            $names | ForEach-Object { "  $($_.type): $($_.name)" }
+            $next = $names | Where-Object { $_.type -eq 'Button' -and $_.name -eq '다음' } | Select-Object -First 1
+            if ($next) {
+              $next.el.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+              Start-Sleep -Seconds 3
+              Shot "open-$round-next"
+              if (-not (Names $p | Where-Object name -like '*한눈에 보여 드려요*')) { $bad += "open ${round}: [다음] did nothing" }
+            }
+            "processes: $(@(Get-Process TaxOff).Count)"
+            $q = Start-Process -FilePath $env:APP -PassThru
+            if (-not $q.WaitForExit(20000)) { $bad += "open ${round}: a second copy stayed open" }
+            $p.Refresh(); if ($p.HasExited) { $bad += "open ${round}: the second copy closed the first" }
+            foreach ($f in 'main.log', 'engine.log', 'vault.log') { LogRows $f $since | ForEach-Object { "  $f $($_ | Select-Object -ExcludeProperty at, c | ConvertTo-Json -Compress)" } }
+            $null = $p.CloseMainWindow()
+            if ($p.WaitForExit(30000)) { "closed, exit $($p.ExitCode)"; if ($p.ExitCode -ne 0) { $bad += "open ${round}: exit $($p.ExitCode)" } } else { $bad += "open ${round}: did not close in 30 s" }
+            Start-Sleep -Seconds 3
+            $left = @(Get-Process TaxOff -ErrorAction SilentlyContinue)
+            if ($left.Count) { $bad += "open ${round}: $($left.Count) processes left"; $left | Stop-Process -Force }
+            "::endgroup::"
+          }
+          $crash = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error', 'Application Hang', 'Windows Error Reporting' } -ErrorAction SilentlyContinue | Where-Object Message -like '*TaxOff*')
+          "crash events: $($crash.Count)"; $crash | ForEach-Object { $_.Message }
+          if ($crash.Count) { $bad += 'crash events' }
+          $dumps = @(Get-ChildItem $env:LOCALAPPDATA -Directory -Filter 'SovereignAX*' | ForEach-Object { Get-ChildItem $_.FullName -Recurse -Filter *.dmp -ErrorAction SilentlyContinue })
+          "crash dumps: $($dumps.Count)"; if ($dumps.Count) { $bad += 'crash dumps' }
+          if ($bad.Count) { $bad | ForEach-Object { "::error::$_" }; exit 1 }
+          'all checks passed'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: tmp-win-open-shots
+          path: shots/*.png
+          retention-days: 1
