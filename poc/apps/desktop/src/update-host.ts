@@ -63,7 +63,7 @@ export interface UpdateHostOptions {
   policy: UpdatePolicy;
   idle: () => InstallContext;
   onStale?: () => void;
-  onReady?: () => void;
+  onReady?: (ready: boolean) => void;
   away?: () => boolean;
   log?: UpdateLog;
   now?: () => number;
@@ -217,6 +217,11 @@ export function startUpdateHost(o: UpdateHostOptions): UpdateHost {
       state: file.channels[o.channel] ?? INITIAL_STATE, deviceId: file.installId, transparency, now: now(), policy: o.policy,
     });
 
+  const drop = () => {
+    pending = null;
+    o.onReady?.(false);
+  };
+
   /** 설치 직전: 받은 파일을 다시 해시하고, 그 릴리스에 서명한 키를 지금 폐기 목록으로 다시 본다. 파일이나 키가 틀리면 파일을 버린다. 뿌리 변경 릴리스는 목록이 낡아도 루트 2-of-3으로 본다. */
   const recheck = async (p: NonNullable<typeof pending>): Promise<boolean> => {
     let code: UpdateCode | null = null;
@@ -230,7 +235,7 @@ export function startUpdateHost(o: UpdateHostOptions): UpdateHost {
     if (code === null) return true;
     log('main.update_held', { code, security: SECURITY_CODES.has(code), at: 'install' });
     if (code !== 'registry.revocation_stale' && pending === p) {
-      pending = null;
+      drop();
       await o.installer.discard(p.path);
     }
     return false;
@@ -301,7 +306,7 @@ export function startUpdateHost(o: UpdateHostOptions): UpdateHost {
     pending = { path: got!, want, release };
     await o.installer.tidy(got!);
     log('main.update_check', { result: 'downloaded' });
-    o.onReady?.();
+    o.onReady?.(true);
     return { result: 'downloaded', installed: false };
   };
 
@@ -315,8 +320,13 @@ export function startUpdateHost(o: UpdateHostOptions): UpdateHost {
       return;
     }
     if ((await download(release, want, stop)).result === 'downloaded') return;
-    await putBack().catch(() => {});
-    if ((await download(old.release, old.want)).result !== 'downloaded') pending = null;
+    try {
+      await putBack();
+      if ((await download(old.release, old.want)).result === 'downloaded') return;
+    } catch {
+      log('main.update_check', { result: 'restore_failed' });
+    }
+    drop();
   };
 
   const look = async (): Promise<CheckOutcome> => {

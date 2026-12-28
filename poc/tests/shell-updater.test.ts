@@ -119,7 +119,7 @@ function rig(over: Partial<UpdateHostOptions> = {}, stateDir = dir()): Rig {
     policy: { requireTransparency: true },
     idle: () => st.idle,
     onStale: () => r.stale++,
-    onReady: () => calls.push('ready'),
+    onReady: (ready) => calls.push(ready ? 'ready' : 'gone'),
     log: (n, d) => logs.push([n, d]),
     now: () => now.t,
     timers: { setInterval: () => 0, clearInterval: () => {} },
@@ -274,7 +274,7 @@ describe('update-host: 배선 순서 1~5', () => {
     assert.equal(h.ready(), true);
   });
 
-  it('설치 직전에 받은 파일을 다시 해시한다: 받은 뒤 파일이 바뀌면 지우고 설치하지 않는다(끝낼 때도)', async () => {
+  it('설치 직전에 받은 파일을 다시 해시한다: 받은 뒤 파일이 바뀌면 지우고 설치하지 않으며, [업데이트] 단추도 거둔다(끝낼 때도)', async () => {
     for (const quit of [false, true]) {
       const r = rig();
       const h = startUpdateHost(r.opts);
@@ -282,7 +282,7 @@ describe('update-host: 배선 순서 1~5', () => {
       fs.writeFileSync(path.join(path.dirname(r.opts.stateFile), 'pending', 'SovereignAX-Setup-1.2.0.exe'), Buffer.alloc(INSTALLER.byteLength, 0x42));
       assert.equal(quit ? await h.installOnQuit() : await h.requestInstall(), quit ? false : 'none');
       assert.ok(!r.calls.some((c) => c.startsWith('install')));
-      assert.ok(r.calls.includes('discard:SovereignAX-Setup-1.2.0.exe'));
+      assert.deepEqual(r.calls.slice(-2), ['gone', 'discard:SovereignAX-Setup-1.2.0.exe']);
       assert.deepEqual(r.logs.find(([n]) => n === 'main.update_held')?.[1], { code: 'update.digest_mismatch', security: true, at: 'install' });
       assert.equal(h.ready(), false);
     }
@@ -620,7 +620,7 @@ describe('받아 둔 1.2.0이 있는데 1.3.0이 나왔을 때(진짜 electron-u
       assert.ok(ok(), JSON.stringify({ asked, installed, logs: r.logs }));
     };
     return {
-      h, asked, installed, until,
+      h, asked, installed, until, root, calls: r.calls,
       left: () => fs.readdirSync(path.join(root, 'cache')).filter((f) => f.startsWith('pending')),
     };
   };
@@ -656,6 +656,16 @@ describe('받아 둔 1.2.0이 있는데 1.3.0이 나왔을 때(진짜 electron-u
         await s.until(() => s.installed.length > 0);
         assert.deepEqual(s.installed, [file(platform, '1.2.0')]);
       }
+    });
+
+    it(`${platform}: 옮겨 둔 판을 되돌리지 못하면, 다시 내려받으며 기다리게 하지 않고 [업데이트] 단추를 거둔다`, async (t) => {
+      const s = await open(t, platform, 'hang');
+      void s.h.check();
+      await s.until(() => s.asked.includes(file(platform, '1.3.0')));
+      fs.rmSync(path.join(s.root, 'cache', 'pending-ready'), { recursive: true });
+      assert.equal(await s.h.requestInstall(), 'none');
+      assert.deepEqual([s.h.ready(), s.calls.at(-1), s.installed], [false, 'gone', []]);
+      assert.deepEqual(s.asked, [file(platform, '1.2.0'), file(platform, '1.3.0')]);
     });
   }
 });

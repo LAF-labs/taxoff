@@ -3924,7 +3924,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
             // 알림을 못 띄우는 환경이면 로그(main.update_stale_notice)만 남는다
           }
         },
-        onReady: () => send({ type: 'update', ready: true }),
+        onReady: (ready) => send({ type: 'update', ready }),
         away: () => !win.isDestroyed() && !win.isFocused() && (screenLocked || powerMonitor.getSystemIdleTime() >= UPDATE_AWAY_SEC),
         log: (n, d) => log.event(n, d),
       });
