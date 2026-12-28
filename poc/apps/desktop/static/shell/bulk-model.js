@@ -124,6 +124,18 @@ export function makeBatch(rows, cps, today, id = `bulk-${Date.now()}`, status = 
   return { id, today, status: { ...status }, rows: [...flagged, ...list.filter((r) => !r.flagged)], rev: 0 };
 }
 
+/** 앱을 끄기 전에 두고 간 묶음을 고친 값 그대로 되살린다. 거래처와 날짜는 오늘 기준으로 다시 보고, 새로 걸리는 건은 체크를 끄고 다 풀린 건은 켠다. */
+export function reviveBatch(saved, cps, today) {
+  for (const r of saved.rows) {
+    const had = r.issues;
+    r.issues = rowIssues(r, cps, today, saved.status);
+    if (r.issues.length === 0 && had.length) r.on = true;
+    if (isHard(r.issues) || r.issues.some((c) => !had.includes(c))) r.on = false;
+    r.flagged ||= r.issues.length > 0;
+  }
+  return { ...saved, today, rows: [...saved.rows.filter((r) => r.flagged), ...saved.rows.filter((r) => !r.flagged)], rev: 0 };
+}
+
 /** 칸 하나를 고친다. 거래처 칸에 사업자번호를 치면 그 번호의 거래처로 바꾼다. 이름을 거래처 목록에 하나뿐인 이름으로 고치면 그 거래처로 바꾸고, 아니면 줄의 번호를 그대로 둔다. 공급가액을 고치면 부가세가 따라 바뀐다(따로 고친 뒤에는 그대로). 확인할 것이 다 풀리면 체크가 저절로 켜진다. */
 export function editRow(batch, row, field, value, cps) {
   if ((typeof value === 'string' ? value.trim() : value) === row[field]) return;

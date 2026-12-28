@@ -749,6 +749,7 @@ function buildChat() {
     h('div', { class: 'composer-zone' }, h('div', { class: 'col sx-composer' }, inputBox)),
   );
   showHistory(state.boot.chat);
+  bulk.restore(state.boot.bulkLists);
   renderOnboarding();
   renderQuick();
   renderToday();
@@ -1369,6 +1370,8 @@ const bulk = createBulk({
   errText,
   toast,
   appendThread: (el, scroll, mine) => appendThread(el, scroll, mine),
+  placeAt: placeByTime,
+  human,
   today: kstToday,
   cps: () => state.cps ?? [],
   renderModal: () => renderModal(),
