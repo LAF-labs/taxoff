@@ -144,7 +144,7 @@ export function createBulk(ctx) {
     } finally {
       wait.remove();
     }
-    if (r?.kind === 'pick' && a.kind === 'file') {
+    if (r?.kind === 'pick') {
       askColumns(a, r);
       return true;
     }
@@ -230,7 +230,7 @@ export function createBulk(ctx) {
       ctx.appendThread(wait);
       let res;
       try {
-        res = await ctx.call('bulk.read', { data: a.data, mapping: JSON.stringify(mapping) });
+        res = await ctx.call('bulk.read', { ...(a.kind === 'file' ? { data: a.data } : { text: a.text }), mapping: JSON.stringify(mapping) });
       } catch {
         res = null;
       } finally {
@@ -238,7 +238,10 @@ export function createBulk(ctx) {
       }
       showRows(res);
     };
-    ask('표에서 거래처 칸을 찾지 못했어요. 거래처는 어느 칸인가요?', 'name', () => ask('금액은 어느 칸인가요?', 'amount', basis));
+    const askAmount = () => ask('금액은 어느 칸인가요?', 'amount', basis);
+    if (r.name === null) return ask('표에서 거래처 칸을 찾지 못했어요. 거래처는 어느 칸인가요?', 'name', askAmount);
+    picked.name = r.name;
+    askAmount();
   }
 
   // 묶음 카드(결정 3)

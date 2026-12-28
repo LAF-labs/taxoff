@@ -115,7 +115,8 @@ export function editRow(batch, row, field, value, cps) {
   if (field === 'name') {
     row.name = String(value).trim();
     const to = matchParty({ name: row.name }, cps).bizNo;
-    row.renamed = !sameName(row.name, row.fileName) && (to ? to !== row.fileBizNo : row.renamed);
+    const asFile = nameKey(row.name) === nameKey(row.fileName) && formsOf(row.name) === formsOf(row.fileName);
+    row.renamed = !asFile && (to ? to !== row.fileBizNo : row.renamed);
   } else if (field === 'item') {
     row.item = String(value).trim();
     row.itemOfCp = null;

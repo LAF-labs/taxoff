@@ -112,6 +112,10 @@ describe('여러 건 발급 경계값(ADR-059, ADR-063)', () => {
     const b = makeBatch([{ key: 'r1', line: 2, name: '새거래처', bizNo: BUYER, date: TODAY, item: '용역', supply: 1000, vat: 100, taxable: true, fileIssues: [] }], cps.slice(1), TODAY, 'b1');
     for (const name of ['거래처2', '새거래처']) editRow(b, b.rows[0], 'name', name, cps.slice(1));
     assert.deepEqual([b.rows[0].bizNo, b.rows[0].issues], [BUYER, []], '잘못 고쳤다가 되돌리면 파일의 번호로 돌아온다');
+    const two = [{ id: 'cp1', name: '(주)마루', bizNo: BUYER, item: '용역' }, { id: 'cp2', name: '유한회사 마루', bizNo: other, item: '용역' }];
+    const m = makeBatch([{ key: 'r1', line: 2, name: '마루', bizNo: BUYER, date: TODAY, item: '용역', supply: 1000, vat: 100, taxable: true, fileIssues: [] }], two, TODAY, 'b1');
+    editRow(m, m.rows[0], 'name', '유한회사 마루', two);
+    assert.equal(m.rows[0].bizNo, other, '상호가 같아도 법인 표기를 고치면 그 거래처다');
     for (const name of ['거래처2', '모르는 곳']) editRow(b, b.rows[0], 'name', name, cps.slice(1));
     assert.deepEqual([b.rows[0].issues, issuePayload(b)], [['bizno_missing'], []], '다른 거래처로 고친 줄은 모르는 이름이 되어도 처음 번호로 발급하지 않는다');
   });
@@ -151,6 +155,21 @@ describe('여러 건 발급 경계값(ADR-059, ADR-063)', () => {
     const read = (s: string) => makeBatch((readBulkText(`거래처\t품목\t금액\n${s}`, TODAY) as { rows: BulkRow[] }).rows, cps, TODAY, 'b1').rows.map((r: { name: string; cpId: string | null; issues: string[] }) => [r.name, r.cpId, ...r.issues]);
     assert.deepEqual(read('(주)마루\t컵\t100,000'), [['(주)마루', null, 'bizno_missing']]);
     assert.deepEqual(read('마루\t컵\t100,000\n(유)마루\t컵\t100,000'), [['(유)마루', 'cp1', 'duplicate_in_file'], ['마루', 'cp1']]);
+  });
+
+  it('모르는 품목은 거래처의 품목으로 채우지 않고 묻는다', () => {
+    const cps = [{ id: 'cp1', name: '가온', bizNo: BUYER, item: '용역' }];
+    const read = (text: string) => makeBatch((readBulkText(text, TODAY) as { rows: BulkRow[] }).rows, cps, TODAY, 'b1').rows.map((r) => [r.item, r.issues]);
+    assert.deepEqual(read('가온\t\t10,000\n가온\t컵\t20,000\n가온\t\t30,000'), [['?', ['item_missing']], ['용역', []], ['용역', []]]);
+  });
+
+  it('붙여 넣은 표도 금액 칸이 둘이면 묻고, 고른 칸으로 다시 읽는다', () => {
+    const text = '거래처\t품목\t10월 금액\t11월 금액\n가온\t컵\t500,000\t100,000';
+    const asked = readBulkText(text, TODAY);
+    assert.deepEqual(asked.kind === 'pick' && [asked.sheet, asked.name], ['text', 0]);
+    const r = readBulkText(text, TODAY, 'supply', { sheet: 'text', headerRow: 0, columns: { name: 0, supply: 3 } });
+    assert.deepEqual(r.kind === 'rows' && r.rows.map((x) => [x.name, x.item, x.supply, x.vat]), [['가온', '컵', 100_000, 10_000]]);
+    assert.equal(readBulkText('안녕하세요\n내일 봬요', TODAY).kind, 'none');
   });
 
   it('목록 화면: 10건까지 체크된 줄은 main이 건별 길로 받는다(지난날, 영세율, 부가세 10% 아님은 뺀 채 시작)', () => {

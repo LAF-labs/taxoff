@@ -1,4 +1,4 @@
-import { parseKrw, sameName, splitVat } from '@sax/chat-core';
+import { nameKey, parseKrw, sameForms, splitVat } from '@sax/chat-core';
 import { parseCsvText } from './sandbox/csv.ts';
 import { emptyFlags, type Cell, type SheetOutput, type SheetTable } from './sandbox/sheet.ts';
 import { cellText, roleOf, sheetWarnings, type RoleRule } from './table.ts';
@@ -18,7 +18,7 @@ type RuleRole = InvoiceRole | 'own';
 /** 앞 규칙이 이긴다. 'own'은 공급자(우리) 칸이라 읽지 않는다(홈택스 일괄 양식에 공급자와 공급받는자가 같이 있다). */
 const RULES: RoleRule<RuleRole>[] = [
   { role: 'own', any: ['공급자'] },
-  { role: 'unit_price', any: ['단가'] },
+  { role: 'unit_price', any: ['단가'], not: ['공급가액', '합계', '총액', '금액', '수량'] },
   { role: 'total', any: ['vat포함', '부가세포함', '세포함', '세금포함', '세액포함', '공급대가', '공급가액+', '공급가+'], not: ['여부', '명세', '포함안', '포함하지', '포함x'] },
   { role: 'supply', any: ['vat별도', '부가세별도', '세금별도', 'vat제외', '부가세제외', 'vat미포함', '부가세미포함', 'vat불포함', '부가세불포함', 'vat비포함', '부가세비포함', '세전'], not: ['여부', '명세'] },
   { role: 'email', any: ['이메일', 'email', 'e-mail', '메일'] },
@@ -28,17 +28,18 @@ const RULES: RoleRule<RuleRole>[] = [
   { role: 'biz_item', any: ['종목'] },
   { role: 'ceo', any: ['대표자', '대표', '성명'] },
   { role: 'biz_no', any: ['사업자등록번호', '사업자번호', '등록번호', '사업자no', '사업자#'] },
-  { role: 'name', any: ['상호', '거래처', '업체', '회사', '법인명', '사업자명', '고객', '매출처', '납품처', '공급받는자', '받는곳', '받는분', 'company', 'customer', 'client', '상호명', '거래처명', '업체명', '회사명', '고객명'], not: ['담당', '연락처', '전화', '코드', '번호', '구분', '유형', '등급'] },
+  { role: 'name', any: ['상호', '거래처', '업체', '회사', '법인명', '사업자명', '고객', '매출처', '납품처', '공급받는자', '받는곳', '받는분', 'company', 'customer', 'client'], not: ['담당', '연락처', '전화', '코드', '번호', '구분', '유형', '등급'] },
   { role: 'date', any: ['작성일', '발행일', '발급일', '거래일', '공급일', '매출일', '납품일', '일자', '날짜', 'date'] },
   { role: 'total', any: ['합계', '총액', '총금액', '청구금액', '청구액', '결제금액', '발행금액', 'total', '합계금액', '총계'], not: ['공급가', '세액합계', '부가세합계'] },
   { role: 'supply', any: ['공급가', '공급금액', '순금액', '매출액', '과세표준', 'supply', '공급가액'] },
   { role: 'vat', any: ['부가세', '부가가치세', '세액', 'vat', 'tax'] },
+  { role: 'unit_price', any: ['단가'], not: ['수량'] },
   { role: 'amount', any: ['금액', '매출', 'amount', 'price'] },
   { role: 'qty', any: ['수량', 'qty'] },
-  { role: 'item', any: ['품목', '품명', '상품', '제품', '내역', '내용', '적요', '항목', '서비스', 'item', 'description', '품목명', '상품명', '제품명', '품명및규격', '품명규격'] },
+  { role: 'item', any: ['품목', '품명', '상품', '제품', '내역', '내용', '적요', '항목', '서비스', 'item', 'description'] },
   { role: 'spec', any: ['규격'] },
   { role: 'memo', any: ['비고', '메모', '참고', 'memo', 'note'] },
-  { role: 'tax_type', any: ['과세구분', '과세유형', '세금구분', '종류', '구분'] },
+  { role: 'tax_type', any: ['과세구분', '과세유형', '세금구분', '종류', '구분'], not: ['거래처', '고객', '업체', '회사', '매출처'] },
 ];
 
 /** "계"만 쓴 머리글은 합계다 */
@@ -116,6 +117,8 @@ export interface InvoiceBatchParse {
   amountBasis: 'supply' | 'total' | 'assumed_supply' | 'assumed_total' | null;
   totals: { count: number; ready: number; parties: number; supply: number; vat: number; total: number };
   period: { from: string | null; to: string | null };
+  /** 읽은 시트. 열을 못 찾았으면 sample을 뽑은 시트 */
+  sheet: string | null;
   /** 열을 못 찾았을 때 사람이나 모델이 열을 고르도록 보이는 앞 8줄 */
   sample: string[][];
   warnings: InvoiceBatchWarning[];
@@ -133,17 +136,20 @@ const MAX_ROWS = 5000;
 
 const isTotalWord = (c: Cell | undefined) => /^(합계|총합계|총계|소계|누계|계|total|sum)$/i.test(compact(cellText(c ?? null)));
 
-/** 합계 줄. 비고나 모르는 칸에 적힌 "합계"는 거래처와 품목이 다 있는 줄이면 그저 적어 둔 말이다 */
+/** 합계 줄. 금액 칸 뒤(비고, 발행방식)에 적힌 "합계"는 거래처와 품목이 다 있는 줄이면 그저 적어 둔 말이다 */
 function isTotalRow(row: Cell[], columns: InvoiceColumn[]): boolean {
   const col = (role: InvoiceRole) => columns.find((c) => c.role === role)?.index;
-  const has = (role: InvoiceRole) => cellText(row[col(role) ?? -1] ?? null).trim() !== '';
-  return row.some((c, i) => {
-    if (!isTotalWord(c)) return false;
-    const role = columns.find((x) => x.index === i)?.role;
-    const aside = role === 'memo' || role === 'spec' || (role === undefined && col('item') !== undefined);
-    return !(aside && has('name') && (col('item') === undefined || has('item')));
-  });
+  const filled = (role: InvoiceRole) => cellText(row[col(role) ?? -1] ?? null).trim() !== '';
+  const money = Math.min(...columns.filter((c) => hasAmount([c])).map((c) => c.index));
+  const whole = filled('name') && (col('item') === undefined || filled('item'));
+  const aside = (i: number) => i > money && !columns.some((c) => c.index === i && c.role !== 'memo' && c.role !== 'spec');
+  return row.some((c, i) => isTotalWord(c) && !(aside(i) && whole));
 }
+
+/** 표 위에 적은 "단위: 천원", "(금액 단위 만원)". "결제단위 만원 이상", "단위: 만원 절사"는 아니다 */
+const UNIT_LABEL = /(?:단위 ?:|(?:^|[ ([])단위) ?(천|만|백만) ?원(?! ?(?:이상|이하|미만|초과|절사|버림|올림|반올림))/;
+
+const unitOf = (header: string, above: string | undefined): string | undefined => /(천|만|백만)원/.exec(compact(header))?.[1] ?? (/[([]원[,)\]]|원$/.test(normText(header).replace(/ /g, '')) ? undefined : above);
 
 const UNITS: Record<string, number> = { 십: 10, 백: 1e2, 천: 1e3, 만: 1e4, 억: 1e8 };
 
@@ -216,11 +222,20 @@ interface Found {
   columns: InvoiceColumn[];
   lineCols: Array<{ n: number; field: LineField; index: number }>;
   inferred: boolean;
+  itemUnclear?: boolean;
 }
 
 const hasParty = (c: InvoiceColumn[]) => c.some((x) => x.role === 'name' || x.role === 'biz_no');
 const hasAmount = (c: InvoiceColumn[]) => c.some((x) => x.role === 'supply' || x.role === 'total' || x.role === 'amount' || x.role === 'unit_price');
 
+const MONEY_ROLES: readonly InvoiceRole[] = ['supply', 'total', 'amount'];
+/** 덧붙은 말이 없는 거래처와 품목 머리글: "거래처ID"와 "거래처명"이 같이 있으면 "거래처명"이다 */
+const PLAIN_HEADER: Partial<Record<InvoiceRole, RegExp>> = {
+  name: /^(?:(?:상호|거래처|업체|회사|법인|사업자|고객사?|매출처|납품처|공급받는자|받는곳|받는분|company|customer|client)명?\/?)+$/,
+  item: /^(?:(?:품목|품명|상품|제품)명?|품명및?규격|품[목명]\/규격|item)$/,
+};
+
+/** 같은 뜻의 칸이 여럿이면 덧붙은 말이 없는 칸을 읽는다. 금액이 그래도 둘이면 clash다. 날짜처럼 다른 칸은 앞의 것을 읽는다. */
 function readHeader(row: Cell[]): Pick<Found, 'columns' | 'lineCols'> & { clash: boolean; exact: number } {
   const hits: Array<InvoiceColumn & { exact: boolean }> = [];
   const lineCols: Found['lineCols'] = [];
@@ -232,11 +247,13 @@ function readHeader(row: Cell[]): Pick<Found, 'columns' | 'lineCols'> & { clash:
       return;
     }
     const rule = headerRule(c);
-    if (rule && rule.role !== 'own') hits.push({ role: rule.role, index: i, header: c.slice(0, 80), exact: rule.any.includes(compact(c).toLowerCase().replace(/원$/, '')) });
+    if (!rule || rule.role === 'own') return;
+    const word = compact(c).toLowerCase().replace(/원$/, '');
+    hits.push({ role: rule.role, index: i, header: c.slice(0, 80), exact: PLAIN_HEADER[rule.role]?.test(word) ?? rule.any.includes(word) });
   });
-  const best = (role: InvoiceRole) => hits.filter((h) => h.role === role && h.exact === hits.some((x) => x.role === role && x.exact));
+  const best = (role: InvoiceRole) => hits.filter((h) => h.role === role && (!(MONEY_ROLES.includes(role) || PLAIN_HEADER[role]) || h.exact === hits.some((x) => x.role === role && x.exact)));
   const totalOnlyChecks = hits.some((h) => h.role === 'supply') || best('amount').length === 1;
-  const twice = (['supply', 'total', 'amount'] as const).filter((role) => best(role).length > 1 && !(role === 'total' && totalOnlyChecks));
+  const twice = MONEY_ROLES.filter((role) => best(role).length > 1 && !(role === 'total' && totalOnlyChecks));
   const columns = hits.filter((h) => best(h.role)[0] === h && !twice.some((x) => x === h.role)).map(({ role, index, header }) => ({ role, index, header }));
   const clash = twice.length > 0 && !columns.some((c) => c.role === 'supply' || (c.role === 'total' && !twice.includes('amount')));
   return { columns: clash ? columns.filter((c) => !hasAmount([c])) : columns, lineCols, clash, exact: hits.filter((h) => h.exact).length };
@@ -266,7 +283,7 @@ function detectHeader(out: SheetOutput): { best: Found | null; others: number } 
   return { best, others: Math.max(0, matched - 1) };
 }
 
-const hasFigure = (c: Cell | undefined): boolean => /\d/.test(normText(cellText(c))) && parseAmountKo(c) !== null;
+const hasFigure = (c: Cell | undefined): boolean => /^\P{L}*\d/u.test(normText(cellText(c)).trim()) && parseAmountKo(c) !== null;
 const near = (a: number, b: number, tol = 1) => Math.abs(a - b) <= tol;
 
 /** 머리글 줄이 없는 표: 칸의 내용으로 열을 짐작한다(사업자번호 꼴, 날짜 꼴, 숫자, 글자). */
@@ -276,29 +293,31 @@ function inferColumns(out: SheetOutput, today: string): Found | null {
     const rows = sheet.rows.filter((r) => r.some((c) => cellText(c).trim() !== '') && !r.some(isTotalWord)).slice(0, 50);
     if (!rows.length) continue;
     const width = Math.max(...rows.map((r) => r.length));
-    const share = (i: number, test: (c: Cell | undefined) => boolean) => rows.filter((r) => test(r[i])).length / rows.length;
+    const share = (i: number, test: (c: Cell | undefined) => boolean) => rows.filter((r) => test(r[i])).length / Math.max(1, rows.filter((r) => r[i] !== UNREAD).length);
     const kind: Array<'biz' | 'date' | 'num' | 'email' | 'text' | null> = [];
     for (let i = 0; i < width; i++) {
       if (share(i, looksBizNo) >= 0.6) kind.push('biz');
       else if (share(i, (c) => (typeof c === 'string' || (typeof c === 'number' && c >= 20000101 && c <= 20991231)) && parseInvoiceDate(c, today) !== null) >= 0.6) kind.push('date');
       else if (share(i, hasFigure) >= 0.6) kind.push('num');
       else if (share(i, (c) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cellText(c ?? null).trim())) >= 0.6) kind.push('email');
-      else if (share(i, (c) => typeof c === 'string' && /\p{L}/u.test(c)) >= 0.6) kind.push('text');
+      else if (share(i, (c) => typeof c === 'string' && /\p{L}|^\d+$/u.test(c)) >= 0.6 && rows.some((r) => /\p{L}/u.test(cellText(r[i])))) kind.push('text');
       else kind.push(null);
     }
     const idx = (k: (typeof kind)[number]) => kind.flatMap((x, i) => (x === k ? [i] : []));
     const nums = idx('num');
     const texts = idx('text');
+    const isDate = (c: Cell | undefined) => parseInvoiceDate(c, today) !== null;
+    const sparseDate = kind.findIndex((k, i) => k === null && i < nums[0]! && rows.some((r) => isDate(r[i])) && rows.every((r) => !cellText(r[i]).trim() || r[i] === UNREAD || isDate(r[i])));
     if (!nums.length || (!idx('biz').length && !texts.length)) continue;
     const columns: InvoiceColumn[] = [];
     const put = (role: InvoiceRole, index: number | undefined) => {
-      if (index !== undefined) columns.push({ role, index, header: '' });
+      if (index !== undefined && index >= 0) columns.push({ role, index, header: '' });
     };
     put('biz_no', idx('biz')[0]);
     put('name', texts[0]);
     put('item', texts[1]);
     put('memo', texts[2]);
-    put('date', idx('date')[0]);
+    put('date', idx('date')[0] ?? sparseDate);
     put('email', idx('email')[0]);
     const val = (r: Cell[], i: number) => parseAmountKo(r[i]);
     const holds = (test: (r: Cell[]) => boolean | null) => {
@@ -312,7 +331,8 @@ function inferColumns(out: SheetOutput, today: string): Found | null {
       });
     const large = (c: Cell | undefined) => hasFigure(c) && Math.abs(parseAmountKo(c)!) >= 1000;
     const big = nums.length > 1 ? nums.filter((i) => holds((r) => (val(r, i) === null ? null : large(r[i])))) : nums;
-    const leavesNoBigOut = (...used: number[]) => used.every((i) => big.includes(i)) || big.every((i) => used.includes(i));
+    const bareShort = (i: number) => rows.every((r) => !hasFigure(r[i]) || SHORT_NUMBER.test(cellText(r[i]).trim()));
+    const leavesNoBigOut = (...used: number[]) => used.every((i) => big.includes(i)) || big.every((i) => used.includes(i) || bareShort(i));
     let done = false;
     for (const i of nums) for (const j of nums) for (const k of nums) {
       if (done || i >= j || k === i || k === j || !leavesNoBigOut(i, j, k)) continue;
@@ -352,13 +372,32 @@ function inferColumns(out: SheetOutput, today: string): Found | null {
       }
     }
     const small = nums.filter((i) => holds((r) => (val(r, i) === null ? null : !large(r[i]))));
-    const sparseColumnIsLarger = kind.some((k, i) => k === null && rows.some((r) => hasFigure(r[i]) && hasFigure(r[big[0]!]) && Math.abs(val(r, i)!) > Math.abs(val(r, big[0]!)!)));
-    if (!done && !sparseColumnIsLarger && big.length === 1 && (nums.length === 1 || small.length === nums.length - 1)) put('amount', big[0]);
+    const [only] = big;
+    const marked = (c: Cell | undefined) => hasFigure(c) && /[원₩\\,]/.test(cellText(c));
+    const rivals = (r: Cell[], i: number) => {
+      const [mine, other] = [val(r, only!), val(r, i)];
+      if (!hasFigure(r[i]) || !hasFigure(r[only!]) || near(Math.abs(mine!) / 10, Math.abs(other!))) return false;
+      return kind[i] === null ? Math.abs(other!) > Math.abs(mine!) || large(r[i]) || marked(r[i]) : kind[i] === 'num' && bareShort(only!) && marked(r[i]);
+    };
+    const otherMayBeMoney = only !== undefined && kind.some((_, i) => i !== only && rows.some((r) => rivals(r, i)));
+    if (!done && !otherMayBeMoney && big.length === 1 && (nums.length === 1 || small.length === nums.length - 1)) put('amount', big[0]);
     const first = sheet.rows.findIndex((row) => nums.some((i) => hasFigure(row[i]) || row[i] === UNREAD));
-    return { sheet, headerRow: first - 1, columns, lineCols: [], inferred: true };
+    const money = Math.min(...columns.filter((c) => MONEY_ROLES.includes(c.role)).map((c) => c.index));
+    const words = (i: number) => new Set(rows.map((r) => cellText(r[i]).trim()).filter(Boolean));
+    const foreign = (i: number) => ![...words(i)].some((w) => /[가-힣]/.test(w));
+    const item = texts[1];
+    const besideBiz = texts.filter((i) => Math.abs(i - (idx('biz')[0] ?? -9)) === 1);
+    const nameUnclear = texts[0]! > money && besideBiz.length > 0 && !besideBiz.includes(texts[0]!);
+    const itemUnclear = nameUnclear || (item !== undefined && texts.slice(2).some((i) => (i < money && words(item).size === 1 && words(i).size > 1) || (rows.length > 2 && foreign(item) && !foreign(i))));
+    return { sheet, headerRow: first - 1, columns: columns.filter((c) => !(itemUnclear && c.role === 'item') && !(nameUnclear && c.role === 'name')), lineCols: [], inferred: true, itemUnclear };
   }
   return null;
 }
+
+/** 표에 있기는 한데 무엇인지 모르는 금액, 날짜, 품목 칸 */
+const UNREAD = '?';
+/** 금액일 수도, 품목 번호나 수량일 수도 있는 맨숫자 */
+const SHORT_NUMBER = /^\d{1,4}$/;
 
 const floorVat = (supply: number) => (supply < 0 ? -Math.floor(-supply / 10) : Math.floor(supply / 10));
 
@@ -396,9 +435,10 @@ export function parseInvoiceBatch(out: SheetOutput, opts: InvoiceBatchOptions): 
   }
   const sampleOf = (s: SheetTable | undefined, from: number) => s?.rows.slice(from, from + 8).map((r) => r.map((c) => cellText(c).slice(0, 40))) ?? [];
   if (!found || !hasParty(found.columns) || !(hasAmount(found.columns) || found.lineCols.some((l) => l.field === 'supply'))) {
+    const asked = found?.sheet ?? visible;
     return {
-      extractor: 'invoice-batch-v1', signature: null, mapping: null, headers: (visible?.rows[0] ?? []).map((c) => cellText(c).slice(0, 80)), columns: [], rows: [], skipped: 0, amountBasis: null,
-      totals: { count: 0, ready: 0, parties: 0, supply: 0, vat: 0, total: 0 }, period: { from: null, to: null }, sample: sampleOf(found?.sheet ?? visible, 0), warnings: [...warnings, 'header_not_found'],
+      extractor: 'invoice-batch-v1', signature: null, mapping: null, headers: (asked?.rows[0] ?? []).map((c) => cellText(c).slice(0, 80)), columns: found?.columns ?? [], rows: [], skipped: 0, amountBasis: null,
+      totals: { count: 0, ready: 0, parties: 0, supply: 0, vat: 0, total: 0 }, period: { from: null, to: null }, sheet: asked?.name ?? null, sample: sampleOf(asked, 0), warnings: [...warnings, 'header_not_found'],
     };
   }
   const { sheet, headerRow, columns, lineCols } = found;
@@ -408,16 +448,18 @@ export function parseInvoiceBatch(out: SheetOutput, opts: InvoiceBatchOptions): 
   const headers = head.map((c) => cellText(c).slice(0, 80));
   const moneyCols = columns.filter((c) => ['supply', 'total', 'amount', 'unit_price'].includes(c.role)).map((c) => c.index);
   const firstRow = sheet.rows.findIndex((row, i) => i > headerRow && moneyCols.some((c) => parseAmountKo(row[c]) !== null));
-  const above = /단위((?:천|만|백만)원)/.exec(compact(sheet.rows.slice(0, Math.max(headerRow + 1, firstRow)).flat().map(cellText).join(' ')))?.[1];
+  const above = sheet.rows.slice(0, Math.max(headerRow + 1, firstRow)).map((row) => UNIT_LABEL.exec(normText(row.map(cellText).join(' ')))?.[1]).find(Boolean);
   const lineNos = [...new Set(lineCols.map((l) => l.n))].sort((a, b) => a - b);
   const amountBasis: InvoiceBatchParse['amountBasis'] =
     col('supply') !== undefined || col('unit_price') !== undefined || lineCols.some((l) => l.field === 'supply') || (col('amount') !== undefined && col('total') !== undefined) ? 'supply' : col('total') !== undefined ? 'total' : opts.looseAmount === 'total' ? 'assumed_total' : 'assumed_supply';
   if (amountBasis === 'assumed_supply' || amountBasis === 'assumed_total') warnings.add('amount_basis_assumed');
 
+  /** 머리글 없는 표에서 품목 열을 고를 수 없거나, 거래처와 금액 사이에 어느 열로도 읽지 않은 글이 있다 */
+  const unclearItem = (row: Cell[]) => found.itemUnclear || (found.inferred && row.some((c, i) => i > (col('name') ?? -1) && i < Math.min(...moneyCols) && !columns.some((x) => x.index === i) && /\p{L}/u.test(cellText(c)) && tokenKind(cellText(c), opts.today) === 'text'));
   const rows: InvoiceDraftRow[] = [];
   let skipped = 0;
   let prev: InvoiceDraftRow | null = null;
-  const seen = new Map<string, Array<{ name: string | null; bizNo: string | null }>>();
+  const seen = new Map<string, Array<{ name: string; bizNo: string | null }>>();
   for (let r = headerRow + 1; r < sheet.rows.length; r++) {
     const raw = sheet.rows[r] ?? [];
     if (!raw.length || raw.every((c) => cellText(c).trim() === '')) continue;
@@ -425,9 +467,9 @@ export function parseInvoiceBatch(out: SheetOutput, opts: InvoiceBatchOptions): 
     const at = (role: InvoiceRole) => (col(role) === undefined ? undefined : raw[col(role)!]);
     const amt = (role: InvoiceRole) => {
       const v = parseAmountKo(at(role));
-      const unit = role === 'qty' || /[가-힣]/.test(cellText(at(role))) ? undefined : (/(천|만|백만)원/.exec(compact(cellText(head[col(role) ?? -1])))?.[0] ?? above);
+      const unit = role === 'qty' || /[가-힣]/.test(cellText(at(role))) ? undefined : unitOf(cellText(head[col(role) ?? -1]), above);
       if (v === null || !unit) return v;
-      return typeof at(role) === 'number' ? null : v * parseAmountKo(`1${unit}`)!;
+      return typeof at(role) === 'number' ? null : v * parseAmountKo(`1${unit}원`)!;
     };
     const issues: InvoiceIssue[] = [];
 
@@ -499,7 +541,7 @@ export function parseInvoiceBatch(out: SheetOutput, opts: InvoiceBatchOptions): 
         skipped++;
         continue;
       }
-      const hasItem = text(at('item')) !== null || lines.length > 0;
+      const hasItem = text(at('item')) !== null || lines.length > 0 || unclearItem(raw);
       if (prev && hasItem) {
         name = prev.name;
         bizNo = prev.bizNo;
@@ -520,15 +562,17 @@ export function parseInvoiceBatch(out: SheetOutput, opts: InvoiceBatchOptions): 
     }
 
     if (!lines.length) {
-      const item = text(at('item'));
+      const item = text(at('item')) ?? (unclearItem(raw) ? UNREAD : null);
       if (item !== null || mainQty !== null || mainUnit !== null) lines.push({ item, spec: text(at('spec'), 60), qty: mainQty, unitPrice: mainUnit, supply, vat, memo: null });
     }
 
-    const key = `${date}|${supply}|${compact(lines[0]?.item ?? '')}`;
     if ((bizNo || name) && supply !== null) {
-      const same = seen.get(key) ?? [];
-      if (same.some((x) => (x.bizNo && bizNo ? x.bizNo === bizNo : !!x.name && !!name && (compact(x.name) === compact(name) || sameName(x.name, name))))) issues.push('duplicate_in_file');
-      seen.set(key, [...same, { name, bizNo }]);
+      const what = `${date}|${supply}|${compact(lines[0]?.item ?? '')}`;
+      const keys = [...(bizNo ? [`${what}|${bizNo}`] : []), ...(name ? [`${what}|${compact(nameKey(name))}`] : [])];
+      const fits = (x: { name: string; bizNo: string | null }) => (x.bizNo && bizNo ? x.bizNo === bizNo : sameForms(x.name, name ?? ''));
+      if (keys.some((k) => seen.get(k)?.some(fits))) issues.push('duplicate_in_file');
+      const me = { name: name ?? '', bizNo };
+      for (const k of keys) if (!seen.get(k)?.some((x) => x.name === me.name && x.bizNo === bizNo)) seen.set(k, [...(seen.get(k) ?? []), me]);
     }
 
     const row: InvoiceDraftRow = {
@@ -564,6 +608,7 @@ export function parseInvoiceBatch(out: SheetOutput, opts: InvoiceBatchOptions): 
       total: ready.reduce((s, x) => s + (x.total ?? 0), 0),
     },
     period: { from: days[0] ?? null, to: days[days.length - 1] ?? null },
+    sheet: sheet.name,
     sample: sampleOf(sheet, Math.max(headerRow, 0)),
     warnings: [...warnings],
   };
@@ -572,8 +617,6 @@ export function parseInvoiceBatch(out: SheetOutput, opts: InvoiceBatchOptions): 
 const sheetOf = (rows: Cell[][]): SheetOutput => ({ format: 'csv', encoding: null, sheets: [{ name: 'text', hidden: false, rows, hiddenRows: 0 }], flags: emptyFlags() });
 
 const WIDE_GAP = / {2,}/;
-/** 줄에 숫자는 있는데 어느 열인지 모르는 금액 칸 */
-const UNREAD = '?';
 
 type TokenKind = 'biz' | 'email' | 'date' | 'num' | 'text';
 
@@ -611,7 +654,7 @@ function tokenRow(line: string, today: string): string[] {
 
 const KIND_OF_ROLE: Partial<Record<RuleRole, TokenKind>> = { biz_no: 'biz', email: 'email', date: 'date', supply: 'num', vat: 'num', total: 'num', amount: 'num', unit_price: 'num', qty: 'num', sub_biz_no: 'num' };
 
-/** 빈칸으로 띄운 줄의 칸들이 들어갈 열. 글 열이 이어지면 앞 열부터 채우고, 열 밖에는 글만 더 올 수 있다. 숫자 자리가 한 가지로 정해지지 않으면 null. 숫자가 세액 열(vat)에만 있는 줄은 없다 */
+/** 빈칸으로 띄운 줄의 칸들이 들어갈 열. 글은 남은 글 열의 앞에서부터 채우고, 열 밖에는 글만 더 올 수 있다. 숫자 자리가 한 가지로 정해지지 않으면 null. 숫자가 세액 열(vat)에만 있는 줄은 없다 */
 function placeCells(cells: TokenKind[], cols: TokenKind[], vat: number): number[] | null {
   const all: TokenKind[] = [...cols, 'text'];
   const found: number[][] = [];
@@ -627,7 +670,7 @@ function placeCells(cells: TokenKind[], cols: TokenKind[], vat: number): number[
     for (let c = from; c < all.length && found.length < 2; c++) {
       if (all[c] !== cells[at.length]) continue;
       if (walk(c + 1, [...at, c])) fits = true;
-      while (all[c] === 'text' && all[c + 1] === 'text') c++;
+      if (all[c] === 'text') break;
     }
     if (!fits) dead.add(key);
     return fits;
@@ -642,7 +685,7 @@ function headCells(toks: string[]): string[] {
   const out: string[] = [];
   for (let i = 0; i < toks.length; i++) {
     const [last, tok, next] = [out[out.length - 1], toks[i]!, toks[i + 1]];
-    if (role(tok)) out.push(tok);
+    if (role(tok) && !tok.startsWith('(')) out.push(tok);
     else if (next !== undefined && !role(next) && role(tok + next)) out.push(tok + toks[++i]!);
     else if (role(last) && role(last! + tok) === role(last)) out[out.length - 1] = last! + tok;
     else out.push(tok);
@@ -653,22 +696,27 @@ function headCells(toks: string[]): string[] {
 /** 칸 수가 열 수와 같은 줄에서, 꼴이 다른 칸도 그 열의 값으로 볼 수 있나: 수량의 "3개", 빈 값 "-", 품목의 "6204" */
 function fitsColumn(cell: string, kind: TokenKind, col: TokenKind, today: string): boolean {
   if (kind === col || cell === '-' || col === 'biz' || col === 'email') return true;
-  if (col === 'text') return kind !== 'num' || /^\d+$/.test(cell);
-  return col === 'num' ? /^\d[\d,.]*\p{L}{1,4}$/u.test(cell) : parseInvoiceDate(cell, today) !== null;
+  if (col === 'text') return kind !== 'num' || SHORT_NUMBER.test(cell);
+  return col === 'num' ? /^\d[\d,.]*(?![월년])\p{L}{1,4}$/u.test(cell) : parseInvoiceDate(cell, today) !== null;
 }
 
 /**
- * 빈칸으로 띄운 표: 줄마다 칸을 머리글 열에, 머리글이 없으면 가장 많은 줄 꼴에 맞춘다. "NO", "담당"처럼 모르는 머리글은 줄이 가장 많이 맞는 꼴의 열로 본다.
- * 빈 칸이 있으면 뒤 칸이 당겨지므로, 한 가지로만 맞지 않는 줄은 숫자와 날짜와 품목을 비워 묻는다.
+ * 빈칸으로 띄운 표: 줄마다 칸을 머리글 열에, 머리글이 없으면 가장 많은 줄이 들어가는 줄 꼴에 맞춘다. "NO", "담당"처럼 모르는 머리글은 줄이 가장 많이 맞는 꼴의 열로 본다.
+ * 빈 칸이 있으면 뒤 칸이 당겨지므로, 한 가지로만 맞지 않는 줄과 숫자가 품목의 "6204", "볼트 10"뿐일 수 있는 줄은 숫자와 날짜와 품목을 비워 묻는다.
  */
 function spacedTable(lines: string[], wide: boolean, today: string): { rows: Cell[][]; headed: boolean } {
   const table = lines.map((l) => (wide ? l.trim().split(WIDE_GAP) : tokenRow(l, today)));
   const kinds = table.map((row) => row.map((c) => tokenKind(c, today)));
+  const short = (c: string) => SHORT_NUMBER.test(c);
   const place = (r: number, cols: TokenKind[], vat: number): Cell[] | null => {
     const cells = table[r]!;
-    const inOrder = cells.length === cols.length && cells.every((c, i) => fitsColumn(c, kinds[r]![i]!, cols[i]!, today));
-    const at = inOrder ? cells.map((_, i) => i) : placeCells(kinds[r]!, cols, vat);
-    if (!at) return null;
+    const numbers = cells.filter((_, i) => kinds[r]![i] === 'num');
+    const onlyShortNumbers = numbers.length > 0 && numbers.every(short);
+    if (numbers.length > 0 && numbers.every((c) => /^\d{1,2}$/.test(c))) return null;
+    const noteAfter = !onlyShortNumbers && cells.slice(cols.length).every((c, i) => kinds[r]![cols.length + i] === 'text' || short(c));
+    const inOrder = (cells.length === cols.length || (cells.length > cols.length && noteAfter)) && cols.every((col, i) => fitsColumn(cells[i]!, kinds[r]![i]!, col, today));
+    const at = inOrder ? cols.map((_, i) => i) : placeCells(kinds[r]!, cols, vat);
+    if (!at || (!inOrder && onlyShortNumbers)) return null;
     const row: Cell[] = cols.map(() => null);
     at.forEach((c, k) => (row[c] = cells[k]!));
     return row;
@@ -680,7 +728,7 @@ function spacedTable(lines: string[], wide: boolean, today: string): { rows: Cel
     if (!of('num').length) return cols.map((k, i) => (k === 'text' ? (of('text')[texts.indexOf(i)] ?? null) : (of(k)[0] ?? null)));
     return cols.map((k, i) => (k === 'num' ? UNREAD : k !== 'text' ? (of(k)[0] ?? (k === 'date' ? UNREAD : null)) : all || i === texts[0] ? (of('text')[texts.indexOf(i)] ?? null) : i === item ? UNREAD : null));
   };
-  const fit = (cols: TokenKind[], from: number, vat: number, item: number) => table.slice(from).map((_, i) => place(from + i, cols, vat) ?? unread(from + i, cols, item));
+  const fit = (cols: TokenKind[], from: number, item: number, put: (r: number, cols: TokenKind[]) => Cell[] | null) => table.slice(from).map((_, i) => put(from + i, cols) ?? unread(from + i, cols, item));
   for (let h = 0; h < Math.min(lines.length, 40); h++) {
     if (lines[h]!.includes(',')) continue;
     const head = headCells(lines[h]!.trim().split(wide ? WIDE_GAP : /\s+(?![^(]*\))/));
@@ -694,14 +742,22 @@ function spacedTable(lines: string[], wide: boolean, today: string): { rows: Cel
     const fits = choices.map((cols) => table.reduce((n, _, r) => n + Number(r > h && read(place(r, cols, vat))), 0));
     const most = Math.max(...fits);
     if (unknown.length && most < (table.length - h - 1) * 0.6) continue;
-    return { rows: [...lines.slice(0, h).map((l) => [l]), head, ...fit(choices[fits.indexOf(most)]!, h + 1, vat, roles.indexOf('item'))], headed: true };
+    return { rows: [...lines.slice(0, h).map((l) => [l]), head, ...fit(choices[fits.indexOf(most)]!, h + 1, roles.indexOf('item'), (r, cols) => place(r, cols, vat))], headed: true };
   }
+  const itemOf = (cols: TokenKind[]) => cols.indexOf('text', cols.indexOf('text') + 1);
+  const guess = (r: number, cols: TokenKind[]) => {
+    const row = place(r, cols, -1);
+    const mayBeItem = row?.[itemOf(cols)] === null && table[r]!.some(short);
+    return mayBeItem ? null : row;
+  };
   const shapes = new Map<string, number>();
   for (const k of kinds) if (k.includes('num') && k.length > 1) shapes.set(k.join(), (shapes.get(k.join()) ?? 0) + 1);
-  const [shape, count] = [...shapes].sort((x, y) => y[1] - x[1])[0] ?? ['text', 0];
   const lined = [...shapes.values()].reduce((x, y) => x + y, 0);
-  const cols: TokenKind[] = count * 2 >= lined ? (shape.split(',') as TokenKind[]) : ['text'];
-  return { rows: fit(cols, 0, -1, cols.indexOf('text', cols.indexOf('text') + 1)), headed: false };
+  const common = [...shapes].sort((x, y) => y[1] - x[1]).slice(0, 10).map(([k]) => k.split(',') as TokenKind[]);
+  const textCount = (cols: TokenKind[]) => cols.filter((k) => k === 'text').length;
+  const held = common.map((shape) => ({ shape, count: table.reduce((n, _, r) => n + Number(guess(r, shape) !== null), 0) })).sort((x, y) => y.count - x.count || textCount(y.shape) - textCount(x.shape) || x.shape.length - y.shape.length)[0];
+  const cols: TokenKind[] = held && held.count * 2 >= lined ? held.shape : ['text'];
+  return { rows: fit(cols, 0, itemOf(cols), guess), headed: false };
 }
 
 /**
@@ -720,15 +776,18 @@ export function parseInvoiceText(input: string, opts: InvoiceBatchOptions): Invo
     const spaced = [...(wide ? [true] : []), false].map((w) => spacedTable(lines, w, opts.today));
     const headed = spaced.find((t) => t.headed);
     tries.push(...(headed ? [headed] : spaced).map((t) => t.rows));
-    if (!headed && lines.some((l) => l.replace(/\d{1,3}(,\d{3})+/g, '').includes(','))) tries.push(parseCsvText(lines.join('\n')).rows);
+    if (!headed && lines.filter((l) => l.replace(/\d{1,3}(,\d{3})+/g, '').includes(',')).length * 2 >= lines.length) tries.push(parseCsvText(lines.join('\n')).rows);
   }
   let best: InvoiceBatchParse | null = null;
+  let bestRows: Cell[][] = [];
   const score = (p: InvoiceBatchParse) => p.totals.ready * 1000 + p.rows.length - (p.warnings.includes('header_inferred') ? 0.5 : 0);
   for (const rows of tries) {
-    const p = parseInvoiceBatch(sheetOf(rows), opts);
-    if (!best || score(p) > score(best)) best = p;
+    const p = parseInvoiceBatch(sheetOf(rows), { ...opts, mapping: null });
+    if (best && score(p) <= score(best)) continue;
+    best = p;
+    bestRows = rows;
   }
-  return best ?? parseInvoiceBatch(sheetOf([]), opts);
+  return best && !opts.mapping ? best : parseInvoiceBatch(sheetOf(bestRows), opts);
 }
 
 /** 머리글 칸 하나의 역할 후보(열 고르기 기본값) */
