@@ -8,7 +8,7 @@ import { SolapiSms } from './sms-solapi.ts';
 import { BILLING, MS, SMS } from './constants.ts';
 import { TossPaymentGateway } from './pg-toss.ts';
 import { accountRouter } from './app.ts';
-import { AccountService } from './service.ts';
+import { AccountService, type UsedDays } from './service.ts';
 
 export const MIGRATIONS_DIR = fileURLToPath(new URL('../migrations/', import.meta.url));
 
@@ -38,6 +38,7 @@ export interface AccountBuildDeps {
   payments?: PaymentGateway;
   pass?: PassProvider;
   stopHooks?: DeviceStopHook[];
+  usedDays?: UsedDays;
   logger?: Logger;
 }
 
@@ -83,6 +84,7 @@ export async function buildAccount(env: NodeJS.ProcessEnv = process.env, deps: A
     mail,
     payments,
     billingKeySealKey,
+    usedDays: deps.usedDays,
     tokens: new TokenIssuer(kid, signKey),
     publicOrigin,
     billingReturnUrl: env.BILLING_RETURN_URL ?? fail('BILLING_RETURN_URL'),
