@@ -8,7 +8,7 @@ import { describe, it } from 'node:test';
 import { buildGateRequest } from '@sax/engine/gate';
 import { interpret, type Counterparty } from '../apps/desktop/src/shell-model.ts';
 import { NOTE, ShellRuns } from '../apps/desktop/src/shell-runs.ts';
-import { shownText, type FakeNode } from './fake-dom.ts';
+import { FakeEl, shownText, type FakeNode } from './fake-dom.ts';
 
 const V = await import('../apps/desktop/static/shell/shell-views.js');
 
@@ -137,5 +137,21 @@ describe('발급 카드 글자에 빈 값이 새지 않는다', () => {
     const dl = V.kv([['품목', null], ['공급가', '400,000원']]) as FakeNode;
     assert.deepEqual(shownText(dl), ['공급가', '400,000원']);
     assert.equal(V.runTitle({ cert: null, amend: null, counterparty: { name: null } }), '세금계산서');
+  });
+});
+
+describe('묶음 카드', () => {
+  it('남은 줄을 모두 취소해도 줄은 그대로 보이고, 발급한 것이 없으면 완료 표시를 하지 않는다', async () => {
+    const runs = new ShellRuns(new FakeHost(), { counterparties: () => CPS, auth: () => '공동인증서' });
+    const drafts = [100_000, 200_000, 300_000].map((n) => runs.createDraft(CPS[0]!, n, 'separate'));
+    runs.makeBatch(drafts.map((d) => d.id));
+    await runs.stop(drafts[0]!.id);
+    const rows = [runs.get(drafts[0]!.id)!, runs.discardDraft(drafts[1]!.id), runs.discardDraft(drafts[2]!.id)];
+    const card = V.batchCard(rows, act) as FakeEl;
+    const svg = (n: FakeNode): FakeEl | undefined => (n instanceof FakeEl ? (n.tagName === 'svg' ? n : n.children.map(svg).find(Boolean)) : undefined);
+    const mark = (n: FakeEl): string => JSON.stringify(svg(n)!.children.map((c) => (c as FakeEl).attrs));
+    const text = shownText(card).join(' ');
+    assert.match(text, /세금계산서 3건.*3건 중 0건 발급했어요.*2\. C테크.*취소함.*3\. C테크.*취소함/);
+    assert.notEqual(mark(card), mark(V.batchCard([{ ...rows[0]!, status: 'done' }, rows[1]!, rows[2]!], act) as FakeEl));
   });
 });

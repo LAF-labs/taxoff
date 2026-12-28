@@ -1039,7 +1039,7 @@ export function batchCard(runs, act) {
   return h(
     'article',
     { class: 'sx-card sx-batch', 'data-batch': runs[0].batch.id, 'data-done': done },
-    h('div', { class: 'sx-card-hd' }, titleWithIcon(ended ? 'doneCircle' : 'doc', `세금계산서 ${runs.length}건, 차례로 발급`), h('span', { class: `sx-chip${ended ? ' is-done' : ''}` }, `${done}/${runs.length} 발급`)),
+    h('div', { class: 'sx-card-hd' }, titleWithIcon(ended && done ? 'doneCircle' : 'doc', `세금계산서 ${runs.length}건, 차례로 발급`), h('span', { class: `sx-chip${ended && done ? ' is-done' : ''}` }, `${done}/${runs.length} 발급`)),
     h('p', { class: 'sx-meta' }, lead),
     h('ol', { class: 'sx-batch-list' }, rows),
     focus && !inRow.has(focus) ? taskCard(focus, act) : null,
