@@ -11,7 +11,7 @@ import { hostAllowed, LOOKUP_PAGE_PREFIX, lookupViolations } from '../core/valid
 import { VERIFY_ID_COLUMN, type LookupPort, type LookupRequest, type LookupResult, type LookupRow } from '../core/verify.ts';
 import { PlaywrightActuator } from './actuator.ts';
 import { lookupPopupFailureCode, openLookupPopup, type LookupPolicy } from './lookup.ts';
-import { PlaywrightPageReader } from './reader.ts';
+import { PlaywrightPageReader, pageBody } from './reader.ts';
 
 /** 조회 IR이 쓸 수 있는 스텝 종류(V-22 허용 목록과 같다). */
 export const LOOKUP_STEP_TYPES = ['goto', 'wait', 'assert', 'extract', 'select', 'fill', 'click', 'end'] as const;
@@ -194,7 +194,7 @@ export class IrLookupPort implements LookupPort {
     try {
       this.i.policy.observe({ url: popup.url() });
       await popup.waitForLoadState('domcontentloaded', { timeout });
-      const text = await popup.locator('body').innerText({ timeout }).catch(() => '');
+      const text = await pageBody(popup).innerText({ timeout }).catch(() => '');
       signal?.throwIfAborted();
       this.i.policy.observe({ text });
       const s = await this.i.policy.settled(signal);
@@ -348,7 +348,7 @@ export class IrLookupPort implements LookupPort {
       if (table.bad || !complete || (!table.body.length && (unanswered.size || !sent))) return tableFail('lookup.incomplete');
       const emptyText = files.strings[EMPTY_TEXT];
       if (emptyText && table.body.length === 0) {
-        const shown = (await popup.locator('body').innerText({ timeout })).split('\n').some((x) => norm(x) === norm(emptyText));
+        const shown = (await pageBody(popup).innerText({ timeout })).split('\n').some((x) => norm(x) === norm(emptyText));
         return halted() ?? (shown ? { ok: true, rows: [] } : tableFail('lookup.incomplete'));
       }
       if ((labelled || byId) && table.body.length === 0) return halted() ?? { ok: true, rows: [] };
