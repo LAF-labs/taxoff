@@ -87,7 +87,7 @@ describe('사장님 말에서 읽는 값', () => {
 
   it('"였어", "이었어요"는 이름에 붙은 말이지 더 긴 이름이 아니다', () => {
     for (const said of ['[NAME_1]가 아니라 [NAME_2]였어 [AMT_1]', '[NAME_2]이었어 [AMT_1]', '[NAME_2]였어요', '[NAME_2]였는데 [AMT_1]', '[NAME_2]야 [AMT_1]', '[NAME_1] 말고 [NAME_2]로']) assert.equal(gluedName(said, '[NAME_2]'), false, said);
-    for (const said of ['[NAME_2]였어물산 [AMT_1]', '[NAME_2]상회 [AMT_1]']) assert.equal(gluedName(said, '[NAME_2]'), true, said);
+    for (const said of ['[NAME_2]인물산 [AMT_1]', '[NAME_2]상회 [AMT_1]']) assert.equal(gluedName(said, '[NAME_2]'), true, said);
   });
 
   it('부가세는 부가세를 두고 한 말에서만 읽는다. 마다했거나 배송비를 말했거나 여러 거래처를 함께 부른 줄이면 비운다', () => {
@@ -114,6 +114,7 @@ describe('사장님 말에서 읽는 값', () => {
       [['[NAME_1] [AMT_1] 부가세 포함, [BIZNO_1] [AMT_2] 끊어줘'], null, null],
       [['[NAME_1] [BIZNO_1] [AMT_1] 부가세 포함, [NAME_1] [BIZNO_2] [AMT_2] 끊어줘'], null, null],
       [['[NAME_1] [BIZNO_1] [AMT_1] 부가세 포함 끊어줘'], null, 'included'],
+      [['[NAME_1]는 부가세 포함으로 고쳐주고 [NAME_1] [AMT_1] 끊어줘'], null, null],
     ];
     assert.deepEqual(rows.map(([lines, asked]) => [lines, asked, vatOf(lines, asked)]), rows);
   });

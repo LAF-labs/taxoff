@@ -1,5 +1,5 @@
 import type { Redactor } from '@sax/redaction';
-import { addsInvoice, amountRole, asksNew, correctsIssued, fixesIssued, ordersItem, ordersOwn, ordersUnnamed, picksInvoice, takesBack, wantedAmounts } from './amend-said.ts';
+import { addsInvoice, amountRole, amountToken, asksNew, correctsIssued, fixesFirst, fixesIssued, ordersItem, ordersOwn, ordersUnnamed, picksInvoice, takesBack, wantedAmounts } from './amend-said.ts';
 import type { AgentAsk } from './tables.ts';
 import { saidCounterparties, type AskedNew, type ChatRecord, type CounterpartyAsk } from './rules.ts';
 
@@ -47,10 +47,11 @@ export const ordersNotAmend = (red: Redactor, s: AskedNew, user: string, recs: r
  * 카드를 고치려는 모델에게서, 이번 말의 금액으로 새 계산서를 끊자는 말이면 그 거래처와 금액. of는 고치려는 새 계산서 카드의 거래처이고 그런 카드가 없으면
  * undefined, amending은 그것이 수정세금계산서 카드인가다. counterpartyId가 null이면 거래처는 이번 말에서 다시 읽는다
  */
-export function ordersAnother(red: Redactor, s: AskedNew, user: string, recs: readonly ChatRecord[], on: { of: string | undefined; amending: boolean } & Omit<CardSaid, 'named'>): { counterpartyId: string | null; token: string } | null {
+export function ordersAnother(red: Redactor, s: AskedNew, user: string, recs: readonly ChatRecord[], on: { of: string | undefined; amending: boolean; edit?: Record<string, unknown> } & Omit<CardSaid, 'named'>): { counterpartyId: string | null; token: string } | null {
   const answer = newAmountSaid(s, user);
   const [token, ...more] = wantedAmounts(user);
-  if (answer || token === undefined || more.length) return answer;
+  const given = Object.entries(on.edit ?? {}).flatMap(([k, v]) => (k === 'draft' || (v ?? null) === null ? [] : [amountToken(v)]));
+  if (answer || token === undefined || more.length || (given.length && !given.includes(token)) || user.split(token).length > 2) return answer;
   const named = new Set(saidCounterparties(red, user, recs).flat());
   const id = named.size === 1 ? [...named][0]! : null;
   if (on.of === undefined) {
@@ -59,7 +60,7 @@ export function ordersAnother(red: Redactor, s: AskedNew, user: string, recs: re
     const fills = !on.amending && (asksNew(user) || (named.size > 0 && !correctsIssued(user) && amountRole([user], []).role === 'order'));
     return (whole && !(on.amending && picksInvoice(user))) || fills ? { counterpartyId: id, token } : null;
   }
-  if (named.size > 1) return null;
+  if (named.size > 1 || fixesFirst(user, token)) return null;
   const own = id === null || id === on.of ? wantsAnother(s, user, on.of, { ...on, named: id !== null }) : asksNew(user) || ordersOwn(user, true) || answersNew(s, user, id);
   return own ? { counterpartyId: id ?? on.of, token } : null;
 }
@@ -81,7 +82,7 @@ export function newInvoiceAsked(red: Redactor, s: AskedNew & Pick<CounterpartyAs
   const orders = asksNew(user) || s.askedNew !== null || s.picked?.alone;
   const wanting = new Set([...turn.wanting].filter((id) => !open.has(id) || (!fixesIssued(user) && (orders || said.has(id)))));
   if (wanting.size) return one(wanting);
-  if (turn.wanting.size || (turn.onCard && !addsInvoice(user)) || fixesIssued(user)) return null;
+  if (turn.wanting.size || (turn.onCard && (wantedAmounts(user).length > 0 || !addsInvoice(user))) || fixesIssued(user)) return null;
   if (!asksNew(user) && !s.picked?.alone) return s.asked === null || !s.askedNew ? null : said.size === 1 ? one(said) : s.askedNew;
   const about = said.size ? said : open;
   return s.picked?.alone || ordersOwn(user, said.size > 0) || [...about].some((id) => !open.has(id)) || !about.size ? one(about) : null;

@@ -610,6 +610,41 @@ describe('폰 대화: 도구와 카드', () => {
     }
   });
 
+  it('열린 카드를 고치면서 새로 끊어 달라고 한 번에 말하면, 그 카드만 고치고 새 계산서는 따로 만든다. 한 금액으로 카드를 두 장 만들지 않는다', async () => {
+    type Ask = (line: string, open: string) => [tool: string, args: object];
+    type Card = [counterpartyId: string, amount: number, vat: string | null, item: string | null];
+    const blank = { amount: null, vat: null, item: null };
+    const amount = (line: string) => line.match(/\[AMT_\d+\]/)![0];
+    const edit = (args: object): Ask => (_line, draft) => ['draft_edit', { ...blank, draft, ...args }];
+    const total: Ask = (line, draft) => ['draft_edit', { ...blank, draft, amount: amount(line) }];
+    const fresh = (at: number): Ask => (line) => ['invoice_draft', { ...blank, counterparty: line.match(/\[NAME_\d+\]/g)![at], amount: amount(line) }];
+    const drop: Ask = (_line, draft) => ['draft_discard', { draft }];
+    const cardsAfter = async (names: readonly string[], line: string, ...asks: Ask[]) => {
+      const t = rig();
+      const drafts = () => (JSON.parse(t.saved()!) as { drafts: Array<{ ref: string; counterpartyId: string; amount: number; vat: string | null; item: string | null; state: string }> }).drafts;
+      const send = (text: string, ...now: Ask[]) => {
+        t.setScript((r, n) => {
+          if (r.replay.length) return say(n, 'did', '했어요.');
+          const calls = now.map((x, i) => call(n * 10 + i, ...x(r.text.split('사용자: ').at(-1)!, t.saved() ? (drafts().at(-1)?.ref ?? '') : '')));
+          return { ...calls[0]!, toolCalls: calls.flatMap((c) => c.toolCalls), replay: calls.flatMap((c) => c.replay) };
+        });
+        return t.chat.send(text);
+      };
+      for (const name of names) await send(`${name} 200원 끊어줘`, fresh(0));
+      await send(line, ...asks);
+      return drafts().filter((d) => d.state === 'open').map((d): Card => [d.counterpartyId, d.amount, d.vat, d.item]).sort((x, y) => x[0].localeCompare(y[0]) || x[1] - y[1]);
+    };
+    const rows: Array<[open: string[], line: string, asks: Ask[], cards: Card[]]> = [
+      [['한빛전자'], '한빛전자는 부가세 포함으로 고쳐주고 A상사 300원 끊어줘', [edit({ vat: 'included' }), fresh(1)], [['c1', 200, 'included', '컨설팅'], ['c3', 300, null, '자문']]],
+      [['한빛전자'], '한빛전자 부가세 포함으로 고쳐줘. 한빛전자 앞으로 300원 끊어줘', [edit({ vat: 'included' }), fresh(0)], [['c1', 200, 'included', '컨설팅'], ['c1', 300, null, '컨설팅']]],
+      [['한빛전자'], '한빛전자 300원 끊어주고 한빛전자 품목은 볼펜으로 바꿔줘', [fresh(0), edit({ item: '볼펜' })], [['c1', 200, null, '볼펜'], ['c1', 300, null, '컨설팅']]],
+      [['A상사', '한빛전자'], '한빛전자 말고 A상사 300원 끊어줘', [drop, fresh(1)], [['c3', 200, null, '자문'], ['c3', 300, null, '자문']]],
+      [['한빛전자'], '한빛전자 300원 끊어줘', [total, fresh(0)], [['c1', 200, null, '컨설팅'], ['c1', 300, null, '컨설팅']]],
+      [['한빛전자'], '아니 한빛전자 300원 부가세 포함으로 끊어줘', [edit({ vat: 'included' }), fresh(0)], [['c1', 300, 'included', '컨설팅']]],
+    ];
+    for (const [open, line, asks, cards] of rows) for (const order of [asks, [...asks].reverse()]) assert.deepEqual(await cardsAfter(open, line, ...order), cards, line);
+  });
+
   it('이번 달에 이미 발급한 거래처에는 마지막 카드 뒤로 그 금액을 말했을 때만 한 장 더 만든다. 앞 카드의 금액이면 얼마인지 묻는다', async () => {
     const last = (r: PhoneRespondRequest) => r.text.split('사용자: ').at(-1)!;
     const draft = (n: number, amount: string) => call(n, 'invoice_draft', { counterparty: '[NAME_1]', amount, vat: null, item: '배너' });

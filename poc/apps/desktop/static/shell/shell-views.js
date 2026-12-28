@@ -1010,7 +1010,7 @@ export const serverRow = (sent) => {
 export function batchCard(runs, act) {
   const live = (r) => ['preparing', 'turn', 'waiting', 'issuing'].includes(r.status);
   const done = runs.filter((r) => r.status === 'done').length;
-  const total = runs.reduce((n, r) => n + (r.discarded || r.status === 'stopped' ? 0 : Number(r.total) || 0), 0);
+  const total = runs.reduce((n, r) => n + (r.discarded || ['stopped', 'attention'].includes(r.status) ? 0 : Number(r.total) || 0), 0);
   const focus = runs.find(live) ?? runs.find((r) => r.status === 'draft' && !r.discarded) ?? null;
   const approved = runs.some((r) => r.batch?.approved && !r.discarded);
   const halted = runs.some((r) => r.batch?.halted) || (focus?.status === 'draft' && runs.every((r) => r.status !== 'draft' || r.discarded || r.batch?.skipped));

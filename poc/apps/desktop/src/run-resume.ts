@@ -3,7 +3,7 @@ import type { DraftExtraValues } from './agent-chat.ts';
 import { issueUnsure, type IssueCheckState } from './issue-check.ts';
 import type { PhoneRun } from './phone-issue.ts';
 import type { PastRun } from './run-history.ts';
-import { draftExtraOf, maybeIssued, type Counterparty, type RunView } from './shell-model.ts';
+import { draftExtraOf, maybeIssued, originalOf, type Counterparty, type RunView } from './shell-model.ts';
 
 const CONTINUE_MS = 6 * 3_600_000;
 const KEEP_MS = 3 * 24 * 3_600_000;
@@ -64,9 +64,8 @@ const going = (r: RunView) => running(r) && (maybeIssued(r) || !(r.replaced || r
 const waitsMaintenance = (r: RunView) => r.status === 'attention' && !!r.maintenance?.until && !r.restartedAs && !r.inDoubt && !r.batch;
 
 /** 멈춘 뒤 같은 거래처, 금액, 품목, 작성일로 새로 부탁한 건. 앞 건까지 되살리면 두 번 발급할 수 있다 */
-const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const ordered = (x: RunView, was: RunView) =>
-  x.madeAt > (was.endedAt ?? Infinity) && !(x.batch && x.batch.id === was.batch?.id) && (x.status !== 'stopped' || maybeIssued(x)) && x.counterparty.id === was.counterparty.id && x.total === was.total && x.item === was.item && x.writeDate === was.writeDate && same(x.amend?.originals, was.amend?.originals);
+  x.madeAt > (was.endedAt ?? Infinity) && !(x.batch && x.batch.id === was.batch?.id) && (x.status !== 'stopped' || maybeIssued(x)) && x.counterparty.id === was.counterparty.id && x.total === was.total && x.item === was.item && x.writeDate === was.writeDate && originalOf(x) === originalOf(was);
 
 export function pendingWork(
   list: RunView[],
