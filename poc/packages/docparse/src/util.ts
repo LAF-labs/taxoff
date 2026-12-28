@@ -3,6 +3,7 @@ export function normText(s: string): string {
   return s
     .normalize('NFC')
     .replace(/[！-～]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/￦/g, '₩')
     .replace(/[\u00A0\u2000-\u200A\u3000\t]+/g, ' ')
     .replace(/[\u200B-\u200D\u2060\uFEFF]/g, '')
     .replace(/[‐‑‒–—―−]/g, '-')

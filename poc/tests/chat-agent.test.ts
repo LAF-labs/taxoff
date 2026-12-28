@@ -1846,6 +1846,44 @@ describe('PR #296 r3 판정 반영', () => {
     }
   });
 
+  it('열린 카드를 고치면서 새로 끊어 달라고 한 번에 말하면, 그 카드만 고치고 새 계산서는 따로 만든다. 한 금액으로 카드를 두 장 만들지 않는다', async () => {
+    type Ask = (amount: string, names: string[]) => Item[];
+    type Card = [name: string, won: number | null, vat: string | null, item: string | null];
+    const blank = { amount: null, vat: null, item: null };
+    const edit = (draft: string, args: object): Ask => () => fc('draft_edit', { ...blank, draft, ...args });
+    const total = (draft: string): Ask => (amount) => fc('draft_edit', { ...blank, draft, amount });
+    const fresh = (at: number): Ask => (amount, names) => fc('invoice_draft', { ...blank, counterparty: names[at], amount });
+    const drop = (draft: string): Ask => () => fc('draft_discard', { draft });
+    const won = (amount: object | null) => (amount && 'value' in amount ? (amount.value as number) : null);
+    const cardsAfter = async (names: readonly string[], line: string, ...asks: Ask[]) => {
+      const a = closing();
+      const pc = new FakePc();
+      const cards = new Map<string, Card>(names.map((name, i) => [`d${i + 1}`, [name, 200, null, '원두']]));
+      for (const name of names) {
+        script((b) => fc('invoice_draft', { ...blank, counterparty: toks(nowLine(b), 'NAME')[0], amount: toks(nowLine(b), 'AMT')[0], item: '원두' }));
+        await say(a, pc, `${name} 200원 계산서 끊어줘`);
+      }
+      script((b) => asks.flatMap((ask) => ask(toks(nowLine(b), 'AMT')[0]!, toks(nowLine(b), 'NAME'))), () => reply({ kind: 'did', text: '했어요.' }));
+      for (const c of (await say(a, pc, line)).calls) {
+        if (c.tool === 'draft_discard') cards.delete(c.draft);
+        else if (c.tool === 'invoice_draft') cards.set(`새 카드 ${cards.size}`, [Object.entries(cpId).find(([, id]) => id === c.counterpartyId)![0], won(c.amount), c.vat, c.item]);
+        else if (c.tool === 'draft_edit') cards.set(c.draft, cards.get(c.draft)!.map((had, i) => [null, won(c.amount), c.vat, c.item][i] ?? had) as Card);
+      }
+      return [...cards.values()].sort((x, y) => x[0].localeCompare(y[0]) || x[1]! - y[1]!);
+    };
+    const rows: Array<[open: string[], line: string, asks: Ask[], cards: Card[]]> = [
+      [['A상사'], 'A상사는 부가세 포함으로 고쳐주고 B상사 300원 끊어줘', [edit('d1', { vat: 'included' }), fresh(1)], [['A상사', 200, 'included', '원두'], ['B상사', 300, null, null]]],
+      [['A상사'], 'A상사 부가세 포함으로 고쳐줘. A상사 앞으로 300원 끊어줘', [edit('d1', { vat: 'included' }), fresh(0)], [['A상사', 200, 'included', '원두'], ['A상사', 300, null, null]]],
+      [['A상사'], 'A상사 300원 끊어주고 A상사 품목은 볼펜으로 바꿔줘', [fresh(0), edit('d1', { item: '볼펜' })], [['A상사', 200, null, '볼펜'], ['A상사', 300, null, null]]],
+      [['B상사', 'A상사'], 'A상사 말고 B상사 300원 끊어줘', [drop('d2'), fresh(1)], [['B상사', 200, null, '원두'], ['B상사', 300, null, null]]],
+      [['A상사'], 'A상사 300원 끊어줘', [total('d1'), fresh(0)], [['A상사', 200, null, '원두'], ['A상사', 300, null, null]]],
+      [['A상사'], '아니 A상사 300원 부가세 포함으로 끊어줘', [edit('d1', { vat: 'included' }), fresh(0)], [['A상사', 300, 'included', '원두']]],
+      [['A상사'], 'A상사 품목은 볼펜으로 해줘 그리고 A상사에 300원 부가세 포함해서 끊어줘', [edit('d1', { item: '볼펜' })], [['A상사', 200, null, '볼펜']]],
+      [['A상사'], 'A상사 300원 부가세 포함으로 끊어줘', [edit('d1', { vat: 'included' })], [['A상사', 200, null, '원두'], ['A상사', 300, 'included', null]]],
+    ];
+    for (const [open, line, asks, cards] of rows) for (const order of [asks, [...asks].reverse()]) assert.deepEqual(await cardsAfter(open, line, ...order), cards, line);
+  });
+
   it('"A상사 말고 B상사"에 모델이 A상사 카드만 취소해도 앱이 같은 내용의 B상사 카드를 만든다. A상사에 댄 금액이라 B상사가 이번 달에 이미 발급한 곳이면 막히게 sameMonthOk는 넘기지 않는다. 금액도 새로 말했거나 이름 뒤에 다른 말이 붙었으면 앱이 만들지 않는다', async () => {
     const draft = (n: number) => (b: Item) => fc('invoice_draft', { counterparty: toks(nowLine(b), 'NAME')[n], amount: toks(userText(b), 'AMT')[0], vat: null, item: '컨설팅' });
     const after = async (text: string, step: (b: Item) => Item[], ...more: Array<(b: Item) => Item[]>) => {
@@ -2053,6 +2091,7 @@ describe('PR #296 r3 판정 반영', () => {
     for (const said of ['부가세 포함 110만원', '110만원 세포함', '세금까지 다 해서 110만원', '110만원 + 세금', '110만원 별도', '110만원(포함)', '110만원 (별도)', '110만원, 별도', '세전 110만원', '세후 110만원', '10% 포함 110만원', 'v.a.t 포함 110만원', '부포 110만원', '110만원 부별', '110만원 부포함으로']) assert.deepEqual(await vats(`A상사 디자인 ${said} 끊어줘`), ['included'], said);
     for (const text of ['A상사 디자인 110만원 끊어줘 포함으로', 'A상사 디자인 110만원 부탁해요 별도로', 'A상사 디자인 110만원 (다 포함)']) assert.deepEqual(await vats(text), ['included'], text);
     for (const text of ['A상사 디자인 재료비 포함 110만원 끊어줘', 'A상사 공부포인트 110만원 끊어줘', 'A상사 전부별관 청소 110만원', 'A상사 배송비 넣어줘 포함해서 110만원', 'A상사 설치비 추가해줘 포함 110만원', 'A상사 부별 정산 110만원']) assert.deepEqual(await vats(text), [null], text);
+    for (const text of ['A상사 디자인 110만원 부가세 포함된 거 아니야 끊어줘', 'A상사 디자인 110만원 부가세 포함이야? 끊어줘', 'A상사 디자인 110만원 부가세 포함 안 된 금액이야']) assert.deepEqual(await vats(text), [null], text);
     const mine = (t: string) => t === '[NAME_1]';
     assert.deepEqual(['[NAME_1] 부가세 포함\n[NAME_2] 부가세 별도', '[NAME_2] 부가세 포함', '계산서는 부가세 포함\n[NAME_1] 부가세 별도', '계산서는 부가세 포함', '[NAME_1] 부가세 포함\n[NAME_1] 부가세 별도', '[NAME_1] 배송비 포함'].map((m) => rememberedVat(m, mine)), ['included', null, 'separate', 'included', null, null]);
   });
@@ -2173,6 +2212,13 @@ describe('PR #296 r3 판정 반영', () => {
     assert.deepEqual(await asked('A상사 10만원 깎아줘'), [[[cpId['A상사'], 100_000, 'less', null]], null]);
     assert.deepEqual(await asked('A상사 5일거 290만원으로 고쳐줘'), [[[cpId['A상사'], 2_900_000, 'new', '-05']], null]);
     for (const text of ['A상사 지워줘', '290만원으로 바꿔 줘', 'A상사 10만원 더', 'A상사랑 B상사 290만원으로 바꿔 줘']) assert.deepEqual(await asked(text), [[], 'which_card'], text);
+    const made = async (text: string) => {
+      const pc = new FakePc();
+      script(() => reply({ kind: 'ask', text: '어느 건 말씀이세요?', ask: 'which_card' }));
+      await say(closing(), pc, text);
+      return pc.calls.filter((c) => c.tool === 'invoice_draft').length;
+    };
+    assert.deepEqual([await made('A상사 15만원 끊어줘'), await made('아니 A상사 15만원 끊어줘'), await made('잘못 말했어 A상사 15만원 끊어줘')], [1, 0, 0], '고칠 카드가 없는데 앞의 말을 물리는 말은 새 계산서로 만들지 않는다');
     const none = Object.assign(new FakePc(), { exec: () => ({ ref: null, status: 'empty', fields: null, needs: null }) as ToolOutput });
     script(() => fc('reply', { kind: 'ask', text: '어느 계산서예요?', ask: 'which_card', reason: null }), (b) => (assert.equal(lastOutput(b)!.status, 'empty'), reply({ kind: 'ask', text: '끊은 계산서를 못 찾았어요. 어느 계산서예요?', ask: 'which_card' })));
     assert.equal((await say(closing(), none, 'A상사 290만원으로 바꿔 줘')).reply.ask, 'which_card');

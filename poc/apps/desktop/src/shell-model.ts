@@ -474,9 +474,9 @@ export function chatCardOf(r: RunView): { text: string; card: ChatCard } | null 
   };
 }
 
-const originalOf = (r: RunView) => r.amend && amendCardOriginal(r.amend)?.approvalNo;
+export const originalOf = (r: RunView) => r.amend && amendCardOriginal(r.amend)?.approvalNo;
 export const sameInvoice = (a: RunView, b: RunView): boolean =>
-  !a.cert && !b.cert && a.counterparty.id === b.counterparty.id && a.supply === b.supply && a.item === b.item && a.vat === b.vat && a.email.value === b.email.value && originalOf(a) === originalOf(b);
+  !a.cert && !b.cert && a.counterparty.id === b.counterparty.id && a.supply === b.supply && a.tax === b.tax && a.item === b.item && a.vat === b.vat && a.email.value === b.email.value && originalOf(a) === originalOf(b);
 
 export const sameDetail = (a: RunView, b: RunView): boolean => {
   if (a.amend || b.amend) {

@@ -6,7 +6,7 @@ import { syntheticBizNo } from '@sax/db';
 import { isDraftAmount } from '../packages/chat-core/src/amend-said.ts';
 import { saidEditDay } from '../packages/chat-core/src/draft-extra.ts';
 import { leftOverText } from '../packages/chat-core/src/orders-said.ts';
-import { choiceSaid, pricedGoods } from '../packages/chat-core/src/rules.ts';
+import { choiceSaid, gluedName, pricedGoods } from '../packages/chat-core/src/rules.ts';
 import { vatOf } from '../packages/chat-core/src/turn-said.ts';
 
 const table = <V>(rows: Array<[string, V]>, read: (said: string) => unknown) => assert.deepEqual(rows.map(([said]) => [said, read(said)]), rows);
@@ -82,17 +82,39 @@ describe('사장님 말에서 읽는 값', () => {
     assert.equal(sheets('[NAME_1] [AMT_1]짜리 하나랑 [AMT_2]짜리 하나 끊어줘'), 1);
     assert.equal(sheets('[NAME_1] [AMT_1]짜리 50장 [AMT_2]짜리 2장 끊어줘'), null);
     assert.deepEqual([1, 2].map((n) => sheets(`[NAME_1] [AMT_1]짜리 하나랑 [NAME_${n}] [AMT_1]짜리 하나 끊어줘`)), [2, 1]);
+    assert.deepEqual(['[BIZNO_1]', '[BIZNO_2]', '[NAME_1]'].map((who) => sheets(`${who} [AMT_1]짜리 하나랑 [BIZNO_2] [AMT_1]짜리 하나 끊어줘`)), [1, 2, 1]);
+  });
+
+  it('"였어", "이었어요"는 이름에 붙은 말이지 더 긴 이름이 아니다', () => {
+    for (const said of ['[NAME_1]가 아니라 [NAME_2]였어 [AMT_1]', '[NAME_2]이었어 [AMT_1]', '[NAME_2]였어요', '[NAME_2]였는데 [AMT_1]', '[NAME_2]야 [AMT_1]', '[NAME_1] 말고 [NAME_2]로']) assert.equal(gluedName(said, '[NAME_2]'), false, said);
+    for (const said of ['[NAME_2]인물산 [AMT_1]', '[NAME_2]상회 [AMT_1]']) assert.equal(gluedName(said, '[NAME_2]'), true, said);
   });
 
   it('부가세는 부가세를 두고 한 말에서만 읽는다. 마다했거나 배송비를 말했거나 여러 거래처를 함께 부른 줄이면 비운다', () => {
     const rows: Array<[string[], 'amount' | 'vat' | null, 'separate' | 'included' | null]> = [
       [['[NAME_1] 부가세 포함 [AMT_1] 끊어줘'], null, 'included'],
       [['[NAME_1] 부가세 포함 안 된 금액으로 [AMT_1] 끊어줘'], null, null],
+      [['[NAME_1] [AMT_1] 부가세 포함된 거 아니야 끊어줘'], null, null],
+      [['[NAME_1] [AMT_1] 부가세 포함 전 금액이야 끊어줘'], null, null],
+      [['[NAME_1] [AMT_1] 부가세 포함 아님 끊어줘'], null, null],
+      [['[NAME_1] [AMT_1] 부가세 포함 X 끊어줘'], null, null],
+      [['[NAME_1] [AMT_1] 부가세 포함시키지 마 끊어줘'], null, null],
+      [['[NAME_1] [AMT_1] 부가세 포함이야? 끊어줘'], null, null],
+      [['[NAME_1] [AMT_1] 부가세 포함인지는 모르겠어 끊어줘'], null, null],
+      [['[NAME_1] [AMT_1] 부가세 포함하면 [AMT_2]인데 끊어줘'], null, null],
+      [['[NAME_1] [AMT_1] 부가세 별도인 거 아니야 끊어줘'], null, null],
+      [['[NAME_1] 부가세 포함해서 [AMT_1]으로 끊어줘'], null, 'included'],
+      [['[NAME_1] [AMT_1] 끊어줘 부가세 포함이에요'], null, 'included'],
+      [['[NAME_1]에 [AMT_1] 부가세 별도로 끊어주세요'], null, 'separate'],
       [['[NAME_1] 끊어줘', '배송비 포함 [AMT_1]'], 'amount', null],
       [['[NAME_1] 부가세 포함으로 끊어줘', '배송비 포함 [AMT_1]'], 'amount', 'included'],
       [['[NAME_1] 끊어줘', '[AMT_1] 포함이요'], 'amount', 'included'],
       [['별도로 해줘'], 'vat', 'separate'],
       [['[NAME_1]는 부가세 포함 [AMT_1], [NAME_2]는 [AMT_2] 끊어줘'], null, null],
+      [['[NAME_1] [AMT_1] 부가세 포함, [BIZNO_1] [AMT_2] 끊어줘'], null, null],
+      [['[NAME_1] [BIZNO_1] [AMT_1] 부가세 포함, [NAME_1] [BIZNO_2] [AMT_2] 끊어줘'], null, null],
+      [['[NAME_1] [BIZNO_1] [AMT_1] 부가세 포함 끊어줘'], null, 'included'],
+      [['[NAME_1]는 부가세 포함으로 고쳐주고 [NAME_1] [AMT_1] 끊어줘'], null, null],
     ];
     assert.deepEqual(rows.map(([lines, asked]) => [lines, asked, vatOf(lines, asked)]), rows);
   });

@@ -917,21 +917,26 @@ export function amendCard(run, act) {
   const editor = (field, value, kind) => {
     const input = kind === 'date' ? dateInput({ name: field, value, compact: true }) : kind === 'biz' ? bizNoInput({ name: field, value, compact: true }) : kind === 'amount' ? amountInput({ name: field, value, required: false, compact: true }) : textInput({ name: field, value, max: LIMITS.item, compact: true });
     let done = false;
-    const save = () => {
+    const save = (next) => {
       if (done) return;
       done = true;
-      act.amendSave(run.id, field, input.value);
+      act.amendSave(run.id, field, input.value, next);
     };
     const cancel = () => {
       if (done) return;
       done = true;
       act.amendEditOff(run.id);
     };
-    input.addEventListener('keydown', keys(save, cancel));
-    input.addEventListener('blur', save);
+    input.addEventListener('keydown', keys(() => save(), cancel));
+    input.addEventListener('blur', (e) => {
+      const next = e.relatedTarget?.closest?.(`[data-run="${run.id}"] [data-act=amend-edit]`)?.dataset.field;
+      const removedByRedraw = () => !input.isConnected;
+      queueMicrotask(() => removedByRedraw() || save(next));
+    });
     // 금액은 치는 동안 나머지 두 칸이 그 자리에서 따라 바뀐다(저장은 칸을 벗어날 때 한 번)
     if (kind === 'amount') input.addEventListener('input', () => act.amendPreview(run.id, field, input.value));
     input.classList.add('sx-amend-input');
+    input.dataset.field = field;
     setTimeout(() => (input.focus(), input.select?.()), 0);
     return input;
   };
@@ -1010,7 +1015,7 @@ export const serverRow = (sent) => {
 export function batchCard(runs, act) {
   const live = (r) => ['preparing', 'turn', 'waiting', 'issuing'].includes(r.status);
   const done = runs.filter((r) => r.status === 'done').length;
-  const total = runs.reduce((n, r) => n + (r.discarded ? 0 : Number(r.total) || 0), 0);
+  const total = runs.reduce((n, r) => n + (r.discarded || ['stopped', 'attention'].includes(r.status) ? 0 : Number(r.total) || 0), 0);
   const focus = runs.find(live) ?? runs.find((r) => r.status === 'draft' && !r.discarded) ?? null;
   const approved = runs.some((r) => r.batch?.approved && !r.discarded);
   const halted = runs.some((r) => r.batch?.halted) || (focus?.status === 'draft' && runs.every((r) => r.status !== 'draft' || r.discarded || r.batch?.skipped));

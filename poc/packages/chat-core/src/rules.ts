@@ -241,7 +241,7 @@ const numberBeside = (user: string, name: string): string[] => {
 /** 이 이름과 금액 사이에 다른 말이 없는가. 있으면("A상사 10만원, 새상사 20만원") 장부에 없는 다른 거래처를 부른 말일 수 있다 */
 function soleName(user: string, name: string): boolean {
   const at = user.lastIndexOf(name);
-  const said = (v: string) => orderOnly(v.replace(/^(?:에게|에|한테|께|거|건)(?= |$)/u, ' '));
+  const said = (v: string) => orderOnly(v.replace(/^(?:에게|에|한테|께|거|건)(?= |$)/u, ' ').replace(/ [두세네] ?[장건](?![가-힣])/u, ' '));
   const [first, ...rest] = user.slice(at + name.length).split(/\[AMT_\d+\]/);
   const head = user.slice(0, at).replace(/^ *\[AMT_\d+\]원?(?:짜리|을|를)? *$/u, '');
   return said(head) && said(first!) && rest.slice(0, -1).every((v) => /^원?(?:짜리)? ?(?:하나|[두세네\d] ?[장건])? ?(?:이?랑|하고|이고|그리고|와|과|및|도)?[ ,]*(?:그리고 ?)?$/u.test(v));
@@ -291,8 +291,10 @@ export function pickCounterparty(red: Redactor, turn: CounterpartyTurn, v: unkno
   if (turn.drafting && nameToken && !picked && ids(t).length && numberBeside(turn.user, t).some((tok) => !ids(tok).length)) return null;
   if (numbers.size === 1) {
     const only = [...numbers][0]!;
-    const named = nameToken && here.includes(t) ? ids(t) : [];
-    if (named.includes(only) || (!named.length && names.length <= 1)) return id(only);
+    const own = names.filter((tok) => ids(tok).includes(only));
+    const number = here.find((tok) => tok.startsWith('[BIZNO_') && ids(tok).length)!;
+    const unsaid = nameToken ? !here.includes(t) && own.length === names.length : !t && (turn.user.includes(PICKED) || soleName(own.reduce((line, tok) => line.replaceAll(tok, ''), turn.user), number));
+    if (own.includes(t) || unsaid) return id(only);
   }
   if (nameToken && !old && !turn.message.includes(t)) return null;
   const line = (turn.said ?? turn.user).split('\n').findLast((l) => l.includes(t)) ?? turn.user;
@@ -400,6 +402,8 @@ export const PICKED = '(고른 거래처: ';
 /** 부가세를 두고 한 말인가 */
 export const VAT_NAMED_RE = /부가(?! ?(?:서비스|상품|기능))|부과세|v\.?a\.?t|10 ?(?:%|프로|퍼센트) ?(?:포함|별도|붙|더)|(?<![가-힣])세[전후]|브이에이티|[텍택]스|세액|세금(?! ?계산서)|(?<![가-힣])세 ?(?:포함|별도|따로)|(?<![가-힣])부[포별](?=[함도]|으?로|[이예]|$|[^가-힣 ]| (?:[^가-힣]|끊|떼|발[행급]|보내|작성|만들|써|해|부탁|계산서|세금))|공급가|영세율|면세/iu;
 /** 무엇을 두고 한 말인지 없이 "포함", "별도", "따로"라고만 한 말("아니 포함으로", "30만원 별도", "끊어줘 포함으로"). 앞에 다른 물건이 오면("배송비 포함") 아니다 */
+/** 포함이나 별도 뒤에 값과 끊어 달라는 말만 남았다. "포함 전 금액", "포함이야?", "포함 아님"처럼 다른 말이 따르면 그렇다고 한 말인지 알 수 없다 */
+export const VAT_PLAINLY_RE = /^(?:으로|로|이야|야|해서|된|한|임|입니다|이에요|예요|이요|요|이고|인데|인)?(?:[\s.,!~()]|금액|가격|으로|로|짜리|(?:세금 ?)?계산서|하나|한 ?[개장]|끊어|떼어?|발[행급]|작성|해|줘요?|주세요|줄래요?|부탁(?:해요?|합니다|드려요)?|\[[A-Z]+_\d+\](?:원|으로|로|에|은|는|이|가)?)*$/u;
 export const BARE_VAT_RE = /(?:^|\][가-힣]*[ ,.(]*|(?:^|[ ,.(])(?:아니|아냐|아뇨|아니야|아니요|네|예|응|어|그냥|그럼|그러면|그건|그거|그게|이거|이건|이게|저거|금액|가격|전부|모두|다|(?:끊어|떼어?|발[행급] ?해|작성 ?해|보내|만들어|써|(?<!(?:추가|포함|합산) )해) ?(?:줘요?|주세요|줄래요?|드려요|드립니다)|부탁[가-힣]*)[은는이가도]?[ ,.]+)(?:포함|별도)/u;
 
 /** 이번 말의 이름·사업자번호 토큰마다 가리키는 거래처들. 같은 상호가 여럿이면 함께 말한 사업자번호의 거래처만 남긴다. plain이면 다른 말이 붙거나 마다한 이름은 뺀다 */
@@ -434,7 +438,7 @@ export function hearAnswer(red: Redactor, ask: CounterpartyAsk, said: string, cp
   return user;
 }
 
-const NAME_TAIL = /^(?:입니다|이라고|이니까|이라서|에다가|이에요|에서|에게|인데|이고|이니|이라|라고|이지|이었|에다|보고|더러|인|였|한테|께서|이랑|으로|부터|까지|하고|처럼|보다|이나|이요|예요|이야|께|에|도|랑|와|과|은|는|이|가|을|를|의|로|만|나|요|야|건|거|꺼|것|쪽|측|님|서)*(?![\p{L}\p{N}])/u;
+const NAME_TAIL = /^(?:입니다|(?:이었|였)[가-힣]*|이라고|이니까|이라서|에다가|이에요|에서|에게|인데|이고|이니|이라|라고|이지|에다|보고|더러|인|한테|께서|이랑|으로|부터|까지|하고|처럼|보다|이나|이요|예요|이야|께|에|도|랑|와|과|은|는|이|가|을|를|의|로|만|나|요|야|건|거|꺼|것|쪽|측|님|서)*(?![\p{L}\p{N}])/u;
 
 const CASE_JOSA = /^(?:에서|에게|한테|께서|이랑|으로|에|께|도|랑|와|과|은|는|을|를|의|로|만)(?![가-힣])/u;
 
@@ -566,7 +570,7 @@ function listedSheets(said: string, token: string): number | null {
     if (!part || !n || n > INVOICE_COPIES_MAX || (part[2] === '개' && n !== 1)) return null;
     const tail = rest.slice(part[0].length);
     if (all[i + 1] ? !SHEET_JOIN.test(tail) : !orderOnly(tail)) return null;
-    const whose = said.slice(0, m.index).match(/\[NAME_\d+\]/g)?.at(-1) ?? '';
+    const whose = said.slice(0, m.index).match(/\[(?:NAME|BIZNO)_\d+\]/g)?.at(-1) ?? '';
     if (m[0] === token) mine.set(whose, (mine.get(whose) ?? 0) + n);
   }
   const [sheets, ...others] = new Set(mine.values());

@@ -18,6 +18,7 @@ import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
 import { chipRow, cpState, docIssuer, docMark, findBox, findCps, findIn, firstSound, sortMenu } from './shell-lists.js';
 import { lockScreen } from './shell-lock.js';
 import { bizDigits, bizNoInput, checkFields, dateInput, emailInput, field, fieldBox, fieldError, keys, LIMITS, secretInput, selectInput, textInput, vaultSecret } from './fields.js';
+import { pressHold } from './press-hold.js';
 import { approvalText, dayText, historyCard, setMore, setWatch, DONE_MAIL_TEXT, GESTURE_TEXT, josa, batchCard, btn, cpGroup, setHead, setItem, setLink, setList, CHIP, emptyState, noteGroup, CHROME_GUIDE_TEXT, ISSUE_DATE_HELD_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, ISSUE_AGE_TEXT, issuedLongAgo, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, settling, steps, browserPane, webPane, browserTabs, webNavButtons, webScreen, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHead, clockText, hmText, pageBack, kstDay, kstToday, seenAgo } from './shell-views.js';
 
 const call = (m, p) => window.sax.call(m, p);
@@ -369,8 +370,8 @@ const act = {
     const r = state.runs.get(id);
     if (r) renderRun(r);
   },
-  amendSave: async (id, field, value) => {
-    state.amendEdit = null;
+  amendSave: async (id, field, value, next) => {
+    state.amendEdit = next ? { id, field: next } : null;
     await amendCall({ id, field, value: String(value) });
   },
   vat: async (id, vat) => {
@@ -749,6 +750,7 @@ function buildChat() {
     h('div', { class: 'composer-zone' }, h('div', { class: 'col sx-composer' }, inputBox)),
   );
   showHistory(state.boot.chat);
+  bulk.restore(state.boot.bulkLists);
   renderOnboarding();
   renderQuick();
   renderToday();
@@ -1369,6 +1371,8 @@ const bulk = createBulk({
   errText,
   toast,
   appendThread: (el, scroll, mine) => appendThread(el, scroll, mine),
+  placeAt: placeByTime,
+  human,
   today: kstToday,
   cps: () => state.cps ?? [],
   renderModal: () => renderModal(),
@@ -1688,7 +1692,7 @@ function putRun(run) {
 function putCard(old, el, run, wasNear) {
   if (old) {
     if (old.dataset.at) el.dataset.at = old.dataset.at;
-    if (old !== el) old.replaceWith(el);
+    if (old !== el) keepFocus(old, el, () => old.replaceWith(el));
     if (chat.thread.lastElementChild === el || run.status === 'waiting') followEnd(wasNear);
   } else if (run.madeAt < history.shownAt) {
     placeByTime(el, run.madeAt);
@@ -1696,7 +1700,10 @@ function putCard(old, el, run, wasNear) {
   } else appendThread(el);
 }
 
+const pressing = pressHold(window, (run) => renderRun(run));
+
 function renderRun(run) {
+  if (pressing.puts(run.id, `[data-run="${run.id}"], [data-batch="${run.batch?.id}"]`, run)) return;
   const wasNear = nearEnd();
   const cardAct = { ...act, amendEdit: state.amendEdit, editing: state.editing, editingFields: state.editingFields, editingFocus: state.editingFocus, draftErr: state.draftErr, editingCp: state.editingCp, counterparties: state.cps, stepsOpen: state.stepsOpen, toggleSteps: (id, open) => (open ? state.stepsOpen.add(id) : state.stepsOpen.delete(id)) };
   if (run.batch) {
@@ -2811,6 +2818,9 @@ function activityView() {
   );
 }
 
+/** 활동 기록에는 카드의 [다시 ...] 단추도, 카드 아래 홈택스 안내도 없다 */
+const factsOf = (note) => note?.split(/(?<=\.)\s+/).filter((s) => !/\[다시 |아래 홈택스 안내/.test(s)).join(' ');
+
 function activityDetail(row) {
   const r = row.run;
   const when = [row.day ? mdKo(row.day) : null, actClock(row)].filter(Boolean).join(' ');
@@ -2839,7 +2849,7 @@ function activityDetail(row) {
         ...where,
       ].filter((x) => x && x[1]),
     ),
-    noteGroup([r?.stoppedNote, row.past?.note], r?.status === 'attention' || row.past?.kind === 'unsure'),
+    noteGroup([r?.stoppedNote, row.past?.note].map(factsOf), r?.status === 'attention' || row.past?.kind === 'unsure'),
     r && !['done', 'stopped', 'discarded'].includes(r.status) ? steps(runSteps(r)) : null,
   );
 }
@@ -3537,18 +3547,17 @@ function render() {
   } else {
     const prev = center.firstElementChild;
     const same = prev && prev.dataset?.view === state.view;
-    const keep = same ? prev.scrollTop : 0;
-    const keepList = same ? (prev.querySelector('.pg-rows')?.scrollTop ?? 0) : 0;
+    const scrolls = same ? scrolled(prev) : [];
     const el = VIEWS[state.view]();
-    if (!same || !keepTyping(prev, el)) {
-      center.replaceChildren(el);
-      if (keep) el.scrollTop = keep;
-      if (keepList) el.querySelector('.pg-rows')?.scrollTo(0, keepList);
-    }
+    if (!same || !keepTyping(prev, el)) center.replaceChildren(el);
+    for (const [key, top] of scrolls) scrollers(center.firstElementChild).get(key)?.scrollTo(0, top);
   }
   renderPanel();
   renderModal();
 }
+
+const scrollers = (view) => new Map([['view', view], ...[...view.querySelectorAll('.pg-rows, .pg-detail')].map((e) => [e.matches('.pg-rows') ? 'rows' : JSON.stringify([e.dataset, e.firstElementChild?.dataset, e.querySelector('h2')?.textContent]), e])]);
+const scrolled = (view) => [...scrollers(view)].map(([key, e]) => [key, e.scrollTop]).filter(([, top]) => top);
 
 function keepTyping(cur, next) {
   const at = document.activeElement;
@@ -3562,6 +3571,18 @@ function graftable(cur, next, keep) {
   if (cur.tagName !== next.tagName || cur.children.length !== next.children.length) return false;
   const i = [...cur.children].findIndex((c) => c.contains(keep));
   return i >= 0 && graftable(cur.children[i], next.children[i], keep);
+}
+function keepFocus(cur, next, swap) {
+  const at = document.activeElement;
+  const key = cur.contains(at) && FIELD_KEYS.find((k) => at.hasAttribute(k));
+  const sel = key && `[${key}="${CSS.escape(at.getAttribute(key))}"]`;
+  const shown = at.matches(':focus-visible');
+  const runOf = (e) => e.closest('[data-run]')?.dataset.run;
+  const run = sel && runOf(at);
+  const same = (card) => [...card.querySelectorAll(sel)].filter((e) => runOf(e) === run);
+  const i = sel ? same(cur).indexOf(at) : -1;
+  swap();
+  if (i >= 0) same(next)[i]?.focus({ preventScroll: true, focusVisible: shown });
 }
 const pairedWith = (c, keep) => !!keep.id && c.id?.startsWith(`${keep.id}-`);
 function graft(cur, next, keep) {

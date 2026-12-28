@@ -30,7 +30,7 @@ import { certRows, keepIssuedOn, nextToRun, refreshEndKey, refreshEndOf, settleR
 import { ACTIVE_RUN, addMonths, againCps, againDraft, againFor, boardIds, buildBoard, dismissSeen, groupAgain, issuedFromSales, lastMonthIssued, readSeen, stampSeen, type Board, type BoardItem, type BoardKind, type BoardSeen, type BoardSetup, type PartnerSale } from './board.ts';
 import { BankHost, bankShellHandlers, type PickKind } from './bank-host.ts';
 import { bulkTemplate, TEMPLATE_NAME } from './bulk-template.ts';
-import { againRows, bulkRoute, EACH_MAX, issueRowsFrom, mappingFrom, readBulkFile, readBulkText, statusMap, statusTargets, type BizStatusCode, type BulkRead, type IssueRow } from './bulk-issue.ts';
+import { againRows, BULK_KEEP_MS, bulkRoute, EACH_MAX, issueRowsFrom, mappingFrom, readBulkFile, readBulkText, statusMap, statusTargets, type BizStatusCode, type BulkRead, type IssueRow } from './bulk-issue.ts';
 import { CONSENT_CONFIG, OnboardingFlow, onboardingTodos, type BizFields, type RedoItem } from './onboarding.ts';
 import { EngineOnboardingStore, engineBizCheck, onboardingPorts, type OnboardingExternal } from './onboarding-store.ts';
 import { listNpkiCerts } from './npki-certs.ts';
@@ -177,6 +177,7 @@ const FILES: Record<string, string> = {
   '/shell-bank-chat.js': 'text/javascript',
   '/shell-bulk.js': 'text/javascript',
   '/bulk-model.js': 'text/javascript',
+  '/press-hold.js': 'text/javascript',
   '/shell-ui.js': 'text/javascript',
   '/shell-feedback.js': 'text/javascript',
   '/shell-screens.js': 'text/javascript',
@@ -615,7 +616,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       })
     : null;
   host.on('browser', (m: unknown) => eb?.feed(m));
-  win.once('closed', () => eb?.closeAll('window'));
+  win.once('closed', () => {
+    // 탭이 먼저 닫히면 엔진이 하던 실행을 "브라우저가 닫힘"으로 적는다
+    void host.shutdown();
+    eb?.closeAll('window');
+  });
   const web = new WebBrowser({ win, log, changed: (st) => send({ type: 'web', ...st }) });
   win.once('closed', () => web.closeAll());
   if (eb) {
@@ -2881,6 +2886,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const bankDailyTick = () => void bankDaily().catch((e: Error) => log.event('main.bank_daily', { error: e.message.slice(0, 40) }));
   void host.ready.then(() => setTimeout(bankDailyTick, 60_000).unref());
   setInterval(bankDailyTick, BANK_DAILY_CHECK_MS).unref();
+  const savedBulkLists = () =>
+    host.rpc('bulkList.load', { since: Date.now() - BULK_KEEP_MS }).catch((e: Error) => {
+      log.event('main.bulk_list_load_failed', { error: e.message.slice(0, 60) });
+      return [];
+    });
+  const keepBulkList = (id: string, list: string | null) => host.rpc('bulkList.save', { id, list });
   const handlers: ShellHandlers = {
     'bankChat.start': () => {
       needGesture(3_000);
@@ -2897,6 +2908,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       docs: await listDocs(),
       docTypes: DOC_TYPE_CHOICES,
       chat: await chatPage(null),
+      bulkLists: await savedBulkLists(),
       quick: QUICK.filter((q) => q.label === '세금계산서 발급' || q.cert || q.soon),
       loginRequired,
       build: opts.buildBadges ?? [],
@@ -3187,6 +3199,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       if (!opts.downloadsDir) desktop.showItemInFolder(file);
       return { name: path.basename(file) };
     },
+    'bulk.keep': (p) => keepBulkList(p.id, p.list ?? null),
     'bulk.issue': async (p) => {
       needGesture(3_000);
       if (!termsOk()) throw new Error('onboarding_terms');
@@ -3214,6 +3227,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         const due = new Set(againDue(issued).map((x) => x.cpId));
         if (parties.length !== rows.length || parties.some((c) => !due.has(c.id))) throw new Error('bulk.again_changed');
       }
+      await keepBulkList(p.list, null);
       const made: Array<{ key: string; runId: string }> = [];
       for (const [i, row] of rows.entries()) {
         const said = splitOf(row.supply, row.vat)!;

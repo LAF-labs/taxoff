@@ -33,10 +33,10 @@ import { draftDate, saidOtherDay } from './draft-extra.ts';
 import { amendCurrent } from './amend.ts';
 import { certDocOf, certInputsFor, needsPersonalLogin, otherCertSaid, personalLoginText, type CertCode } from './cert-docs.ts';
 import { isSoleProprietor } from './bizno.ts';
-import { asksForAmount, newCardVatSaid, vatOf, vatSaid } from './turn-said.ts';
+import { asksForAmount, asksTwice, newCardVatSaid, vatTold, vatSaid } from './turn-said.ts';
 import { leftOverText } from './orders-said.ts';
 import { newInvoiceAsked, ordersNotAmend, orderHeard, ordersAnother, ordersFresh, wantsAnother } from './asked-new.ts';
-import { wantedAmounts, fieldToAsk, unsaidAmount, amendAmountSaid, amountRole, amountToken, answersChange, asksOrder, correctsIssued, fillingOrder, fixesDay, fixesIssued, followsChange, plainFix, isDraftAmount, leavesOutAmount, newInvoiceFor, picksByDate, picksInvoice, onlyAmount, JUST_ISSUED, saidInvoiceDay, saidNew, summedItem, type AmendAmountSaid, type CardAmount, changeAnswer, amendDay } from './amend-said.ts';
+import { asksNew, ordersOwn, wantedAmounts, fieldToAsk, unsaidAmount, amendAmountSaid, amountRole, amountToken, answersChange, asksOrder, correctsIssued, fillingOrder, fixesDay, fixesIssued, followsChange, plainFix, isDraftAmount, leavesOutAmount, newInvoiceFor, picksByDate, picksInvoice, onlyAmount, JUST_ISSUED, saidInvoiceDay, saidNew, summedItem, type AmendAmountSaid, type CardAmount, changeAnswer, amendDay } from './amend-said.ts';
 import { amendCardNew, amendCardOriginal, amendCardSay, amendKey, amendSaidMoney, heardFor, type AmendCard, type AmendSaid, type AmendSource, amendable, settleDay } from './amend-card.ts';
 import { ACK_REPLY_HINT, REACTIONS, TurnRecorder, capStreak, isReaction, reactedLine, replayRounds, routeAck, type ReactionId, type RouteAck, type TurnEvent } from './turn.ts';
 
@@ -285,6 +285,7 @@ interface Turn {
   message: RedactedText;
   replay: ReplayItem[];
   done: Map<string, ToolOutput>;
+  calls?: PhoneToolCall[];
   made: string[];
   created: string[];
   /** 이번 턴에 빈 칸이 남아 새 카드를 못 만든 거래처 */
@@ -769,6 +770,7 @@ export class PhoneChat {
       if (turns >= CHAT_PHONE_MAX_TURNS || turn.replay.length + r.toolCalls.length > REPLAY_MAX) {
         return this.settled(st, s, copy, turn);
       }
+      turn.calls = [...(turn.calls ?? []), ...r.toolCalls];
       for (const c of r.toolCalls) {
         const key = `${c.name}:${JSON.stringify(c.arguments)}`;
         let o = turn.done.get(key);
@@ -835,7 +837,7 @@ export class PhoneChat {
   private besideCard(st: State, s: Session, copy: PhoneCopy | null, turn: Turn, reply: CheckedReply<PhoneReplyKind, AgentAsk>): CheckedReply<PhoneReplyKind, AgentAsk> {
     const made = this.madeFor(st, turn);
     if (!made.size) return reply;
-    const left = turn.unknownName || [...turn.done.values()].at(-1)?.status === 'needs_input' || saidCounterparties(s.red, turn.user, copyRecords(copy)).some((ids) => !ids.some((id) => made.has(id)));
+    const left = turn.unknownName || [...turn.done.values()].some((o, i, all) => o.status === 'needs_input' && (o.ref !== null || i === all.length - 1)) || saidCounterparties(s.red, turn.user, copyRecords(copy)).some((ids) => !ids.some((id) => made.has(id)));
     const of = ASKS_AMOUNT_OF.exec(reply.text)?.[1];
     const other = of !== undefined && !/^(?:금액|공급가액?|합계|(?:세금)?계산서)$/u.test(of) && !made.has(s.red.map.recordOf(of)?.replace(/^cp:/, '') ?? '');
     const asksDone = reply.ask === 'amount' && !left && !other;
@@ -856,7 +858,10 @@ export class PhoneChat {
       const usual = cleanItem(copy?.counterparties.find((x) => x.id === d?.counterpartyId)?.item ?? '');
       return { said: typeof a.item === 'string' ? a.item.trim() || null : null, card: d && d.item !== usual ? d.item : null };
     };
-    const fresh = c.name === 'draft_edit' ? ordersAnother(s.red, s, turn.user, recs, { of: st.drafts.find((d) => d.ref === a.draft && d.state === 'open')?.counterpartyId, amending: turn.open.has(a.draft as string), ...itemsOn(a.draft) }) : c.name === 'invoice_amend' ? ordersNotAmend(s.red, s, turn.user, recs) : null;
+    const of = st.drafts.find((d) => d.ref === a.draft && d.state === 'open')?.counterpartyId;
+    const orders = turn.calls?.some((x) => x.name === 'invoice_draft');
+    const other = c.name === 'draft_edit' && !turn.created.includes(a.draft as string) ? ordersAnother(s.red, s, turn.user, recs, { of, amending: turn.open.has(a.draft as string), edit: orders || asksTwice(turn.user) ? a : undefined, ...itemsOn(a.draft) }) : c.name === 'invoice_amend' ? ordersNotAmend(s.red, s, turn.user, recs) : null;
+    const fresh = orders && (other?.counterpartyId !== of || correctsIssued(turn.user)) ? null : other;
     if (fresh) return this.parseCall(st, s, copy, turn, { ...c, name: 'invoice_draft', arguments: { ...a, counterparty: null, amount: fresh.token } }, fresh.counterpartyId);
     const cp = (v: unknown): string | null => {
       if (newFor !== null) return newFor;
@@ -900,7 +905,7 @@ export class PhoneChat {
     const itemAsk = (ref: string | null): ToolOutput => out('needs_input', ref, ['item']);
     const badItem = (v: unknown): boolean => v !== null && v !== undefined && contactShaped(item(v) ?? '');
     const vat = (v: unknown): Vat | null => (v === 'separate' || v === 'included' ? v : null);
-    const saidVat = (v: unknown, lines: readonly string[] = [turn.user]): Vat | null => vat(v) ?? vatOf(lines, s.asked);
+    const saidVat = (v: unknown, lines: readonly string[] = [turn.user]): Vat | null => vatTold(vat(v), !v && turn.calls?.some((x) => x.arguments.vat) ? [] : lines, s.asked);
     const unsaid = unsaidAmount(a.amount, turn.said, st.phone.findLast((m) => m.from === 'app')?.text ?? null, turn.message, (ref) => this.results.has(ref));
     const unread = unreadAmount(s.red, turn.user.split(PICKED)[0]!, s.asked === null || s.asked === 'amount') || ownAmountWord(a.amount, turn.said) || (unsaid && (c.name !== 'invoice_amend' || /\[AMT_\d+\]/.test(turn.user))) || this.goodsSaid(turn, a.amount);
     const cardAmount = (ref: string | undefined): CardAmount => {
@@ -948,9 +953,9 @@ export class PhoneChat {
         if (d && leftOut) return out('needs_input', d, ['amount']);
         if (d && amountToken(a.amount) && !isDraftAmount(turn.said, amountToken(a.amount)!, s.asked, cardAmount(d))) return out('needs_input', d, ['amount']);
         if (!d) return out('no_such_draft');
-        const call = { tool: 'draft_edit' as const, draft: d, amount: amount(a.amount), vat: vatSaid(turn.said, s.asked) ? saidVat(a.vat) : null, item: ownItem(a.item) };
+        const call = { tool: 'draft_edit' as const, draft: d, amount: amount(a.amount), vat: vatSaid(turn.said, s.asked) ? saidVat(a.vat, cardAmount(d).mine(turn.user) === false ? [] : undefined) : null, item: ownItem(a.item) };
         const own = wantedAmounts(turn.user);
-        if (!call.amount && own.length === 1 && cards.length === 1 && !unread && isDraftAmount(turn.said, own[0]!, s.asked, cardAmount(d)) && !this.goodsSaid(turn, own[0])) call.amount = amount(own[0]);
+        if (!call.amount && own.length === 1 && cards.length === 1 && !unread && !ordersOwn(turn.user, /\[(?:NAME|BIZNO)_\d+\]/.test(turn.user)) && isDraftAmount(turn.said, own[0]!, s.asked, cardAmount(d)) && !this.goodsSaid(turn, own[0])) call.amount = amount(own[0]);
         if (call.amount || call.vat || call.item) return call;
         const field = fieldToAsk(turn.user);
         return out('needs_input', d, field === null || field === 'date' ? null : [field]);
@@ -981,11 +986,12 @@ export class PhoneChat {
     const said = amountToken(a.amount);
     const role = amountRole(turn.said, [said]);
     const same = st.drafts.filter((d) => d.counterpartyId === p.counterpartyId && d.state === 'open');
-    const open = same[0]?.ref ?? null;
+    const left = same.filter((d) => !turn.calls?.some((x) => x.name === 'draft_discard' && x.arguments.draft === d.ref));
+    const open = (left[0] ?? same[0])?.ref ?? null;
     const to = open === null && answersChange(turn.said) && !ordersFresh(s, turn.user) ? 'amend' : newInvoiceFor(role, open !== null || (!role.diff && st.drafts.some((d) => d.state === 'open')) || fillingOrder(turn.said, s.asked));
     if (to === 'draft') {
-      const fills = open !== null && !wantsAnother(s, turn.user, p.counterpartyId, { ...itemsOn(open), named: namesCard(saidCounterparties(s.red, turn.user, recs), p.counterpartyId) === true });
-      if (fills && same.length > 1) return out('no_such_draft');
+      const fills = open !== null && left.length > 0 && !(asksNew(turn.user) && turn.calls?.some((x) => (x.arguments.draft ?? open) !== open)) && !wantsAnother(s, turn.user, p.counterpartyId, { ...itemsOn(open), named: namesCard(saidCounterparties(s.red, turn.user, recs), p.counterpartyId) === true });
+      if (fills && left.length > 1) return out('no_such_draft');
       if (fills && ((said && !isDraftAmount(turn.said, said, s.asked, cardAmount(open))) || leftOut)) return out('needs_input', open, ['amount']);
       const card = cardAmount(open ?? undefined);
       if (fills && said && !/\[AMT_\d+\]/.test(turn.user) && card.valueOf(said) === card.now) {
@@ -1146,7 +1152,10 @@ export class PhoneChat {
         const item = (call.item === null ? null : cleanItem(call.item)) ?? cleanItem(cp.item ?? '');
         const needs: ToolNeed[] = [...(amount ? [] : ['amount' as const]), ...(item ? [] : ['item' as const])];
         if (needs.length) return out('needs_input', null, needs);
-        const d: PhoneDraft = { id: this.ports.newId(), ref: this.ref(st, 'd'), counterpartyId: cp.id, amount: amount!.value, vat: amount!.vat ?? call.vat, item, state: 'open', at: now };
+        const vat = amount!.vat ?? call.vat;
+        const twin = st.drafts.find((x) => turn.created.includes(x.ref) && x.state === 'open' && x.counterpartyId === cp.id && x.amount === amount!.value && (call.vat === null || x.vat === vat) && (call.item === null || x.item === item));
+        if (twin) return out('card_shown', twin.ref);
+        const d: PhoneDraft = { id: this.ports.newId(), ref: this.ref(st, 'd'), counterpartyId: cp.id, amount: amount!.value, vat, item, state: 'open', at: now };
         st.drafts.push(d);
         turn.created.push(d.ref);
         return out('card_shown', d.ref);

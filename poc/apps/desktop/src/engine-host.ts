@@ -56,6 +56,7 @@ export class EngineHost extends EventEmitter {
   private nextId = 1;
   private dead: string | null = null;
   private failReady: ((e: Error) => void) | null = null;
+  private closing: Promise<void> | null = null;
 
   constructor(opts: EngineHostOptions) {
     super();
@@ -237,7 +238,11 @@ export class EngineHost extends EventEmitter {
     if (!this.dead) this.browserPort?.postMessage(m);
   }
 
-  async shutdown(): Promise<void> {
+  shutdown(): Promise<void> {
+    return (this.closing ??= this.close());
+  }
+
+  private async close(): Promise<void> {
     const gone = this.dead ? Promise.resolve() : new Promise<void>((r) => this.engine.once('exit', () => r()));
     this.dead ??= 'shutdown';
     this.engine.kill();
