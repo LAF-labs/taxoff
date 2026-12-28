@@ -74,6 +74,8 @@ export interface DraftCard {
   vat: Vat | null;
   item: string | null;
   status: string;
+  /** 카드 묶음에서 화면에 적힌 줄 번호와 그 묶음. 열린 묶음이 둘이면 번호로 카드를 가릴 수 없어 쓰지 않는다 */
+  row?: { batch: string; no: number };
 }
 
 export interface DraftExtraValues {
@@ -550,11 +552,12 @@ export class AgentChat {
 
   private openCards(book: AgentCounterparty[]): Array<DraftCard & { name: string }> {
     const names = new Map(book.map((c) => [c.id, c.name]));
-    return this.ports.drafts
+    const open = this.ports.drafts
       .list()
       .filter((d) => OPEN_CARD.has(d.status) && names.has(d.counterpartyId))
-      .slice(-FRAME_MAX)
-      .map((d) => ({ ...d, name: names.get(d.counterpartyId)! }));
+      .slice(-FRAME_MAX);
+    const oneBatch = new Set(open.flatMap((d) => d.row?.batch ?? [])).size === 1;
+    return open.map(({ row, ...d }) => ({ ...d, ...(oneBatch && row ? { row } : {}), name: names.get(d.counterpartyId)! }));
   }
 
   private openAmends(book: AgentCounterparty[]): AmendDraft[] {
@@ -565,7 +568,8 @@ export class AgentChat {
     const book = this.ports.counterparties();
     const amends = this.openAmends(book).map((d) => ({ ref: this.cardRef(s, d.runId), counterpartyId: d.counterpartyId }));
     const certs = (this.ports.drafts.openCerts?.() ?? []).slice(-FRAME_MAX).map((d) => ({ ref: this.cardRef(s, d.runId), doc: d.doc }));
-    return { ...(amends.length ? { amends } : {}), ...(certs.length ? { certs } : {}), cards: this.openCards(book).map((d) => ({ ref: this.cardRef(s, d.runId), counterpartyId: d.counterpartyId, amount: d.amount !== null, won: d.amount, vat: d.vat, item: !!d.item, state: CARD_STATE[d.status]! })) };
+    const open = this.openCards(book);
+    return { ...(amends.length ? { amends } : {}), ...(certs.length ? { certs } : {}), cards: open.map((d) => ({ ref: this.cardRef(s, d.runId), counterpartyId: d.counterpartyId, amount: d.amount !== null, won: d.amount, ...(d.row ? { row: d.row.no } : {}), vat: d.vat, item: !!d.item, state: CARD_STATE[d.status]! })) };
   }
 
   private async checkedToday(cps: AgentCounterparty[]): Promise<AgentCounterparty[]> {
@@ -1178,7 +1182,7 @@ export class AgentChat {
     if (ask === 'which_card') {
       return this.openCards(book).map((d, i) => {
         const label = `${d.name}${d.amount !== null ? ` ${won(d.amount)}` : ''}`;
-        return { label, text: `${i + 1}번째 카드(${label})` };
+        return { label, text: `${d.row?.no ?? i + 1}번째 카드(${label})` };
       });
     }
     return [];

@@ -1,9 +1,9 @@
 import { amountRole, leavesOutAmount } from './amend-said.ts';
 import { PICKED } from './rules.ts';
 
-const VAT_NAMED = /부가(?! ?(?:서비스|상품|기능))|부과세|v\.?a\.?t|10 ?(?:%|프로|퍼센트) ?(?:포함|별도|붙|더)|(?<![가-힣])세[전후]|브이에이티|[텍택]스|세액|세금(?! ?계산서)|(?<![가-힣])세 ?(?:포함|별도|따로)|공급가|영세율|면세/iu;
-/** 무엇을 두고 한 말인지 없이 "포함", "별도", "따로"라고만 한 말("아니 포함으로", "30만원 별도"). 앞에 다른 물건이 오면("배송비 포함") 아니다 */
-const BARE_VAT = /(?:^|\][가-힣]*[ ,.(]*|(?:^|[ ,.])(?:아니|아냐|아뇨|아니야|아니요|네|예|응|어|그냥|그럼|그러면|그건|그거|그게|이거|이건|이게|저거|금액|가격|전부|모두|다)[은는이가도]?[ ,.]+)(?:포함|별도)/u;
+const VAT_NAMED = /부가(?! ?(?:서비스|상품|기능))|부과세|v\.?a\.?t|10 ?(?:%|프로|퍼센트) ?(?:포함|별도|붙|더)|(?<![가-힣])세[전후]|브이에이티|[텍택]스|세액|세금(?! ?계산서)|(?<![가-힣])세 ?(?:포함|별도|따로)|(?<![가-힣])부[포별](?=[함도]|으?로|[이예]|$|[^가-힣])|공급가|영세율|면세/iu;
+/** 무엇을 두고 한 말인지 없이 "포함", "별도", "따로"라고만 한 말("아니 포함으로", "30만원 별도", "끊어줘 포함으로"). 앞에 다른 물건이 오면("배송비 포함") 아니다 */
+const BARE_VAT = /(?:^|\][가-힣]*[ ,.(]*|(?:^|[ ,.(])(?:아니|아냐|아뇨|아니야|아니요|네|예|응|어|그냥|그럼|그러면|그건|그거|그게|이거|이건|이게|저거|금액|가격|전부|모두|다|[가-힣]*(?:줘요?|주세요|줄래요?|드려요|드립니다)|부탁[가-힣]*)[은는이가도]?[ ,.]+)(?:포함|별도)/u;
 const saidVat = (line: string): boolean => VAT_NAMED.test(line) || BARE_VAT.test(line.trim());
 
 /** 열린 카드의 부가세를 바꿔도 되는가. 사장님이 부가세를 말했거나 앱이 부가세나 금액을 물은 답일 때만이다(금액을 물을 때 부가세 포함인지도 함께 묻는다). 다른 칸을 물은 뒤면 그 앞의 말도 본다 */
@@ -25,5 +25,5 @@ export function rememberedVat(memory: string, isCp: (name: string) => boolean): 
 export function asksForAmount(lines: readonly string[], oneCard: boolean): boolean {
   const line = lines.at(-1) ?? '';
   if (!/\[AMT_\d+\]/.test(line)) return false;
-  return amountRole([line], []).diff || (oneCard && !/\?|얼마|받았|들어왔|입금/u.test(line) && leavesOutAmount(lines, false, { now: null, valueOf: () => null }));
+  return amountRole([line], []).diff || (oneCard && !/\?|얼마|받았|들어왔|입금/u.test(line) && leavesOutAmount(lines, null, { now: null, valueOf: () => null, row: null, mine: () => null }));
 }
