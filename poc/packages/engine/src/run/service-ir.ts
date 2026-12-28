@@ -943,7 +943,12 @@ export class IrRun {
           const r = await gateBaseline(g, signal);
           if (!i.beforeFiling || !(r.ok || r.code === PORTAL_EXISTING)) return r;
           const more = await i.beforeFiling(page, enforcer, AbortSignal.any([signal, this.stopAbort.signal]));
-          return more.ok ? r : more;
+          if (!more.ok) return more;
+          if (!r.ok) {
+            elsewhere = false;
+            nothingByHand();
+          }
+          return { ok: true };
         },
       }),
       baselineAfterApproval: !!i.issuedElsewhere,

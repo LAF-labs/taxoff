@@ -19,7 +19,7 @@ import { type AddressTurn, CERT_CARDS, type CertAddress, certBusinessKey, certBy
 import { certByYear, readCertPaper, type CertPaperPort, type FiledBy } from './run/cert-paper.ts';
 import type { HumanPort } from './run/controller.ts';
 import type { SimpleAuthIdentity } from '@sax/platform';
-import { amendStates } from './amend-state.ts';
+import { amendStates, amendmentOf } from './amend-state.ts';
 import { amendedOnHometax, readSaleList, type AmendedOriginal } from './run/amend-check.ts';
 import type { ActResult } from './core/page.ts';
 import { ratePolicyFrom, runSignalDict, type RunEnforcer } from './enforcer.ts';
@@ -430,6 +430,8 @@ export class RunService extends EventEmitter {
     const cp = this.d.data.counterparties.get(String(o.counterpartyId));
     if (!cp) throw new RunEnd('failed', 'counterparty_missing');
     const repo = new AmendRepo(this.d.db);
+    const from = amendmentOf(this.d.db, o.approvalNo);
+    if (from && !from.reissued) throw new RunEnd('failed', 'amend.not_amendable');
     const state = amendStates(this.d.db).get(o.approvalNo) ?? null;
     const original: AmendOriginal = {
       approvalNo: o.approvalNo, issueDate: o.issueDate, issuedOn: o.issuedOn ?? null, counterpartBizNo: cp.bizNo, counterpartName: cp.name, item: String(o.item ?? ''),
@@ -474,7 +476,7 @@ export class RunService extends EventEmitter {
       if (!rehearsal) repo.finish(p.runId, 'failed', null);
       throw e;
     }
-    a.amend = { what, originalApprovalNo: o.approvalNo, original: { approvalNo: o.approvalNo, issueDate: o.issueDate, bizNo: cp.bizNo, supply: o.supply, tax: o.tax, adjusted: state?.adjusted ?? { supply: 0, tax: 0 } }, extra, sheet: { counterpartyId: cp.id, supply: main.supply, tax: main.tax, issueDate: main.issueDate, item: inputs.items[0]!.name, amendOf: o.approvalNo } };
+    a.amend = { what, originalApprovalNo: o.approvalNo, original: { approvalNo: o.approvalNo, issueDate: o.issueDate, bizNo: cp.bizNo, supply: o.supply, tax: o.tax, amendOf: from?.of ?? null, adjusted: state?.adjusted ?? { supply: 0, tax: 0 } }, extra, sheet: { counterpartyId: cp.id, supply: main.supply, tax: main.tax, issueDate: main.issueDate, item: inputs.items[0]!.name, amendOf: o.approvalNo } };
     void this.execute(a, inputs, profile);
     return { runId: p.runId, intentId };
   }
@@ -996,7 +998,7 @@ export class RunService extends EventEmitter {
           recipientEmailHmac: h01.counterpartEmail ? this.hmac('email', canonicalEmail(h01.counterpartEmail)) : null,
           businessKey: businessKey(h01),
         };
-        const h = this.ledger.history({ ...history, intentId: a.intentId });
+        const h = this.ledger.history({ ...history, intentId: a.intentId, ...(a.amend ? { amends: a.amend.originalApprovalNo } : {}) });
         const reserved: GateField[] = [{ fieldKey: '$first.bizNo', value: String(h.firstBizNo) }, { fieldKey: '$first.email', value: String(h.firstEmail) }];
         // 일괄발급 줄(ADR-063)도 같은 사업 키로 본다. 일괄 줄의 running은 결과를 아직 모르는 것이라 in_doubt로 보인다.
         const dupStates = [...h.businessKeyStates, ...new BulkRepo(this.d.db).states(history.businessKey).map((st) => (st === 'running' ? 'in_doubt' : st))];

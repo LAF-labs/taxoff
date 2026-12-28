@@ -29,6 +29,8 @@ import type { Vat } from './tables.ts';
 /** 말에서 읽은 수정 값. delta면 금액은 줄이거나 늘린 만큼이고, 아니면 고친 뒤의 값이다. unclear면 금액을 말했는데 무슨 뜻인지 몰라 채우지 않는다. */
 export interface AmendSaid {
   issueDate?: string;
+  /** issueDate를 작성일로 하라고 분명히 말했다 */
+  dateTo?: true;
   supply?: number;
   tax?: number;
   item?: string;
@@ -48,6 +50,28 @@ export function amendSaidMoney(amount: number, read: AmendAmountSaid, fallback: 
   if (read.means === 'unclear') return { unclear: true, ...repeated };
   const v = splitVat(amount, read.vat ?? fallback);
   return { supply: v.supply, tax: v.tax, ...(read.means === 'new' ? {} : { delta: read.means }), ...(read.vat ? {} : { bare: amount }), ...repeated };
+}
+
+/** 말한 날짜가 그날 끊은 계산서를 부른 것일 수 있으면 작성일로 쓰지 않는다. */
+export function settleDay(rows: readonly { issueDate?: string | null; issuedOn?: string | null; date?: string }[], said: AmendSaid): AmendSaid {
+  const { issueDate, ...rest } = said;
+  return issueDate && !said.dateTo && rows.some((r) => [r.issueDate, r.issuedOn, r.date].includes(issueDate)) ? rest : said;
+}
+
+/**
+ * 고치거나 취소할 수 있는 장인가. 수정분은 잘못 적음으로 새로 끊은 계산서만이고, 취소분과 금액만 바꾼 장은 아니다.
+ * rows에 당초분이 없거나 어느 장이 새 계산서인지 하나로 정해지지 않으면 아니다.
+ */
+export function amendable(x: AmendRow, rows: readonly AmendRow[]): boolean {
+  if (typeof x.supply !== 'number' || x.supply <= 0) return false;
+  if (!x.amendOf) return true;
+  return rows.some((r) => r.approvalNo === x.amendOf && r.amend?.replaced) && new Set(rows.filter((r) => r.amendOf === x.amendOf && (r.supply ?? 0) > 0).map((r) => r.approvalNo)).size === 1;
+}
+interface AmendRow {
+  approvalNo?: string | null;
+  amendOf?: string | null;
+  supply?: number | null;
+  amend?: { replaced: boolean } | null;
 }
 
 export interface AmendSource extends AmendOriginal {
@@ -172,7 +196,7 @@ const withView = (c: Omit<AmendCard, 'view'>): AmendCard => ({ ...c, view: viewO
 export function amendCardNew(originals: readonly AmendSource[], said: AmendSaid, today: string): AmendCard {
   const os = originals.slice(0, MAX_ORIGINALS);
   if (!os.length) throw new Error('amend.not_amendable');
-  return withView({ originals: os, pick: os.length === 1 ? 0 : pickIssued(os, said.issued), what: null, values: null, said, today });
+  return withView({ originals: os, pick: os.length === 1 ? 0 : pickIssued(os, said.issued), what: null, values: null, said: settleDay(originals, said), today });
 }
 
 /**
@@ -244,7 +268,8 @@ function moneyMoved(card: AmendCard, today: string): boolean {
  * 이미 띄운 카드에 새로 말한 값을 더한다("금액만 120만"). 고른 계산서와 사유, 카드에서 고친 다른 값은 그대로다.
  * 금액을 말했는데 채울 수 없으면 앞서 채운 금액을 남기지 않고 지금 금액으로 되돌려 사장님이 넣게 한다.
  */
-export function amendCardSay(was: AmendCard, heard: AmendSaid, today: string = was.today): AmendCard {
+export function amendCardSay(was: AmendCard, words: AmendSaid, today: string = was.today): AmendCard {
+  const heard = settleDay(was.originals, words);
   const pick = pickIssued(was.originals, heard.issued);
   const card = pick === null || pick === was.pick ? was : amendCardUpdate(was, { pick }, today);
   const others: AmendSaid = { ...(heard.issueDate ? { issueDate: heard.issueDate } : {}), ...(heard.item ? { item: heard.item } : {}) };

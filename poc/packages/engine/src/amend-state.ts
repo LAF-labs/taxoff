@@ -32,6 +32,19 @@ export function foldSheets(original: Sheet | null, sheets: readonly Sheet[], fro
   return out;
 }
 
+/** 이 계산서가 수정분이면 그 당초 승인번호. reissued는 잘못 적음으로 새로 끊은 계산서다. 그것만 다시 고치거나 취소한다 */
+export function amendmentOf(db: Db, approvalNo: string): { of: string; reissued: boolean } | null {
+  const no = portalApprovalNo(approvalNo);
+  const mine = new AmendRepo(db).all().find((a) => a.approvalNo && portalApprovalNo(a.approvalNo) === no);
+  if (mine) return { of: mine.originalApprovalNo, reissued: mine.state === 'committed' && mine.blockKey === 'replace' };
+  const rows = db.prepare(`SELECT approval_no AS no, amend_of AS amendOf, supply FROM receivables WHERE kind = 'sale' AND amend_of IS NOT NULL AND approval_no IS NOT NULL`).all() as Array<{ no: string; amendOf: string; supply: number | null }>;
+  const amendOf = rows.find((r) => portalApprovalNo(r.no) === no)?.amendOf;
+  if (!amendOf) return null;
+  const of = portalApprovalNo(amendOf);
+  const positive = rows.filter((r) => portalApprovalNo(r.amendOf) === of && (r.supply ?? 0) > 0).map((r) => portalApprovalNo(r.no));
+  return { of, reissued: amendStates(db).get(of)?.replaced === true && positive.length === 1 && positive[0] === no };
+}
+
 /** 당초 승인번호별 수정 상태: 앱에서 낸 것과, 받은 홈택스 목록에 있는 앱 밖에서 낸 것 */
 export function amendStates(db: Db): Map<string, RunHistoryAmend> {
   const out = new Map<string, RunHistoryAmend>();

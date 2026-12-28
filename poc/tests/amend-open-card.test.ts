@@ -1,4 +1,4 @@
-import { amendAmountSaid } from '@sax/chat-core';
+import { amendAmountSaid, kstDate } from '@sax/chat-core';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
@@ -54,7 +54,7 @@ after(async () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-interface Issued { cp: number; at: string; no: string; supply: number; tax: number; amend?: object }
+interface Issued { cp: number; at: string; no: string; supply: number; tax: number; amend?: object; amendOf?: string }
 function app(issuedOn: [string, string] = ['2026-12-07', '2026-12-01'], today: Issued[] = [], outside: object[] = [], sole = false) {
   const engine = new ChatAgent(db, { model: gatewayChatAgentModel(new Egress({ env: {}, testOrigins: { gateway: mock.origin }, gateway: { auth: { headers: async () => ({ authorization: 'DPoP device-token', dpop: 'proof' }) }, bundles: catalog.allowEntries() } })), now: () => NOW, closeOnCards: true });
   const host = Object.assign(new EventEmitter(), { rpc: async () => ({}) });
@@ -63,7 +63,7 @@ function app(issuedOn: [string, string] = ['2026-12-07', '2026-12-01'], today: I
     ...today,
     { cp: 0, at: '2026-12-07', no: '20261207-41000012-00000001', supply: 100, tax: 10 },
     { cp: 1, at: '2026-12-01', no: '20261201-41000012-00000002', supply: 500_000, tax: 50_000 },
-  ].map((x) => ({ playbookId: 'hometax.invoice.issue', approvalNo: x.no, counterpartyId: cps[x.cp]!.id, counterpartyName: cps[x.cp]!.name, supply: x.supply, tax: x.tax, issueDate: x.at, item: '용역', startedAt: `${today.includes(x) ? x.at : issuedOn[x.cp]}T01:00:00Z`, finishedAt: `${today.includes(x) ? x.at : issuedOn[x.cp]}T01:05:00Z`, amend: (x as Issued).amend ?? null }));
+  ].map((x) => ({ playbookId: 'hometax.invoice.issue', approvalNo: x.no, counterpartyId: cps[x.cp]!.id, counterpartyName: cps[x.cp]!.name, supply: x.supply, tax: x.tax, issueDate: x.at, item: '용역', startedAt: `${today.includes(x) ? x.at : issuedOn[x.cp]}T01:00:00Z`, finishedAt: `${today.includes(x) ? x.at : issuedOn[x.cp]}T01:05:00Z`, amend: (x as Issued).amend ?? null, amendOf: (x as Issued).amendOf ?? null }));
   const chat = new AgentChat(agentPorts({
     rpc: async (m, p) => (m === 'chat.step' ? engine.step(p as unknown as StepParams) : { rows: issued, complete: true }),
     route: false,
@@ -220,6 +220,37 @@ it('어느 계산서인지 모르면 목록을 보이고, 고른 뒤에도 말�
   assert.equal(seen(t)[0]!.stage, 'which');
   t.runs.updateAmend(t.cards()[0]!.id, { pick: 1 });
   assert.equal(t.runs.updateAmend(t.cards()[0]!.id, { what: 'wrong_entry' }).amend!.values!.supply, 90);
+});
+
+it('계산서를 부른 날짜는 작성일이 되지 않고, 거래가 취소된 날이나 작성일로 하라고 말한 날은 작성일이 된다', async () => {
+  const dated = async (text: string, day: string, what: string, off = 0) => {
+    const t = app(undefined, [{ cp: 0, at: '2026-12-10', no: '20261210-41000012-00000007', supply: 100, tax: 10 }]);
+    await t.say(text, (b) => amend({ counterparty: name1(b), amount: amt(b), date_month_offset: off, date_day: day }));
+    const card = t.cards()[0]!;
+    if (card.amend!.pick === null) t.runs.updateAmend(card.id, { pick: 0 });
+    const v = t.runs.updateAmend(card.id, { what }).amend!;
+    return [v.view.original!.date, v.values!.issueDate];
+  };
+  for (const text of ['가람유통 12월 10일 110원 계산서 거래가 취소됐어', '가람유통 12월 10일 세금계산서 거래가 취소됐어', '가람유통 12월 10일에 거래가 취소됐어', '12월 10일 가람유통 계산서 취소해줘']) assert.deepEqual(await dated(text, '10', 'deal_cancelled'), ['2026-12-10', kstDate(Date.now())], text);
+  assert.deepEqual(await dated('가람유통 12월 10일 110원 계산서 잘못 적었어', '10', 'wrong_entry'), ['2026-12-10', '2026-12-10']);
+  assert.deepEqual(await dated('가람유통 계약이 12월 15일에 깨졌어 취소해줘', '15', 'deal_cancelled'), ['2026-12-10', '2026-12-15']);
+  for (const text of ['가람유통 계산서 작성일을 12월 7일로 바꿔줘', '가람유통 계산서 취소해줘 작성일은 12월 7일']) assert.equal((await dated(text, '7', 'deal_cancelled'))[1], '2026-12-07', text);
+});
+
+it('잘못 적어 새로 끊은 계산서는 다시 고를 수 있다. 취소분, 금액만 바꾼 장, 이미 취소한 것은 고를 수 없다', async () => {
+  const state = (o: object) => ({ adjusted: { supply: 0, tax: 0 }, cancelled: false, replaced: false, unconfirmed: false, ...o });
+  const old: Issued = { cp: 0, at: '2026-12-10', no: '20261210-41000012-00000007', supply: 90, tax: 8, amend: state({ replaced: true }) };
+  const again: Issued = { cp: 0, at: '2026-12-23', no: '20261223-41000012-00000008', supply: 100, tax: 9, amendOf: old.no };
+  const shown = async (rows: Issued[]) => {
+    const t = app(undefined, rows);
+    await t.say('가람유통 계산서 취소해줘', (b) => amend({ counterparty: name1(b) }));
+    return seen(t).map((c) => c.no);
+  };
+  assert.deepEqual(await shown([again, old]), ['81']);
+  assert.deepEqual(await shown([{ ...again, amend: state({ cancelled: true }) }, old]), ['1']);
+  assert.deepEqual(await shown([{ ...again, supply: -100, tax: -9 }, old]), ['1']);
+  assert.deepEqual(await shown([again, { ...old, amend: state({ adjusted: { supply: 100, tax: 9 } }) }]), ['71']);
+  assert.deepEqual(await shown([again, { ...old, cp: 1 }]), ['81'], '거래처를 고쳐 새로 끊은 것');
 });
 
 const localTaxStopped = (t: ReturnType<typeof app>) => {

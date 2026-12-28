@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { Db } from '@sax/db';
+import { AmendRepo, type Db } from '@sax/db';
+import { businessKey } from '../packages/engine/src/h01/playbook.ts';
 import { realDryRun, AMEND_ORIGINAL, dropButton, type Outcome, type Scenario } from './h01-real-dryrun.ts';
 import { kstToday, type FakeInvoice } from './hometax-fake.ts';
 
@@ -25,6 +26,41 @@ describe('수정세금계산서: 발급 직전에 홈택스 목록을 다시 읽
   ] as const) {
     it(`${name} 발급하지 않는다`, async () => blocked(await realDryRun({ loggedIn: true, listed: [...listed], amend: { what: 'deal_cancelled' } }), code));
   }
+
+  it('같은 거래처에 같은 금액, 같은 날짜로 다른 계산서를 이미 취소했어도 이미 발급됐다고 하지 않는다. 앱에서 취소한 것도 홈택스에서 직접 취소한 것도 같다', async () => {
+    const other = '20261117-10000001-00000002';
+    const o = await realDryRun({
+      loggedIn: true, listed: [{ ...byHand(-3_630_000), amendOf: other }, { ...byHand(-3_630_000, 2), amendOf: '20261117-10000001-00000003' }],
+      amend: { what: 'deal_cancelled', prior: (db) => {
+        const repo = new AmendRepo(db);
+        repo.open({ runId: 'r0', intentId: 'i0', originalApprovalNo: other, what: 'deal_cancelled', blockKey: 'full_cancel', issueDate: kstToday(), supply: -3_300_000, tax: -330_000, item: '유지보수', cpBizNo: '2148651233' });
+        repo.finish('r0', 'committed', byHand(-3_630_000).etan);
+        const key = businessKey({ supplierBizNo: '1234567891', counterpartBizNo: '2148651233', supplyAmount: '-3300000', taxAmount: '-330000', issueDate: kstToday(), itemName: '유지보수' } as never);
+        const row = { intentId: 'i0', stepId: 's21', runId: 'r0', businessKey: key, playbookId: 'hometax.invoice.amend', inputsHash: 'h', packageDigest: 'p', actionHash: 'a', deviceId: 'd', cpBizNoHmac: 'c', recipientEmailHmac: null, issueKey: null };
+        db.prepare(`INSERT INTO irreversible_log (intent_id, step_id, attempt, run_id, business_key, playbook_id, inputs_hash, package_digest, action_hash, state, armed_at, device_id, cp_biz_no_hmac, verify_ref)
+          VALUES (@intentId, @stepId, 1, @runId, @businessKey, @playbookId, @inputsHash, @packageDigest, @actionHash, 'committed', '2026-12-01T00:00:00.000Z', @deviceId, @cpBizNoHmac, '20261201-10000077-00000071')`).run(row);
+      } },
+    });
+    assert.deepEqual([o.end?.status, o.dup], ['success', [null]], show(o));
+  });
+
+  it('잘못 적어 새로 끊은 계산서는 다시 취소한다. 금액만 바꾼 장은 시작하지 않는다', async () => {
+    const parent: FakeInvoice = { ...AMEND_ORIGINAL, etan: '20261117-10000001-00000009', totaAmtStr: '1,100,000', sumSplCftStr: '1,000,000', sumTxamtStr: '100,000' };
+    const again = (blockKey: 'replace' | null, listedOf = parent.etan) => realDryRun({
+      loggedIn: true, listed: [parent, { ...byHand(-1_100_000), amendOf: parent.etan }],
+      amend: { what: 'deal_cancelled', original: { amendOf: listedOf }, prior: (db) => {
+        const repo = new AmendRepo(db);
+        repo.open({ runId: 'r0', intentId: 'i0', originalApprovalNo: parent.etan, what: blockKey ? 'wrong_entry' : 'amount_changed', blockKey, issueDate: kstToday(), supply: 3_300_000, tax: 330_000, item: '유지보수', cpBizNo: '2148651233' });
+        repo.finish('r0', 'committed', AMEND_ORIGINAL.etan);
+      } },
+    });
+    const o = await again('replace');
+    assert.equal(o.end?.status, 'success', show(o));
+    assert.deepEqual(o.fx.state.invoices.filter((i) => i.amendOf === AMEND_ORIGINAL.etan).map((i) => i.totaAmtStr), ['-3,630,000']);
+    await assert.rejects(again(null), /amend\.not_amendable/);
+    blockedLink(await again('replace', '20261117-10000001-00000008'));
+  });
+  const blockedLink = (o: Outcome) => assert.deepEqual([o.end?.code, commits(o)], ['assert.original_mismatch', []], show(o));
 
   it('승인 카드를 띄워 둔 사이 홈택스에서 취소했으면 승인해도 발급하지 않는다', async () => {
     const o = await realDryRun({ loggedIn: true, amend: { what: 'deal_cancelled' }, onGate: (fx) => void fx.state.invoices.push(byHand(-3_630_000)) });
