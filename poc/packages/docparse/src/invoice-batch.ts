@@ -155,7 +155,7 @@ function totalRowOf(row: Cell[], columns: InvoiceColumn[]): 'total' | 'unclear' 
 const UNIT = /^(?:금액|화폐)?[:=]?(?:단위[:=]?)?1?(천|만|백만)?원$|^(?:단위[:=]?)?(천|만|백만)$/;
 const MAYBE_UNIT = /(?<![\d십백천만억])(?:1(?:0*,?000)+|1?[십백천만억千萬]+)(?:원|₩|단위|$)|단위.*(?:[십백천만억千萬]|000)(?:원|(?![가-힣]))/;
 /** 금액 단위로 아는 말도 수량 단위로 아는 말도 아닌 "단위: K", "단위: USD" */
-const OTHER_UNIT = /^(?:금액|화폐)?단위[:=]?(?!(?:원화?|krw|won|[₩\\]|개|ea|박스|box|kg|g|톤|장|매|병|통|대|set|세트|m|㎡|평|명|건|식|시간|일|월|개월)$)(?![십백천만억\d]).+$/i;
+const OTHER_UNIT = /^(?:금액|화폐)?단위[:=]?(?![:=])(?!(?:원화?|krw|won|[₩\\]|개|ea|박스|box|kg|g|톤|장|매|병|통|대|set|세트|m|㎡|평|명|건|식|시간|일|월|개월)$)(?![십백천만억\d]).+$/i;
 /** 표 밖이나 칸 하나에 적은 "모든 금액은 천원입니다", "천원", "x1,000" */
 const UNIT_NOTE = /(?:^|[^\d가-힣,.]|[은는액위])(?:1 ?)?[십백천만억]+ ?원(?:임|입니다|기준|[^가-힣]|$)(?! ?(?:미만|이하|이상))|^\P{L}*[x×*] ?1,?000\P{L}*$/iu;
 const UNIT_CELL = /^(?:단위:?)?(?:1?[십백천만억]+원?|k|[x×*]1,?000원?)$/i;
@@ -300,6 +300,7 @@ const NOT_SALE_HEAD = /입금|수금|미수|잔액|잔금|선금|선수금|계�
 const BUYER_HEAD = /^(?:이름|성함|거래선|발주처|주문처|매장|점포|업소|학원|식당|가게)명?$/;
 /** 금액이 따로 적혀 있으면 금액과 헷갈리지 않는 수의 머리글. 단가만 있으면 곱할 수인지 모르므로 묻는다 */
 const COUNT_HEAD = /^(?:[개갯매건명]수|인원|시간|[횟일]수|개월수?|회차|차수|박스|box|ea|kg|중량|무게|면적|평수|용량|세율)$/i;
+const feeHead = (row: Cell[], header: string) => FEE_HEAD.test(bareHead(header)) && !row.some((c) => COUNT_HEAD.test(bareHead(cellText(c))));
 /** 월과 일을 따로 적은 칸 */
 const DAY_HEAD = /^(?:년도?|연도|월|일)$/;
 /** 구분 칸에 적는 판 줄의 말. 이 밖의 말("입금", "반품")은 묻는다 */
@@ -413,10 +414,13 @@ function inferColumns(given: SheetOutput, today: string): Found | null {
     const put = (role: InvoiceRole, index: number | undefined) => {
       if (index !== undefined && index >= 0) columns.push({ role, index, header: '' });
     };
+    const first = sheet.rows.findIndex((row) => row.filter((c) => cellText(c).trim()).length > 1 && (row.includes(UNREAD) || nums.some((i) => /\d/.test(cellText(row[i] ?? null)))));
+    const named = texts.slice(1).find((i) => PLAIN_HEADER.item!.test(compact(cellText(sheet.rows[first - 1]?.[i] ?? null))));
+    const item = named ?? texts[1];
     put('biz_no', idx('biz')[0]);
     put('name', texts[0]);
-    put('item', texts[1]);
-    put('memo', texts[2]);
+    put('item', item);
+    put('memo', texts.slice(1).find((i) => i !== item));
     put('date', idx('date')[0] ?? sparseDate);
     put('email', idx('email')[0]);
     const val = (r: Cell[], i: number) => parseAmountKo(r[i]);
@@ -482,14 +486,12 @@ function inferColumns(given: SheetOutput, today: string): Found | null {
     };
     const otherMayBeMoney = only !== undefined && kind.some((_, i) => i !== only && rows.some((r) => rivals(r, i)));
     if (!done && !otherMayBeMoney && big.length === 1 && (nums.length === 1 || small.length === nums.length - 1)) put('amount', big[0]);
-    const first = sheet.rows.findIndex((row) => row.filter((c) => cellText(c).trim()).length > 1 && (row.includes(UNREAD) || nums.some((i) => /\d/.test(cellText(row[i] ?? null)))));
     const money = Math.min(...columns.filter((c) => MONEY_ROLES.includes(c.role)).map((c) => c.index));
     const words = (i: number) => new Set(rows.map((r) => cellText(r[i]).trim()).filter(Boolean));
     const foreign = (i: number) => ![...words(i)].some((w) => /[가-힣]/.test(w));
-    const item = texts[1];
     const besideBiz = texts.filter((i) => Math.abs(i - (idx('biz')[0] ?? -9)) === 1);
     const nameUnclear = besideBiz.length > 0 && !besideBiz.includes(texts[0]!);
-    const itemUnclear = nameUnclear || (item !== undefined && texts.slice(2).some((i) => i < money || item > money || (rows.length > 2 && foreign(item) && !foreign(i))));
+    const itemUnclear = nameUnclear || (named === undefined && item !== undefined && texts.slice(2).some((i) => i < money || item > money || (rows.length > 2 && foreign(item) && !foreign(i))));
     return { sheet, headerRow: first - 1, columns: columns.filter((c) => !(itemUnclear && c.role === 'item') && !(nameUnclear && c.role === 'name')), lineCols: [], head: sheet.rows[first - 1] ?? [], upper: [], inferred: true, itemUnclear, amountUnclear: nums.length === 1 && !mostlyLarge.length };
   }
   return null;
@@ -654,12 +656,12 @@ export function parseInvoiceBatch(out: SheetOutput, opts: InvoiceBatchOptions): 
       const role = headerRule(said(i))?.role;
       return role !== undefined && role !== 'own' && roles.includes(role) && knownHead({ role, index: 0, header: said(i) });
     };
-    const fee = !row.some((c) => COUNT_HEAD.test(bareHead(cellText(c)))) && (!said(col('vat')) || known(col('vat'), ['vat']));
-    const sold = (i: number) => SALE_MONEY.test(bareHead(said(i))) || (fee && FEE_HEAD.test(bareHead(said(i)))) || known(i, ['vat', 'unit_price', 'qty']);
+    const fee = !said(col('vat')) || known(col('vat'), ['vat']);
+    const sold = (i: number) => SALE_MONEY.test(bareHead(said(i))) || (fee && feeHead(row, said(i))) || known(i, ['vat', 'unit_price', 'qty']);
     const buyer = [col('name'), col('biz_no')].some((i) => said(i) && (BUYER_HEAD.test(compact(said(i))) || known(i, ['name', 'biz_no'])));
     return moneyCols.some((i) => said(i)) && !(buyer && moneyCols.every((i) => !said(i) || sold(i)));
   });
-  const strange = sheetUnclear || (!m && (found.inferred ? headUnread : perUnit || columns.some((c) => !knownHead(c) && !(c.role === 'amount' && columns.some((x) => ['supply', 'total', 'unit_price'].includes(x.role))))));
+  const strange = sheetUnclear || (!m && (found.inferred ? headUnread : perUnit || columns.some((c) => !knownHead(c) && !(['supply', 'total'].includes(c.role) && feeHead(head, c.header) && !columns.some((x) => ['amount', 'unit_price', 'qty'].includes(x.role))) && !(c.role === 'amount' && columns.some((x) => ['supply', 'total', 'unit_price'].includes(x.role))))));
   /** 1, 2, 3으로 이어지는 순번 칸 */
   const rowNumbers = (i: number) => {
     const seen = sheet.rows.slice(headerRow + 1).filter((row) => !row.some(isTotalWord)).flatMap((row) => parseAmountKo(row[i]) ?? []);
