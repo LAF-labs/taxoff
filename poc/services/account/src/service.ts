@@ -443,11 +443,8 @@ export class AccountService {
       return { deleteAfter: Number(a.delete_after) };
     }
     const sub = await this.db.one<{ pg_customer_ref: string; status: string }>('SELECT pg_customer_ref, status FROM subscriptions WHERE account_id = $1', [accountId]);
-    if (sub && sub.status !== 'canceled') {
-      await this.d.payments.cancel(sub.pg_customer_ref);
-      await this.db.run("UPDATE subscriptions SET status = 'canceled' WHERE account_id = $1", [accountId]);
-    }
-    if (sub) await this.db.run('UPDATE subscriptions SET billing_key_sealed = NULL, next_charge_at = NULL WHERE account_id = $1', [accountId]);
+    if (sub && sub.status !== 'canceled') await this.d.payments.cancel(sub.pg_customer_ref);
+    if (sub) await this.db.run("UPDATE subscriptions SET status = 'canceled', billing_key_sealed = NULL, next_charge_at = NULL WHERE account_id = $1", [accountId]);
     await this.notify(accountId, 'account_delete_pending');
     return { deleteAfter: after };
   }
@@ -546,11 +543,13 @@ export class AccountService {
 
   async billingCardPage(ref: string, nonce: string): Promise<{ status: number; html: string }> {
     const b = this.billingOrFail();
-    const sub = REF_RE.test(ref) ? await this.cardSub(ref) : undefined;
-    if (!sub || (sub.status !== 'pending' && sub.status !== 'past_due'))
-      return { status: 404, html: this.resultPage('결제 창이 만료됐어요', '앱에서 구독하기를 다시 눌러 주세요.', nonce) };
-    if (!(await this.settleCharges(sub.account_id))) return this.chargeOpenPage(nonce);
-    if ((await this.cardSub(ref))?.status === 'active') return this.subscribedPage(nonce);
+    const expired = () => ({ status: 404, html: this.resultPage('결제 창이 만료됐어요', '앱에서 구독하기를 다시 눌러 주세요.', nonce) });
+    const before = REF_RE.test(ref) ? await this.cardSub(ref) : undefined;
+    if (!before || (before.status !== 'pending' && before.status !== 'past_due')) return expired();
+    if (!(await this.settleCharges(before.account_id))) return this.chargeOpenPage(nonce);
+    const sub = await this.cardSub(ref);
+    if (!sub || sub.status === 'canceled') return expired();
+    if (sub.status === 'active') return this.subscribedPage(nonce);
     const base = `${this.d.publicOrigin}/v1/billing/card`;
     const ent = sub.status === 'pending' ? await this.entitlement(sub.account_id) : null;
     const trialEndsAt = ent?.state === 'trial' && ent.until !== null ? ent.until : undefined;
@@ -688,7 +687,7 @@ export class AccountService {
     await this.db.tx(async (q) => {
       if (!(await q.run("UPDATE payments SET status = 'failed' WHERE order_id = $1 AND status = 'charging' AND at = $2", [orderId, at]))) return;
       this.d.onEvent?.(`account.billing_charge_declined.${code}`);
-      const s = await q.one<{ status: string; charge_attempts: number }>(`SELECT status, charge_attempts FROM subscriptions WHERE pg_customer_ref = $1 AND renew_at = $2 AND billing_key_sealed IS NOT NULL${q.forUpdate}`, [cus, parseInt(start!, 36)]);
+      const s = await q.one<{ status: string; charge_attempts: number }>(`SELECT status, charge_attempts FROM subscriptions WHERE pg_customer_ref = $1 AND renew_at = $2 AND status <> 'canceled'${q.forUpdate}`, [cus, parseInt(start!, 36)]);
       if (!s) return;
       const failed = Number(s.charge_attempts) + 1;
       if (s.status === 'pending') {

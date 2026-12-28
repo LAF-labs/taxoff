@@ -181,6 +181,13 @@ describe('카드 정기결제(빌링키 PG)', () => {
     await e.svc.runCharges(Infinity);
     assert.equal((await st(e, ref2)).status, 'active');
     assert.notEqual(e.pg.charges[2]!.orderId, e.pg.charges[3]!.orderId);
+
+    e.clock.t = ((await st(e, ref2)).renewAt as number) + 1;
+    e.pg.next.push(...['LIMIT', 'LIMIT', 'network'].map((code) => ({ ok: false as const, uncertain: code === 'network', code })));
+    for (let i = 0; i < 3; i++, e.clock.advance(BILLING.retryAfterMs)) await e.svc.runCharges(Infinity);
+    e.pg.nextLookup.push({ state: 'declined', code: 'ABORTED' });
+    assert.equal((await e.svc.billingCardPage(ref2, 'n')).status, 404);
+    assert.equal((await st(e, ref2)).status, 'canceled');
   });
 
   it('답을 못 받은 결제는 해지한 뒤에도 주문번호로 물어 기록에 남기고 환불할 수 있다', async () => {
