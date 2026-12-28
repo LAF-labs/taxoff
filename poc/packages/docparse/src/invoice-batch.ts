@@ -153,7 +153,8 @@ function totalRowOf(row: Cell[], columns: InvoiceColumn[]): 'total' | 'unclear' 
 /** 표 위에 적은 "단위: 천원", "(금액 단위 만원)". "결제단위 만원 이상", "단위: 만원 절사"는 아니다 */
 const UNIT_LABEL = /(?:단위 ?:|(?:^|[ ([])단위) ?(천|만|백만) ?원(?! ?(?:이상|이하|미만|초과|절사|버림|올림|반올림))/;
 
-const unitOf = (header: string, above: string | undefined): string | undefined => /(천|만|백만)원/.exec(compact(header))?.[1] ?? (/[([]원[,)\]]|원$/.test(normText(header).replace(/ /g, '')) ? undefined : above);
+/** 숫자 뒤의 "50만원"은 단위가 아니라 금액이다 */
+const unitOf = (header: string, above: string | undefined): string | undefined => /(?<![\d십백천만억])(천|만|백만)원/.exec(compact(header))?.[1] ?? (/[([]원[,)\]]|원$/.test(normText(header).replace(/ /g, '')) ? undefined : above);
 
 const UNITS: Record<string, number> = { 십: 10, 백: 1e2, 천: 1e3, 만: 1e4, 억: 1e8 };
 
@@ -276,7 +277,7 @@ function twoLines(row: Cell[], under: Cell[]): { row: Cell[]; upper: Cell[] } {
     return top === i || cellText(under[top]) ? top : -1;
   };
   const upper = width.map((i) => row[groupOf(i)] ?? null);
-  const alone = (i: number) => !width.some((k) => groupOf(k) === groupOf(i) && ['supply', 'vat', 'total'].includes(role(k) ?? ''));
+  const alone = (i: number) => !width.some((k) => groupOf(k) === groupOf(i) && ['supply', 'total'].includes(role(k) ?? ''));
   const joined = (i: number) => (role(i) === 'amount' && alone(i) && /포함|별도|제외|세전/.test(cellText(upper[i])) ? `${cellText(upper[i])} ${cellText(under[i])}` : under[i]!);
   return { row: width.map((i) => (cellText(under[i]) ? joined(i) : (row[i] ?? null))), upper };
 }
@@ -439,7 +440,8 @@ export function parseInvoiceBatch(out: SheetOutput, opts: InvoiceBatchOptions): 
       const headerRow = auto && !auto.inferred ? Math.max(auto.headerRow, m.headerRow) : m.headerRow;
       const known = auto?.headerRow === headerRow && !auto.inferred ? auto : null;
       const head = known?.head ?? sheet.rows[headerRow] ?? [];
-      const columns = INVOICE_ROLES.filter((r) => Number.isInteger(m.columns[r])).map((r) => ({ role: r, index: m.columns[r]!, header: cellText(head[m.columns[r]!] ?? null).slice(0, 80) }));
+      const pickedBizNo = auto?.columns.some((c) => c.role === 'biz_no' && c.index === m.columns.name);
+      const columns = INVOICE_ROLES.filter((r) => Number.isInteger(m.columns[r])).map((r) => ({ role: r === 'name' && pickedBizNo ? 'biz_no' : r, index: m.columns[r]!, header: cellText(head[m.columns[r]!] ?? null).slice(0, 80) }));
       const rest = (auto?.columns ?? []).filter((c) => !['supply', 'total', 'amount', 'unit_price', 'qty'].includes(c.role) && !columns.some((x) => x.role === c.role || x.index === c.index));
       found = { sheet, headerRow, columns: [...columns, ...rest], lineCols: readHeader(head).lineCols, head, upper: known?.upper ?? [], inferred: auto?.inferred ?? false, itemUnclear: auto?.itemUnclear };
     }
@@ -485,13 +487,16 @@ export function parseInvoiceBatch(out: SheetOutput, opts: InvoiceBatchOptions): 
     const totalRow = totalRowOf(raw, columns);
     if (totalRow === 'total') continue;
     const at = (role: InvoiceRole) => (col(role) === undefined ? undefined : raw[col(role)!]);
+    let unitUnclear = false;
     const amt = (role: InvoiceRole) => {
       const v = parseAmountKo(at(role));
       const i = col(role) ?? -1;
       const said = normText(cellText(at(role)));
       const unit = role === 'qty' || /[가-힣]/.test(said) ? undefined : unitOf(cellText(head[i]), unitOf(cellText(upper[i]), above));
-      if (v === null || !unit) return v;
-      return typeof at(role) === 'number' || /[₩\\]|KRW/i.test(said) ? null : v * parseAmountKo(`1${unit}원`)!;
+      if (!v || !unit) return v;
+      if (typeof at(role) !== 'number' && !/[₩\\]|KRW/i.test(said)) return v * parseAmountKo(`1${unit}원`)!;
+      unitUnclear ||= role !== 'unit_price';
+      return null;
     };
     const issues: InvoiceIssue[] = [];
 
@@ -539,7 +544,11 @@ export function parseInvoiceBatch(out: SheetOutput, opts: InvoiceBatchOptions): 
     if (vatIn) supply = null;
     if (taxType !== 'taxable') vat = 0;
     let total: number | null = null;
-    if (supply !== null) {
+    if (unitUnclear) {
+      supply = null;
+      vat = null;
+      issues.push('amount_missing');
+    } else if (supply !== null) {
       if (vat === null) vat = total0 !== null ? total0 - supply : floorVat(supply);
       total = supply + vat;
       if (total0 !== null && total0 !== total && !issues.includes('amount_mismatch')) issues.push('amount_mismatch');
@@ -606,7 +615,7 @@ export function parseInvoiceBatch(out: SheetOutput, opts: InvoiceBatchOptions): 
       address: text(at('address'), 200), bizType: text(at('biz_type'), 60), bizItem: text(at('biz_item'), 60), date, dateSource, taxType, supply, vat, total, lines, memo: text(at('memo')), issues,
     };
     rows.push(row);
-    prev = row;
+    if (totalRow === null || name || bizRaw) prev = row;
     if (rows.length >= MAX_ROWS) {
       warnings.add('sheet_truncated');
       break;

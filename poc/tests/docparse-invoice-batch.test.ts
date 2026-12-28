@@ -303,12 +303,14 @@ describe('여러 건 발급 표 읽기(ADR-059)', () => {
     const read = (s: string, o: Partial<InvoiceBatchOptions> = {}) => parseInvoiceText(s, { today: TODAY, ...o }).rows.map((r) => `${r.name}/${r.lines[0]?.item ?? ''} ${r.supply}+${r.vat} ${r.issues.join()}`.trim()).join(' | ');
     assert.equal(read('단위: 천원\n거래처\t공급가액\n가온\t₩1,000,000\n나래\tKRW 20,000\n다온\t30'), '가온/ null+null amount_missing | 나래/ null+null amount_missing | 다온/ 30000+3000');
     assert.equal(read('이름\t품목\t금액(천원)\n가온\t컵\t1,500\n나래\t컵\t2,500'), '가온/컵 1500000+150000 | 나래/컵 2500000+250000');
+    assert.equal(read('가온\t컵\t약 50만원\n나래\t컵\t200,000\n다온\t컵\t300,000'), '나래/컵 200000+20000 | 다온/컵 300000+30000');
+    assert.equal(read('단위: 천원\n거래처\t공급가액\t합계\n가온\t1,000\t₩1,200,000'), '가온/ null+null amount_missing');
     assert.equal(read('거래처\t단가(천원)\t\t\n\t\t공급가액\t세액\n가온\t\t1,000,000\t100,000'), '가온/ 1000000+100000');
     assert.equal(read('거래처\t품목\t금액(천원)\t\t\n\t\t공급가액\t세액\t합계\n가온\t컵\t1,000\t100\t1,100'), '가온/컵 1000000+100000');
     assert.equal(read('거래처\t품목\t금액(VAT포함)\t\n\t\t금액\t비고\n가온\t컵\t110,000\t'), '가온/컵 100000+10000');
     assert.equal(read('거래처\t품목\t금액(VAT포함)\t\t\n\t\t금액\t세액\t계\n가온\t컵\t100,000\t10,000\t110,000'), '가온/컵 100000+10000');
     assert.equal(read('거래처\t품목\t금액\t부가세\n가온\t컵\t110,000\t별도\n나래\t컵\t110,000\t포함', { looseAmount: 'total' }), '가온/컵 110000+11000 | 나래/컵 100000+10000');
-    assert.equal(read('거래처\t품목\t금액\t비고\n가온\t\t100,000\t합계\n나래\t컵\t200,000\t\n\t2건\t300,000\t합계\n\t\t300,000\t합계'), '가온/ 100000+10000 item_missing | 나래/컵 200000+20000 | null/2건 300000+30000 party_missing');
+    assert.equal(read('거래처\t품목\t금액\t비고\n가온\t\t100,000\t합계\n나래\t컵\t200,000\t\n\t2건\t300,000\t합계\n\t접시\t50,000\t\n\t\t300,000\t합계'), '가온/ 100000+10000 item_missing | 나래/컵 200000+20000 | null/2건 300000+30000 party_missing | 나래/접시 50000+5000 party_filled_down');
     assert.equal(read('거래처\t거래명세서 금액(VAT포함)\n가온\t110,000'), '가온/ 100000+10000');
     assert.equal(read('가온\t컵\t김대리\t50,000\t70,000\n나래\t컵\t박대리\t20,000\t90,000', { mapping: { sheet: 'text', headerRow: -1, columns: { name: 0, supply: 4 } } }), '가온/ 70000+7000 item_missing | 나래/ 90000+9000 item_missing');
   });
@@ -320,6 +322,7 @@ describe('여러 건 발급 표 읽기(ADR-059)', () => {
     assert.deepEqual(await read('거래처,공급가액\r가람,"1,000,000"\r나래,200000'), want);
     assert.deepEqual(await read('거래처,품목,공급가액\n가람,"a\tb\tc\td\te\tf",1000000\n나래,컵,200000'), want);
     assert.deepEqual(await read('거래처,공급가액\n\t가람,\t1000000\n\t나래,\t200000'), want, '값 앞에 탭을 붙인 쉼표 파일');
+    assert.deepEqual(await read('거래처,공급가액\n\t가람\t,\t1000000\t\n\t나래\t,\t200000\t'), want, '값 앞뒤에 탭을 붙인 쉼표 파일');
     assert.deepEqual(await read('11월, 발행분\n거래처\t공급가액\t\n가람, 주식회사\t1000000\t\n나래, 주식회사\t200000\t'), [['가람, 주식회사', 1_000_000], ['나래, 주식회사', 200_000]]);
   });
 
