@@ -597,6 +597,7 @@ const validFrame: ValidateFunction = ajv.compile({
 const invoiceCarded = (turn: Turn): boolean => [...turn.cardResults.values()].some((c) => !c.cert);
 const REF_KIND: Record<ChatAgentToolName, 'r' | 'd'> = { sales_summary: 'r', purchase_summary: 'r', invoice_history: 'r', receivables: 'r', payables: 'r', cash_flow: 'r', vat_summary: 'r', invoice_draft: 'd', invoice_again: 'd', draft_edit: 'd', draft_discard: 'd', invoice_amend: 'd', open_screen: 'r', open_site: 'r', bank_fetch: 'r', cert_draft: 'd', official_contact: 'r', counterparty_info: 'r', counterparty_remark_set: 'r', deadlines: 'r', documents: 'r', setting_set: 'r', expected_date_set: 'r', memory_write: 'r', memory_forget: 'r', task_stop: 'r', task_retry: 'd', report_sync: 'r', lock_now: 'r', card: 'r', reply: 'r' };
 const engineAnswer = (status: ToolStatus): ToolOutput => ({ ref: null, status, fields: null, needs: null });
+const GATEWAY_CUT = 'gateway:upstream_error';
 const repeatedOf = (o: ToolOutput): ToolOutput => ({ ref: o.ref, status: 'repeated', fields: o.fields, needs: null });
 const noteId = (v: unknown): number | null => (typeof v === 'string' && /^m[1-9]\d{0,8}$/.test(v.trim()) ? Number(v.trim().slice(1)) : null);
 const NAME_MAX = 40;
@@ -684,6 +685,7 @@ interface Turn {
   startedAt: number;
   books: Map<string, { tool: 'sales_summary' | 'purchase_summary'; ref: string | null; monthOffset: number; period: SummaryPeriod; partial: boolean }>;
   rechecked?: true;
+  calledAgain?: true;
   /** 모델이 답을 다 쓰기 전에 길이 상한에 닿았다 */
   cutOff?: true;
   repeated?: true;
@@ -1096,6 +1098,10 @@ export class ChatAgent {
         if (r.reason === SCOPE_SPENT && !turn.replay.length && !renewed) {
           renewed = true;
           s.scope.renew();
+          continue;
+        }
+        if (r.reason === GATEWAY_CUT && !turn.calledAgain && this.now() - turn.startedAt < CHAT_CALL_UNTIL_MS) {
+          turn.calledAgain = true;
           continue;
         }
         if (r.reason === 'provider_incomplete') turn.cutOff = true;

@@ -2131,6 +2131,38 @@ describe('PR #296 r3 판정 반영', () => {
     }
   });
 
+  it('게이트웨이가 끊은 모델 호출은 그 턴에서 한 번만 다시 부른다. 두 번 끊기면 오류 하나로 끝나고, 한도 거절과 35초를 넘긴 턴은 다시 부르지 않는다', async () => {
+    const keep = mock.opts;
+    const cutting = (cuts: number, how: { status: number; code: string }, onCut: () => void = () => {}) => {
+      let left = cuts;
+      mock.opts = { ...keep, fail: { get '/v1/respond'() { return left-- > 0 ? (onCut(), how) : undefined; } } };
+    };
+    const cut = { status: 503, code: 'gateway.upstream_error' };
+    const draft = () => fc('invoice_draft', { counterparty: '[NAME_1]', amount: '[AMT_1]', vat: null, item: null });
+    const turn = async (text: string, ...steps: Array<(body: Item) => Item[]>) => {
+      const pc = new FakePc();
+      const before = responds().length;
+      script(...steps);
+      const r = await say(closing(), pc, text).then((x) => x.reply.kind, (e: { code?: string }) => e.code);
+      return [r, responds().length - before, pc.drafts.length];
+    };
+    try {
+      cutting(1, cut);
+      assert.deepEqual(await turn('A상사 10만원 끊어줘', draft), ['ask', 2, 1], '첫 호출이 끊김');
+      let n = 0;
+      mock.opts = { ...keep, fail: { get '/v1/respond'() { return ++n === 2 ? cut : undefined; } } };
+      assert.deepEqual(await turn('이번 달 매출 알려줘', () => fc('sales_summary', { month_offset: 0, period: 'month', counterparty: null }), (b) => reply({ show: [lastOutput(b)!.ref!] })), ['answer', 3, 0], '도구 답을 보낸 호출이 끊김');
+      cutting(2, cut);
+      assert.deepEqual(await turn('A상사 10만원 끊어줘', draft), ['chat.unavailable', 2, 0], '두 번 끊김');
+      cutting(1, { status: 429, code: 'policy.rate_limited' });
+      assert.deepEqual((await turn('A상사 10만원 끊어줘', draft)).slice(1), [1, 0], '한도 거절');
+      cutting(1, cut, () => (clock += 36_000));
+      assert.deepEqual(await turn('A상사 10만원 끊어줘', draft), ['chat.unavailable', 1, 0], '35초를 넘김');
+    } finally {
+      mock.opts = keep;
+    }
+  });
+
   it('열린 카드가 없는데 모델이 어느 카드인지 물으면 부른 거래처의 끊은 계산서를 고칠 카드를 연다. 고쳐 달라는 말이 아니거나 거래처를 모르면 그대로 묻는다', async () => {
     const asked = async (text: string, pc = new FakePc()) => {
       script(() => reply({ kind: 'ask', text: '지금 열려 있는 카드가 없어서요. 어느 계산서예요?', ask: 'which_card' }));
