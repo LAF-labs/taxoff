@@ -13,7 +13,7 @@ import {
   type EntityKind,
   type Span,
 } from './entities.ts';
-import { wholeAmounts } from './amounts.ts';
+import { insideAmount, wholeAmounts } from './amounts.ts';
 import { normalizeForRedaction, utf8Length } from './normalize.ts';
 import { RedactionError, lineText, renderTree, type A11yLine, type A11yNode, type RenderOptions, type RenderStats } from './tree.ts';
 
@@ -185,7 +185,7 @@ export class Redactor {
       out.push({ start, end, kind });
     };
     const re = this.dictRe();
-    if (re) for (const m of t.matchAll(re)) add(m.index!, m.index! + m[0].length, 'NAME');
+    if (re) for (const m of t.matchAll(re)) if (!insideAmount(t, m.index!, m.index! + m[0].length)) add(m.index!, m.index! + m[0].length, 'NAME');
     for (const s of numericSpans(t)) add(s.start, s.end, s.kind);
     if (hasKoreanDigit(t)) {
       const copy = koreanDigitCopy(t);
@@ -193,7 +193,11 @@ export class Redactor {
     }
     for (const m of t.matchAll(EMAIL_RE)) add(m.index!, m.index! + m[0].length, 'EMAIL');
     for (const m of t.matchAll(PASSPORT_RE)) add(m.index!, m.index! + m[0].length, 'PASSPORT');
-    for (const m of t.matchAll(ADDRESS_RE)) add(m.index!, m.index! + m[0].replace(/\s+$/, '').length, 'ADDR');
+    for (const m of t.matchAll(ADDRESS_RE)) {
+      const next = Math.min(...out.filter((x) => x.start > m.index && x.start < m.index + m[0].length).map((x) => x.start));
+      const own = t.slice(m.index, Math.min(next, m.index + m[0].length)).replace(/[\s,(]+$/, '');
+      if (next === Infinity || /\d/.test(own)) add(m.index, m.index + own.length, 'ADDR');
+    }
     const listed = new Set(out.filter((s) => s.kind === 'NAME').map((s) => s.start));
     for (const r of [NAME_LABEL_RE, NAME_AFTER_RE]) {
       for (const m of t.matchAll(r)) {
