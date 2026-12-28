@@ -101,7 +101,7 @@ import { qrSvgDataUrl } from './remote-qr.ts';
 import { formFromRun, type InvoiceForm } from './invoice-form.ts';
 import { InvoiceFiles, invoicePdf, mailInvoice, type InvoiceMailResult } from './invoice-pdf.ts';
 import { htmlToPdf, PRINT_SCHEME, PRINTABLE, printPngs } from './pdf-render.ts';
-import { pdfPageCount, reportDoc, reportFileName, reportPdfHtml, saveReportPdf } from './report-pdf.ts';
+import { pdfPageCount, reportDoc, reportFileName, reportPdfSaver } from './report-pdf.ts';
 import type { CrashSink } from './crash-host.ts';
 
 /** 문서함 [열기]가 기본 앱으로 여는 서류 종류. 실행 파일·스크립트는 열지 않고 [폴더에서 보기]만 된다. */
@@ -481,16 +481,17 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (!OPENABLE_DOC_EXT.has(path.extname(f.name).toLowerCase())) throw new Error('open_blocked');
     if (await desktop.openPath(f.file ?? (await writeOpenCopy(openDir, f.key, f.name, f.bytes)))) throw new Error('open_failed');
   };
-  const makeReportPdf = async (month: string, months: number): Promise<string> => {
+  const saveReport = reportPdfSaver(STATIC, htmlToPdf);
+  const makeReportPdf = async (month: string, months: number): Promise<{ file: string; again: boolean }> => {
     const r = (await bank.call('db.query.bank.report', { month, months })) as ReportResult;
     const b = profiles().business;
     const md = (iso: string | null) => (iso ? `${Number(iso.slice(5, 7))}월 ${Number(iso.slice(8, 10))}일까지` : null);
     const doc = reportDoc(r, { name: b.name, bizNo: b.bizNo ?? null, bankTo: r.bank.hasAccounts ? md(r.through.bank) : null, hometaxTo: md(r.through.hometax) }, Date.now());
-    const html = await reportPdfHtml(doc, STATIC);
-    reportSaved = await saveReportPdf(opts.downloadsDir ?? app.getPath('downloads'), reportFileName(r.month, r.months), html, htmlToPdf);
-    reportFiles.set(path.basename(reportSaved), reportSaved);
-    log.event('bank.report_pdf', { months: r.months });
-    return reportSaved;
+    const saved = await saveReport(opts.downloadsDir ?? app.getPath('downloads'), reportFileName(r.month, r.months), doc);
+    reportSaved = saved.file;
+    reportFiles.set(path.basename(saved.file), saved.file);
+    log.event('bank.report_pdf', { months: r.months, again: saved.again });
+    return saved;
   };
 
   const themeFile = path.join(paths.userData, 'theme.json');
@@ -1778,7 +1779,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     },
     reportPdf: async (month) => {
       try {
-        const file = await makeReportPdf(month, 1);
+        const { file } = await makeReportPdf(month, 1);
         return { name: path.basename(file), pages: pdfPageCount(await fs.readFile(file)) };
       } catch (e) {
         log.event('chat.report_pdf_failed', { code: (e as Error).message.slice(0, 60) });
@@ -3767,7 +3768,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'bank.reportPdf': async (p) => {
       needGesture(3_000);
       if (!openRate.take(performance.now())) throw new Error('throttled');
-      return { name: path.basename(await makeReportPdf(String(p.month), Number(p.months))) };
+      const { file, again } = await makeReportPdf(String(p.month), Number(p.months));
+      return { name: path.basename(file), again };
     },
     // 리포트 [최신화]: 사람이 눌러 지금 받는다. 끝나면 장부 알림으로 화면이 다시 읽는다
     'bank.reportSync': async (p) => {

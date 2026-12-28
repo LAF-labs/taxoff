@@ -199,6 +199,8 @@ export interface BankSummary {
   hasAccounts: boolean;
   /** 자동으로 받는 계좌를 사장님이 다시 연결해야 받을 수 있으면 그 까닭(SOURCE_NEEDS_USER 코드) */
   linkBlocked: string | null;
+  /** 거래내역이 STALE_DAYS보다 오래 끊긴 계좌와 마지막으로 받은 날 */
+  staleAccounts: Array<{ id: string; bank: string; last4: string; until: string }>;
   /** 마지막으로 홈택스 자료를 받은 시각(성공한 회차). 받은 적이 없으면 null */
   hometaxAt: string | null;
   /** 통장으로 못 받은 것이 확인된 돈(못 받음, 일부 받음). 통장 기록 전이라 모르는 건(unknown)은 unconfirmed에 따로 센다 */
@@ -1575,7 +1577,7 @@ export class BankService {
     const arrivedIds = [...new Set(list.flatMap((v) => (v.status === 'arrived' && v.arrival ? [v.arrival.txnId] : [])))];
     const waitingIds = review.filter((t) => !t.ignoredReason).map((t) => t.id);
     return {
-      today, latestDay, stale, hasAccounts: accounts.length > 0, linkBlocked: accounts.find((a) => a.linkState === 'auto_error' && a.linkError !== null && SOURCE_NEEDS_USER.has(a.linkError))?.linkError ?? null, hometaxAt: this.hometaxLastAt(pid),
+      today, latestDay, stale, hasAccounts: accounts.length > 0, linkBlocked: accounts.find((a) => a.linkState === 'auto_error' && a.linkError !== null && SOURCE_NEEDS_USER.has(a.linkError))?.linkError ?? null, staleAccounts: this.staleAccounts(pid, accounts, today), hometaxAt: this.hometaxLastAt(pid),
       unpaidCount: open.length, unpaidTotal: open.reduce((s, v) => s + v.remaining, 0),
       unconfirmedCount: unsure.length, unconfirmedTotal: unsure.reduce((s, v) => s + v.remaining, 0),
       overdueCount: over.length, overdueTotal: over.reduce((s, v) => s + v.remaining, 0), overdueIds: over.map((v) => v.id),
@@ -1583,6 +1585,15 @@ export class BankService {
       reviewIds: [...arrivedIds, ...waitingIds],
       payable: this.payableOf(payList, payReview),
     };
+  }
+
+  private staleAccounts(pid: string, accounts: ReadonlyArray<{ id: string; bank: string; last4: string }>, today: string): BankSummary['staleAccounts'] {
+    const ranges = this.importRanges(pid);
+    const oldest = addDays(today, -STALE_DAYS);
+    return accounts.flatMap(({ id, bank, last4 }) => {
+      const until = coverToOf(ranges.get(id) ?? []);
+      return until && until < oldest ? [{ id, bank, last4, until }] : [];
+    });
   }
 
   summary(pid: string): BankSummary {
@@ -1947,6 +1958,12 @@ export class BankService {
     return ranges;
   }
 
+  private balanceHeldTo(accountId: string, day: string, ranges: ReadonlyArray<{ from: string; to: string }>, coverTo: string | null, today: string): string {
+    const through = coverTo && coverTo < today ? coverTo : today;
+    const moved = this.db.prepare('SELECT 1 FROM bank_txns WHERE account_id = ? AND balance IS NULL AND day >= ? LIMIT 1').get(accountId, day);
+    return coverTo && through > day && !moved && rangesCover(ranges, day, through) ? through : day;
+  }
+
   private ledgerInputRun(pid: string): ReportInput {
     const m = this.rematch(pid);
     this.backfillLedgerItems(pid);
@@ -1959,7 +1976,8 @@ export class BankService {
     const accounts: CfAccount[] = accts.map((a) => {
       const rs = ranges.get(a.id) ?? [];
       const bal = this.db.prepare('SELECT balance, day FROM bank_txns WHERE account_id = ? AND balance IS NOT NULL ORDER BY day DESC, occurred_at DESC, rowid DESC LIMIT 1').get(a.id) as { balance: number; day: string } | undefined;
-      return { id: a.id, last4: a.last4, bank: a.bank, ranges: rs, coverTo: coverToOf(rs), balance: bal?.balance ?? null, balanceDay: bal?.day ?? null };
+      const coverTo = coverToOf(rs);
+      return { id: a.id, last4: a.last4, bank: a.bank, ranges: rs, coverTo, balance: bal?.balance ?? null, balanceDay: bal ? this.balanceHeldTo(a.id, bal.day, rs, coverTo, today) : null };
     });
     const cash = this.cashTxns(pid);
     const arrivedTxns = new Set([...m.arrived.values(), ...m.out.arrived.values()].map((x) => x.txnId));

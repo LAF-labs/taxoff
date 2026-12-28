@@ -82,9 +82,9 @@ export function owedByCp(unpaid) {
 
 /** main이 거절한 까닭이 칸 하나의 것이면 그 칸(data-field) 아래에 쓴다. 나머지는 폼 끝 한 줄. */
 const ERR_FIELD = { bad_amount: 'amount', bad_date: 'on', bad_account_number: 'number', duplicate_account: 'number', bad_bank: 'bank', bad_alias: 'alias', bad_holder: 'holder' };
-/** 화면 안 알림 한 줄(되돌리기 띠와 같은 모양): 아이콘 · 글(+ 작은 글) · 단추 0~2개. bad = 확인 필요 */
-const bar = (text, { bad = false, extra = null, action = null, ic = null, attrs = {} } = {}) =>
-  h('div', { class: `sx-note${bad ? ' is-attention' : ''}`, role: bad ? 'alert' : 'status', ...attrs }, icon(ic ?? (bad ? 'warn' : 'info')), h('div', {}, text, extra ? h('div', { class: 'sx-meta' }, extra) : null), action);
+/** 화면 안 알림 한 줄(되돌리기 띠와 같은 모양): 아이콘 · 글 · 단추 0~2개. bad = 확인 필요 */
+const bar = (text, { bad = false, action = null, attrs = {} } = {}) =>
+  h('div', { class: `sx-note${bad ? ' is-attention' : ''}`, role: bad ? 'alert' : 'status', ...attrs }, icon(bad ? 'warn' : 'info'), h('div', {}, text), action);
 /**
  * 폼 안에서 하나 고르기(v2.0: select 대신 답 후보 줄). 고른 줄은 실선 + 체크, 다시 눌러 바꿀 수 있다(저장 전이라 굳히지 않는다).
  * opts = [[값, 글]]. 많으면(거래처 수십 곳) 줄이 화면을 덮으므로 그때만 select를 쓴다.
@@ -108,7 +108,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     detail: null,
     form: null, // { kind: 'received'|'promise'|'exclude', ... }
     formErr: null, // { where: 'form'|'account'|'import', text } 폼 안에 보이는 까닭
-    notice: null, // { text, extra?, bad?, load?, fix?: 등록 할 일, retry?: [단추 글, 할 일] } 화면 위 알림 한 줄
+    notice: null, // { text, load?, fix?: 등록 할 일, retry?: [단추 글, 할 일] } 실패를 알리는 화면 위 한 줄
     preview: null, // 거래내역 미리보기(main)
     cols: null, // 열 고르기(사람이 고친 것)
     previewAccount: null,
@@ -138,7 +138,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
   const errMsg = (e) => BANK_ERR[errText(e)] ?? '처리하지 못했어요. 다시 해 주세요.';
   const tell = (text, o = {}) => (s.notice = { text, ...o });
   /** 실패는 그 폼 안(where)의 그 칸 아래, 칸을 모르면 폼 끝 한 줄, 폼이 없으면 화면 위 알림 한 줄로 */
-  const fail = (e, where) => (where ? (s.formErr = { where, text: errMsg(e), field: ERR_FIELD[errText(e)] ?? null }) : tell(errMsg(e), { bad: true }));
+  const fail = (e, where) => (where ? (s.formErr = { where, text: errMsg(e), field: ERR_FIELD[errText(e)] ?? null }) : tell(errMsg(e)));
   const formMsg = (where) => (s.formErr?.where === where && !s.formErr.field ? h('p', { class: 'form-msg is-bad', role: 'alert' }, s.formErr.text) : null);
   /** 그 폼 그 칸의 까닭(field의 error) */
   const errAt = (where, f) => (s.formErr?.where === where && s.formErr.field === f ? s.formErr.text : null);
@@ -172,7 +172,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       if (s.sel) s.detail = await call('bank.receivable', { id: s.sel }).catch(() => null);
     } catch (e) {
       const fix = errText(e) === 'profile_not_found' ? setupTodo('biz') : null;
-      tell(BANK_ERR[errText(e)] ?? LOAD_FAIL, { bad: true, load: true, fix, retry: ['다시 시도', refresh] });
+      tell(BANK_ERR[errText(e)] ?? LOAD_FAIL, { load: true, fix, retry: ['다시 시도', refresh] });
     } finally {
       s.loading = false;
     }
@@ -185,7 +185,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
   async function act(method, params, text, where) {
     if (s.busy) return null;
     s.busy = true;
-    if (s.notice?.bad) s.notice = null;
+    s.notice = null;
     s.formErr = null;
     let out = null;
     try {
@@ -228,7 +228,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
   const lostPreview = () => {
     s.preview = null;
     s.tab = 'unpaid';
-    tell(BANK_ERR.preview_expired, { bad: true, retry: ['파일 다시 올리기', pickStatement] });
+    tell(BANK_ERR.preview_expired, { retry: ['파일 다시 올리기', pickStatement] });
   };
   async function pickStatement() {
     try {
@@ -239,7 +239,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       s.previewAccount = p.suggestedAccountId ?? s.data?.accounts?.[0]?.id ?? null;
       s.tab = 'import';
       s.formErr = null;
-      if (s.notice?.bad) s.notice = null;
+      s.notice = null;
     } catch (e) {
       fail(e);
     }
@@ -271,8 +271,8 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       s.tab = 'unpaid';
       s.view = 'list';
       s.filter = r.match.review || r.match.unknown ? 'review' : 'open';
-      // 넣은 결과는 화면에 남는 요약 한 줄(토스트로 사라지지 않게)
-      tell(`거래내역 ${r.newCount}줄을 넣었어요.`, { extra: [r.duplicateCount ? `이미 있던 ${r.duplicateCount}줄은 건너뛰었어요` : null, r.match.auto ? `앱이 ${r.match.auto}건을 맞췄어요` : null, r.match.review + r.match.unknown ? `맞춰 볼 입금이 ${r.match.review + r.match.unknown}건 있어요` : null].filter(Boolean).join('. ') || null });
+      s.notice = null;
+      toast(r.newCount ? `거래내역 ${r.newCount}줄을 넣었어요` : '새 거래가 없어요', 'done');
     } catch (e) {
       if (errText(e) === 'preview_expired') lostPreview();
       else fail(e, 'import');
@@ -289,8 +289,11 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     try {
       const r = await call('bank.pickInvoices');
       if (!r) return;
-      if (!r.ok) tell('발급 목록 칸(작성일자/승인번호/합계금액)을 찾지 못했어요. 홈택스 [내려받기] 파일인지 확인해 주세요.', { bad: true });
-      else tell(`세금계산서 ${r.rows}건을 읽었어요.`, { extra: importedText(r) });
+      if (!r.ok) tell('발급 목록 칸(작성일자/승인번호/합계금액)을 찾지 못했어요. 홈택스 [내려받기] 파일인지 확인해 주세요.');
+      else {
+        s.notice = null;
+        toast(`세금계산서 ${r.rows}건을 읽었어요. ${importedText(r)}`, 'done');
+      }
     } catch (e) {
       fail(e);
     }
@@ -818,7 +821,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       if (fn) await fn();
       else rerender();
     };
-    return bar(n.text, { bad: n.bad, extra: n.extra, ic: n.ic, action: btn(label, onclick, 'sx-btn-quiet', { 'data-act': fn ? 'bank-retry' : 'bank-notice-close' }), attrs: { 'data-bank-notice': n.bad ? 'bad' : 'info' } });
+    return bar(n.text, { bad: true, action: btn(label, onclick, 'sx-btn-quiet', { 'data-act': fn ? 'bank-retry' : 'bank-notice-close' }), attrs: { 'data-bank-notice': '' } });
   }
 
   function undoBar() {
@@ -830,7 +833,6 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     const o = s.offer;
     if (!o) return null;
     const close = () => ((s.offer = null), rerender());
-    if (o.conflict) return bar(`'${o.name}'는 다른 거래처 입금자 이름이기도 해서 기억하지 않았어요.`, { action: btn('닫기', close, 'sx-btn-quiet'), attrs: { 'data-bank-offer': '' } });
     return bar(`다음부터 '${o.name}' 입금은 ${josa(o.cpName ?? '이 거래처', '로')} 볼까요?`, {
       attrs: { 'data-bank-offer': '' },
       action: [
@@ -874,7 +876,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     s.form = null;
     s.formErr = null;
     s.detail = null;
-    if (s.sel) s.detail = await call('bank.receivable', { id: s.sel }).catch(() => (tell('이 건을 열지 못했어요.', { bad: true, retry: ['다시 시도', () => ((s.sel = null), select(id))] }), null));
+    if (s.sel) s.detail = await call('bank.receivable', { id: s.sel }).catch(() => (tell('이 건을 열지 못했어요.', { retry: ['다시 시도', () => ((s.sel = null), select(id))] }), null));
     rerender();
   }
 
@@ -1069,7 +1071,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       const { cp: counterpartyId, remember } = g;
       s.assign = null;
       const r = await act('bank.assignTxn', { txnId: t.id, counterpartyId, remember: !!t.payer && remember }, '거래처를 정했어요');
-      if (r?.conflict) s.offer = { name: t.payer, conflict: true };
+      if (r?.conflict) toast(`'${t.payer}'는 다른 거래처 입금자 이름이기도 해서 기억하지 않았어요`);
       rerender();
     };
     const pick = t.candidates[Math.min(s.rpick?.id === t.id ? s.rpick.i : 0, t.candidates.length - 1)];
@@ -1148,13 +1150,15 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       const j = await call('bank.refreshStatus', { accountId: id }).catch(() => null);
       if (!j || j.state === 'done' || j.state === 'failed') {
         delete s.refreshing[id];
-        if (j?.state === 'done') tell(j.result?.newCount ? `새 거래 ${j.result.newCount}줄을 넣었어요.` : '새 거래가 없어요.', { extra: j.result?.match?.auto ? `자동으로 맞춘 입금 ${j.result.match.auto}건` : null });
-        else if (j?.state === 'failed') {
+        if (j?.state === 'done') {
+          s.notice = null;
+          toast(j.result?.newCount ? `새 거래 ${j.result.newCount}줄을 넣었어요` : '새 거래가 없어요', 'done');
+        } else if (j?.state === 'failed') {
           if (j.code === 'source.too_soon') toast(soonText(j.retryAt));
-          else if (j.code === 'source.daily_limit') tell(DAILY_TEXT);
-          else if (['source.bank_busy', 'source.site_changed', 'source.pw_locked', 'source.not_member', 'source.too_many_rows', 'source.login_unclear'].includes(j.code)) tell(sourceErrText(j.code), { bad: true });
-          else if (['source.pw_wrong', 'source.needs_register', 'source.needs_user'].includes(j.code)) tell(sourceErrText(j.code), { bad: true, retry: ['다시 연결', () => reconnectInChat(s.data.accounts.find((a) => a.id === id))] });
-          else tell(sourceErrText(j.code), { bad: true, retry: ['다시 시도', () => startRefresh(id)] });
+          else if (j.code === 'source.daily_limit') toast(DAILY_TEXT);
+          else if (['source.bank_busy', 'source.site_changed', 'source.pw_locked', 'source.not_member', 'source.too_many_rows', 'source.login_unclear'].includes(j.code)) tell(sourceErrText(j.code));
+          else if (['source.pw_wrong', 'source.needs_register', 'source.needs_user'].includes(j.code)) tell(sourceErrText(j.code), { retry: ['다시 연결', () => reconnectInChat(s.data.accounts.find((a) => a.id === id))] });
+          else tell(sourceErrText(j.code), { retry: ['다시 시도', () => startRefresh(id)] });
         }
         await refresh();
         return;
@@ -1183,7 +1187,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       const r = await act('bank.addAccount', { bank: a.bank, number: a.number, alias: a.alias || undefined }, undefined, 'account');
       if (r) {
         s.adding = null;
-        tell(r.bank ? `${r.bank} 끝 ${r.last4} 계좌를 등록했어요.` : '계좌를 등록했어요.', { ic: 'check' });
+        toast(r.bank ? `${r.bank} 끝 ${r.last4} 계좌를 등록했어요` : '계좌를 등록했어요', 'done');
       }
       rerender();
     };
@@ -1226,7 +1230,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       const yes = async () => {
         s.confirmDel = null;
         if (await act('bank.deleteAccount', { id: x.id })) {
-          tell(`${x.bank} 끝 ${x.last4} 계좌와 그 거래내역을 지웠어요.`, { ic: 'check' });
+          toast(`${x.bank} 끝 ${x.last4} 계좌와 그 거래내역을 지웠어요`, 'done');
           rerender();
         }
       };

@@ -57,6 +57,7 @@ export interface ReportDoc {
   bankOut: Array<{ label: string; amount: number }>;
   bankIn: Array<{ label: string; amount: number }>;
   balances: Array<{ label: string; amount: number | null }>;
+  /** 모든 계좌의 잔액이 같은 날 값일 때 그 날("12월 15일") */
   balanceDay: string | null;
   /** 화면과 같은 글: "지난달보다 3% 늘었어요". 없으면 쓰지 않는다 */
   salesTrend?: string | null;
@@ -72,8 +73,8 @@ export interface ReportDoc {
   why?: { title: string; rows: Array<{ label: string; delta: number }> } | null;
   /** 계좌를 하나라도 이었나. false면 통장 카드에 연결 안내만 쓴다 */
   bankLinked?: boolean;
-  /** 통장 거래내역이 기간 끝까지 오지 않은 계좌 안내("우리은행 6789 거래내역이 10월 13일까지만 있어요") */
-  bankGaps?: string[];
+  /** 거래내역이 기간을 다 채우지 못했을 때 통장 제목 오른쪽 글("10월 13일까지") */
+  bankGap?: string | null;
   /** false면 통장 숫자를 하나도 받지 못한 것: 0원 대신 "확인 못 함" */
   bankKnown?: boolean;
   /** 자료 카드 줄 */
@@ -213,6 +214,9 @@ dt.t,dd.t{color:${C.ink};font-weight:700}
 .why>div{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border-radius:10px;background:${C.canvas}}
 .why .k{color:${C.ink2};overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .why .v{font-weight:700}
+.g2.sides{gap:32px}
+.net{padding-top:10px;border-top:1px solid ${C.sunken}}
+.gap{color:${C.attention}}
 .end{display:flex;flex-direction:column;gap:12px;break-inside:avoid}
 .foot{margin-top:4px;display:flex;justify-content:space-between;color:${C.ink3};padding-top:4px}`;
 
@@ -221,7 +225,7 @@ const dot = (color: string) => `<i class="dot" style="background:${color}"></i>`
 const meter = (share: number, color: string) => `<div class="meter"><i style="width:${Math.max(0, Math.min(100, Math.round(share * 100)))}%;background:${color}"></i></div>`;
 
 function totalCard(title: string, total: ReportDocLine, trend: string | null | undefined, rows: ReportDocLine[] = []): string {
-  const kv = rows.length ? `<dl>${rows.map((r) => `<dt>${esc(r.label)}</dt><dd${r.amount === null ? ' class="u"' : ''}>${r.amount === null && r.note ? esc(r.note) : won(r.amount)}</dd>`).join('')}</dl>` : '';
+  const kv = rows.length ? `<dl>${rows.map((r) => `<dt>${esc(r.label)}</dt><dd${r.amount !== null ? '' : r.note ? ' class="later"' : ' class="u"'}>${r.amount === null && r.note ? esc(r.note) : won(r.amount)}</dd>`).join('')}</dl>` : '';
   return card(title, `<div class="total"><div><span class="strong">${won(total.amount)}</span>${trend ? `<span class="sub">${esc(trend).replace(/[+−]\d.*$/, '<span class="nw">$&</span>')}</span>` : ''}</div></div>${kv}`);
 }
 
@@ -284,10 +288,8 @@ function chart(d: ReportDoc): string {
       const on = i === cur;
       const cx = AX + col * i + col / 2;
       const op = m.on ? '' : ' opacity="0.45"';
-      const lift = Math.max(rise(m.sales), rise(m.purchase)) + (m.busy?.sales || m.busy?.purchase ? BUSY : 0);
       return `<g><g${op}>${bar(m.sales, cx - bw - 2, 'sale', m.busy?.sales)}${bar(m.purchase, cx + 2, 'buy', m.busy?.purchase)}</g>`
         + `<text x="${cx.toFixed(1)}" y="${base + 16}" text-anchor="middle" font-size="10" fill="${on ? C.ink : m.on ? C.ink2 : C.ink3}"${on ? ' font-weight="700"' : ''}>${esc(m.label)}</text>`
-        + (m.sales ? `<text x="${cx.toFixed(1)}" y="${(zero - lift - 5).toFixed(1)}" text-anchor="middle" font-size="9"${on ? ' font-weight="700"' : ''} fill="${on ? C.ink : m.on ? C.ink2 : C.ink3}">${esc(shortWon(m.sales))}</text>` : '')
         + '</g>';
     })
     .join('');
@@ -372,13 +374,11 @@ function bankCard(d: ReportDoc): string {
   };
   const legend = (list: Array<{ label: string; amount: number }>, t: Tone) => list.map((x, i) => `<dt>${dot(tone(t, i))}${esc(x.label)}</dt><dd>${bigWon(x.amount)}</dd>`).join('');
   const balTotal = d.balances.length && d.balances.every((b) => b.amount !== null) ? d.balances.reduce((s, b) => s + (b.amount ?? 0), 0) : null;
-  const bal = d.balances.length ? `<dt>지금 잔액 ${num(d.balances.length)}곳${d.balanceDay ? ` ${esc(d.balanceDay)}` : ''}</dt><dd${balTotal === null ? ' class="u"' : ''}>${won(balTotal)}</dd>` : '';
-  const gaps = (d.bankGaps ?? []).map((g) => `<div class="sub">${esc(g)}</div>`).join('');
-  if (d.bankKnown === false) return card('통장', `${bankEmpty(balTotal === null ? '' : bal)}${gaps}`);
-  return card(
-    '통장',
-    `${gaps}<div class="bank">${bar('들어온 돈', d.bankIn, d.bank.in, 'sale')}${bar('나간 돈', d.bankOut, d.bank.out, 'buy')}</div><dl>${legend(d.bankIn, 'sale')}${legend(d.bankOut, 'buy')}${netRows(d.bank)}${bal}</dl>`,
-  );
+  const bal = d.balances.length ? `<dt>${d.balanceDay ? `${esc(d.balanceDay)} 잔액` : `지금 잔액 ${num(d.balances.length)}곳`}</dt><dd${balTotal === null ? ' class="u"' : ''}>${won(balTotal)}</dd>` : '';
+  const gap = d.bankGap ? `<span class="gap">${esc(d.bankGap)}</span>` : '';
+  if (d.bankKnown === false) return card('통장', bankEmpty(balTotal === null ? '' : bal), gap);
+  const side = (label: string, list: Array<{ label: string; amount: number }>, total: number, t: Tone) => `<div class="bank">${bar(label, list, total, t)}<dl>${legend(list, t)}</dl></div>`;
+  return card('통장', `<div class="g2 sides">${side('들어온 돈', d.bankIn, d.bank.in, 'sale')}${side('나간 돈', d.bankOut, d.bank.out, 'buy')}</div><dl class="net">${netRows(d.bank)}${bal}</dl>`, gap);
 }
 
 function sourceCard(rows: NonNullable<ReportDoc['sources']>): string {
@@ -396,18 +396,18 @@ export function reportDocHtml(d: ReportDoc, opts: { fonts?: ReportDocFonts } = {
     : d.bankKnown === false || d.bankLinked === false
       ? card('통장', bankEmpty())
       : card('통장', `<dl><dt>들어온 돈</dt><dd>${bigWon(d.bank.in)}</dd><dt>나간 돈</dt><dd>${bigWon(d.bank.out)}</dd>${netRows(d.bank)}</dl>`);
-  const pairs = [
-    `<div class="g2">${rankCard('많이 판 품목', 'sale', d.itemsSale, '이 기간 품목이 없어요', (x) => [x.name, `${num(x.count)}건`])}${d.receivable ? (d.bankLinked === false ? card('받을 돈', '<span class="sub">통장을 연결하면 보여요</span>') : receivableCard(d.receivable)) : ''}</div>`,
-    `<div class="g2">${bankCard(d)}${d.sources ? sourceCard(d.sources) : ''}</div>`,
-  ];
+  const items = rankCard('많이 판 품목', 'sale', d.itemsSale, '이 기간 품목이 없어요', (x) => [x.name, `${num(x.count)}건`]);
+  const receivable = d.receivable ? (d.bankLinked === false ? card('받을 돈', '<span class="sub">통장을 연결하면 보여요</span>') : receivableCard(d.receivable)) : '';
+  const sources = d.sources ? sourceCard(d.sources) : '';
   return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${esc(`${d.bizName} 리포트 ${d.period}`)}</title><style>${faces}${STYLE}</style></head><body><div class="page">
 <div class="top"><div><h1>${esc(d.bizName)} 리포트</h1><div class="p">${esc(d.period)}</div></div><div class="meta">${meta.map((x) => `<div>${esc(x)}</div>`).join('')}</div></div>
 <div class="g3">${totalCard('매출', d.salesTotal, d.salesTrend, d.salesRows)}${totalCard('매입', d.purchaseTotal, d.purchaseTrend, d.purchaseRows)}${third}</div>
 ${chart(d)}
 ${d.why ? card(d.why.title, `<div class="why">${d.why.rows.map((x) => `<div><span class="k">${esc(x.label)}</span><span class="v">${x.delta > 0 ? '+' : '−'}${esc(shortWon(Math.abs(x.delta)))}</span></div>`).join('')}</div>`) : ''}
 <div class="g2">${whereCard('매출은 어디서', 'sale', d.partnersSale, d.sales, '카드와 현금 손님')}${whereCard('매입은 어디로', 'buy', d.partnersPurchase, d.purchase, '카드, 영수증, 급여')}</div>
-${pairs[0]}
-<div class="end">${pairs[1]}
+${items}
+<div class="end">${bankCard(d)}
+${receivable && sources ? `<div class="g2">${receivable}${sources}</div>` : receivable + sources}
 <div class="foot"><span>택스오프</span><span>${esc(d.period)}</span></div></div>
 </div></body></html>`;
 }
