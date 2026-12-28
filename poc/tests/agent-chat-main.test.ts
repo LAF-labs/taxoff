@@ -126,7 +126,7 @@ let payable: ReceivableRow[] | null;
 let cash: CashFlowValues | null;
 let cashMonths: string[];
 let issued: IssuedRow[];
-let invoiceAsks: Array<[string, number]>;
+let invoiceAsks: Array<[string, number, boolean]>;
 let without: LeftOut | null;
 let local: unknown[][];
 let promised: ReceivableRow[] | null;
@@ -156,8 +156,8 @@ function chat(): AgentChat {
     profileId: () => profile,
     drafts: guarded(drafts, DRAFT_KEYS, strays),
     issued: () => issued,
-    invoices: async (kind, month, months) => {
-      invoiceAsks.push([month, months]);
+    invoices: async (kind, month, months, ofPartner) => {
+      invoiceAsks.push([month, months, ofPartner]);
       const at = (ym: string) => Number(ym.slice(0, 4)) * 12 + Number(ym.slice(5, 7));
       const end = Math.ceil(at(month) / months) * months;
       const rows = kind === 'sale' ? issued.filter((x) => at(x.date) > end - months && at(x.date) <= end && !without?.months.includes(x.date.slice(0, 7))) : [];
@@ -405,7 +405,7 @@ describe('AgentChat 기간·거래처 매출과 앱 밖 발급', () => {
     const a = chat();
     let ref = '';
     const t = agent(await say(a, 'A상사 올해 매출 얼마야', () => tools({ tool: 'sales_summary', monthOffset: 0, period: 'year', counterpartyId: 'cpA', compareTo: null }), (p) => ((ref = outputs(p)[0]!.ref!), reply({ text: `{${ref}.count}건 {${ref}.sum.total}이에요.`, show: [ref] }))));
-    assert.deepEqual(invoiceAsks, [['2026-11', 12]]);
+    assert.deepEqual(invoiceAsks, [['2026-11', 12, true]]);
     assert.equal(t.text, '2건 3,300,000원이에요.');
     assert.deepEqual(t.show.map((x) => x.type === 'table' && x.title), ['A상사 2026년 매출 2건, 공급가 3,000,000원, 합계 3,300,000원']);
     const whole = agent(await say(a, '전체 합계는?', () => reply({ text: `{${ref}.book.total}이에요.` })));
@@ -457,11 +457,9 @@ describe('AgentChat 기간·거래처 매출과 앱 밖 발급', () => {
     });
 
     without = { months: [], name: '카드' };
-    const one = agent(await say(a, 'A상사 올해 매출', ofA, (p) => {
-      assert.equal(outputs(p)[0]!.status, 'ok', '거래처 하나의 줄은 세금계산서뿐이라 카드를 못 받은 것과 상관없다');
-      return reply({ text: `{${outputs(p)[0]!.ref}.sum.total}이에요.` });
-    }));
-    assert.equal(one.text, '3,300,000원이에요.');
+    const noCard = agent(await say(a, '올해 매출', () => tools({ tool: 'sales_summary', monthOffset: 0, period: 'year', counterpartyId: null, compareTo: null }), (p) => reply({ show: [outputs(p)[0]!.ref!] })));
+    assert.deepEqual(noCard.show.map((x) => x.type === 'table' && x.title), ['2026년 매출(카드\u00a0빼고) 1,430,000원(확인된 것만)']);
+    assert.deepEqual(invoiceAsks.map((x) => x[2]), [false, true, false], '거래처 하나를 물으면 세금계산서만 보게 한다');
   });
 
   it('홈택스에서 직접 낸 계산서도 앱에서 낸 것처럼 수정 카드를 띄운다. 승인번호가 없는 종이 계산서는 issued_outside로 알린다', async () => {
