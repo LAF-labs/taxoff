@@ -1,5 +1,5 @@
 import { normalizePayerName, payerWords } from '@sax/db';
-import { kstDayOf, settledThrough } from './hometax-sync.ts';
+import { HOMETAX_STALE_DAYS, kstDayOf, settledThrough } from './hometax-sync.ts';
 import { addDays } from './match.ts';
 
 type OutCategory = 'payable' | 'own_transfer' | 'tax' | 'card_payment' | 'payroll' | 'interest' | 'other';
@@ -543,7 +543,9 @@ function cashFlowMonth(input: Omit<CfInput, 'month'>, ym: string, rules: Map<str
     const ranges = [...(input.hometax ?? []).filter((h) => h.kind === kind), ...(kind === 'business_card' ? input.cardRanges : [])];
     const received = ranges.length > 0 || kind === 'sale_invoice' || kind === 'purchase_invoice';
     if (!receivedOn || !received || knownBy(ranges, kind)) return false;
-    return settledThrough(kind, receivedOn) >= (rangesCover(ranges, from, from) ? to : from);
+    const settled = settledThrough(kind, receivedOn);
+    if (!rangesCover(ranges, from, from)) return settled >= from;
+    return settled >= to || !rangesCover(ranges, from, addDays(settled, -HOMETAX_STALE_DAYS));
   };
   const cardSalesRows = (input.cardSales ?? []).filter((c) => c.month === ym);
   const pay = input.payroll.filter((p) => p.month === ym);

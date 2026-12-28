@@ -2109,7 +2109,7 @@ export class BankService {
    * 그 기간의 매출이나 매입(ADR-072 결정 1). 숫자는 리포트(analyzeReport)의 그 칸이고, 줄은 세금계산서 칸을 이루는 장부 줄(앱 발급과 홈택스 목록, 지운 것 빼고)이다.
    * 칸이 null이면 그 기간 홈택스 목록을 아직 못 받았다. 대화의 매출, 매입이 읽는다.
    */
-  private periodInvoices(pid: string, kind: unknown, month: unknown, months: unknown): { side: ReportSales | ReportPurchase; without: LeftOut | null; lastAt: string | null; rows: Array<{ counterpartyId: string | null; counterparty: string | null; writtenOn: string; total: number; tax: number | null; item: string | null }> } {
+  private periodInvoices(pid: string, kind: unknown, month: unknown, months: unknown): { side: ReportSales | ReportPurchase; byMonth: Array<ReportSales | ReportPurchase>; without: LeftOut | null; lastAt: string | null; rows: Array<{ counterpartyId: string | null; counterparty: string | null; writtenOn: string; total: number; tax: number | null; item: string | null }> } {
     const k = kind === 'sale' || kind === 'purchase' ? kind : fail('bad_kind');
     const { m, n } = this.reportWindow(month, months);
     const input = this.ledgerInput(pid);
@@ -2118,7 +2118,8 @@ export class BankService {
     const rows = input.invoices
       .filter((v) => v.kind === k && v.writtenOn >= r.from && v.writtenOn <= r.to && !without?.months.includes(v.writtenOn.slice(0, 7)))
       .map((v) => ({ counterpartyId: v.counterpartyKey.includes(':') ? null : v.counterpartyKey, counterparty: v.cpName, writtenOn: v.writtenOn, total: v.total, tax: v.tax ?? null, item: v.item ?? null }));
-    return { side: k === 'sale' ? r.sales : r.purchase, without, lastAt: input.hometaxLastAt, rows };
+    const byMonth = r.series.filter((x) => x.inWindow && x.month <= input.today.slice(0, 7) && !without?.months.includes(x.month)).map((x) => (k === 'sale' ? x.sales : x.purchase));
+    return { side: k === 'sale' ? r.sales : r.purchase, byMonth, without, lastAt: input.hometaxLastAt, rows };
   }
 
   /** 다음에 낼 부가세 신고의 기한과 세금계산서 세액(대화 vat_summary). 법인이면 석 달마다다 */

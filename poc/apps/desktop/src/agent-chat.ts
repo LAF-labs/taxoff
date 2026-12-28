@@ -625,7 +625,7 @@ export class AgentChat {
           line.amount === 0 || (line.amount === null && optional) ? [] : [{ name: name === '세금계산서' && line.amount !== null ? `세금계산서 ${rows.length}건` : name, amount: line.amount }]);
         const trend = without ? `비교할 ${without.name} 자료가 없어요` : call.compareTo === null && this.ports.report ? trendText(this.ports.today(), call, sale, await this.ports.report(month, PERIOD_WINDOW[call.period])) : null;
         const ref = this.ref('r');
-        s.results.set(ref, { kind: sale ? 'sales' : 'purchases', title: `${label} ${won(total)}${book.total.partial && !without ? '(확인된 것만)' : ''}`, rows, without, book, sources: { list, month, asOf: got.asOf ?? null }, ...(got.line.amount === null ? { rowsUnknown: true as const } : {}), compareTo: without ? null : call.compareTo, trend });
+        s.results.set(ref, { kind: sale ? 'sales' : 'purchases', title: `${label} ${won(total)}${book.total.partial && (!without || without.months.length) ? '(확인된 것만)' : ''}`, rows, without, book, sources: { list, month, asOf: got.asOf ?? null }, ...(got.line.amount === null ? { rowsUnknown: true as const } : {}), compareTo: without ? null : call.compareTo, trend });
         return { ref, status: book.total.partial || got.line.partial || without ? 'partial' : 'ok', fields: [...SLOT_FIELDS], needs: null };
       }
       case 'official_contact': {
@@ -1071,6 +1071,8 @@ export class AgentChat {
     const m = new RegExp(`^${SLOT_RE.source}$`).exec(a.slot);
     const field = m?.[2]!.split('.')[1];
     if (!m || (field !== 'supply' && field !== 'total')) return null;
+    const ofOneRow = /^(?:first|last)\./.test(m[2]!);
+    if (!ofOneRow && s.results.get(m[1]!)?.without) return null;
     const v = this.slotValue(s, m[1]!, m[2]!);
     return typeof v === 'number' && wholeWon(v) ? { value: v, vat: field === 'total' ? 'included' : 'separate' } : null;
   }
@@ -1102,6 +1104,7 @@ export class AgentChat {
     const today = this.ports.today();
     let missing = false;
     let cashMissing = false;
+    const saidWithout = new Set<string>();
     const filled = fillWithJosa(reply.text, new RegExp(`${TOKEN_RE.source}|${calcAnywhere().source}|${SLOT_RE.source}`, 'g'), (m) => {
       if (m[1] !== undefined) {
         const calc = calcParts(m[1]);
@@ -1121,11 +1124,12 @@ export class AgentChat {
         return '';
       }
       const date = m[3]!.endsWith('.date') || (m[3]!.startsWith('vat.') && VAT_DATE_FIELDS.includes(m[3]!.slice(4) as VatField));
-      if (m[3] === 'count' || m[3]!.startsWith('inbox.')) return String(v);
-      if (typeof v !== 'number') return date ? koDate(v, today) : v;
+      const text = m[3] === 'count' || m[3]!.startsWith('inbox.') ? String(v) : typeof v === 'number' ? won(v) : date ? koDate(v, today) : v;
       const without = s.results.get(m[2])?.without;
-      const said = m[3] === 'book.total' || (m[3]!.startsWith('sum.') && without?.months.length);
-      return `${won(v)}${without && said ? `(${withoutText(without)})` : ''}`;
+      const cut = m[3] === 'book.total' || (m[3] !== 'book.compare' && !!without?.months.length);
+      if (!without || !cut || saidWithout.has(m[2])) return text;
+      saidWithout.add(m[2]);
+      return `${withoutText(without)} ${text}`;
     });
     return missing ? AGENT_SLOT_MISSING_TEXT : cashMissing ? AGENT_CASH_MISSING_TEXT : filled;
   }

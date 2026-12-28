@@ -162,7 +162,7 @@ function chat(): AgentChat {
       const end = Math.ceil(at(month) / months) * months;
       const rows = kind === 'sale' ? issued.filter((x) => at(x.date) > end - months && at(x.date) <= end && !without?.months.includes(x.date.slice(0, 7))) : [];
       const line = { amount: rows.reduce((t, x) => t + (x.total ?? 0), 0), partial: false };
-      return { line, rows, without, ...(bookTotal !== null && kind === 'sale' ? { book: { total: { amount: bookTotal, partial: false }, parts: [{ name: '세금계산서', line }] } } : {}) };
+      return { line, rows, without, ...(bookTotal !== null && kind === 'sale' ? { book: { total: { amount: bookTotal, partial: !!without }, parts: [{ name: '세금계산서', line }] } } : {}) };
     },
     receivables: async () => receivable,
     payables: async () => payable,
@@ -441,13 +441,23 @@ describe('AgentChat 기간·거래처 매출과 앱 밖 발급', () => {
       ref = outputs(p)[0]!.ref!;
       return reply({ text: `{${ref}.book.total}이에요. {${ref}.book.compare}.`, show: [ref] });
     }));
-    assert.equal(t.text, '1,430,000원(10월\u00a0빼고)이에요. 비교할 10월 자료가 없어요.');
-    assert.deepEqual(t.show.map((x) => x.type === 'table' && x.title), ['2026년 매출(10월\u00a0빼고) 1,430,000원']);
+    assert.equal(t.text, '10월\u00a0빼고 1,430,000원이에요. 비교할 10월 자료가 없어요.');
+    assert.deepEqual(t.show.map((x) => x.type === 'table' && x.title), ['2026년 매출(10월\u00a0빼고) 1,430,000원(확인된 것만)']);
     const sum = agent(await say(a, '두 배면 얼마야', () => reply({ text: `{${ref}.book.total+${ref}.book.total}이에요.` })));
     assert.equal(sum.text, AGENT_SLOT_MISSING_TEXT);
+    const ofA = () => tools({ tool: 'sales_summary', monthOffset: 0, period: 'year', counterpartyId: 'cpA', compareTo: null });
+    const cut = agent(await say(a, 'A상사 올해 몇 건', ofA, (p) => {
+      ref = outputs(p)[0]!.ref!;
+      return reply({ text: `{${ref}.count}건, {${ref}.sum.total}이에요.` });
+    }));
+    assert.equal(cut.text, '10월\u00a0빼고 1건, 2,200,000원이에요.');
+    await say(a, '그 합계로 하나 끊어줘', () => tools({ tool: 'invoice_draft', counterpartyId: 'cpA', amount: { slot: `{${ref}.sum.total}` }, vat: null, item: '용역', sameMonthOk: true }), (p) => {
+      assert.deepEqual(outputs(p)[0]!.needs, ['amount'], '달이 빠진 합계는 발급 금액이 되지 않는다');
+      return reply({});
+    });
 
     without = { months: [], name: '카드' };
-    const one = agent(await say(a, 'A상사 올해 매출', () => tools({ tool: 'sales_summary', monthOffset: 0, period: 'year', counterpartyId: 'cpA', compareTo: null }), (p) => {
+    const one = agent(await say(a, 'A상사 올해 매출', ofA, (p) => {
       assert.equal(outputs(p)[0]!.status, 'ok', '거래처 하나의 줄은 세금계산서뿐이라 카드를 못 받은 것과 상관없다');
       return reply({ text: `{${outputs(p)[0]!.ref}.sum.total}이에요.` });
     }));

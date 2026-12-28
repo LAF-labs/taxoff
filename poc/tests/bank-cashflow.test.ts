@@ -699,6 +699,8 @@ describe('월 리포트(ADR-068, 순수 함수)', () => {
     assert.deepEqual(sales(middle, '2026-04', 1), [null, null, 0], '나머지도 없으면 합계를 모른다');
     assert.deepEqual(sales(saleOnly(['2026-01-06', '2026-12-27']), '2026-12', 12), [4_200_000, '1월', 4_000_000], '첫 달을 달 가운데부터 받았다');
     assert.deepEqual(sales(saleOnly(['2026-01-01', '2026-11-30']), '2026-12', 1), [null, null, 1_000_000], '이번 달을 못 받았다');
+    assert.deepEqual(sales(saleOnly(['2026-01-01', '2026-12-24']), '2026-12', 12), year, '이번 달을 하루 이틀 못 받은 것은 다음 받기에서 들어온다');
+    assert.deepEqual(sales(saleOnly(['2026-01-01', '2026-12-23']), '2026-12', 12), [3_200_000, '12월', 3_000_000], '다른 자료는 받는데 이 자료만 며칠째 못 받는다');
     assert.deepEqual(sales(saleOnly(), '2026-12', 12), [200_000, '세금계산서', 4_000_000], '한 번도 못 받은 자료');
 
     const year12 = analyzeReport(input(middle), '2026-12', 12);
@@ -710,6 +712,30 @@ describe('월 리포트(ADR-068, 순수 함수)', () => {
 });
 
 describe('BankHost 대화 포트(낼 돈·돈 흐름 요약)', () => {
+  it('invoices: 한 해 매출은 받지 못한 달을 줄까지 빼고 말한다. 아직 안 들어온 달이 있는 카드 매출은 받은 만큼을 다 받은 것처럼 말하지 않는다', async () => {
+    const { BankHost } = await import('../apps/desktop/src/bank-host.ts');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sax-chat-year-'));
+    const db = openDatabase(path.join(dir, 'a.db'), new Uint8Array(randomBytes(32)));
+    const [me, buyer] = [syntheticBizNo(70), syntheticBizNo(63)];
+    const pid = new ProfileRepo(db).upsert({ kind: 'business', displayName: '나', bizNo: me, corpNo: null, repName: '김', bizType: null, bizItem: null, address: null, email: null, signMethod: null }).id;
+    const svc = new BankService(db, new ColumnCipher(new Uint8Array(randomBytes(32))), new Uint8Array(randomBytes(32)), { vaultDir: path.join(dir, 'v'), files: new FileCipher(new Uint8Array(randomBytes(32))), now: () => new Date('2026-12-28T01:00:00Z') });
+    const sync = (p: Record<string, unknown>) => svc.handle('bank.hometaxSync', { profileId: pid, trigger: 'unlock', ...p });
+    const sale = (day: string, i: number) => ({ approvalNo: `${day.replaceAll('-', '')}410000${10000001 + i}00`, writtenOn: day, supplierBizNo: me, buyerBizNo: buyer, buyerName: '비상사', item: '컨설팅', supply: 1_000_000, tax: 100_000, total: 1_100_000 });
+    await sync({ kind: 'sale_invoice', from: '2026-01-01', to: '2026-03-31', rows: [sale('2026-02-10', 1)] });
+    await sync({ kind: 'sale_invoice', from: '2026-04-01', to: '2026-06-30', code: 'hometax.busy' });
+    await sync({ kind: 'sale_invoice', from: '2026-07-01', to: '2026-12-27', rows: [sale('2026-08-10', 2), sale('2026-12-10', 3)] });
+    await svc.handle('bank.importInvoices', { profileId: pid, rows: [{ ...sale('2026-05-10', 4), receipt: '청구' }] });
+    await sync({ kind: 'cash_receipt_in', from: '2026-01-01', to: '2026-12-27', rows: [] });
+    await sync({ kind: 'card_sales', from: '2026-01-01', to: '2026-09-30', rows: [{ month: '2026-03', issuer: '신한', count: 1, amount: 200_000 }] });
+    const host = new BankHost({ rpc: (m, p) => svc.handle(m, { profileId: pid, ...p }), profileId: async () => pid, pick: async () => null, readSheet: async () => { throw new Error('unused'); }, log: () => {} });
+    const year = await host.invoices('sale', '2026-12', 12);
+    assert.deepEqual([year.without, year.book.total], [{ months: ['2026-04', '2026-05', '2026-06'], name: '4~6월' }, { amount: 3_500_000, partial: true }]);
+    assert.deepEqual(year.rows.map((x) => x.date).sort(), ['2026-02-10', '2026-08-10', '2026-12-10']);
+    assert.deepEqual(year.book.parts.map((x) => [x.name, x.line.amount]), [['세금계산서', 3_300_000], ['카드', null], ['현금영수증', 0], ['현금', null]]);
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
   it('payables: 아직 내지 않은 건만, 계좌가 없으면 null. cashFlowBrief: 계좌 끝 4자리·줄 id·거래처 열쇠가 없다', async () => {
     const { BankHost } = await import('../apps/desktop/src/bank-host.ts');
     const overview = { accounts: [{ id: 'a' }], payables: { unpaid: [{ counterpartyId: 'c1', cpName: '에스자재', writtenOn: '2026-11-03', total: 330_000, tax: 30_000, remaining: 330_000, dueOn: '2026-12-03', promisedOn: null }] } };

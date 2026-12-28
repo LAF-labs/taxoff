@@ -1,5 +1,5 @@
 import { balanceOf, bankGap, cashFlowMonths, classifyTxns, creditOf, shiftMonth, weightedDays, type BankGap, type CashFlowMonth, type CashFlowSnapshot, type CfAccount, type CfInput, type CfInvoice, type HometaxKind } from './cashflow.ts';
-import { kstDayOf, settledThrough, SYNC_KINDS, type SyncKind } from './hometax-sync.ts';
+import { HOMETAX_STALE_DAYS, kstDayOf, settledThrough, SYNC_KINDS, type SyncKind } from './hometax-sync.ts';
 import { dueDay } from '@sax/chat-core';
 
 /**
@@ -214,8 +214,6 @@ export interface ReportInput extends Omit<CfInput, 'month'> {
   regime?: VatRegime;
 }
 
-/** 자료가 묵었다고 알리는 날수. 자동 받기가 돌면 하루를 넘지 않는다(결정 6) */
-export const HOMETAX_STALE_DAYS = 3;
 const TOP = 10;
 
 const lastDay = (month: string) => {

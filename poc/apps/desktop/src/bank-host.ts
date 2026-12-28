@@ -204,11 +204,12 @@ export class BankHost {
   /** 그 기간의 매출이나 매입(리포트와 같은 숫자, ADR-072). line(세금계산서 칸)의 amount가 null이면 홈택스 목록을 아직 못 받았다 */
   async invoices(kind: 'sale' | 'purchase', month: string, months: ReportWindow): Promise<InvoicePeriod> {
     type L = { amount: number | null; partial: boolean };
-    const r = await this.call<{ side: Record<string, L> & { total: L; invoices: L }; without: LeftOut | null; lastAt: string | null; rows: Array<{ counterpartyId: string | null; counterparty: string | null; writtenOn: string; total: number; tax: number | null; item: string | null }> }>('db.query.bank.invoices', { kind, month, months });
+    const r = await this.call<{ side: Record<string, L> & { total: L; invoices: L }; byMonth: Array<Record<string, L>>; without: LeftOut | null; lastAt: string | null; rows: Array<{ counterpartyId: string | null; counterparty: string | null; writtenOn: string; total: number; tax: number | null; item: string | null }> }>('db.query.bank.invoices', { kind, month, months });
     const names = kind === 'sale' ? BOOK_SALE_PARTS : BOOK_PURCHASE_PARTS;
+    const lineOf = (key: string): L => (OPTIONAL_PARTS.has(key) || r.byMonth.every((m) => m[key]!.amount !== null) ? r.side[key]! : { amount: null, partial: false });
     return {
       line: r.side.invoices,
-      book: { total: r.side.total, parts: names.map(([key, name]) => ({ name, line: r.side[key]!, ...(OPTIONAL_PARTS.has(key) ? { optional: true } : {}) })) },
+      book: { total: r.side.total, parts: names.map(([key, name]) => ({ name, line: lineOf(key), ...(OPTIONAL_PARTS.has(key) ? { optional: true } : {}) })) },
       without: r.without,
       asOf: r.lastAt,
       rows: r.rows.map((v) => ({ counterpartyId: v.counterpartyId, counterparty: v.counterparty ?? '거래처', date: v.writtenOn, total: v.total, supply: v.tax === null ? null : v.total - v.tax, tax: v.tax, item: v.item })),
