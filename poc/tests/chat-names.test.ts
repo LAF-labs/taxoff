@@ -250,6 +250,60 @@ describe('대화가 거래처 목록의 이름을 찾는다(PC)', () => {
   });
 });
 
+describe('같은 상호 두 곳은 사장님이 고른 곳으로만 끊는다(PC)', () => {
+  const [no1, no2] = [bizNoText(CPS[0]!.bizNo), bizNoText(CPS[1]!.bizNo)];
+  const all = (b: Item, k: string) => [...userText(b).matchAll(new RegExp(`\\[${k}_\\d+\\]`, 'g'))].map((m) => m[0]);
+  const done = () => reply({ kind: 'did', text: '카드를 만들었어요.' });
+  const which = () => reply({ kind: 'ask', text: '어느 곳인가요?', ask: 'counterparty' });
+  const passes: Record<string, (b: Item) => string> = {
+    '가장 먼저 나온 번호': (b) => all(b, 'BIZNO')[0] ?? all(b, 'NAME').at(-1)!,
+    '가장 나중에 나온 번호': (b) => all(b, 'BIZNO').at(-1) ?? all(b, 'NAME').at(-1)!,
+    '앞의 이름': (b) => all(b, 'NAME')[0]!,
+    '이름과 번호': (b) => [all(b, 'NAME')[0], all(b, 'BIZNO')[0]].filter(Boolean).join(' '),
+    '빈 값': () => '',
+  };
+  const card = (ref: string, key: string): FrameCards[number] => ({ ref, counterpartyId: id[key]!, amount: true, won: 300, vat: 'separate', item: true, state: 'approval' });
+
+  it('어느 곳인지 물은 뒤 고르지 않은 답이면 모델이 무엇을 넘기든 다시 묻고, 줄 차례로 고르면 그곳이다', async () => {
+    for (const [how, pass] of Object.entries(passes)) for (const opened of [false, true]) {
+      for (const text of ['응 끊어줘', '아무거나', '100원 맞아', '일호유통', '아까 그 곳', '거래처 목록에 있잖아']) {
+        const a = agent();
+        const cards = opened ? [card('d9', '일호1')] : [];
+        const draft = (b: Item) => fc('invoice_draft', { counterparty: pass(b), amount: tok(nowLine(b), 'AMT') ?? all(b, 'AMT').at(-1) });
+        script((b) => fc('invoice_draft', { counterparty: tok(nowLine(b), 'NAME'), amount: tok(nowLine(b), 'AMT') }));
+        await say(a, '일호유통에 100원 계산서 끊어줘', null, cards);
+        script(draft, which);
+        const again = await say(a, text, null, cards);
+        const label = `${how} | ${text} | ${opened ? '일호1 카드 열림' : '열린 카드 없음'}`;
+        assert.deepEqual([again.calls, again.reply.ask, new Set(again.reply.choices)], [[], 'counterparty', new Set([id.일호1, id.일호2])], label);
+        script(draft, done);
+        assert.deepEqual(drafted((await say(a, '두 번째 거', null, cards)).calls), [again.reply.choices![1]], label);
+      }
+    }
+  });
+
+  it('이번 말의 사업자번호는 모델이 넘긴 앞의 번호보다 앞서고, 이름도 번호도 없는 말은 열린 카드의 곳이거나 묻는다', async () => {
+    for (const [how, pass] of Object.entries(passes)) {
+      const a = agent();
+      const draft = (b: Item) => fc('invoice_draft', { counterparty: pass(b), amount: tok(nowLine(b), 'AMT') });
+      const looked = async (no: string) => {
+        script(() => reply({ text: '네, 알겠어요.' }));
+        await say(a, `일호유통 ${no} 여기 요즘 거래 많지`);
+      };
+      await looked(no1);
+      script(draft, done);
+      assert.deepEqual(drafted((await say(a, `${no2}에 100원 계산서 끊어줘`)).calls), [id.일호2], how);
+      await looked(no2);
+      script(draft, done);
+      const one = await say(a, '200원짜리 하나 더 끊어줘', null, [card('d9', '일호1')]);
+      assert.deepEqual(drafted(one.calls), how === '빈 값' ? [] : [id.일호1], how);
+      script(draft, which);
+      const both = await say(a, '500원짜리 하나 더 끊어줘', null, [card('d9', '일호1'), card('d10', '일호2')]);
+      assert.deepEqual([both.calls, both.reply.ask], [[], 'counterparty'], how);
+    }
+  });
+});
+
 describe('흔한 낱말 "하나"와 띄어 말한 지점 이름, 앱이 셈하지 않는 금액', () => {
   const card = (n: string) => (b: Item) => fc('invoice_draft', { counterparty: n || tok(nowLine(b), 'NAME'), amount: tok(nowLine(b), 'AMT') });
 
@@ -523,6 +577,28 @@ describe('대화가 거래처 목록의 이름을 찾는다(폰)', () => {
     assert.deepEqual([byName.show.length, byName.ask?.chips.map((c) => c.counterpartyId)], [0, ['일호1', '일호2']]);
     await p.chat.send('일호유통에 세금계산서', null, '일호2');
     assert.deepEqual(cardOf(await p.chat.send('100원')), [['일호2', 100]]);
+  });
+
+  it('폰도 어느 곳인지 물은 뒤 고르지 않은 답에는 카드를 만들지 않고, 이번 말의 사업자번호는 모델이 넘긴 앞의 번호보다 앞선다', async () => {
+    const [no1, no2] = [bizNoText(CPS[0]!.bizNo), bizNoText(CPS[1]!.bizNo)];
+    const cardOf = (r: PhoneTurnResult) => phoneReply(r).show.flatMap((x) => (x.type === 'card' ? [[x.draft.counterpartyId, x.draft.amount]] : []));
+    const old = (which: 0 | -1) => phone((req, n) => {
+      if (req.replay.length) return phoneSay(n, '카드를 만들었어요.');
+      const all = (k: string) => [...req.text.matchAll(new RegExp(`\\[${k}_\\d+\\]`, 'g'))].map((m) => m[0]);
+      return phoneCall(n, { counterparty: all('BIZNO').at(which) ?? all('NAME').at(-1), amount: tok(said(req), 'AMT') ?? all('AMT').at(-1) });
+    });
+    for (const which of [0, -1] as const) {
+      for (const text of ['응 끊어줘', '아무거나', '일호유통', '거래처 목록에 있잖아']) {
+        const p = old(which);
+        assert.deepEqual(cardOf(await p.chat.send('일호유통에 100원 계산서 끊어줘')), []);
+        const r = phoneReply(await p.chat.send(text));
+        assert.deepEqual([r.show.length, r.ask?.chips.map((c) => c.counterpartyId)], [0, ['일호1', '일호2']], `${which} ${text}`);
+        assert.deepEqual(cardOf(await p.chat.send('두 번째 거')), [['일호2', 100]], `${which} ${text}`);
+      }
+    }
+    const p = old(0);
+    assert.deepEqual(cardOf(await p.chat.send(`일호유통 ${no1} 300원 계산서 끊어줘`)), [['일호1', 300]]);
+    assert.deepEqual(cardOf(await p.chat.send(`${no2}에 100원 계산서 끊어줘`)), [['일호2', 100]]);
   });
 
   it('폰도 모델이 셈한 금액으로 카드를 채우지 않고, 띄어 줄여 말한 이름은 그 거래처인지 묻는다', async () => {

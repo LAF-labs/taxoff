@@ -375,6 +375,8 @@ export interface RunViewBase {
   redo?: boolean;
   endCode?: string;
   browserClosed?: boolean;
+  /** 사장님이 멈추라고 했고 엔진이 아직 멈추는 중이다. 그사이 앱이 꺼져도 다시 켜서 이어 하지 않는다. */
+  stopAsked?: boolean;
   endedAt?: number;
   discarded?: boolean;
   handoffEnd?: boolean;

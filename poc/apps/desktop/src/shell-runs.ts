@@ -1515,11 +1515,19 @@ export class ShellRuns extends EventEmitter implements Drafts {
       if (r.status === 'issuing' && !r.stopsNow) throw new Error('already_issuing');
       if (r.status !== 'issuing') return r;
     }
+    if (!r.browserClosed && !this.certRetry.has(id)) {
+      r.stopAsked = true;
+      this.emit('update', r);
+    }
     if (this.starting.has(id)) {
       this.stopEarly.add(id);
       return r;
     }
-    const res = (await this.host.rpc('run.stop', { runId: id })) as { stopped?: unknown } | null;
+    const res = (await this.host.rpc('run.stop', { runId: id }).catch((e: unknown) => {
+      r.stopAsked = undefined;
+      this.emit('update', r);
+      throw e;
+    })) as { stopped?: unknown } | null;
     if (r.status === 'turn' && r.handoff?.kind === 'sign' && res?.stopped === false) {
       r.notices = [...(r.notices ?? []), STOP_AFTER_SIGN_NOTE];
       this.checkIssued(r);

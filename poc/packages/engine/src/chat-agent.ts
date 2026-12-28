@@ -28,7 +28,7 @@ import {
   type ToolCall,
 } from '@sax/model';
 import type { Egress } from '@sax/net';
-import { tokenCounterparties, ordersAnother, wantsAnother, type AskedNew, type CounterpartyAsk, leftOverText, namesCard, newInvoiceAsked, saysOtherCard, PHONE_AMEND_TEXT, PHONE_NUMBER_TEXT, BACKGROUND_STOP, BACKGROUND_TEXT, BOARD_DEADLINES, CHAT_CALL_UNTIL_MS, TAB_SITE_LABEL, INBOX_LABEL, type InboxKind, RUN_STATE_TEXT, stuck, type StopWay, CERT_DOCS, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, isSoleProprietor, needsPersonalLogin, personalLoginText, counterpartiesNamed, partlyNamed, CP_CHOICES_MAX, counterpartyChoiceText, parseKrw, pickCounterparty, routeAck, saidAgain, saidShowDoc, saidBundle, saidTrend, hearAnswer, saidCounterparties, PICKED, refused, takenAsName, onlySwaps, unreadAmount, ownAmountWord, unsaidAmount, meansPastMoney, pricedGoods, type PricedGoods, saidTotal, amendAmountSaid, amountRole, amountToken, answersChange, asksOrder, fillingOrder, fixesDay, fixesIssued, plainFix, correctsIssued, followsChange, leavesOutAmount, itemWithoutCount, summedItem, isDraftAmount, newInvoiceFor, picksByDate, picksInvoice, onlyAmount, otherCertSaid, vatSaid, newCardVatSaid, rememberedVat, asksForAmount, saidInvoiceDay, saidNew, saysChange, type AmendAmountSaid, type CardAmount, type OpenScreen, REMARK_SCOPES, type RemarkScope, CP_INFO_ABOUT, type CpInfoAbout, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, OPEN_SITES, type OpenSite, WEB_BANKS, type WebBank, CARD_KINDS, type CardKind, type CertCode, aheadDate, koDate, dayFromNumber, draftDate, saidOtherDay, saidWriteDate, shortDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed, changeAnswer, quantitySaid, saysTotal, saysUnitPrice, parseQuantity, countThenTotal } from '@sax/chat-core';
+import { asksNew, ordersNotAmend, orderHeard, ordersFresh, wantedAmounts, fieldToAsk, fixesCard, saidEditDay, tokenCounterparties, ordersAnother, wantsAnother, type AskedNew, type CounterpartyAsk, leftOverText, namesCard, newInvoiceAsked, saysOtherCard, PHONE_AMEND_TEXT, PHONE_NUMBER_TEXT, BACKGROUND_STOP, BACKGROUND_TEXT, BOARD_DEADLINES, CHAT_CALL_UNTIL_MS, TAB_SITE_LABEL, INBOX_LABEL, type InboxKind, RUN_STATE_TEXT, stuck, type StopWay, CERT_DOCS, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, isSoleProprietor, needsPersonalLogin, personalLoginText, counterpartiesNamed, partlyNamed, CP_CHOICES_MAX, counterpartyChoiceText, parseKrw, pickCounterparty, routeAck, saidAgain, saidShowDoc, saidBundle, saidTrend, hearAnswer, saidCounterparties, PICKED, refused, takenAsName, onlySwaps, unreadAmount, ownAmountWord, unsaidAmount, meansPastMoney, pricedGoods, type PricedGoods, saidTotal, amendAmountSaid, amountRole, amountToken, answersChange, asksOrder, fillingOrder, fixesDay, fixesIssued, plainFix, correctsIssued, followsChange, leavesOutAmount, itemWithoutCount, summedItem, isDraftAmount, newInvoiceFor, picksByDate, picksInvoice, onlyAmount, otherCertSaid, vatSaid, newCardVatSaid, rememberedVat, asksForAmount, saidInvoiceDay, saidNew, saysChange, type AmendAmountSaid, type CardAmount, type OpenScreen, REMARK_SCOPES, type RemarkScope, CP_INFO_ABOUT, type CpInfoAbout, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, OPEN_SITES, type OpenSite, WEB_BANKS, type WebBank, CARD_KINDS, type CardKind, type CertCode, aheadDate, koDate, dayFromNumber, draftDate, saidOtherDay, saidWriteDate, shortDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed, changeAnswer, quantitySaid, saysTotal, saysUnitPrice, parseQuantity, countThenTotal } from '@sax/chat-core';
 import { CHAT_SCOPE_IDLE_MS, ChatTokenMaps, TOKEN_RE, chatDayOf, detokenize, nextChatDayAt, type Redactor } from '@sax/redaction';
 import { ChatError, ChatScope, SCOPE_SPENT, chatSecretShaped, errorOf, thrownErrorOf, type ChatErrorCode } from './chat.ts';
 import { ledgerRecords, registerLedgerRecords } from './ledger-records.ts';
@@ -698,6 +698,8 @@ interface Turn {
   numberDay?: true;
   unknownName?: string;
   choices?: { choices: string[]; text: string };
+  /** 같은 거래처의 카드가 여럿 열려 있고 어느 것을 고치자는 말인지 모른다 */
+  whichCard?: true;
   /** 홈택스 [이동]을 붙인 뒤 이 말로 끝낸다 */
   refusal?: AgentReply;
   /** 이번 턴에 카드로 잡힌 거래처와 금액(공급가나 단가) */
@@ -1109,14 +1111,14 @@ export class ChatAgent {
       turn.replay.push(...r.replay);
       if (!r.toolCalls.length) {
         const checked = this.checkReply(s, turn, r.output);
-        return this.byTaxKind(s, turn, checked) ?? this.fixNamed(s, turn, checked, null) ?? this.finish(s, this.settled(s, turn, checked));
+        return this.byTaxKind(s, turn, checked) ?? this.fixNamed(s, turn, checked, null) ?? this.useSaid(s, turn, checked, null) ?? this.finish(s, this.settled(s, turn, checked));
       }
       const tc = r.toolCalls.map((c) => ({ ...c, arguments: goodsArgs(c.name, uncountedArgs(c.name, totalArgs(c.name, braceTokens(c.arguments), turn.user), (q, price) => this.quantityUse(s, turn, c.name, q, price)), (v) => this.goodsOf(s, turn, v)) }));
       const said = tc.find((c) => c.name === 'reply');
       if (said) {
         const a = said.arguments as Record<string, unknown>;
         const checked = this.checkReply(s, turn, { kind: a.kind, text: a.text, show: [], ask: a.kind === 'ask' ? (a.ask ?? null) : null, reason: a.kind === 'cannot' ? (a.reason ?? null) : null });
-        const fix = tc.length > 1 ? null : (this.byTaxKind(s, turn, checked) ?? this.fixNamed(s, turn, checked, said.callId));
+        const fix = tc.length > 1 ? null : (this.byTaxKind(s, turn, checked) ?? this.fixNamed(s, turn, checked, said.callId) ?? this.useSaid(s, turn, checked, said.callId));
         if (fix) return fix;
         if (checked.filtered !== 'unchecked' || turn.rechecked) return this.finish(s, this.settled(s, turn, checked));
         turn.rechecked = true;
@@ -1173,9 +1175,10 @@ export class ChatAgent {
       if (calls.length) return { kind: 'tools', calls };
       const unresolved = turn.pending.every((c) => c.answer?.status === 'unknown_counterparty' || c.answer?.status === 'cp_choose');
       if (unresolved && turn.choices) return this.finish(s, { kind: 'ask', text: turn.choices.text, show: [], ask: 'counterparty', filtered: 'closed' });
+      if (turn.whichCard && turn.pending.every((c) => c.answer?.status === 'no_such_draft')) return this.finish(s, { kind: 'ask', text: CHAT_AGENT_ASK_TEXT.which_card, show: [], ask: 'which_card', filtered: 'closed' });
       const badBizNo = turn.pending.every((c) => c.answer?.status === 'unknown_counterparty') && typedBadBizNo(s, turn);
-      const amountOnly = this.opts.closeOnCards && turn.pending.every((c) => c.answer?.needs?.join() === 'amount');
-      const closed: AgentReply | null = amountOnly ? { kind: 'ask', text: CHAT_AGENT_ASK_TEXT.amount, show: [], ask: 'amount', filtered: 'closed' } : this.closeOnInfo(turn, turn.pending.map((c) => ({ o: c.answer! })));
+      const need = (['amount', 'date'] as const).find((x) => this.opts.closeOnCards && turn.pending!.every((c) => c.answer?.needs?.join() === x));
+      const closed: AgentReply | null = need ? { kind: 'ask', text: CHAT_AGENT_ASK_TEXT[need], show: [], ask: need, filtered: 'closed' } : this.closeOnInfo(turn, turn.pending.map((c) => ({ o: c.answer! })));
       this.answer(s, turn);
       if (badBizNo) return this.finish(s, { kind: 'ask', text: CHAT_AGENT_BAD_BIZNO_TEXT, show: [], ask: 'counterparty', filtered: 'closed' });
       if (closed) return this.finish(s, closed);
@@ -1208,22 +1211,36 @@ export class ChatAgent {
     const key = 'fix-named';
     if (turn.frameRefs.size || turn.done.has(key)) return null;
     const open = (r.ask === 'which_card' || r.ask === 'counterparty') && fixesIssued(turn.user) && !this.unread(s, turn) ? this.openAmend(turn, null) : null;
-    if (open) return this.callAmend(turn, this.amendCard(s, turn, open, null, null), callId);
-    if ((r.ask === 'which_card' || r.ask === 'counterparty') && !this.unread(s, turn) && fixesDay(turn.user, kstDate(this.now()))) return this.callAmend(turn, this.amendNamed(s, turn, null, onlyAmount(turn.user)), callId);
+    if (open) return this.callNow(turn, this.amendCard(s, turn, open, null, null), callId);
+    if ((r.ask === 'which_card' || r.ask === 'counterparty') && !this.unread(s, turn) && fixesDay(turn.user, kstDate(this.now()))) return this.callNow(turn, this.amendNamed(s, turn, null, onlyAmount(turn.user)), callId);
     const spoken = [...s.transcript.map((t) => t.user), turn.user];
-    const token = this.unread(s, turn) ? null : changeAnswer(spoken);
+    const token = this.unread(s, turn) || ordersFresh(s, turn.user) ? null : changeAnswer(spoken);
     const lost = token !== null && [...turn.done.values()].every((o) => o.status === 'no_such_draft');
     if (!lost && !(r.ask === 'which_card' && fixesIssued(turn.user))) return null;
     const recs = ledgerRecords(this.db);
     const ids = new Set((lost ? spoken : [turn.user]).map((line) => saidCounterparties(s.red, line, recs).flat()).findLast((x) => x.length));
     const [id] = ids;
     if (ids.size !== 1 || s.denied.has(id!)) return null;
-    return this.callAmend(turn, this.amendNamed(s, turn, id!, lost ? token : amountRole([turn.user], []).token), callId);
+    return this.callNow(turn, this.amendNamed(s, turn, id!, lost ? token : amountRole([turn.user], []).token), callId);
   }
 
-  private callAmend(turn: Turn, call: Extract<DomainCall, { tool: 'invoice_amend' }>, callId: string | null): StepResult {
+  /** 사장님이 이미 말한 날짜나 금액을 모델이 쓰지 않고 되물었으면, 앱이 물은 새 계산서를 그 금액으로 만들거나 하나뿐인 열린 카드를 그 값으로 고친다 */
+  private useSaid(s: Session, turn: Turn, r: AgentReply, callId: string | null): StepResult | null {
+    const fresh = r.ask ? orderHeard(s.red, s, turn.user, ledgerRecords(this.db), r.ask, { invoices: turn.frameRefs.size, amends: turn.amends.size, done: turn.done.values() }) : null;
+    if (fresh) {
+      const made = this.parseCall(s, turn, { callId: '', name: 'invoice_draft', arguments: { counterparty: null, amount: fresh.token, vat: null, item: null, date_month_offset: null, date_day: null, quantity: null, unit_price: null, copies: null } }, fresh.counterpartyId);
+      if (!('status' in made)) return made.tool === 'invoice_draft' ? this.callNow(turn, made, callId) : null;
+      return this.finish(s, { kind: 'ask', text: turn.choices?.text ?? CHAT_AGENT_ASK_TEXT.counterparty, show: [], ask: 'counterparty', filtered: 'closed' });
+    }
+    if ((r.ask !== 'date' && r.ask !== 'amount') || turn.done.size || turn.frameRefs.size !== 1 || turn.amends.size || s.askedNew || asksNew(turn.user)) return null;
+    const [draft] = turn.frameRefs.keys();
+    const call = this.parseCall(s, turn, { callId: '', name: 'draft_edit', arguments: { draft, amount: null, vat: null, item: null, date_month_offset: null, date_day: null, quantity: null, unit_price: null } });
+    return !('status' in call) && call.tool === 'draft_edit' ? this.callNow(turn, call, callId) : null;
+  }
+
+  private callNow(turn: Turn, call: Extract<DomainCall, { tool: 'invoice_amend' | 'draft_edit' | 'invoice_draft' }>, callId: string | null): StepResult {
     const key = 'fix-named';
-    turn.pending = [{ callId: callId ?? key, tool: 'invoice_amend', key, call, args: {}, answer: null, ...(callId ? {} : { extra: true as const }) }];
+    turn.pending = [{ callId: callId ?? key, tool: call.tool, key, call, args: {}, answer: null, ...(callId ? {} : { extra: true as const }) }];
     return { kind: 'tools', calls: [{ callId: callId ?? key, ...call }] };
   }
 
@@ -1410,7 +1427,12 @@ export class ChatAgent {
   private parseCall(s: Session, turn: Turn, c: ToolCall, newFor: string | null = null): Parsed {
     const a = c.arguments as Record<string, unknown>;
     const recs = ledgerRecords(this.db);
-    const fresh = c.name === 'draft_edit' && !turn.amends.has(String(a.draft)) ? ordersAnother(s.red, s, turn.user, recs, turn.frameRefs.get(String(a.draft).trim())) : null;
+    const itemsOn = (ref: string) => {
+      const made = s.drafts.get(ref);
+      return { said: typeof a.item === 'string' ? a.item.trim() || null : null, card: made?.tool === 'invoice_draft' ? made.item : null };
+    };
+    const on = String(a.draft).trim();
+    const fresh = c.name === 'draft_edit' ? ordersAnother(s.red, s, turn.user, recs, { of: turn.frameRefs.get(on), amending: turn.amends.has(on), ...itemsOn(on) }) : c.name === 'invoice_amend' ? ordersNotAmend(s.red, s, turn.user, recs) : null;
     if (fresh) return this.parseCall(s, turn, { ...c, name: 'invoice_draft', arguments: { ...a, counterparty: null, amount: fresh.token, copies: null } }, fresh.counterpartyId);
     const several = new Set<unknown>();
     const looked = new Set<unknown>();
@@ -1438,7 +1460,7 @@ export class ChatAgent {
     };
     const draft = (v: unknown): string | null => (typeof v === 'string' && /^d[1-9]\d{0,5}$/.test(v) && (turn.frameRefs.has(v) || s.refs.has(v)) ? v : null);
     const amount = (v: unknown): DraftAmount => {
-      if (v === null) return null;
+      if (v === null || v === undefined) return null;
       const t = String(v).trim();
       const slot = slotPattern.exec(t);
       if (slot) {
@@ -1450,7 +1472,7 @@ export class ChatAgent {
       return n === null ? null : { value: n };
     };
     const item = (v: unknown): string | null => {
-      if (v === null) return null;
+      if (v === null || v === undefined) return null;
       const t = String(v);
       if ([...t.matchAll(TOKEN_RE)].some(([tok]) => !turn.message.includes(tok))) throw new ChatError('chat.bad_response');
       const r = detokenize(t, s.red.map);
@@ -1502,7 +1524,7 @@ export class ChatAgent {
     };
     const spoken = [...s.transcript.map((t) => t.user), turn.user];
     const barred = this.noInvoice();
-    const amends = answersChange(spoken);
+    const amends = answersChange(spoken) && !ordersFresh(s, turn.user);
     const corrects = correctsIssued(turn.user) || (!asksOrder(turn.user) && spoken.slice(-4, -1).some(correctsIssued));
     const app = s.transcript.at(-1)?.agent?.text ?? null;
     const unsaid = (v: unknown): boolean => unsaidAmount(v, spoken, app, turn.message, (ref) => s.refs.has(ref));
@@ -1519,13 +1541,14 @@ export class ChatAgent {
     const added = summedItem(turn.user);
     const ownItem = (v: unknown): string | null => (added !== null && v === added ? null : item(v));
     const saidDraftAmount = (ref: string): string | null => {
-      const own = [...new Set(turn.user.match(/\[AMT_\d+\]/g) ?? [])];
+      const own = wantedAmounts(turn.user);
       return own.length === 1 && turn.frameRefs.size === 1 && !unread && isDraftAmount(spoken, own[0]!, s.asked, cardAmount(ref)) && !counts(this.goodsOf(s, turn, own[0])) ? own[0]! : null;
     };
     const amountAsk = (ref: string | null, id: string | null = null): ToolOutput => {
       if (ref === null && id !== null) turn.wanting.add(id);
       return { ref, status: 'needs_input', fields: null, needs: ['amount'] };
     };
+    const editAsk = (ref: string, field: 'amount' | 'date' | 'item' | null): ToolOutput => ({ ref, status: 'needs_input', fields: null, needs: field && [field] });
     const vat = (v: unknown): Vat | null => (v === 'separate' || v === 'included' ? v : null);
     const newVat = (id: string): Vat | null =>
       newCardVatSaid(this.linesFor(s, turn, id, recs), s.asked) ? vat(a.vat) : rememberedVat(turn.memory, (tok) => s.red.map.recordOf(tok) === `cp:${id}`);
@@ -1542,13 +1565,23 @@ export class ChatAgent {
       const unitPrice = a.unit_price === undefined || a.unit_price === null ? null : amount(a.unit_price);
       return { ...(date ? { date } : {}), ...(quantity !== null ? { quantity } : {}), ...(unitPrice ? { unitPrice } : {}) };
     };
+    const onDay = (day: string | null): Pick<DraftExtra, 'date'> => {
+      if (day === null) return {};
+      const months = (d: string) => Number(d.slice(0, 4)) * 12 + Number(d.slice(5, 7));
+      return { date: { monthOffset: months(day) - months(kstDate(this.now())), day: String(Number(day.slice(8, 10))) } };
+    };
     const ownDate = (id: string): Pick<DraftExtra, 'date'> => {
       const today = kstDate(this.now());
       const line = this.dayLines(s, turn.user).filter((l) => this.linesFor(s, turn, id, recs).includes(l)).findLast((l) => saidOtherDay(l, today));
-      const day = line === undefined ? null : saidWriteDate(line, today);
-      if (day === null) return {};
-      const months = (d: string) => Number(d.slice(0, 4)) * 12 + Number(d.slice(5, 7));
-      return { date: { monthOffset: months(day) - months(today), day: String(Number(day.slice(8, 10))) } };
+      return onDay(line === undefined ? null : saidWriteDate(line, today));
+    };
+    /** 고치는 카드의 작성일. 이번 말에서, 앞의 말에 되물은 답이면 그 말에서도 읽는다. 앱이 못 읽은 날만 모델이 넘긴 값을 쓴다 */
+    const editDate = (ref: string): Pick<DraftExtra, 'date'> => {
+      const mine = (line: string) => namesCard(saidCounterparties(s.red, line, recs), turn.frameRefs.get(ref)) !== false;
+      const read = (line: string, asked: boolean) => (mine(line) ? saidEditDay(line, kstDate(this.now()), asked) : null);
+      const before = s.asked !== null && !/작성일|날짜/u.test(turn.user) ? (s.transcript.at(-1)?.user ?? null) : null;
+      const day = read(turn.user, s.asked === 'date') ?? (extra().date || before === null ? null : read(before, false));
+      return day === null ? { date: extra().date ?? null } : onDay(day);
     };
     const onAmend = (ref: string): Extract<DomainCall, { tool: 'invoice_amend' }> =>
       this.amendCard(s, turn, ref, unsaid(a.amount) ? null : amount(a.amount ?? null), amountToken(a.amount), ownItem(a.item ?? null), picksByDate(turn.user) ? null : (extra().date ?? null));
@@ -1610,10 +1643,11 @@ export class ChatAgent {
         const [said, unit] = [a.amount, a.unit_price].map(amountToken);
         if (d && ((said && !isDraftAmount(spoken, said, s.asked, cardAmount(d))) || (unit && (amountRole(spoken, [unit]).diff || saysChange(spoken, unit) || saysOtherCard(spoken, unit, s.asked, cardAmount(d)))) || strayGoods || leftOut)) return amountAsk(d);
         if (!d) return engineAnswer('no_such_draft');
-        const call = { tool: 'draft_edit' as const, draft: d, amount: amount(a.amount), vat: vatSaid(spoken, s.asked) ? vat(a.vat) : null, item: ownItem(a.item), ...extra() };
+        const call = { tool: 'draft_edit' as const, draft: d, amount: amount(a.amount), vat: vatSaid(spoken, s.asked) ? vat(a.vat) : null, item: ownItem(a.item), ...extra(), ...editDate(d) };
+        const own = call.amount || call.quantity || call.unitPrice ? null : saidDraftAmount(d);
+        if (own) call.amount = amount(own);
         if (call.amount || call.vat || call.item || call.date || call.quantity || call.unitPrice) return call;
-        const own = saidDraftAmount(d);
-        return own ? { ...call, amount: amount(own) } : amountAsk(d);
+        return editAsk(d, fieldToAsk(turn.user));
       },
       draft_discard: () => {
         const ref = String(a.draft).trim();
@@ -1762,19 +1796,28 @@ export class ChatAgent {
     const p = parse[tool]();
     if (!('status' in p) && p.tool === 'cert_draft' && saidShowDoc(turn.user)) return { tool: 'card', kind: 'document', doc: p.doc, monthOffset: 0 };
     if (!('status' in p) && (p.tool === 'invoice_draft' || p.tool === 'invoice_again')) {
-      if (p.tool === 'invoice_draft' && followsChange(spoken) && !saidNew(turn.user)) p.sameMonthOk = false;
+      if (p.tool === 'invoice_draft' && followsChange(spoken) && !saidNew(turn.user) && !ordersFresh(s, turn.user)) p.sameMonthOk = false;
       const [said, unit] = tool === 'invoice_draft' ? [a.amount, a.unit_price].map(amountToken) as [string | null, string | null] : [null, null];
       const role = amountRole(spoken, tool === 'invoice_draft' ? [said, unit] : []);
-      const open = [...turn.frameRefs].find(([, id]) => id === p.counterpartyId)?.[0] ?? null;
+      const cards = [...turn.frameRefs].filter(([, id]) => id === p.counterpartyId).map(([ref]) => ref);
+      const near = cards.filter((ref) => !said || !saysOtherCard(spoken, said, s.asked, cardAmount(ref)));
+      const open = (near.length === 1 ? near[0] : cards[0]) ?? null;
       const to = open === null && (amends || (barred && corrects)) ? 'amend' : newInvoiceFor(role, open !== null || (!role.diff && turn.frameRefs.size > 0) || fillingOrder(spoken, s.asked));
       if (barred && to !== 'amend') return engineAnswer(barred);
-      const fills = open !== null && !wantsAnother(s, turn.user, p.counterpartyId);
+      const fills = open !== null && !wantsAnother(s, turn.user, p.counterpartyId, { ...itemsOn(open), named: namesCard(saidCounterparties(s.red, turn.user, recs), p.counterpartyId) === true });
+      if (to === 'draft' && fills && cards.length > 1 && near.length !== 1 && !('restored' in p && p.restored)) {
+        turn.whichCard = true;
+        return engineAnswer('no_such_draft');
+      }
       if (to === 'ask' || (to === 'draft' && fills && ((said && !isDraftAmount(spoken, said, s.asked, cardAmount(open))) || (unit && (saysChange(spoken, unit) || saysOtherCard(spoken, unit, s.asked, cardAmount(open)))) || strayGoods || leftOut))) return amountAsk(open, p.counterpartyId);
       if (p.tool === 'invoice_draft' && fills) {
         p.item = ownItem(a.item);
-        const edit = { tool: 'draft_edit' as const, draft: open, amount: p.amount, vat: vatSaid(spoken, s.asked) ? vat(a.vat) : null, item: p.item, ...(p.date ? { date: p.date } : {}), ...(p.quantity ? { quantity: p.quantity } : {}), ...(p.unitPrice ? { unitPrice: p.unitPrice } : {}) };
-        const only = [...turn.frameRefs.values()].filter((id) => id === p.counterpartyId).length === 1;
-        if (to === 'draft' && only && !p.restored && (edit.amount || edit.vat || edit.item || edit.date || edit.quantity)) return edit;
+        const edit = { tool: 'draft_edit' as const, draft: open, amount: p.amount, vat: vatSaid(spoken, s.asked) ? vat(a.vat) : null, item: p.item, ...editDate(open), ...(p.quantity ? { quantity: p.quantity } : {}), ...(p.unitPrice ? { unitPrice: p.unitPrice } : {}) };
+        if (to === 'draft' && !p.restored) {
+          if (edit.amount || edit.vat || edit.item || edit.date || edit.quantity) return edit;
+          const field = fieldToAsk(turn.user);
+          if (field !== 'amount' || fixesCard(turn.user)) return editAsk(open, field);
+        }
       }
       if (to === 'amend') {
         const token = role.token ?? amountToken(a.amount) ?? turn.user.match(/\[AMT_\d+\]/)?.[0] ?? null;

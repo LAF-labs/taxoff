@@ -1,5 +1,5 @@
 import { AMOUNT_RE, AMOUNT_TAIL, insideAmount, normalizeForRedaction, privateDays, readAmount, type RedactedText, type Redactor } from '@sax/redaction';
-import { fixesCard } from './amend-said.ts';
+import { fixesCard, rowSaid } from './amend-said.ts';
 import { certDocOf } from './cert-docs.ts';
 import type { AgentAsk } from './tables.ts';
 import { choiceLabel, CP_CHOICES_MAX, counterpartiesLike, counterpartiesNamed, counterpartyChoiceText, nameCore, nameKey, nameWord } from './names.ts';
@@ -250,6 +250,9 @@ export function pickCounterparty(red: Redactor, turn: CounterpartyTurn, v: unkno
   const here: string[] = turn.user.match(/\[(?:NAME|BIZNO)_\d+\]/g) ?? [];
   const names = [...new Set(here.filter((tok) => tok.startsWith('[NAME_')))];
   const numbers = new Set(here.filter((tok) => tok.startsWith('[BIZNO_')).flatMap(ids));
+  const shown = turn.ask?.asked === 'counterparty' ? turn.ask.choices : [];
+  const asking = turn.drafting === true && shown.length > 1 && !picked;
+  const unasked = (rec: string): CounterpartyPick => (asking && !here.length && shown.includes(rec.slice(3)) ? { choices: [...shown], text: counterpartyChoiceText(null, shown.length) } : id(rec));
   const wanted = turn.ask?.asked && turn.ask.asked !== 'counterparty' && !here.length && !refused(turn.user) ? `cp:${turn.ask.askedNew?.counterpartyId}` : '';
   let t = typeof v === 'string' ? v.trim() : '';
   if (!t && turn.drafting) {
@@ -258,13 +261,16 @@ export function pickCounterparty(red: Redactor, turn: CounterpartyTurn, v: unkno
   }
   const parts: string[] = t.match(/\[(?:NAME|BIZNO)_\d+\]/g) ?? [];
   if (parts.length === 2 && parts.some((tok) => tok.startsWith('[BIZNO_'))) t = parts.find((tok) => tok.startsWith('[BIZNO_') && ids(tok).length === 1) ?? parts.find((tok) => tok.startsWith('[NAME_')) ?? t;
+  let old = false;
   if (/^\[BIZNO_\d+\]$/.test(t)) {
     const [owner] = ids(t);
     if (!owner) return null;
-    if (here.includes(t) || turn.ask?.asked === 'counterparty') return id(owner);
-    const named = names.find((tok) => ids(tok).length > 1 && ids(tok).includes(owner));
-    if (named === undefined) return id(counterpartiesNamed(recs.find((r) => r.recordId === owner)!.names[0]!, recs).includes(wanted) ? wanted : owner);
-    t = named;
+    if (here.includes(t)) return id(owner);
+    const name = recs.find((r) => r.recordId === owner)!.names[0]!;
+    if (counterpartiesNamed(name, recs).length < 2) return numbers.size === 1 && !names.length ? id([...numbers][0]!) : unasked(owner);
+    if (!turn.drafting && !numbers.size && !names.some((tok) => ids(tok).includes(owner))) return id(owner);
+    t = names.find((tok) => ids(tok).includes(owner)) ?? red.map.token('NAME', name);
+    old = true;
   }
   const nameToken = /^\[NAME_\d+\]$/.test(t);
   if (numbers.size === 1) {
@@ -272,7 +278,7 @@ export function pickCounterparty(red: Redactor, turn: CounterpartyTurn, v: unkno
     const named = nameToken && here.includes(t) ? ids(t) : [];
     if (named.includes(only) || (!named.length && names.length <= 1)) return id(only);
   }
-  if (nameToken && !turn.message.includes(t)) return null;
+  if (nameToken && !old && !turn.message.includes(t)) return null;
   const line = (turn.said ?? turn.user).split('\n').findLast((l) => l.includes(t)) ?? turn.user;
   const glued = gluedName(line, t, /\s/.test(red.map.valueOf(t) ?? '')) || (turn.drafting === true && nameToken && longerName(line, t));
   if (glued && (refused(line) || !new RegExp(`(?<![\\p{L}\\p{N}\\]])${t.replace(/[[\]]/g, '\\$&')}`, 'u').test(line))) return null;
@@ -283,10 +289,10 @@ export function pickCounterparty(red: Redactor, turn: CounterpartyTurn, v: unkno
   if (named.length > 1) {
     const open = [...new Set(turn.open ?? [])].map((x) => `cp:${x}`);
     const among = (some: ReadonlySet<string>) => named.filter((rec) => some.has(rec));
-    const hit = [numbers, new Set(picked ? [`cp:${picked.id}`] : []), new Set([wanted]), new Set(!here.length || fixesCard(turn.user) ? open : [])].map(among).find((x) => x.length === 1);
+    const hit = [numbers, new Set(picked ? [`cp:${picked.id}`] : []), new Set([wanted]), new Set((!here.length && !asking) || fixesCard(turn.user) ? open : [])].map(among).find((x) => x.length === 1);
     if (hit) return one(hit[0]!);
   }
-  if (named.length === 1) return one(named[0]!);
+  if (named.length === 1) return glued ? one(named[0]!) : unasked(named[0]!);
   const like = named.length ? [] : counterpartiesLike(said, recs);
   if (like.length === 1 && nameWord(said, recs.find((r) => r.recordId === like[0])!.names[0]!)) return one(like[0]!);
   if (like.length > CP_CHOICES_MAX) return { choices: [], text: counterpartyChoiceText(null, like.length) };
@@ -336,10 +342,12 @@ export function takenAsName(word: string, reply: { kind: string; text: string; a
 export const refused = (text: string): boolean => /말고|아(?:니|닌|님|닙|뇨|냐|녀|녜|닐)|틀[려렸린]|안 ?맞|맞지 ?않/u.test(text) && !/(?<!안 ?)맞(?:아|다|네|습니다)/u.test(text);
 const YES = /^(?:응+|어|엉|네+|넵|넹|예|그래요?|그렇지|맞(?:아|어|네|다|습니다)?요?|ㅇㅇ|오케이|ok)(?![가-힣a-z])/iu;
 
-/** 고를 거래처를 보인 뒤 상호 일부로 답한 말("상사에", "식품이요")이 그중 한 곳에만 맞거나, 하나만 보였는데 "응"이면 그 곳. "식품 말고"처럼 빼는 말이면 null */
+/** 고를 거래처를 보인 뒤 몇 번째인지로 답한 말("두 번째 거")이나 상호 일부로 답한 말("상사에", "식품이요")이 그중 한 곳에만 맞거나, 하나만 보였는데 "응"이면 그 곳. "식품 말고"처럼 빼는 말이면 null */
 export function choiceSaid<T extends { name: string }>(text: string, choices: readonly T[]): T | null {
   if (refused(text)) return null;
   if (choices.length === 1 && !text.includes('?') && YES.test(normalizeForRedaction(text).trim())) return choices[0]!;
+  const row = rowSaid(normalizeForRedaction(text));
+  if (row !== null && choices[row - 1]) return choices[row - 1]!;
   const hit = new Set<T>();
   for (const word of normalizeForRedaction(text).split(/\s+/)) {
     const like = nameHeads(word).map((head) => choices.filter((c) => nameKey(c.name).includes(nameKey(head)))).find((x) => x.length);

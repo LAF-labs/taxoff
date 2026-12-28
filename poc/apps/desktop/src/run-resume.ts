@@ -60,6 +60,7 @@ interface ResumePort {
 }
 
 const running = (r: RunView) => ['preparing', 'turn', 'waiting', 'issuing'].includes(r.status);
+const going = (r: RunView) => running(r) && (maybeIssued(r) || !(r.replaced || r.stopAsked));
 const waitsMaintenance = (r: RunView) => r.status === 'attention' && !!r.maintenance?.until && !r.restartedAs && !r.inDoubt && !r.batch;
 
 export function pendingWork(
@@ -70,7 +71,7 @@ export function pendingWork(
 ): ResumeWork {
   const mine = list.filter((r) => !r.rehearsal && !r.cert);
   const failed = (r: RunView) => (waitsMaintenance(r) || (r.status === 'attention' && r.redo === true && !r.inDoubt)) && !followed(r);
-  const next = mine.some(running) ? undefined : (mine.find((r) => r.status === 'draft' && r.starting && !r.batch) ?? mine.find((r) => waitsMaintenance(r) && failed(r)));
+  const next = mine.some(going) ? undefined : (mine.find((r) => r.status === 'draft' && r.starting && !r.batch) ?? mine.find((r) => waitsMaintenance(r) && failed(r)));
   const itemOf = (r: RunView): ResumeItem => ({
     from: r.id,
     madeAt: r.madeAt,
@@ -85,7 +86,7 @@ export function pendingWork(
     ...((r.remark ?? '') !== (book(r.counterparty.id)?.remark ?? '') ? { remark: r.remark ?? '' } : {}),
     ...(r.batch && !r.batch.skipped && !r.batch.halted && !failed(r) ? { batch: r.batch.id, index: r.batch.index } : {}),
   });
-  const items = mine.filter((r) => !r.replaced && ((running(r) && !maybeIssued(r)) || failed(r) || r.status === 'draft')).map(itemOf);
+  const items = mine.filter((r) => !r.replaced && ((going(r) && !maybeIssued(r)) || failed(r) || r.status === 'draft')).map(itemOf);
   const approved = mine
     .filter((r) => (running(r) && maybeIssued(r)) || issueUnsure(r))
     .map((r) => ({ from: r.id, name: r.counterparty.name, total: r.total, handed: r.handUnchecked === true, item: { ...itemOf(r), vat: r.vat, item: r.item, email: r.email.value, remark: r.remark ?? '' }, writeDate: r.writeDate, ...(r.endedAt !== undefined ? { at: r.endedAt } : {}), ...(r.check ? { check: r.check } : {}) }));
