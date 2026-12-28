@@ -563,6 +563,14 @@ describe('폰 대화: 도구와 카드', () => {
     assert.deepEqual(await run([...order.slice(0, 2), '한빛전자 또 끊어줘'], old), [['400000'], [], ['400000']]);
     const latest: Script = (r, n) => (r.replay.length ? say(n, 'did', '만들었어요.') : draft(n, last(r).match(/\[AMT_\d+\]/g)?.at(-1) ?? '[AMT_1]'));
     assert.deepEqual(await run(['한빛전자 40만원 끊어줘', '한빛전자 간판 20만원 끊어줘', '한빛전자 간판도 끊어줘', '30만원'], latest), [['400000'], ['200000'], ['amount'], ['300000']]);
+    const two: Script = (r, n) => (r.replay.length ? say(n, 'did', '만들었어요.') : call(n, 'invoice_draft', { counterparty: last(r).includes(',') ? '[NAME_4]' : '[NAME_1]', amount: last(r).includes(',') ? '[AMT_1]' : '[AMT_2]', vat: null, item: '배너' }));
+    assert.deepEqual(await run(['A상사 30만원, 한빛전자 40만원 끊어줘', '한빛전자도 해줘'], two), [['300000'], ['400000']], '앞서 말하고 아직 카드가 없는 거래처의 금액은 다시 묻지 않는다');
+    const again: Script = (r, n) => (r.replay.length ? say(n, 'did', '만들었어요.') : call(n, 'invoice_draft', { counterparty: '[NAME_1]', amount: '[AMT_1]', vat: null, item: /간판/.test(last(r)) ? '간판' : null }));
+    for (const [text, item] of [['한빛전자 품목은 간판으로 해줘', '간판'], ['응 고마워', '컨설팅']] as const) {
+      const t = rig({ copy: COPY, script: again });
+      for (const line of ['한빛전자 40만원 끊어줘', text]) assert.equal(reply(await t.chat.send(line)).ask, null, text);
+      assert.deepEqual((await t.chat.drafts()).map((d) => [d.amount, d.item]), [[400_000, item]], '열린 카드의 금액을 다시 넘기면 새 카드를 만들지 않고 그 카드를 고친다');
+    }
     const copy: PhoneCopy = { ...COPY, issued: [{ counterpartyId: 'c1', counterparty: '한빛전자', date: '2026-11-03', supply: 3000000, tax: 300000, total: 3300000, approvalNo: '20261103-41000000-00000001' }] };
     const both: Script = (r, n) => {
       if (r.replay.length) return say(n, 'did', '카드를 띄웠어요.');

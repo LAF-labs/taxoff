@@ -74,8 +74,8 @@ export interface DraftCard {
   vat: Vat | null;
   item: string | null;
   status: string;
-  /** 카드 묶음에서 화면에 적힌 줄 번호와 그 묶음. 열린 묶음이 둘이면 번호로 카드를 가릴 수 없어 쓰지 않는다 */
-  row?: { batch: string; no: number };
+  /** 카드 묶음에서 화면에 적힌 줄 번호와 그 묶음의 줄 수. 열린 묶음이 둘이면 번호로 카드를 가릴 수 없어 쓰지 않는다 */
+  row?: { batch: string; no: number; of: number };
 }
 
 export interface DraftExtraValues {
@@ -1180,9 +1180,11 @@ export class AgentChat {
     if (ask === 'counterparty') return book.slice(0, CHIP_CP_MAX).map((c) => ({ label: c.name, text: c.name }));
     if (ask === 'vat') return [{ label: '별도', text: '부가세 별도로' }, { label: '포함', text: '부가세 포함으로' }];
     if (ask === 'which_card') {
-      return this.openCards(book).map((d, i) => {
+      const cards = this.openCards(book);
+      let next = cards.find((d) => d.row)?.row!.of ?? 0;
+      return cards.map((d) => {
         const label = `${d.name}${d.amount !== null ? ` ${won(d.amount)}` : ''}`;
-        return { label, text: `${d.row?.no ?? i + 1}번째 카드(${label})` };
+        return { label, text: `${d.row?.no ?? ++next}번째 카드(${label})` };
       });
     }
     return [];

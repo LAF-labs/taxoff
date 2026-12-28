@@ -1038,15 +1038,15 @@ describe('AgentChat 화면 결과', () => {
     };
     for (const [batch, no] of [['b1', 1], ['b1', 2]] as const) {
       drafts.create('cpA', 10_000, null, null);
-      drafts.cards.at(-1)!.row = { batch, no };
+      drafts.cards.at(-1)!.row = { batch, no, of: 3 };
     }
     drafts.create('cpB', 10_000, null, '용역');
     assert.deepEqual(await rows(), [1, 2, undefined]);
     drafts.cards[0]!.status = 'done';
     assert.deepEqual(await rows(), [2, undefined]);
     const asked = agent(await say(a, '음', () => reply({ kind: 'ask', ask: 'which_card' }))).ask;
-    assert.equal(asked?.chips[0]?.text, '2번째 카드(A상사 10,000원)', '고르는 단추도 화면에 적힌 번호로 부른다');
-    drafts.cards[2]!.row = { batch: 'b2', no: 1 };
+    assert.deepEqual(asked?.chips.map((c) => c.text), ['2번째 카드(A상사 10,000원)', '4번째 카드(B상사 10,000원)'], '고르는 단추도 화면에 적힌 번호로 부르고, 묶음 밖 카드는 묶음에 없는 번호로 부른다');
+    drafts.cards[2]!.row = { batch: 'b2', no: 1, of: 2 };
     assert.deepEqual(await rows(), [undefined, undefined]);
   });
 

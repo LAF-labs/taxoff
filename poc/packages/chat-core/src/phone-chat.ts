@@ -277,8 +277,8 @@ interface Turn {
   user: RedactedText;
   /** 남은 앞 대화의 사장님 말과 이번 말(가린 글, 한 줄씩) */
   said: string[];
-  /** said 가운데 마지막 카드 뒤로 한 말 */
-  since: string[];
+  /** said의 말마다 그 답에서 세금계산서 카드를 보였거나 고친 거래처 */
+  carded: string[][];
   message: RedactedText;
   replay: ReplayItem[];
   done: Map<string, ToolOutput>;
@@ -325,7 +325,7 @@ const out = (status: PhoneToolStatus, ref: string | null = null, needs: ToolNeed
 function messageOf(v: unknown): ChatMessage | null {
   const m = v as Partial<ChatMessage> | null;
   if (!m || typeof m !== 'object' || typeof m.id !== 'string' || typeof m.at !== 'number' || (m.from !== 'user' && m.from !== 'app') || typeof m.text !== 'string') return null;
-  return { id: m.id, at: m.at, from: m.from, text: m.text, ...(m.ctx ? { ctx: m.ctx } : {}), ...(m.kind ? { kind: m.kind } : {}), ...(m.from === 'user' && isReaction(m.reaction) ? { reaction: m.reaction } : {}), ...(m.from === 'user' && typeof m.replyTo === 'string' ? { replyTo: m.replyTo } : {}), ...(m.hidden === true ? { hidden: true as const } : {}), ...(m.card === true ? { card: true as const } : {}) };
+  return { id: m.id, at: m.at, from: m.from, text: m.text, ...(m.ctx ? { ctx: m.ctx } : {}), ...(m.kind ? { kind: m.kind } : {}), ...(m.from === 'user' && isReaction(m.reaction) ? { reaction: m.reaction } : {}), ...(m.from === 'user' && typeof m.replyTo === 'string' ? { replyTo: m.replyTo } : {}), ...(m.hidden === true ? { hidden: true as const } : {}), ...(Array.isArray(m.carded) ? { carded: m.carded.filter((x) => typeof x === 'string') } : {}) };
 }
 
 const emptyState = (): State => ({ v: 1, seq: 0, phone: [], archived: 0, fold: null, drafts: [] });
@@ -552,16 +552,16 @@ export class PhoneChat {
     const s = this.open(now);
     let user: RedactedText;
     let said: string[];
-    let since: string[];
+    let carded: string[][];
     try {
       const recs = copyRecords(copy);
       const input = chatInput(text, recs);
       registerChatRecords(s.red, input, recs);
       user = hearAnswer(s.red, s, input, (id) => copy?.counterparties.find((c) => c.id === id), recs);
       const seen = this.window(st);
-      const lines = (xs: ChatMessage[]) => [...xs.filter((m) => m.from === 'user').map((m) => this.line(s, recs, m)), user];
-      said = lines(seen);
-      since = lines(seen.slice(seen.findLastIndex((m) => m.card) + 1));
+      const from = seen.flatMap((m, i) => (m.from === 'user' ? [i] : []));
+      said = [...from.map((i) => this.line(s, recs, seen[i]!)), user];
+      carded = from.map((i, k) => seen.slice(i, from[k + 1]).flatMap((m) => m.carded ?? []));
     } catch {
       return this.unavailable('chat.unavailable');
     }
@@ -589,7 +589,7 @@ export class PhoneChat {
       }
     } else rec.emit({ type: 'route', act: null, domain: null, mode: 'answer', band: 'lt80', unsure: true, failed: true });
     rec.emit({ type: 'path', path: 'tools', tools: [] });
-    const turn: Turn = { user, said, since, message: user, replay: [], done: new Map(), made: [], created: [], amends: [], certs: [], personal: [], text, frameRefs: new Set(cards.map((c) => c.ref)), open: amends, facts: false, intent: issueIntent(user), screens: [], reaction, ackReply: !!ack?.capped, replied };
+    const turn: Turn = { user, said, carded, message: user, replay: [], done: new Map(), made: [], created: [], amends: [], certs: [], personal: [], text, frameRefs: new Set(cards.map((c) => c.ref)), open: amends, facts: false, intent: issueIntent(user), screens: [], reaction, ackReply: !!ack?.capped, replied };
     const facts = this.facts(st, s, copy, now, user);
     turn.facts = facts.length > 0;
     const drafts = st.drafts.map((d) => ({ ...d }));
@@ -966,6 +966,13 @@ export class PhoneChat {
     if (to === 'draft') {
       const fills = open !== null && !asksNew(turn.user);
       if (fills && ((said && !isDraftAmount(turn.said, said, s.asked, cardAmount(open))) || leftOut)) return out('needs_input', open, ['amount']);
+      const card = cardAmount(open ?? undefined);
+      if (fills && said && !/\[AMT_\d+\]/.test(turn.user) && card.valueOf(said) === card.now) {
+        const edit = { tool: 'draft_edit' as const, draft: open, amount: null, vat: vatSaid(turn.said, s.asked) ? vat(a.vat) : null, item: ownItem(a.item) };
+        if (edit.vat || edit.item) return edit;
+        if (!turn.created.includes(open)) turn.created.push(open);
+        return out('card_shown', open);
+      }
       if (said && this.issuedThisMonth(copy, p.counterpartyId) && !this.saysAnother(s, turn, recs, p.counterpartyId, said)) {
         const fixing = turn.amends.some((x) => x.originals.some((o) => o.counterpartyId === p.counterpartyId));
         return fixing ? out('card_shown') : out('needs_input', null, ['amount']);
@@ -982,10 +989,11 @@ export class PhoneChat {
     return (copy?.issued ?? []).some((x) => x.counterpartyId === counterpartyId && (x.issueDate ?? x.date).startsWith(month) && (x.total ?? 0) > 0 && !x.amendOf && !x.amend?.cancelled);
   }
 
-  /** 이번 달에 이미 발급한 거래처에 한 장 더 끊자는 말인가. 마지막 카드 뒤로 그 금액을 말했거나 "또"라고 했을 때만이고, 고치거나 취소하자는 말에 이은 말이면 아니다. PC 대화의 sameMonthOk와 같다 */
+  /** 이번 달에 이미 발급한 거래처에 한 장 더 끊자는 말인가. 이 거래처의 마지막 카드 뒤로 그 금액을 말했거나 "또"라고 했을 때만이고, 고치거나 취소하자는 말에 이은 말이면 아니다. PC 대화의 sameMonthOk와 같은 일을 한다 */
   private saysAnother(s: Session, turn: Turn, recs: ChatRecord[], counterpartyId: string, token: string): boolean {
     if (followsChange(turn.said) && !saidNew(turn.user)) return false;
-    return saidAgain(turn.user) || turn.since.some((line) => {
+    const since = turn.said.slice(turn.carded.findLastIndex((ids) => ids.includes(counterpartyId)) + 1);
+    return saidAgain(turn.user) || since.some((line) => {
       const ids = saidCounterparties(s.red, line, recs).flat();
       return line.includes(token) && (!ids.length || ids.includes(counterpartyId));
     });
@@ -1305,8 +1313,9 @@ export class PhoneChat {
     for (const cert of turn.certs) show.push({ type: 'cert', cert });
     for (const screen of turn.screens) if (screen !== 'issue' || !(turn.amends.length || turn.created.length || reply.ask)) show.push({ type: 'screen', screen });
     const userMsg = this.push(st, { from: 'user', text: said, ctx: capture(s.red, turn.user) ?? undefined, ...(turn.reaction ? { reaction: turn.reaction } : {}), ...(turn.replied ? { replyTo: turn.replied.id } : {}) });
-    const carded = turn.created.length > 0 || turn.amends.length > 0 || [...turn.done.values()].some((o) => o.status === 'card_updated');
-    const app = this.push(st, { from: 'app', text, kind: reply.kind, ...(carded ? { card: true as const } : {}), ctx: capture(s.red, ctxText) ?? { t: PHONE_NUMBER_TEXT, e: {} } });
+    const shown = new Set([...turn.created, ...[...turn.done.values()].flatMap((o) => (o.status === 'card_updated' ? (o.ref ?? []) : []))]);
+    const carded = [...new Set([...st.drafts.filter((d) => shown.has(d.ref)).map((d) => d.counterpartyId), ...turn.amends.flatMap((x) => x.originals.flatMap((o) => o.counterpartyId ?? []))])];
+    const app = this.push(st, { from: 'app', text, kind: reply.kind, ...(carded.length ? { carded } : {}), ctx: capture(s.red, ctxText) ?? { t: PHONE_NUMBER_TEXT, e: {} } });
     s.asked = reply.ask;
     s.choices = [...(choices ?? [])];
     await this.save(st);
