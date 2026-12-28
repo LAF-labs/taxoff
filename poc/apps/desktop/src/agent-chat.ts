@@ -93,7 +93,7 @@ export interface AgentDrafts {
   setupMissing(): boolean;
   create(counterpartyId: string, amount: number, vat: Vat | null, item: string | null, extra?: DraftExtraValues): { runId: string; card?: DraftResultCard } | { setup: true } | { busy: 'running' | 'unsure' };
   update(runId: string, patch: DraftPatch): DraftResultCard | void;
-  redraft(runId: string, patch: DraftPatch): { runId: string; card?: DraftResultCard };
+  redraft(runId: string, patch: DraftPatch): { runId: string; card?: DraftResultCard; replaced?: boolean };
   /** 발급 전 카드를 취소한다. 승인 카드가 떠 있어도 승인 전이면 멈춘다. */
   discard(runId: string): void | Promise<void>;
   /** 수정세금계산서 카드(ADR-058). 사유 없이 당초분 후보와 말에서 읽은 값만 넘긴다. open이면 새 카드가 아니라 이미 열린 같은 계산서 카드에 더했다. */
@@ -338,6 +338,7 @@ interface Session {
   said?: string;
   g24: G24Doc[];
   screens: ScreenGo[];
+  replacing: Set<string>;
   chatCards: ChatCardShow[];
   banks: Array<Exclude<BankStart, { state: 'unsupported' }>>;
   issuedAt: Map<string, string>;
@@ -434,6 +435,7 @@ export class AgentChat {
     s.said = text;
     s.g24 = [];
     s.screens = [];
+    s.replacing = new Set();
     s.chatCards = [];
     s.banks = [];
     const created: string[] = [];
@@ -518,7 +520,7 @@ export class AgentChat {
     } catch (e) {
       const err = e as { code?: unknown; message?: unknown } | null;
       const code = [err?.code, err?.message].find((c): c is string => typeof c === 'string' && Object.hasOwn(AGENT_ERROR_TEXT, c)) ?? 'chat.unavailable';
-      for (const runId of created) await this.ports.drafts.discard(runId);
+      for (const runId of created) if (!s.replacing.has(runId)) await this.ports.drafts.discard(runId);
       const raw = [err?.code, err?.message].find((c): c is string => typeof c === 'string') ?? 'unknown';
       return { kind: 'unavailable', code, ...AGENT_ERROR_TEXT[code]!, ...(code === 'chat.unavailable' ? { cause: raw.replace(/[^\w.:-]/g, '_').slice(0, 80) } : {}) };
     }
@@ -528,7 +530,7 @@ export class AgentChat {
     const t = this.now();
     const s = this.session;
     if (s && s.profileId === profileId && chatDayOf(s.lastAt) === chatDayOf(t)) return s;
-    this.session = { profileId, lastAt: t, results: new Map(), refOfRun: new Map(), runOfRef: new Map(), g24: [], screens: [], chatCards: [], banks: [], issuedAt: new Map() };
+    this.session = { profileId, lastAt: t, results: new Map(), refOfRun: new Map(), runOfRef: new Map(), g24: [], screens: [], replacing: new Set(), chatCards: [], banks: [], issuedAt: new Map() };
     return this.session;
   }
 
@@ -975,6 +977,7 @@ export class AgentChat {
           if (this.ports.drafts.setupMissing()) return out('setup_missing', ref);
           const r = this.ports.drafts.redraft(card.runId, patch);
           created.push(r.runId);
+          if (r.replaced) s.replacing.add(r.runId);
           return { ...out('card_shown', this.cardRef(s, r.runId)), card: r.card };
         }
         try {

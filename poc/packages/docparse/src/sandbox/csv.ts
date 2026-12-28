@@ -21,7 +21,13 @@ function delimiter(text: string): ',' | '\t' {
   return (first.match(/\t/g)?.length ?? 0) > (first.match(/,/g)?.length ?? 0) ? '\t' : ',';
 }
 
+const TAB_QUOTED = /"(?:(?= *(?:[^\s"]|""))(?:[^"\t]|"")*)?"(?=[\t\r\n]|$)/y;
+
 export function parseCsvText(text: string, d: ',' | '\t' = delimiter(text)): { rows: Cell[][]; truncated: boolean; formulaLike: number } {
+  const opensQuote = (at: number) => {
+    TAB_QUOTED.lastIndex = at;
+    return d === ',' || TAB_QUOTED.test(text);
+  };
   const rows: Cell[][] = [];
   let row: Cell[] = [];
   let field = '';
@@ -60,7 +66,7 @@ export function parseCsvText(text: string, d: ',' | '\t' = delimiter(text)): { r
         } else quoted = false;
       } else field += ch;
       if (field.length > SHEET_LIMITS.maxCellChars * 4) throw new SandboxError('sheet_too_large');
-    } else if (ch === '"' && field.trim() === '') {
+    } else if (ch === '"' && field.trim() === '' && opensQuote(i)) {
       quoted = true;
       wasQuoted = true;
       field = '';

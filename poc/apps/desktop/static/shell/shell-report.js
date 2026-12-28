@@ -475,7 +475,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
     const unit = s.months === 1 ? '달' : s.months === 3 ? '분기' : s.months === 6 ? '반기' : '해';
     const step = (dir) => {
       const to = month ? [shift(month, dir * s.months), today?.slice(0, 7) ?? month].sort()[0] : null;
-      const off = !to || (dir > 0 && last) || (dir < 0 && (!d?.since || periodEnd(to, s.months) < d.since));
+      const off = !to || (dir > 0 && last) || (dir < 0 && (!d?.since || shift(periodEnd(to, s.months), 1 - s.months) < d.since));
       return h(
         'button',
         { type: 'button', class: 'sx-btn', 'data-act': dir < 0 ? 'report-prev' : 'report-next', 'aria-label': off ? (dir < 0 ? `이전 ${unit} 없음` : `다음 ${unit} 없음`) : `${spanTitle(periodEnd(to, s.months), s.months)} 보기`, disabled: off ? true : null, onclick: () => pick({ month: to }) },

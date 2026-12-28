@@ -5,8 +5,8 @@ import { attestSelfCheck, gateSelfCheck, type AttestRequest, type GateRequest } 
 import { ISSUED_OR_UNKNOWN, kstToday, summarize, type BatchLine } from './approval-gate.ts';
 import type { AttestAnswerResult, AttestWithdrawn, EngineHost, GateAnswerResult } from './engine-host.ts';
 import { certChoices, certDocByCode, needsPersonalLogin, PORTAL_NAME, type CertCode, type CertPickKey } from '@sax/chat-core';
-import { AMEND_TEXT, cleanItem, issueDateRule, splitVat, type Vat } from '@sax/chat-core';
-import { dayOffset, draftExtraOf, SIGN_LABEL, emptyPending, hm, maybeIssued, parseAmount, pastGate, RUN_STATUS_NEXT, type Counterparty, type Doc, type Drafts, type Pending, type RunStatus, type RunView, type StepState } from './shell-model.ts';
+import { AMEND_TEXT, cleanItem, issueDateRule, parseKrw, splitVat, type Vat } from '@sax/chat-core';
+import { dayOffset, draftExtraOf, SIGN_LABEL, emptyPending, hm, maybeIssued, pastGate, RUN_STATUS_NEXT, type Counterparty, type Doc, type Drafts, type Pending, type RunStatus, type RunView, type StepState } from './shell-model.ts';
 import { emailOk } from './onboarding.ts';
 import { cleanRemark } from '@sax/db';
 import type { IssueCheckState } from './issue-check.ts';
@@ -607,7 +607,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       itemGuessed: !cleanItem(item ?? ''),
       remark: cp.remark ?? '',
       writeDate: extra.writeDate ?? dayOffset(0),
-      ...(extra.writeDate ? { writeDateSet: true } : {}),
+      ...(extra.writeDate && extra.writeDate !== dayOffset(0) ? { writeDateSet: true } : {}),
       ...(extra.quantity && extra.unitPrice ? { quantity: extra.quantity, unitPrice: extra.unitPrice } : {}),
       auth: this.src.auth(),
       steps: stepsOf({ doc: 'H-01', cert: null }),
@@ -812,8 +812,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
 
   updateDraft(id: string, patch: { vat?: Vat; amount?: number; amountText?: string; item?: string; email?: string; remark?: string; counterpartyId?: string } & DraftExtraValues): RunView {
     if (patch.amountText !== undefined) {
-      const t = patch.amountText.trim();
-      const v = parseAmount(/^[\d,]+$/.test(t) ? `${t}원` : t);
+      const v = parseKrw(patch.amountText);
       if (v === null) throw new Error('bad_amount');
       patch = { ...patch, amount: v };
     }
@@ -1280,9 +1279,9 @@ export class ShellRuns extends EventEmitter implements Drafts {
   }
 
   redraft(id: string): RunView {
-    // 같은 카드의 [다시 준비]를 또 눌러도 새 카드를 쌓지 않는다. 앞서 만든 카드가 아직 시작 전이거나 도는 중이면 그 카드를 돌려준다.
-    const next = this.runs.get(this.nextOf.get(id) ?? '');
-    if (next && (next.status === 'draft' || this.isActive(next.id))) return next;
+    // 같은 카드의 [다시 준비]를 또 눌러도 새 카드를 쌓지 않는다. 이어서 만든 마지막 카드가 아직 시작 전이거나 도는 중이거나 이미 발급했으면 그 카드를 돌려준다.
+    const next = this.latest(id);
+    if (next && (next.status === 'draft' || this.isActive(next.id) || (!next.cert && (next.status === 'done' || next.inDoubt)))) return next;
     const r = this.runs.get(id);
     if (r?.certEnd && !(r.certEnd.kind === 'missing' && r.certEnd.again)) throw new Error('not_redoable');
     if (r?.cert && (r.status === 'done' || ((r.status === 'attention' || r.status === 'stopped') && !r.inDoubt))) return this.markRestarted(r, this.createCertDraft(r.cert.code, r.cert.inputs));
@@ -1376,8 +1375,13 @@ export class ShellRuns extends EventEmitter implements Drafts {
     return d;
   }
 
+  private latest(id: string): RunView | undefined {
+    const next = this.runs.get(this.nextOf.get(id) ?? '');
+    return next && (this.latest(next.id) ?? next);
+  }
+
   private markRestarted(r: RunView, d: RunView): RunView {
-    this.nextOf.set(r.id, d.id);
+    this.nextOf.set((this.latest(r.id) ?? r).id, d.id);
     if (r.maintenance) {
       r.maintenance.restartedAs = d.id;
       this.clearMaintenanceTimer(r.id);
@@ -1815,6 +1819,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       void this.host.control('run.end', { runId: r.id }).catch(() => {});
       this.src.log?.('main.run_end', { status: e.status, code: (e.code ?? 'none').slice(0, 80) });
       r.endedAt = this.clock();
+      this.batchAfter(r, e.code ?? e.status);
       this.emit('update', r);
       return;
     }

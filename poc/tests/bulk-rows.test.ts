@@ -99,6 +99,16 @@ describe('여러 건 발급 경계값(ADR-059, ADR-063)', () => {
     assert.equal(b.rows[0].on, false, '체크가 꺼진 채로 시작한다');
   });
 
+  it('목록 화면: 거래처를 목록에 있는 다른 이름으로 고치면 그 거래처로 발급하고, 모르는 이름이면 파일의 번호를 지킨다', () => {
+    const other = SUPPLIER.bizNo;
+    const cps = [{ id: 'cp1', name: '거래처1', bizNo: BUYER, item: '용역' }, { id: 'cp2', name: '거래처2', bizNo: other, item: '용역' }];
+    for (const [name, bizNo, cpId] of [['거래처2', other, 'cp2'], ['거래처1 강남점', BUYER, 'cp1']] as const) {
+      const b = makeBatch([{ key: 'r1', line: 2, name: '거래처1', bizNo: BUYER, date: TODAY, item: '용역', supply: 1000, vat: 100, taxable: true, fileIssues: [] }], cps, TODAY, 'b1');
+      editRow(b, b.rows[0], 'name', name, cps);
+      assert.deepEqual(issuePayload(b).map((r: { name: string; bizNo: string; cpId: string }) => [r.name, r.bizNo, r.cpId]), [[name, bizNo, cpId]]);
+    }
+  });
+
   it('목록 화면: 10건까지 체크된 줄은 main이 건별 길로 받는다(지난날, 영세율, 부가세 10% 아님은 뺀 채 시작)', () => {
     const cps = [{ id: 'cp1', name: '거래처1', bizNo: BUYER, item: '용역' }];
     const file = (key: string, x: object) => ({ key, line: 2, name: '거래처1', bizNo: BUYER, date: TODAY, item: '용역', supply: 1000, vat: 100, taxable: true, fileIssues: [] as string[], ...x });

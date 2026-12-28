@@ -83,7 +83,8 @@ describe('셸 목업', () => {
     assert.ok(fix.kind === 'draft' && fix.run.counterparty.name === 'C테크' && fix.run.amount === 500_000);
     assert.equal(other.updateDraft(fix.run.id, { amountText: '1억 2천만원' }).amount, 120_000_000, '[금액 수정]도 같은 규칙');
     assert.equal(other.updateDraft(fix.run.id, { amountText: '3300000' }).amount, 3_300_000);
-    assert.throws(() => other.updateDraft(fix.run.id, { amountText: '1억 2천' }), /bad_amount/);
+    for (const [text, n] of [['10만오천원', 105_000], ['만5천', 15_000], ['2천오백만원', 25_000_000], ['1억 오천만원', 150_000_000], ['1억 2천', 120_000_000]] as const) assert.equal(other.updateDraft(fix.run.id, { amountText: text }).amount, n, `카드 금액 칸도 대화와 같은 값으로 읽는다: ${text}`);
+    for (const text of ['3만 5', '330만원 부가세 포함', '100만원 10만원', '5만원 4개']) assert.throws(() => other.updateDraft(fix.run.id, { amountText: text }), /bad_amount/, text);
     assert.equal(parseRegex('주민등록초본 떼 줘', []).cert, 'G-02');
     const g = interpret('주민등록초본 떼 줘', null, 'business', runs);
     assert.ok(g.kind === 'draft' && g.text === '주민등록표 초본을 정부24에서 발급해요.');
@@ -316,6 +317,12 @@ describe('셸 목업', () => {
     assert.deepEqual([runs.get(a.run.id)!.status, runs.get(a.run.id)!.redo], ['stopped', true]);
     const d = runs.redraft(a.run.id);
     assert.deepEqual([d.status, d.amount, d.counterparty.id], ['draft', 120_000, 'cp-a']);
+    await runs.prepare(d.id);
+    host.emit('run', { runId: d.id, type: 'end', status: 'stopped', code: 'gate.expired' });
+    const last = runs.redraft(a.run.id);
+    await runs.prepare(last.id);
+    host.emit('run', { runId: last.id, type: 'end', status: 'success', approvalNo: '20261101-41000012-00000125' });
+    assert.deepEqual([runs.get(last.id)!.status, runs.redraft(a.run.id).id, runs.redraft(d.id).id], ['done', last.id, last.id], '이미 발급한 건을 앞 카드에서 또 만들지 않는다');
     await runs.prepare(b.run.id);
     host.emit('run', { runId: b.run.id, type: 'end', status: 'stopped', code: 'run.stopped' });
     assert.ok(!runs.get(b.run.id)!.redo);

@@ -79,7 +79,7 @@ class FakeDrafts {
     this.redrafts.push([runId, patch]);
     const id = `run-${this.cards.length + 1}`;
     this.cards.push({ ...this.cards.find((c) => c.runId === runId)!, ...patch, runId: id, status: 'draft' });
-    return { runId: id };
+    return { runId: id, replaced: true };
   }
   discard(runId: string) {
     this.discards.push(runId);
@@ -1082,6 +1082,20 @@ describe('AgentChat 진행 표시·오류', () => {
       assert.equal(AGENT_ERROR_TEXT[c]!.retry, true, c);
     }
     assert.ok(!/인터넷|연결/.test(AGENT_UNAVAILABLE_TEXT));
+  });
+
+  it('승인 카드를 고친 뒤 답을 받지 못해도 앞 카드를 대신한 새 카드는 남는다', async () => {
+    const a = chat();
+    drafts.cards.push({ runId: 'run-1', counterpartyId: 'cpA', amount: 100_000, vat: 'separate', item: '원두', status: 'waiting' });
+    const r = await say(
+      a,
+      '20만원으로 고쳐 줘',
+      (p) => tools({ tool: 'draft_edit', draft: frame(p).cards[0]!.ref, amount: { value: 200_000 }, vat: null, item: null }, { tool: 'invoice_draft', counterpartyId: 'cpA', amount: { value: 10_000 }, vat: null, item: null, sameMonthOk: true }),
+      () => {
+        throw new Error('chat.unavailable');
+      },
+    );
+    assert.deepEqual([r.kind, drafts.redrafts.length, drafts.discards], ['unavailable', 1, ['run-3']]);
   });
 
   it('엔진이 계속 도구를 불러도 한 턴의 chat.step은 상한까지만', async () => {

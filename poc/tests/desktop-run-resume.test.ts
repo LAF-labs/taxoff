@@ -40,6 +40,30 @@ describe('앱이 꺼졌다 켜진 뒤 이어하기', () => {
     assert.deepEqual((await reopened(after.list(), 80 * HOUR)).items, []);
   });
 
+  it('묶음이 멈춘 뒤에 다시 켜거나 PC 시계가 뒤로 가도 남은 건은 작성 카드로 돌아온다', async () => {
+    const host = new FakeHost();
+    const before = make(host);
+    const [first] = [1, 2, 3].map((n) => before.createDraft(CP, n * 100_000, 'separate', null));
+    before.makeBatch(before.list().map((r) => r.id));
+    await before.prepare(first!.id);
+    host.emit('run', { runId: first!.id, type: 'end', status: 'stopped', code: 'run.stopped' });
+    const left = before.list().filter((r) => r.status === 'draft');
+    assert.ok(left.length === 2 && left.every((r) => r.batch?.halted));
+    for (const later of [HOUR, -HOUR]) {
+      const after = make();
+      assert.equal(after.restore((await reopened(before.list(), later)).items), null);
+      assert.deepEqual(after.list().map((r) => [r.status, r.supply, r.batch]), [['draft', 200_000, undefined], ['draft', 300_000, undefined]]);
+    }
+  });
+
+  it('승인한 건은 부가세 기본값이 바뀐 뒤에 다시 켜도 승인한 합계 그대로다', async () => {
+    const run = at(make().createDraft(CP, 100_000, null, null), 'issuing');
+    const { unsure } = resumePlan(await reopened([run]), [{ runId: run.id, kind: 'issued', approvalNo: '20261222-10000001-00000001' }]);
+    const after = new ShellRuns(new FakeHost(), { counterparties: () => [CP], auth: () => '공동인증서', vatDefault: () => 'included' });
+    after.restoreUnsure(unsure);
+    assert.deepEqual(after.list().map((r) => [r.status, r.supply, r.total]), [['done', 100_000, 110_000]]);
+  });
+
   it('준비를 기다리던 카드와 준비 중이던 건은 이어서 하고, 여섯 시간이 지났으면 작성 카드로만 돌아온다', async () => {
     for (const change of [{ starting: true }, { status: 'waiting' as const }]) {
       const before = make();

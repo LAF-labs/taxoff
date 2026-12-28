@@ -25,6 +25,12 @@ describe('xlsx·CSV 읽기(샌드박스 모듈)', () => {
     assert.deepEqual(cellRef('AB12'), [27, 11]);
   });
 
+  it('엑셀에서 복사한 표의 "(위와 같음)는 글자로 두고 다음 줄을 삼키지 않는다', () => {
+    const pasted = '한빛물산\t원두\t100,000\t택배\n두리상사\t"\t200,000\t"\n"\t"\t300,000\t"\n"두 줄\n이름"\t"""특"" 원두"\t"1,000"';
+    assert.deepEqual(parseCsvText('"가온"\t""\t"1,000"', '\t').rows, [['가온', null, '1,000']]);
+    assert.deepEqual(parseCsvText(pasted, '\t').rows, [['한빛물산', '원두', '100,000', '택배'], ['두리상사', '"', '200,000', '"'], ['"', '"', '300,000', '"'], ['두 줄\n이름', '"특" 원두', '1,000']]);
+  });
+
   it('CSV: 따옴표 칸·쉼표 금액·탭 구분, UTF-8 BOM·EUC-KR', async () => {
     assert.deepEqual(parseCsvText('a,"1,000","x ""q"""\n b ,,c\r\n').rows, [['a', '1,000', 'x "q"'], ['b', null, 'c']]);
     assert.deepEqual(parseCsvText('a\tb\n1\t2').rows, [['a', 'b'], ['1', '2']]);

@@ -57,6 +57,8 @@ export function rowIssues(row, cps, today, status = {}) {
   const party = matchParty(row, cps);
   row.bizNo = party.bizNo;
   row.cpId = party.cpId;
+  if (!row.name) row.name = cps.find((c) => c.id === row.cpId)?.name ?? '';
+  if (!row.name) out.add('party_missing');
   if (party.bizNo) {
     out.delete('bizno_invalid');
     out.delete('bizno_not_business');
@@ -94,11 +96,12 @@ export function makeBatch(rows, cps, today, id = `bulk-${Date.now()}`, status = 
   return { id, today, status: { ...status }, rows: [...flagged, ...list.filter((r) => !r.flagged)], rev: 0 };
 }
 
-/** 칸 하나를 고친다. 이름은 파일에 맞는 번호가 없을 때만 거래처 목록과 다시 맞춘다. 공급가액을 고치면 부가세가 따라 바뀐다(따로 고친 뒤에는 그대로). 확인할 것이 다 풀리면 체크가 저절로 켜진다. */
+/** 칸 하나를 고친다. 이름을 거래처 목록에 하나뿐인 이름으로 고치면 그 거래처로 바꾸고, 아니면 파일의 번호를 그대로 둔다. 공급가액을 고치면 부가세가 따라 바뀐다(따로 고친 뒤에는 그대로). 확인할 것이 다 풀리면 체크가 저절로 켜진다. */
 export function editRow(batch, row, field, value, cps) {
   for (const c of CLEARS[field] ?? []) row.fileIssues = row.fileIssues.filter((x) => x !== c);
   if (field === 'name') {
     row.name = String(value).trim();
+    if (matchParty({ name: row.name }, cps).bizNo) row.fileBizNo = null;
   } else if (field === 'item') {
     row.item = String(value).trim();
     row.itemOfCp = null;
