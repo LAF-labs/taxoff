@@ -2053,6 +2053,7 @@ describe('PR #296 r3 판정 반영', () => {
     for (const said of ['부가세 포함 110만원', '110만원 세포함', '세금까지 다 해서 110만원', '110만원 + 세금', '110만원 별도', '110만원(포함)', '110만원 (별도)', '110만원, 별도', '세전 110만원', '세후 110만원', '10% 포함 110만원', 'v.a.t 포함 110만원', '부포 110만원', '110만원 부별', '110만원 부포함으로']) assert.deepEqual(await vats(`A상사 디자인 ${said} 끊어줘`), ['included'], said);
     for (const text of ['A상사 디자인 110만원 끊어줘 포함으로', 'A상사 디자인 110만원 부탁해요 별도로', 'A상사 디자인 110만원 (다 포함)']) assert.deepEqual(await vats(text), ['included'], text);
     for (const text of ['A상사 디자인 재료비 포함 110만원 끊어줘', 'A상사 공부포인트 110만원 끊어줘', 'A상사 전부별관 청소 110만원', 'A상사 배송비 넣어줘 포함해서 110만원', 'A상사 설치비 추가해줘 포함 110만원', 'A상사 부별 정산 110만원']) assert.deepEqual(await vats(text), [null], text);
+    for (const text of ['A상사 디자인 110만원 부가세 포함된 거 아니야 끊어줘', 'A상사 디자인 110만원 부가세 포함이야? 끊어줘', 'A상사 디자인 110만원 부가세 포함 안 된 금액이야']) assert.deepEqual(await vats(text), [null], text);
     const mine = (t: string) => t === '[NAME_1]';
     assert.deepEqual(['[NAME_1] 부가세 포함\n[NAME_2] 부가세 별도', '[NAME_2] 부가세 포함', '계산서는 부가세 포함\n[NAME_1] 부가세 별도', '계산서는 부가세 포함', '[NAME_1] 부가세 포함\n[NAME_1] 부가세 별도', '[NAME_1] 배송비 포함'].map((m) => rememberedVat(m, mine)), ['included', null, 'separate', 'included', null, null]);
   });
