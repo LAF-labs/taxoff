@@ -292,8 +292,8 @@ describe('여러 건 발급 표 읽기(ADR-059)', () => {
     assert.equal(read('가온\t6204\t610\t61\t671'), '가온/ 11-24 610+61');
     assert.equal(read('가온\t\t10,000\n나래\t컵\t20,000\n다온\t\t30,000'), '가온/ 11-24 10000+1000 | 나래/? 11-24 20000+2000 | 다온/ 11-24 30000+3000');
     assert.equal(read('가온\t박대표\t컵\t10,000\n나래\t박대표\t병\t20,000'), '가온/? 11-24 10000+1000 | 나래/? 11-24 20000+2000');
-    assert.equal(read('가온\t2026-11-20\t컵\t10,000\n나래\t\t병\t20,000'), '가온/컵 11-20 10000+1000 | 나래/병 11-24 20000+2000');
-    assert.equal(read('가온 2026-11-20 컵 10,000\n나래 병 20,000\n다온 2026-11-21 LED 30,000 급함'), '가온/컵 11-20 10000+1000 | 나래 병/ 11-24 20000+2000 | 다온/LED 11-21 30000+3000');
+    assert.equal(read('가온\t2026-11-20\t컵\t10,000\n나래\t\t병\t20,000'), '가온/컵 11-20 10000+1000 | 나래/병 undefined 20000+2000', '윗줄에만 날짜가 있으면 날짜를 묻는다');
+    assert.equal(read('가온 2026-11-20 컵 10,000\n나래 병 20,000\n다온 2026-11-21 LED 30,000 급함'), '가온/컵 11-20 10000+1000 | 나래 병/ undefined 20000+2000 | 다온/LED 11-21 30000+3000');
     assert.equal(read('거래처   품목   공급가액\n가온   컵   33800   2\n나래   LED 3'), '가온/컵 11-24 33800+3380 | 나래/LED 3 11-24 null+null');
     assert.equal(read('거래처 사업자번호 품목 공급가액\n가온 124-81-00998 컵 33,800\n나래 101-86-31210 LED 3'), '가온/컵 11-24 33800+3380 | 나래/LED 11-24 null+null');
     assert.equal(parseInvoiceText('가온\t6204\t5,320\n나래\t6205\t\n다온\t컵\t', { today: TODAY }).rows.length, 0, '품목 번호를 금액으로 읽지 않는다');
@@ -303,8 +303,8 @@ describe('여러 건 발급 표 읽기(ADR-059)', () => {
     const read = (s: string, o: Partial<InvoiceBatchOptions> = {}) => parseInvoiceText(s, { today: TODAY, ...o }).rows.map((r) => `${r.name}/${r.lines[0]?.item ?? ''} ${r.supply}+${r.vat} ${r.issues.join()}`.trim()).join(' | ');
     assert.equal(read('단위: 천원\n거래처\t공급가액\n가온\t₩1,000,000\n나래\tKRW 20,000\n다온\t30'), '가온/ null+null amount_missing | 나래/ null+null amount_missing | 다온/ 30000+3000');
     assert.equal(read('이름\t품목\t금액(천원)\n가온\t컵\t1,500\n나래\t컵\t2,500'), '가온/컵 1500000+150000 | 나래/컵 2500000+250000');
-    for (const head of ['금액1(천원)', '공급가액 2026 (천원)', '금액(단위: 1천원)', '금액 천원']) assert.equal(read(`거래처\t품목\t${head}\n가온\t컵\t1,500`), '가온/컵 1500000+150000', head);
-    assert.equal(read('가온\t컵\t약 50만원\n나래\t컵\t200,000\n다온\t컵\t300,000'), '나래/컵 200000+20000 | 다온/컵 300000+30000');
+    for (const head of ['금액1(천원)', '공급가액 2026 (천원)', '금액(단위: 1천원)', '금액 천원']) assert.equal(read(`거래처\t품목\t${head}\n가온\t컵\t1,500`), `가온/컵 1500000+150000${/2026/.test(head) ? ' amount_mismatch' : ''}`, head);
+    assert.equal(read('가온\t컵\t약 50만원\n나래\t컵\t200,000\n다온\t컵\t300,000'), '가온/컵 null+null amount_missing | 나래/컵 200000+20000 | 다온/컵 300000+30000', '금액을 못 읽은 첫 줄도 빼지 않는다');
     assert.equal(read('단위: 천원\n거래처\t공급가액\t합계\n가온\t1,000\t₩1,200,000'), '가온/ null+null amount_missing');
     assert.equal(read('거래처\t단가(천원)\t\t\n\t\t공급가액\t세액\n가온\t\t1,000,000\t100,000'), '가온/ 1000000+100000');
     assert.equal(read('거래처\t품목\t금액(천원)\t\t\n\t\t공급가액\t세액\t합계\n가온\t컵\t1,000\t100\t1,100'), '가온/컵 1000000+100000');
@@ -399,25 +399,25 @@ describe('여러 건 발급 표 읽기(ADR-059)', () => {
   it('경계값: 0원, 음수, 빈 칸, 공백만 있는 줄, 없는 날짜, 5000줄 상한', () => {
     const p = parseInvoiceText([
       '거래처\t사업자등록번호\t작성일자\t품목\t공급가액\t세액\t합계',
+      `날짜없음\t${biz(6)}\t\t자재\t1000\t100\t1100`,
       `영원상사\t${biz(1)}\t2026-11-20\t자재\t0\t0\t0`,
       `세액만\t${biz(2)}\t2026-11-20\t자재\t0\t100\t100`,
       `반품상사\t${biz(3)}\t2026-11-20\t자재\t-1,000\t-100\t-1,100`,
       `빈금액\t${biz(4)}\t2026-11-20\t자재\t\t\t`,
       `줄표금액\t${biz(5)}\t2026-11-20\t자재\t-\t-\t-`,
-      `날짜없음\t${biz(6)}\t\t자재\t1000\t100\t1100`,
       `없는날\t${biz(7)}\t2026-13-40\t자재\t1000\t100\t1100`,
       '   \t   \t  \t  \t \t \t ',
     ].join('\n'), { today: TODAY });
     assert.deepEqual(p.rows.map((r) => [r.name, r.supply, r.vat, r.issues]), [
+      ['날짜없음', 1000, 100, []],
       ['영원상사', 0, 0, ['amount_zero']],
       ['세액만', 0, 100, ['amount_zero', 'vat_unusual']],
       ['반품상사', -1000, -100, ['amount_negative']],
       ['빈금액', null, null, ['amount_missing']],
       ['줄표금액', null, null, ['amount_missing']],
-      ['날짜없음', 1000, 100, []],
       ['없는날', 1000, 100, ['date_invalid']],
     ]);
-    assert.deepEqual([p.rows[5]!.date, p.rows[5]!.dateSource], [TODAY, 'default'], '빈 날짜는 오늘');
+    assert.deepEqual([p.rows[0]!.date, p.rows[0]!.dateSource], [TODAY, 'default'], '빈 날짜는 오늘');
     assert.deepEqual([p.totals.count, p.totals.ready, p.totals.total], [7, 1, 1100], '확인할 건은 합계에 넣지 않는다');
 
     const many = Array.from({ length: 5001 }, (_, i) => `한빛물산\t${1000 + i}`);
