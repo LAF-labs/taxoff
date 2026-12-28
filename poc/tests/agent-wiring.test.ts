@@ -289,8 +289,10 @@ describe('agentPorts redraft(준비 중 카드 고치기)', () => {
     const batch = runs.makeBatch([first!.id, second!.id])!;
     first!.status = 'waiting';
     const offer = runs.batchOffer(first!.id)!;
-    ports.drafts.redraft(first!.id, { amount: 500_000 });
-    assert.deepEqual([replaced, runs.batchRuns(batch).map((r) => r.id)], [[], [first!.id, second!.id]]);
+    const cards = () => runs.list().filter((r) => r.status !== 'discarded').map((r) => r.id);
+    const before = cards();
+    assert.equal(ports.drafts.redraft(first!.id, { amount: 500_000 }).runId, first!.id);
+    assert.deepEqual([replaced, runs.batchRuns(batch).map((r) => r.id), cards()], [[], [first!.id, second!.id], before]);
     const copy = ports.drafts.redraft(first!.id, { amount: 600_000 }).runId;
     assert.deepEqual(replaced, [[first!.id, copy]]);
     assert.equal(runs.batchApproved(first!.id, offer), false);

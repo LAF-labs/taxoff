@@ -298,14 +298,15 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
         if (emailOk(old.email.value)) copy.email = { value: old.email.value };
         copy.remark = old.remark;
         const run = w.runs.updateDraft(copy.id, patch);
-        const replaced = !sameInvoice(old, run) || !sameDetail(old, run);
-        if (replaced) {
-          correctedBy.set(old.id, run.id);
-          w.runs.takeBatchPlace?.(old.id, run.id);
-          w.onReplaced?.(old.id, run.id);
+        if (sameInvoice(old, run) && sameDetail(old, run)) {
+          w.runs.discardDraft(run.id);
+          return { runId: old.id, card: summary(old) };
         }
+        correctedBy.set(old.id, run.id);
+        w.runs.takeBatchPlace?.(old.id, run.id);
+        w.onReplaced?.(old.id, run.id);
         w.onCreated(run);
-        return { runId: run.id, card: summary(run), replaced };
+        return { runId: run.id, card: summary(run), replaced: true };
       },
       discard: async (runId) => {
         const r = w.runs.list().find((x) => x.id === runId);

@@ -1262,7 +1262,11 @@ export class ShellRuns extends EventEmitter implements Drafts {
       if (this.stopEarly.has(r.id)) {
         await this.host.rpc('run.stop', { runId: r.id }).then(
           () => this.earlyStopDone(r.id),
-          (e: Error) => this.earlyStopDone(r.id, e),
+          (e: Error) => {
+            r.stopAsked = undefined;
+            this.emit('update', r);
+            this.earlyStopDone(r.id, e);
+          },
         );
       }
     } catch (e) {

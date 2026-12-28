@@ -969,8 +969,10 @@ export class AgentChat {
         if (card.status !== 'draft') {
           if (this.ports.drafts.setupMissing()) return out('setup_missing', ref);
           const r = this.ports.drafts.redraft(card.runId, patch);
-          created.push(r.runId);
-          if (r.replaced) s.replacing.add(r.runId);
+          if (r.replaced) {
+            created.push(r.runId);
+            s.replacing.add(r.runId);
+          }
           return { ...out('card_shown', this.cardRef(s, r.runId)), card: r.card };
         }
         try {
