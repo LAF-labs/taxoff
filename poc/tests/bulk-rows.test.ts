@@ -120,6 +120,29 @@ describe('여러 건 발급 경계값(ADR-059, ADR-063)', () => {
     assert.deepEqual([b.rows[0].issues, issuePayload(b)], [['bizno_missing'], []], '다른 거래처로 고친 줄은 모르는 이름이 되어도 처음 번호로 발급하지 않는다');
   });
 
+  it('목록 화면: 같은 이름 거래처가 여럿이면 거래처 칸에 친 사업자번호로 정한다', () => {
+    const cps = [{ id: 'cp1', name: '일호유통', bizNo: '6495800524', item: '용역' }, { id: 'cp2', name: '일호유통', bizNo: BUYER, item: '용역' }, { id: 'cp3', name: '가온', bizNo: SUPPLIER.bizNo, item: '용역' }];
+    const rowOf = (x: object = {}) => makeBatch([{ key: 'r1', line: 2, name: '일호유통', bizNo: null, date: TODAY, item: '용역', supply: 1000, vat: 100, taxable: true, fileIssues: [], ...x }], cps, TODAY, 'b1');
+    const typed = (values: string[], x: object = {}) => {
+      const b = rowOf(x);
+      for (const v of values) editRow(b, b.rows[0], 'name', v, cps);
+      const r = b.rows[0];
+      return [r.name, r.bizNo, r.cpId, r.on, ...r.issues];
+    };
+    assert.deepEqual(rowOf().rows[0].issues, ['cp_ambiguous']);
+    for (const v of ['649-58-00524', '6495800524', '일호유통 649-58-00524', '일호유통(６４９－５８－００５２４)', '649-58-00524 일호유통', '가온 649-58-00524']) assert.deepEqual(typed([v]), ['일호유통', '6495800524', 'cp1', true], v);
+    assert.deepEqual(typed(['649-58-00524', '123-45-67891']), ['일호유통', BUYER, 'cp2', true]);
+    assert.deepEqual(typed(['649-58-00524'], { bizNo: BUYER }), ['일호유통', '6495800524', 'cp1', true], '파일에 번호가 있어도 친 번호로 바꾼다');
+    for (const v of ['649-58-00525', '일호유통 649-58-00525', '649-58-0052']) assert.deepEqual(typed([v], { bizNo: BUYER }), [v, null, null, false, 'bizno_invalid'], v);
+    assert.deepEqual(typed(['649-58-00525', '649-58-00524']), ['일호유통', '6495800524', 'cp1', true]);
+    assert.deepEqual(typed(['649-58-00524', '가온']), ['가온', SUPPLIER.bizNo, 'cp3', true]);
+    assert.deepEqual(typed(['649-58-00524', '가온', '모르는 곳']), ['모르는 곳', null, null, false, 'bizno_missing']);
+    assert.deepEqual(typed(['새거래처 124-81-00998']), ['새거래처', '1248100998', null, true], '목록에 없는 곳은 파일에 번호가 적힌 줄과 같다');
+    assert.deepEqual(typed(['124-81-00999', '1248100998']), ['일호유통', '1248100998', null, true], '틀린 번호를 이름으로 남기지 않는다');
+    assert.deepEqual(typed(['124-81-00998', '새거래처'], { name: '' }), ['새거래처', '1248100998', null, true]);
+    assert.deepEqual(rowOf({ fileIssues: ['bizno_invalid'] }).rows[0].issues, ['bizno_invalid'], '번호를 잘못 적은 줄은 이름이 아니라 번호를 말한다');
+  });
+
   it('목록 화면: 파일에 같은 건이 또 있는 줄은 고쳤다가 되돌리면 이유가 다시 붙고 체크가 꺼진다', () => {
     const cps = [{ id: 'cp1', name: '거래처1', bizNo: BUYER, item: '용역' }, { id: 'cp2', name: '거래처2', bizNo: SUPPLIER.bizNo, item: '용역' }];
     for (const [field, other, first, item] of [['name', '거래처2', '거래처1', '용역'], ['item', '용역비', '용역', '용역'], ['item', '용역비', '용역', ''], ['supply', 2000, 1000, '용역'], ['date', '2026-11-23', TODAY, '용역']] as const) {

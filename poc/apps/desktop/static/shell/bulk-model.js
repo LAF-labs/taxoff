@@ -1,5 +1,7 @@
 // 여러 건 발급 묶음(ADR-059 결정 3, 4, 5)의 값과 확인할 이유. 화면 없이 셈만 한다.
 
+import { bizNoOk } from './fields.js';
+
 /** 확인할 이유는 사람 말로 짧게(결정 4). 화면에는 첫 이유 하나만 보인다. */
 export const REASON = {
   party_missing: '거래처가 비어 있어요',
@@ -54,9 +56,21 @@ export const vatOf = (supply) => (supply == null ? null : Math.floor(supply / 10
 export const vatFits = (supply, vat) => vat === vatOf(supply) || (supply % 10 === 9 && vat === vatOf(supply) + 1);
 const lineKey = (r) => `${r.date}|${r.supply}|${nameKey(r.item)}`;
 
-/** 거래처 목록과 맞춘다: 파일 번호(이름을 다른 거래처로 고치지 않았으면) → 같은 이름 한 곳 → 여럿이면 확인 */
+/** 거래처 칸에 친 글에서 사업자번호와 나머지 이름을 나눈다. 번호가 없으면 null, 검증 숫자가 틀리면 no가 null */
+function typedBizNo(text) {
+  const s = plain(text);
+  const m = /(?<!\d)(?:\d{3}[- ]\d{2}[- ]\d+|\d{10})(?!\d)/.exec(s);
+  if (!m) return null;
+  const no = m[0].replace(/\D/g, '');
+  return { no: bizNoOk(no) ? no : null, name: `${s.slice(0, m.index)} ${s.slice(m.index + m[0].length)}`.replace(/\(\s*\)/, '').trim() };
+}
+const ownBizNo = (row) => row.saidBizNo ?? row.fileBizNo;
+
+/** 거래처 목록과 맞춘다: 거래처 칸에 친 번호, 파일 번호(이름을 다른 거래처로 고치지 않았으면) → 같은 이름 한 곳 → 여럿이면 확인 */
 export function matchParty(row, cps) {
-  if (row.fileBizNo && !row.renamed) return { bizNo: row.fileBizNo, cpId: cps.find((c) => c.bizNo === row.fileBizNo)?.id ?? null, issue: null };
+  if (row.nameBeforeWrongNo != null) return { bizNo: null, cpId: null, issue: 'bizno_invalid' };
+  const own = ownBizNo(row);
+  if (own && !row.renamed) return { bizNo: own, cpId: cps.find((c) => c.bizNo === own)?.id ?? null, issue: null };
   if (!nameKey(row.name)) return { bizNo: null, cpId: null, issue: 'party_missing' };
   const hits = partiesNamed(row.name, cps);
   if (hits.length === 1) return { bizNo: hits[0].bizNo || null, cpId: hits[0].id, issue: hits[0].bizNo ? null : 'bizno_missing' };
@@ -74,7 +88,7 @@ export function rowIssues(row, cps, today, status = {}) {
   if (party.bizNo) {
     out.delete('bizno_invalid');
     out.delete('bizno_not_business');
-  } else if (party.issue && !(party.issue === 'bizno_missing' && (out.has('bizno_invalid') || out.has('bizno_not_business')))) out.add(party.issue);
+  } else if (party.issue && !((party.issue === 'bizno_missing' || party.issue === 'cp_ambiguous') && (out.has('bizno_invalid') || out.has('bizno_not_business')))) out.add(party.issue);
   if (party.bizNo && party.bizNo in status) out.add(STATUS_ISSUE[status[party.bizNo]]);
   if (row.itemOfCp && row.itemOfCp !== row.cpId) row.item = '';
   if (!String(row.item ?? '').trim() && !out.has('item_missing')) {
@@ -110,15 +124,24 @@ export function makeBatch(rows, cps, today, id = `bulk-${Date.now()}`, status = 
   return { id, today, status: { ...status }, rows: [...flagged, ...list.filter((r) => !r.flagged)], rev: 0 };
 }
 
-/** 칸 하나를 고친다. 이름을 거래처 목록에 하나뿐인 이름으로 고치면 그 거래처로 바꾸고, 아니면 파일의 번호를 그대로 둔다. 공급가액을 고치면 부가세가 따라 바뀐다(따로 고친 뒤에는 그대로). 확인할 것이 다 풀리면 체크가 저절로 켜진다. */
+/** 칸 하나를 고친다. 거래처 칸에 사업자번호를 치면 그 번호의 거래처로 바꾼다. 이름을 거래처 목록에 하나뿐인 이름으로 고치면 그 거래처로 바꾸고, 아니면 줄의 번호를 그대로 둔다. 공급가액을 고치면 부가세가 따라 바뀐다(따로 고친 뒤에는 그대로). 확인할 것이 다 풀리면 체크가 저절로 켜진다. */
 export function editRow(batch, row, field, value, cps) {
   if ((typeof value === 'string' ? value.trim() : value) === row[field]) return;
   for (const c of CLEARS[field] ?? []) row.fileIssues = row.fileIssues.filter((x) => x !== c);
   if (field === 'name') {
-    row.name = String(value).trim();
-    const to = matchParty({ name: row.name }, cps).bizNo;
-    const asFile = nameKey(row.name) === nameKey(row.fileName) && formsOf(row.name) === formsOf(row.fileName);
-    row.renamed = !asFile && (to ? to !== row.fileBizNo : row.renamed);
+    const typed = typedBizNo(value);
+    const name = row.nameBeforeWrongNo ?? row.name;
+    row.nameBeforeWrongNo = typed && !typed.no ? name : null;
+    if (typed?.no) {
+      row.name = cps.find((c) => c.bizNo === typed.no)?.name ?? (typed.name || name);
+      Object.assign(row, { saidBizNo: typed.no, saidName: row.name, renamed: false });
+    } else {
+      row.name = String(value).trim();
+      const to = matchParty({ name: row.name }, cps).bizNo;
+      const first = row.saidName ?? row.fileName;
+      const asFirst = nameKey(row.name) === nameKey(first) && formsOf(row.name) === formsOf(first);
+      row.renamed = !asFirst && (to ? to !== ownBizNo(row) : row.renamed);
+    }
   } else if (field === 'item') {
     row.item = String(value).trim();
     row.itemOfCp = null;
