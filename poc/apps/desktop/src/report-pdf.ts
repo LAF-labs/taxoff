@@ -122,7 +122,7 @@ function sources(r: ReportResult): NonNullable<ReportDoc['sources']> {
   const at = (label: string, kinds: string[]) => {
     const xs = kinds.map((k) => r.arrivals.find((x) => x.kind === k)).filter((x) => !!x);
     const wait = xs.find((x) => x.expectedOn);
-    if (wait) return { state: 'wait' as const, text: `${label} ${Number(r.month.slice(5, 7))}월분은 ${md(wait.expectedOn!)}쯤` };
+    if (wait) return { state: 'wait' as const, text: `${label} ${Number([r.month, r.today].sort()[0]!.slice(5, 7))}월분은 ${md(wait.expectedOn!)}쯤` };
     if (xs.some((x) => x.missing)) return { state: 'none' as const, text: `${label} ${r.months === 1 ? `${Number(r.month.slice(5, 7))}월분` : '이 기간'} 못 받았어요` };
     const ths = xs.map((x) => x.through).filter((t): t is string => !!t);
     return ths.length ? { state: 'ok' as const, text: `${label} ${md(ths.sort()[0]!)}까지` } : { state: 'none' as const, text: `${label} 아직 못 받았어요` };
