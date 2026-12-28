@@ -168,7 +168,7 @@ h1{margin:0;font-size:20px;line-height:28px;font-weight:700}
 .strong.u{color:${C.attention}}
 .nw{white-space:nowrap}
 .sub{color:${C.ink2}}
-.total .sub,.total .strong{white-space:nowrap}
+.total .strong{white-space:nowrap}
 .total{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .total>div,.lines{display:flex;flex-direction:column;gap:2px;min-width:0}
 .meter{height:6px;border-radius:3px;background:${C.sunken};overflow:hidden}
@@ -222,7 +222,7 @@ const meter = (share: number, color: string) => `<div class="meter"><i style="wi
 
 function totalCard(title: string, total: ReportDocLine, trend: string | null | undefined, rows: ReportDocLine[] = []): string {
   const kv = rows.length ? `<dl>${rows.map((r) => `<dt>${esc(r.label)}</dt><dd${r.amount === null ? ' class="u"' : ''}>${r.amount === null && r.note ? esc(r.note) : won(r.amount)}</dd>`).join('')}</dl>` : '';
-  return card(title, `<div class="total"><div><span class="strong">${won(total.amount)}</span>${trend ? `<span class="sub">${esc(trend)}</span>` : ''}</div></div>${kv}`);
+  return card(title, `<div class="total"><div><span class="strong">${won(total.amount)}</span>${trend ? `<span class="sub">${esc(trend).replace(/[+−]\d.*$/, '<span class="nw">$&</span>')}</span>` : ''}</div></div>${kv}`);
 }
 
 /** 부가세를 계산하지 못한 까닭 한 줄. PC 리포트 화면과 같은 글 */
