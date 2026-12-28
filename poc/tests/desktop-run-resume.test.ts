@@ -54,6 +54,18 @@ describe('앱이 꺼졌다 켜진 뒤 이어하기', () => {
     }
   });
 
+  it('홈택스 점검이 끝나기를 기다리던 건은 이어서 하고, 다른 건이 돌고 있었으면 작성 카드로 돌아온다', async () => {
+    for (const busy of [false, true]) {
+      const before = make();
+      const held = Object.assign(before.createDraft(CP, 400_000, 'separate', null), { status: 'attention' as const, maintenance: { until: '12:45' } });
+      if (busy) at(before.createDraft(CP, 200_000, 'separate', null), 'waiting');
+      const after = make();
+      const first = after.restore((await reopened(before.list())).items);
+      assert.deepEqual([first?.supply, after.list().map((r) => [r.supply, r.resumedFrom ?? null])], busy ? [200_000, [[400_000, null], [200_000, first?.resumedFrom]]] : [400_000, [[400_000, held.id]]]);
+      assert.deepEqual((await reopened([{ ...held, maintenance: { until: '12:45', restartedAs: 'r2' } }])).items, [], '이미 다시 시작한 건은 되살리지 않는다');
+    }
+  });
+
   it('수정 발급은 고치던 수정 카드로 돌아오고, 같은 금액의 새 세금계산서가 되지 않는다', async () => {
     const runs = make();
     const src = { approvalNo: '20261221-10000001-00000001', issueDate: dayOffset(-1), issuedOn: dayOffset(-1), counterpartyId: CP.id, counterpartBizNo: CP.bizNo, counterpartName: CP.name, item: CP.item, supply: 100_000, tax: 10_000 };

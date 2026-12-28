@@ -60,6 +60,7 @@ interface ResumePort {
 }
 
 const running = (r: RunView) => ['preparing', 'turn', 'waiting', 'issuing'].includes(r.status);
+const waitsMaintenance = (r: RunView) => r.status === 'attention' && !!r.maintenance?.until && !r.maintenance.restartedAs && !r.inDoubt && !r.batch;
 
 export function pendingWork(
   list: RunView[],
@@ -68,11 +69,11 @@ export function pendingWork(
   followed: (r: RunView) => boolean = () => false,
 ): ResumeWork {
   const mine = list.filter((r) => !r.rehearsal && !r.cert);
-  const next = mine.some(running) ? undefined : mine.find((r) => r.status === 'draft' && r.starting && !r.batch);
+  const next = mine.some(running) ? undefined : (mine.find((r) => r.status === 'draft' && r.starting && !r.batch) ?? mine.find(waitsMaintenance));
   const itemOf = (r: RunView): ResumeItem => ({
     from: r.id,
     madeAt: r.madeAt,
-    ...(r.status === 'draft' && r !== next && !batchWaiting(r) ? { draft: true } : {}),
+    ...((r.status === 'draft' || waitsMaintenance(r)) && r !== next && !batchWaiting(r) ? { draft: true } : {}),
     ...(r.amend ? { amend: r.amend } : {}),
     counterpartyId: r.counterparty.id,
     amount: r.amount,
@@ -83,7 +84,7 @@ export function pendingWork(
     ...((r.remark ?? '') !== (book(r.counterparty.id)?.remark ?? '') ? { remark: r.remark ?? '' } : {}),
     ...(r.batch ? { batch: r.batch.id, index: r.batch.index } : {}),
   });
-  const items = mine.filter((r) => (running(r) && !maybeIssued(r)) || (r.status === 'draft' && !r.batch?.skipped && !r.batch?.halted)).map(itemOf);
+  const items = mine.filter((r) => (running(r) && !maybeIssued(r)) || waitsMaintenance(r) || (r.status === 'draft' && !r.batch?.skipped && !r.batch?.halted)).map(itemOf);
   const approved = mine
     .filter((r) => (running(r) && maybeIssued(r)) || issueUnsure(r))
     .map((r) => ({ from: r.id, name: r.counterparty.name, total: r.total, handed: r.handUnchecked === true, item: itemOf(r), writeDate: r.writeDate, ...(r.endedAt !== undefined ? { at: r.endedAt } : {}), ...(r.check ? { check: r.check } : {}) }));

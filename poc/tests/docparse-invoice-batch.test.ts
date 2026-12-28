@@ -205,6 +205,16 @@ describe('여러 건 발급 표 읽기(ADR-059)', () => {
     assert.equal(invoiceRoleOfHeader('금액(VAT 포함)'), 'total');
     assert.equal(invoiceRoleOfHeader('거래처 담당자'), null);
   });
+  it('탭으로 나뉜 표는 위아래에 쉼표 든 글이 있어도 칸과 금액이 그대로다', () => {
+    const table = `한빛물산\t${biz(1)}\t용역\t1,234,567\n두리상사\t${biz(2)}\t용역\t2,345,678`;
+    const head = '거래처\t사업자번호\t품목\t공급가액\n';
+    for (const text of [`${head}${table}\n공급가액 합계 3,580,245원\n부가세 합계 358,024원`, `${table}\n감사합니다, 잘 부탁드려요`, `안녕하세요, 사장님\n이번 달, 발행분이에요\n${head}${table}`]) {
+      const p = parseInvoiceText(text, { today: TODAY });
+      assert.deepEqual(p.rows.slice(0, 2).map((r) => [r.name, r.bizNo, r.supply]), [['한빛물산', biz(1), 1_234_567], ['두리상사', biz(2), 2_345_678]], text);
+      assert.deepEqual([p.totals.ready, p.rows.slice(2).every((r) => r.supply === null)], [2, true], text);
+    }
+  });
+
   it('경계값: 0원, 음수, 빈 칸, 공백만 있는 줄, 없는 날짜, 5000줄 상한', () => {
     const p = parseInvoiceText([
       '거래처\t사업자등록번호\t작성일자\t품목\t공급가액\t세액\t합계',
