@@ -17,7 +17,9 @@ export function pressHold(win, redraw) {
   };
   win.addEventListener('pointerdown', (e) => (held = e.target), true);
   win.addEventListener('keydown', (e) => e.key === ' ' && e.target?.matches?.(PRESS_KEYS) && (held = e.target), true);
-  for (const t of ['pointerup', 'pointercancel', 'dragend', 'keyup', 'blur']) win.addEventListener(t, release, true);
+  for (const t of ['pointerup', 'pointercancel', 'dragend']) win.addEventListener(t, release, true);
+  win.addEventListener('keyup', (e) => e.key === ' ' && release(), true);
+  win.addEventListener('blur', release);
   return {
     /** 이 카드가 눌려 있으면 item을 미뤄 두고 true */
     puts(key, card, item) {

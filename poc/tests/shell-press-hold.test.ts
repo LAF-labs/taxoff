@@ -52,7 +52,10 @@ it('단추에서 누른 스페이스만 누름이고, 칸에 치는 글자는 �
   s.fire('keydown', s.el('r1'), ' ');
   s.draw('r1', '누르는 중');
   assert.deepEqual(s.drawn, ['치는 중']);
-  s.fire('keyup', null);
+  s.fire('keyup', null, 'a');
+  s.tick();
+  assert.deepEqual(s.drawn, ['치는 중']);
+  s.fire('keyup', null, ' ');
   s.tick();
   assert.deepEqual(s.drawn, ['치는 중', '누르는 중']);
 });
