@@ -212,6 +212,8 @@ export async function reverifyInDoubt(i: ReverifyInput): Promise<ReverifyResult>
       i.ledger.markReverified(row, today);
       if (j.result === 'absent' && onlyWindow(row) && closedFor(i, row) >= want.step.lookup.notCommittedPolicy.minElapsedMs && (await listCovers(row))) {
         if (i.settle(row, { state: 'not_committed', reason: 'window' })) n.notCommitted++;
+      } else if (j.result !== 'absent' && i.inputsOf(row.runId)?.amendOf) {
+        n.skipped++;
       } else if (j.result === 'committed' && b0 && i.settle(row, { state: 'committed', reason: 'reverify', ref: j.ref })) {
         taken.add(j.ref);
         n.committed++;

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { AmendRepo, type Db } from '@sax/db';
 import { businessKey } from '../packages/engine/src/h01/playbook.ts';
-import { realDryRun, AMEND_ORIGINAL, dropButton, type Outcome, type Scenario } from './h01-real-dryrun.ts';
+import { realDryRun, AMEND_ORIGINAL, defaultHuman, dropButton, type Outcome, type Scenario } from './h01-real-dryrun.ts';
 import { kstToday, type FakeInvoice } from './hometax-fake.ts';
 
 const show = (o: Outcome) => `end=${JSON.stringify(o.end)} steps=${o.steps.join(' ')} journal=${o.journal.join(',')}`;
@@ -104,6 +104,20 @@ describe('수정세금계산서: 발급 직전에 홈택스 목록을 다시 읽
     blocked(o, 'amend.already_cancelled');
   });
 
+  it('발급 요청의 답이 없는 사이 같은 금액의 다른 계산서를 홈택스에서 취소했어도 이 계산서를 취소했다고 하지 않는다', async () => {
+    const other = '20261117-10000001-00000002';
+    let handed = false;
+    const o = await realDryRun({
+      loggedIn: true, verifyMaxMs: 15_000, knobs: { hangC05: true }, listed: [{ ...AMEND_ORIGINAL, etan: other }], amend: { what: 'deal_cancelled' },
+      human: (fx) => {
+        if (!handed && fx.state.stage === 'cert') fx.state.invoices.push({ ...byHand(-3_630_000), amendOf: other });
+        handed ||= fx.state.stage === 'cert';
+        defaultHuman(fx);
+      },
+    });
+    assert.deepEqual([handed, o.end?.status, o.end?.code], [true, 'in_doubt', 'verify.unknown'], show(o));
+  });
+
   it('그 목록에 당초 승인번호가 없으면 알 수 없는 것이라 발급하지 않는다', async () => {
     blocked(await realDryRun({ loggedIn: true, handoffCapMs: 500, knobs: { noAmendLink: true }, amend: { what: 'deal_cancelled' } }), 'run.handoff_timeout');
   });
@@ -115,7 +129,7 @@ describe('수정세금계산서: 승인 전에 홈택스 창을 맡긴 사이 �
     ledger: db.prepare('SELECT state, reason, verify_ref AS ref FROM irreversible_log').all(),
     amend: db.prepare('SELECT state, approval_no AS ref FROM invoice_amends').all(),
   });
-  const turn = async (press: 'stop' | 'resume', byHand: boolean, more: Partial<Scenario> = {}) => {
+  const turn = async (press: 'stop' | 'resume', byHand: boolean, more: Partial<Scenario> = {}, amendOf = AMEND_ORIGINAL.etan) => {
     let etan = '';
     let last: ReturnType<typeof read> | null = null;
     const o = await realDryRun({
@@ -123,7 +137,7 @@ describe('수정세금계산서: 승인 전에 홈택스 창을 맡긴 사이 �
       onTurn: ({ fx, runs, n }) => {
         if (byHand && n === 1) {
           etan = `${kstToday().replaceAll('-', '')}-10000077-00000077`;
-          fx.state.invoices.push({ ...AMEND_ORIGINAL, etan, wrtDt: kstToday(), totaAmtStr: '-3,630,000', sumSplCftStr: '-3,300,000', sumTxamtStr: '-330,000', isnDt: kstToday(), amendOf: AMEND_ORIGINAL.etan });
+          fx.state.invoices.push({ ...AMEND_ORIGINAL, etan, wrtDt: kstToday(), totaAmtStr: '-3,630,000', sumSplCftStr: '-3,300,000', sumTxamtStr: '-330,000', isnDt: kstToday(), amendOf });
         }
         runs[press]('r1');
       },
@@ -140,6 +154,12 @@ describe('수정세금계산서: 승인 전에 홈택스 창을 맡긴 사이 �
       assert.deepEqual(last, { ledger: [{ state: 'committed', reason: press === 'stop' ? 'reverify' : null, ref: etan }], amend: [{ state: 'committed', ref: etan }] });
     });
   }
+
+  it('같은 금액의 다른 계산서를 취소했으면 이 계산서를 취소했다고 하지 않고 결과 모름으로 둔다', async () => {
+    const other = '20261117-10000001-00000002';
+    const { o, last } = await turn('resume', true, { listed: [{ ...AMEND_ORIGINAL, etan: other }] }, other);
+    assert.deepEqual([o.end?.status, last], ['in_doubt', { ledger: [{ state: 'in_doubt', reason: 'window', ref: null }], amend: [{ state: 'in_doubt', ref: null }] }], show(o));
+  });
 
   it('아무것도 하지 않고 [중지]: 발급목록에 새 건이 없는 것을 보고 멈춘다. 다시 취소할 수 있다', async () => {
     const { o, last } = await turn('stop', false, { verifyMaxMs: 90_000 });
