@@ -108,6 +108,31 @@ describe('앞 건이 도는 동안 부탁한 건', () => {
     assert.deepEqual([seen(a2, b2), host.started(), runs.anyActive()], [[['draft', null], ['draft', null]], [a, b], false]);
   });
 
+  it('도는 묶음에서 차례를 기다리는 줄과 같은 계산서도 스스로 시작하지 않는다', async () => {
+    const { runs, queue, ask, seen } = wired();
+    const [a, b] = [CPS[0]!, CPS[1]!].map((cp, i) => runs.createDraft(cp, (i + 1) * 100_000, null, null).id);
+    runs.makeBatch([a!, b!]);
+    void queue.prepareNow(a!);
+    const b2 = await ask('B상사에 20만원 세금계산서');
+    assert.deepEqual(seen(a!, b!, b2), [['preparing', null], ['draft', null], ['draft', SAME_NOTE]]);
+  });
+
+  it('시작을 기다리다 취소한 건과 같은 계산서를 다시 부탁하면 바로 시작한다', async () => {
+    let open = (): void => {};
+    let hold: Promise<void> | null = new Promise<void>((r) => (open = r));
+    const { host, runs, ask, seen } = wired(async () => {
+      const wait = hold;
+      hold = null;
+      await wait;
+    });
+    const a = await ask('A상사에 10만원 세금계산서');
+    await runs.stop(a);
+    const a2 = await ask('A상사에 10만원 세금계산서');
+    open();
+    await tick();
+    assert.deepEqual([seen(a, a2), host.started()], [[['stopped', null], ['preparing', null]], [a2]]);
+  });
+
   it('같은 건이라 서 있던 카드는 값을 고치면 다른 건처럼 차례에 선다. 같았던 앞 건을 고쳐도 그렇다', async () => {
     const { host, runs, ask, end, seen } = wired();
     const a = await ask('A상사에 10만원 세금계산서');
