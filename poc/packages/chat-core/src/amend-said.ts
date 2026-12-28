@@ -300,11 +300,6 @@ function ordersWhole(before: string, after: string): boolean {
   const order = [...rest.matchAll(ORDER)][0];
   return order !== undefined && !JOINED_VERB.test(rest.slice(0, order.index));
 }
-export function fixesFirst(line: string, token: string): boolean {
-  const [own, ...then] = line.slice(line.lastIndexOf(token) + token.length).split(/(?<=[가-힣])(?:고|[.!~]+) /u);
-  const rest = then.join(' ');
-  return !asksNew(own!) && (addsInvoice(rest) || (HAS_NAME.test(rest) && asksNew(rest)));
-}
 const JOINED_VERB = /(?<!계산)서 |[가-힣](?:다|라)고 |[가-힣]고 |도 (?=[가-힣]+서 )|입금|받[은았]/u;
 
 function withoutFields(before: string): string {
@@ -381,23 +376,40 @@ export const saidNew = (line: string): boolean => /새로|(?:^| )또 |(?:하나|
 const ALSO = /(?:^| )추가로?(?= )|(?:\]원?(?:짜리|어치)?|계산서|거|것|건)도(?= )|(?<![\d가-힣])(?:두|세|네|[2-9]|[1-9]\d) ?(?:장|건)(?! ?짜리)/u;
 /** 끊어 달라면서 한 장 더라고 한 말인가("하나 더", "또", "추가로", "300원짜리도", "두 장", 금액이 둘 이상). 줄이거나 늘릴 만큼 부른 금액은 세지 않는다 */
 export const addsInvoice = (line: string): boolean => saidNew(line) || (asksOrder(line) && (ALSO.test(spokenLine(line)) || (wantedAmounts(line).length > 1 && !amountRole([line], []).diff)));
-const TAKES_BACK = /잘못|실수|미안|죄송|(?:고쳐|바꿔|수정해|변경해|정정해)(?:서| ?줘)/u;
+const TAKES_BACK = /잘못|실수|미안|죄송|(?:고쳐|바꿔|수정해|변경해|정정해|지워|취소해)(?:서| ?[줘주])|(?:취소하|지우)고/u;
 /** 앞의 말을 물리거나 고치는 말인가("아니", "말고", "잘못 말했어", "300원으로 바꿔서") */
 export const takesBack = (line: string): boolean => {
-  const said = withoutOtherAsks(line);
+  const said = amountAsk(line);
   return refused(said) || TAKES_BACK.test(said);
 };
 const HAS_NAME = /\[(?:NAME|BIZNO)_\d+\]/;
+const NAMES = /\[(?:NAME|BIZNO)_\d+\]/gu;
+const OWN_NAME = /(?:\[NAME_\d+\] ?)?\[(?:NAME|BIZNO)_\d+\][^[]*$/u;
 const ASK_END = '[가-힣] ?(?:줘요?|주세요|주고|주시고)';
-const AFTER_ASK = new RegExp(`(?<=${ASK_END}[ .,!~]+)`, 'u');
+const AFTER_ASK = new RegExp(`(?<=(?:${ASK_END}|(?:바꾸|고치|수정하|변경하|정정하|지우|취소하)고)[ .,!~]+)`, 'u');
 const WHOLE_ASK = new RegExp(`${ASK_END}[ .,!~]*$`, 'u');
-const NOT_OTHER_NAME = /^.*\[(?:NAME|BIZNO)_\d+\][^[]*(?:\[AMT_\d+\]원? ?)?(?:말고|아니고|아니라) (?=.*\[(?:NAME|BIZNO)_)/u;
-function withoutOtherAsks(line: string): string {
+const SAYS_VALUE = /포함|별도|(?<!제대|새)로 ?(?:좀 |다시 )?(?:바꿔|바꾸|고쳐|고치|수정|정정|변경)/u;
+const JOINED = /(?:서|로|된|한|포함|별도) $/u;
+export function amountAsk(line: string): string {
   const [token, ...more] = wantedAmounts(line);
   if (token === undefined || more.length) return line;
-  const rest = line.split(AFTER_ASK).filter((part) => part.includes(token) || !WHOLE_ASK.test(part)).join('').replace(NOT_OTHER_NAME, '');
-  return HAS_NAME.test(rest) ? rest : line;
+  const at = line.lastIndexOf(token);
+  const [own, ...then] = line.slice(at).split(AFTER_ASK);
+  const parts = line.slice(0, at).split(AFTER_ASK);
+  const last = parts.pop()!;
+  const name = OWN_NAME.exec(last)?.index ?? 0;
+  const called: string[] = last.slice(name).match(NAMES) ?? [];
+  const aside = (part: string): boolean => {
+    const names: string[] = part.match(NAMES) ?? [];
+    const other = names.length > 0 && !names.some((x) => called.includes(x));
+    return SAYS_VALUE.test(part) || OTHER_FIELD.test(part) || (other && (WHOLE_ASK.test(part) || refused(part) || TAKES_BACK.test(part)));
+  };
+  const first = [...parts, last.slice(0, name)];
+  const kept = called.length ? first.filter((part) => JOINED.test(part) || !aside(part)) : first;
+  return [...kept, last.slice(name), own, ...then.filter((part) => (called.length ? !HAS_NAME.test(part) && !TAKES_BACK.test(part) : !HAS_NAME.test(part) || !WHOLE_ASK.test(part)))].join('');
 }
+export const asksInTurn = (line: string): boolean => line.split(AFTER_ASK).length > 1;
+export const asksTwice = (line: string): boolean => amountAsk(line) !== line || (wantedAmounts(line).length > 1 && asksInTurn(line));
 /** 열린 카드를 두지 않고 새로 끊어 달라는 말인가. 거래처를 불렀으면(named) 끊어 달라고만 해도, "200원 계산서"라고만 해도 그렇고, 앞의 말을 물리거나 고치는 말("아니", "말고", "잘못 말했어", "300원으로 바꿔서")이면 아니다 */
 export function ordersOwn(line: string, named: boolean): boolean {
   if (addsInvoice(line)) return true;

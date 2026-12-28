@@ -1431,7 +1431,7 @@ export class ChatAgent {
     };
     const on = String(a.draft).trim();
     const orders = turn.calls?.some((x) => x.name === 'invoice_draft' || x.name === 'invoice_again');
-    const other = c.name === 'draft_edit' ? ordersAnother(s.red, s, turn.user, recs, { of: turn.frameRefs.get(on), amending: turn.amends.has(on), edit: orders || asksTwice(turn.user) ? a : undefined, ...itemsOn(on) }) : c.name === 'invoice_amend' ? ordersNotAmend(s.red, s, turn.user, recs) : null;
+    const other = c.name === 'draft_edit' ? ordersAnother(s.red, s, turn.user, recs, { of: turn.frameRefs.get(on), amending: turn.amends.has(on), edit: a, orders, ...itemsOn(on) }) : c.name === 'invoice_amend' ? ordersNotAmend(s.red, s, turn.user, recs) : null;
     const fresh = orders && (other?.counterpartyId !== turn.frameRefs.get(on) || correctsIssued(turn.user)) ? null : other;
     if (fresh) return this.parseCall(s, turn, { ...c, name: 'invoice_draft', arguments: { ...a, counterparty: null, amount: amountToken(a.unit_price) === fresh.token ? null : fresh.token, copies: null } }, fresh.counterpartyId);
     const several = new Set<unknown>();
@@ -1644,7 +1644,7 @@ export class ChatAgent {
         const [said, unit] = [a.amount, a.unit_price].map(amountToken);
         if (d && ((said && !isDraftAmount(spoken, said, s.asked, cardAmount(d))) || (unit && (amountRole(spoken, [unit]).diff || saysChange(spoken, unit) || saysOtherCard(spoken, unit, s.asked, cardAmount(d)))) || strayGoods || leftOut)) return amountAsk(d);
         if (!d) return engineAnswer('no_such_draft');
-        const call = { tool: 'draft_edit' as const, draft: d, amount: amount(a.amount), vat: vatSaid(spoken, s.asked) ? saidVat(a.vat, cardAmount(d).mine(turn.user) === false ? [] : undefined) : null, item: ownItem(a.item), ...extra(), ...editDate(d) };
+        const call = { tool: 'draft_edit' as const, draft: d, amount: amount(a.amount), vat: vatSaid(spoken, s.asked) ? saidVat(a.vat, asksTwice(turn.user) || cardAmount(d).mine(turn.user) === false ? [] : undefined) : null, item: ownItem(a.item), ...extra(), ...editDate(d) };
         const own = call.amount || call.quantity || call.unitPrice ? null : saidDraftAmount(d);
         if (own) call.amount = amount(own);
         if (call.amount || call.vat || call.item || call.date || call.quantity || call.unitPrice) return call;
@@ -1806,7 +1806,7 @@ export class ChatAgent {
       const open = (near.length === 1 ? near[0] : cards[0]) ?? null;
       const to = open === null && (amends || (barred && corrects)) ? 'amend' : newInvoiceFor(role, open !== null || (!role.diff && turn.frameRefs.size > 0) || fillingOrder(spoken, s.asked));
       if (barred && to !== 'amend') return engineAnswer(barred);
-      const fills = open !== null && !dropped(open) && !(asksNew(turn.user) && turn.calls?.some((x) => ((x.arguments as Record<string, unknown>).draft ?? open) !== open)) && !wantsAnother(s, turn.user, p.counterpartyId, { ...itemsOn(open), named: namesCard(saidCounterparties(s.red, turn.user, recs), p.counterpartyId) === true });
+      const fills = open !== null && !dropped(open) && !(asksNew(turn.user) && turn.calls?.some((x) => { const ref = String((x.arguments as Record<string, unknown>).draft).trim(); return ref !== open && (turn.frameRefs.has(ref) || turn.amends.has(ref)); })) && !wantsAnother(s.red, s, turn.user, recs, p.counterpartyId, itemsOn(open));
       if (to === 'draft' && fills && cards.length > 1 && near.length !== 1 && !('restored' in p && p.restored)) {
         turn.whichCard = true;
         return engineAnswer('no_such_draft');

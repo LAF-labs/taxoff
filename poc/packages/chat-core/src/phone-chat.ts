@@ -33,10 +33,10 @@ import { draftDate, saidOtherDay } from './draft-extra.ts';
 import { amendCurrent } from './amend.ts';
 import { certDocOf, certInputsFor, needsPersonalLogin, otherCertSaid, personalLoginText, type CertCode } from './cert-docs.ts';
 import { isSoleProprietor } from './bizno.ts';
-import { asksForAmount, asksTwice, newCardVatSaid, vatTold, vatSaid } from './turn-said.ts';
+import { asksForAmount, newCardVatSaid, vatTold, vatSaid } from './turn-said.ts';
 import { leftOverText } from './orders-said.ts';
 import { newInvoiceAsked, ordersNotAmend, orderHeard, ordersAnother, ordersFresh, wantsAnother } from './asked-new.ts';
-import { asksNew, ordersOwn, wantedAmounts, fieldToAsk, unsaidAmount, amendAmountSaid, amountRole, amountToken, answersChange, asksOrder, correctsIssued, fillingOrder, fixesDay, fixesIssued, followsChange, plainFix, isDraftAmount, leavesOutAmount, newInvoiceFor, picksByDate, picksInvoice, onlyAmount, JUST_ISSUED, saidInvoiceDay, saidNew, summedItem, type AmendAmountSaid, type CardAmount, changeAnswer, amendDay } from './amend-said.ts';
+import { asksNew, asksTwice, ordersOwn, wantedAmounts, fieldToAsk, unsaidAmount, amendAmountSaid, amountRole, amountToken, answersChange, asksOrder, correctsIssued, fillingOrder, fixesDay, fixesIssued, followsChange, plainFix, isDraftAmount, leavesOutAmount, newInvoiceFor, picksByDate, picksInvoice, onlyAmount, JUST_ISSUED, saidInvoiceDay, saidNew, summedItem, type AmendAmountSaid, type CardAmount, changeAnswer, amendDay } from './amend-said.ts';
 import { amendCardNew, amendCardOriginal, amendCardSay, amendKey, amendSaidMoney, heardFor, type AmendCard, type AmendSaid, type AmendSource, amendable, settleDay } from './amend-card.ts';
 import { ACK_REPLY_HINT, REACTIONS, TurnRecorder, capStreak, isReaction, reactedLine, replayRounds, routeAck, type ReactionId, type RouteAck, type TurnEvent } from './turn.ts';
 
@@ -860,7 +860,7 @@ export class PhoneChat {
     };
     const of = st.drafts.find((d) => d.ref === a.draft && d.state === 'open')?.counterpartyId;
     const orders = turn.calls?.some((x) => x.name === 'invoice_draft');
-    const other = c.name === 'draft_edit' && !turn.created.includes(a.draft as string) ? ordersAnother(s.red, s, turn.user, recs, { of, amending: turn.open.has(a.draft as string), edit: orders || asksTwice(turn.user) ? a : undefined, ...itemsOn(a.draft) }) : c.name === 'invoice_amend' ? ordersNotAmend(s.red, s, turn.user, recs) : null;
+    const other = c.name === 'draft_edit' && !turn.created.includes(a.draft as string) ? ordersAnother(s.red, s, turn.user, recs, { of, amending: turn.open.has(a.draft as string), edit: a, orders, ...itemsOn(a.draft) }) : c.name === 'invoice_amend' ? ordersNotAmend(s.red, s, turn.user, recs) : null;
     const fresh = orders && (other?.counterpartyId !== of || correctsIssued(turn.user)) ? null : other;
     if (fresh) return this.parseCall(st, s, copy, turn, { ...c, name: 'invoice_draft', arguments: { ...a, counterparty: null, amount: fresh.token } }, fresh.counterpartyId);
     const cp = (v: unknown): string | null => {
@@ -953,7 +953,7 @@ export class PhoneChat {
         if (d && leftOut) return out('needs_input', d, ['amount']);
         if (d && amountToken(a.amount) && !isDraftAmount(turn.said, amountToken(a.amount)!, s.asked, cardAmount(d))) return out('needs_input', d, ['amount']);
         if (!d) return out('no_such_draft');
-        const call = { tool: 'draft_edit' as const, draft: d, amount: amount(a.amount), vat: vatSaid(turn.said, s.asked) ? saidVat(a.vat, cardAmount(d).mine(turn.user) === false ? [] : undefined) : null, item: ownItem(a.item) };
+        const call = { tool: 'draft_edit' as const, draft: d, amount: amount(a.amount), vat: vatSaid(turn.said, s.asked) ? saidVat(a.vat, asksTwice(turn.user) || cardAmount(d).mine(turn.user) === false ? [] : undefined) : null, item: ownItem(a.item) };
         const own = wantedAmounts(turn.user);
         if (!call.amount && own.length === 1 && cards.length === 1 && !unread && !ordersOwn(turn.user, /\[(?:NAME|BIZNO)_\d+\]/.test(turn.user)) && isDraftAmount(turn.said, own[0]!, s.asked, cardAmount(d)) && !this.goodsSaid(turn, own[0])) call.amount = amount(own[0]);
         if (call.amount || call.vat || call.item) return call;
@@ -963,6 +963,7 @@ export class PhoneChat {
       draft_discard: () => {
         if (turn.open.has(a.draft as string)) return this.amendCard(s, turn, a.draft as string, null, null);
         const d = draft(a.draft);
+        if (d && [...turn.done].some(([key, o]) => key.startsWith('invoice_draft:') && o.status === 'card_updated' && o.ref === d)) return out('card_shown', d);
         return d ? { tool: 'draft_discard', draft: d } : out('no_such_draft');
       },
       open_screen: () => ({ tool: 'open_screen', screen: a.screen as PhoneScreen }),
@@ -990,7 +991,7 @@ export class PhoneChat {
     const open = (left[0] ?? same[0])?.ref ?? null;
     const to = open === null && answersChange(turn.said) && !ordersFresh(s, turn.user) ? 'amend' : newInvoiceFor(role, open !== null || (!role.diff && st.drafts.some((d) => d.state === 'open')) || fillingOrder(turn.said, s.asked));
     if (to === 'draft') {
-      const fills = open !== null && left.length > 0 && !(asksNew(turn.user) && turn.calls?.some((x) => (x.arguments.draft ?? open) !== open)) && !wantsAnother(s, turn.user, p.counterpartyId, { ...itemsOn(open), named: namesCard(saidCounterparties(s.red, turn.user, recs), p.counterpartyId) === true });
+      const fills = open !== null && left.length > 0 && !(asksNew(turn.user) && turn.calls?.some((x) => { const ref = x.arguments.draft as string; return ref !== open && (turn.frameRefs.has(ref) || turn.open.has(ref)); })) && !wantsAnother(s.red, s, turn.user, recs, p.counterpartyId, itemsOn(open));
       if (fills && left.length > 1) return out('no_such_draft');
       if (fills && ((said && !isDraftAmount(turn.said, said, s.asked, cardAmount(open))) || leftOut)) return out('needs_input', open, ['amount']);
       const card = cardAmount(open ?? undefined);

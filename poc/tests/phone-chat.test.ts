@@ -641,6 +641,8 @@ describe('폰 대화: 도구와 카드', () => {
       [['A상사', '한빛전자'], '한빛전자 말고 A상사 300원 끊어줘', [drop, fresh(1)], [['c3', 200, null, '자문'], ['c3', 300, null, '자문']]],
       [['한빛전자'], '한빛전자 300원 끊어줘', [total, fresh(0)], [['c1', 200, null, '컨설팅'], ['c1', 300, null, '컨설팅']]],
       [['한빛전자'], '아니 한빛전자 300원 부가세 포함으로 끊어줘', [edit({ vat: 'included' }), fresh(0)], [['c1', 300, 'included', '컨설팅']]],
+      [['한빛전자'], '한빛전자 그거 말고 한빛전자 300원으로 끊어줘', [total, fresh(1)], [['c1', 300, null, '컨설팅']]],
+      [['한빛전자'], '한빛전자 지워줘. 한빛전자 300원으로 끊어줘', [drop, fresh(1)], [['c1', 300, null, '컨설팅']]],
     ];
     for (const [open, line, asks, cards] of rows) for (const order of [asks, [...asks].reverse()]) assert.deepEqual(await cardsAfter(open, line, ...order), cards, line);
   });

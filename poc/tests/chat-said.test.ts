@@ -7,7 +7,7 @@ import { isDraftAmount } from '../packages/chat-core/src/amend-said.ts';
 import { saidEditDay } from '../packages/chat-core/src/draft-extra.ts';
 import { leftOverText } from '../packages/chat-core/src/orders-said.ts';
 import { choiceSaid, gluedName, pricedGoods } from '../packages/chat-core/src/rules.ts';
-import { vatOf } from '../packages/chat-core/src/turn-said.ts';
+import { vatOf, vatTold } from '../packages/chat-core/src/turn-said.ts';
 
 const table = <V>(rows: Array<[string, V]>, read: (said: string) => unknown) => assert.deepEqual(rows.map(([said]) => [said, read(said)]), rows);
 
@@ -115,8 +115,10 @@ describe('사장님 말에서 읽는 값', () => {
       [['[NAME_1] [BIZNO_1] [AMT_1] 부가세 포함, [NAME_1] [BIZNO_2] [AMT_2] 끊어줘'], null, null],
       [['[NAME_1] [BIZNO_1] [AMT_1] 부가세 포함 끊어줘'], null, 'included'],
       [['[NAME_1]는 부가세 포함으로 고쳐주고 [NAME_1] [AMT_1] 끊어줘'], null, null],
+      [['[NAME_1] [AMT_1]이고 부가세 포함으로 끊어줘'], null, 'included'],
     ];
     assert.deepEqual(rows.map(([lines, asked]) => [lines, asked, vatOf(lines, asked)]), rows);
+    for (const [model, line, kept] of [['included', '부가세 별도 아니고 포함이에요', 'included'], ['separate', '부가세 포함 아니에요', 'separate'], ['included', '부가세 포함 아니에요', null], ['included', '부가세 포함이야?', null]] as const) assert.equal(vatTold(model, [line], null), kept, line);
   });
 
   it('부탁한 계산서가 남았을 때만 남았다고 한다. 물건값, 견줄 거래처, 미룬 건은 남은 계산서가 아니다', () => {

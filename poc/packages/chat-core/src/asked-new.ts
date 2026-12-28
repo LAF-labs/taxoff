@@ -1,7 +1,7 @@
 import type { Redactor } from '@sax/redaction';
-import { addsInvoice, amountRole, amountToken, asksNew, correctsIssued, fixesFirst, fixesIssued, ordersItem, ordersOwn, ordersUnnamed, picksInvoice, takesBack, wantedAmounts } from './amend-said.ts';
+import { addsInvoice, amountAsk, amountRole, amountToken, asksInTurn, asksNew, asksTwice, correctsIssued, fixesIssued, ordersItem, ordersOwn, ordersUnnamed, picksInvoice, takesBack, wantedAmounts } from './amend-said.ts';
 import type { AgentAsk } from './tables.ts';
-import { saidCounterparties, type AskedNew, type ChatRecord, type CounterpartyAsk } from './rules.ts';
+import { namesCard, saidCounterparties, type AskedNew, type ChatRecord, type CounterpartyAsk } from './rules.ts';
 
 /** 이번 말이 이 카드의 거래처를 불렀는가. said는 모델이 넘긴 품목, card는 열린 카드에 사장님이 부른 품목이고 부르지 않았으면 null */
 export interface CardSaid {
@@ -24,8 +24,15 @@ const answersNew = (s: AskedNew, user: string, counterpartyId: string): boolean 
  * 한 장 더라고 했거나, 카드와 다른 품목을 끊어 달라고 했거나, 앱이 물은 새 계산서의 빈 칸에 답했을 때다. 거래처 없이 한 말("300원 끊어줘")과
  * 앞의 말을 물리는 말("아니 A상사 300원 끊어줘")은 열린 카드를 두고 한 말이다.
  */
-export function wantsAnother(s: AskedNew, user: string, counterpartyId: string, on: CardSaid): boolean {
+function asksAnother(s: AskedNew, user: string, counterpartyId: string, on: CardSaid): boolean {
   return ordersOwn(user, on.named) || (on.said !== null && on.card !== null && !sameItem(on.said, on.card) && ordersItem(user, on.said)) || answersNew(s, user, counterpartyId);
+}
+
+export function wantsAnother(red: Redactor, s: AskedNew, user: string, recs: readonly ChatRecord[], counterpartyId: string, on: Omit<CardSaid, 'named'>): boolean {
+  const named = (line: string) => namesCard(saidCounterparties(red, line, recs), counterpartyId) === true;
+  const ask = amountAsk(user);
+  const line = named(user) && !named(ask) ? user : ask;
+  return asksAnother(s, line, counterpartyId, { ...on, named: named(line) });
 }
 
 /** 앱이 새로 끊을 계산서의 금액을 물은 뒤 금액만 답했으면 그 거래처와 금액. 수정세금계산서 카드가 열려 있어도, 모델이 무엇을 부르든 새 계산서다 */
@@ -47,12 +54,13 @@ export const ordersNotAmend = (red: Redactor, s: AskedNew, user: string, recs: r
  * 카드를 고치려는 모델에게서, 이번 말의 금액으로 새 계산서를 끊자는 말이면 그 거래처와 금액. of는 고치려는 새 계산서 카드의 거래처이고 그런 카드가 없으면
  * undefined, amending은 그것이 수정세금계산서 카드인가다. counterpartyId가 null이면 거래처는 이번 말에서 다시 읽는다
  */
-export function ordersAnother(red: Redactor, s: AskedNew, user: string, recs: readonly ChatRecord[], on: { of: string | undefined; amending: boolean; edit?: Record<string, unknown> } & Omit<CardSaid, 'named'>): { counterpartyId: string | null; token: string } | null {
+export function ordersAnother(red: Redactor, s: AskedNew, user: string, recs: readonly ChatRecord[], on: { of: string | undefined; amending: boolean; edit?: Record<string, unknown>; orders?: boolean } & Omit<CardSaid, 'named'>): { counterpartyId: string | null; token: string } | null {
   const answer = newAmountSaid(s, user);
   const [token, ...more] = wantedAmounts(user);
   const given = Object.entries(on.edit ?? {}).flatMap(([k, v]) => (k === 'draft' || (v ?? null) === null ? [] : [amountToken(v)]));
-  if (answer || token === undefined || more.length || (given.length && !given.includes(token)) || user.split(token).length > 2) return answer;
-  const named = new Set(saidCounterparties(red, user, recs).flat());
+  if (answer || token === undefined || more.length || user.split(token).length > 2) return answer;
+  const said = on.of === undefined ? user : amountAsk(user);
+  const named = new Set(saidCounterparties(red, said, recs).flat());
   const id = named.size === 1 ? [...named][0]! : null;
   if (on.of === undefined) {
     if (takesBack(user) && !addsInvoice(user)) return null;
@@ -60,8 +68,8 @@ export function ordersAnother(red: Redactor, s: AskedNew, user: string, recs: re
     const fills = !on.amending && (asksNew(user) || (named.size > 0 && !correctsIssued(user) && amountRole([user], []).role === 'order'));
     return (whole && !(on.amending && picksInvoice(user))) || fills ? { counterpartyId: id, token } : null;
   }
-  if (named.size > 1 || fixesFirst(user, token)) return null;
-  const own = id === null || id === on.of ? wantsAnother(s, user, on.of, { ...on, named: id !== null }) : asksNew(user) || ordersOwn(user, true) || answersNew(s, user, id);
+  if (named.size > 1 || (given.length && !given.includes(token) && (on.orders || asksInTurn(user) || asksTwice(user)))) return null;
+  const own = id === null || id === on.of ? asksAnother(s, said, on.of, { ...on, named: id !== null }) : asksNew(said) || ordersOwn(said, true) || answersNew(s, said, id);
   return own ? { counterpartyId: id ?? on.of, token } : null;
 }
 

@@ -1,4 +1,4 @@
-import { amountRole, leavesOutAmount } from './amend-said.ts';
+import { amountAsk, amountRole, asksTwice, leavesOutAmount } from './amend-said.ts';
 import { VAT_PLAINLY_RE, BARE_VAT_RE, PICKED, VAT_NAMED_RE } from './rules.ts';
 
 const saidVat = (line: string): boolean => VAT_NAMED_RE.test(line) || BARE_VAT_RE.test(line.trim());
@@ -13,31 +13,35 @@ const VAT_REFUSED = /말고|아니[라고]|(?:포함|별도|따로)(?:은|는|�
 const VAT_NEAR = /(?:부가(?:가치)?세|부과세|v\.?a\.?t\.?|세금(?! ?계산서)|세액)[는를은도이]? ?(포함|별도|따로)/giu;
 /** 사장님 말에서 앱이 읽은 부가세. 모델이 빠뜨렸거나 부가세 칸이 없는 도구를 불렀을 때 쓴다. 부가세를 말한 마지막 줄만 보고("배송비 포함 20만원"은 부가세가 아니다), 포함과 별도를 둘 다 말했거나 마다했거나 여러 거래처를 함께 부른 줄이면 null */
 /** 포함이나 별도 바로 뒤에서 그 말을 마다하거나 물었는가. 뒤의 다른 말("포함으로 끊어줄래?", "포함 아니면 안 돼", "포함인 거 알지?")은 아니다 */
-const VAT_DOUBTED = /^[가-힣]{0,2}(?: ?(?:거|건|것|게|금액|가격)[은는이가도]?)? ?(?:안 ?[된돼되]|않|아니(?!면)|아님|아닌)|^(?!해)[가-힣]{0,3}(?<![지죠])(?: ?거(?![지죠])[가-힣]{1,2})? ?[?？]|^인지/u;
-export const asksTwice = (line: string): boolean => (line.match(/[가-힣] ?(?:줘요?|주세요|주고|주시고)(?=[ .,!~]|$)|(?:하|꾸|치|이)고(?= )/gu) ?? []).length > 1;
-function vatHeard(lines: readonly string[], asked: string | null): 'separate' | 'included' | 'doubted' | null {
+const VAT_DENIED = /^[가-힣]{0,2}(?: ?(?:거|건|것|게|금액|가격)[은는이가도]?)? ?(?:안 ?[된돼되]|않|아니(?!면)|아님|아닌)/u;
+const VAT_ASKED = /^(?!해)[가-힣]{0,3}(?<![지죠])(?: ?거(?![지죠])[가-힣]{1,2})? ?[?？]|^인지/u;
+function vatHeard(lines: readonly string[], asked: string | null): 'separate' | 'included' | 'not separate' | 'not included' | 'doubted' | null {
   const answers = (i: number) => i === lines.length - 1 && asked === 'vat';
   const at = lines.findLastIndex((line, i) => saidVat(line.split(PICKED)[0]!) || (answers(i) && /포함|별도/u.test(line)));
-  const said = lines[at]?.split(PICKED)[0] ?? '';
+  const line = lines[at]?.split(PICKED)[0] ?? '';
+  const said = amountAsk(line);
+  if (said === line && asksTwice(line)) return null;
   if (new Set(said.match(/\[(?:NAME|BIZNO)_\d+\](?! ?\[BIZNO_)/g)).size > 1) return null;
   const near = [...said.matchAll(VAT_NEAR)].map((m) => m[1]!);
   const words = new Set(near.length ? near : BARE_VAT_RE.test(said.trim()) || answers(at) ? (said.match(/포함|별도/gu) ?? []) : []);
   if (words.size !== 1) return null;
   const [word] = words;
   const after = said.slice(said.lastIndexOf(word!) + word!.length);
-  if (VAT_DOUBTED.test(after)) return 'doubted';
-  return asksTwice(said) || VAT_REFUSED.test(said) || !VAT_PLAINLY_RE.test(after) ? null : word === '포함' ? 'included' : 'separate';
+  const kind = word === '포함' ? 'included' : 'separate';
+  if (VAT_ASKED.test(after) || (VAT_DENIED.test(after) && /[?？]\s*$/u.test(after))) return 'doubted';
+  if (VAT_DENIED.test(after)) return `not ${kind}`;
+  return VAT_REFUSED.test(said) || !VAT_PLAINLY_RE.test(after) ? null : kind;
 }
 
 export function vatOf(lines: readonly string[], asked: string | null): 'separate' | 'included' | null {
   const heard = vatHeard(lines, asked);
-  return heard === 'doubted' ? null : heard;
+  return heard === 'separate' || heard === 'included' ? heard : null;
 }
 
-/** 카드에 넣을 부가세. 모델이 넘긴 값이 먼저지만, 사장님이 포함이나 별도 하나를 두고 마다하거나 물은 말이면("포함된 거 아니야", "포함이야?") 모델 값도 쓰지 않고 비워 둔다 */
+/** 카드에 넣을 부가세. 모델이 넘긴 값이 먼저지만, 사장님이 마다한 쪽이거나("포함 아니에요"의 포함) 물은 말이면("포함이야?") 모델 값도 쓰지 않고 비워 둔다 */
 export function vatTold(model: 'separate' | 'included' | null, lines: readonly string[], asked: string | null): 'separate' | 'included' | null {
   const heard = vatHeard(lines, asked);
-  return heard === 'doubted' ? null : (model ?? heard);
+  return heard === 'doubted' || heard === `not ${model}` ? null : (model ?? vatOf(lines, asked));
 }
 
 /** 기억에 적어 둔 부가세("[NAME_1]는 부가세 포함"). 이 거래처를 적은 줄이 먼저고, 거래처가 없는 줄이 다음이다. 포함과 별도가 함께 있거나 줄끼리 다르면 모르는 것이다 */
