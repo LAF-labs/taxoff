@@ -831,7 +831,6 @@ export class RunService extends EventEmitter {
       return !r || (byHand && (r.state === 'committed' || r.state === 'not_committed')) ? [] : [r];
     });
     const unresolved = rows.filter((r) => r.state === 'armed' || r.state === 'dispatched' || r.state === 'observed_manual');
-    for (const r of unresolved) this.ledger.resolve(a.intentId, r.stepId, 'in_doubt');
     const committed = rows.find((r) => r.state === 'committed');
     if (unresolved.length) result = { status: 'in_doubt', code: result.code ?? 'engine.error' };
     else if (rows.some((r) => r.state === 'in_doubt')) result = { ...result, status: 'in_doubt' };
@@ -854,6 +853,7 @@ export class RunService extends EventEmitter {
     if (a.rehearsal) this.d.log.event('run.rehearsal_report', a.rehearsal.fields(a.runId, { status: result.status, code: result.code, stepId: result.stoppedAt?.stepId }));
     if ((a.downgraded ?? a.ir?.downgraded)?.hardStop) await this.d.closeBrowser?.().catch(() => {});
     try {
+      for (const r of unresolved) this.ledger.resolve(a.intentId, r.stepId, 'in_doubt');
       this.closeGate(a, 'run_ended');
       if (a.token && !a.armed && this.gates.withdraw(a.token.reqId, 'run_ended')) this.journal.append(a.runId, 'gate.withdrawn', { reqId: a.token.reqId });
       a.rate.unpinRun();
