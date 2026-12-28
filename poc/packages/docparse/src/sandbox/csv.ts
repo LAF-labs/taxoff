@@ -19,7 +19,7 @@ export function decodeText(bytes: Uint8Array, prefer?: 'utf-8' | 'euc-kr'): { te
 /** 첫 줄이 제목이면 탭이 없으니 글 전체도 센다. 따옴표 안, 금액의 천 단위 쉼표, 쉼표 파일의 값 앞뒤에 붙은 탭은 빼고 센다. */
 function delimiter(text: string): ',' | '\t' {
   const tabs = (t: string) => t.split('\t').length > t.split(',').length;
-  return tabs(text.split('\n', 1)[0]!) || tabs(text.replace(/"[^"\n]*"|\d,(?=\d{3}(?!\d))|(?<=^|,)\t|\t(?=,|\r?$)/gm, '')) ? '\t' : ',';
+  return tabs(text.split('\n', 1)[0]!) || tabs(text.replace(/"[^"\n]*"|\d,(?=\d{3}(?!\d))|(?<=,)\t|\t(?=,)/g, '')) ? '\t' : ',';
 }
 
 const QUOTE_ALONE = /" *(?=[\t\r\n]|$)/y;

@@ -36,9 +36,10 @@ export type BulkRead =
 
 export function bulkRows(p: InvoiceBatchParse, source: 'file' | 'text', ask: boolean): BulkRead {
   if (p.warnings.includes('header_not_found')) {
-    const known = p.columns.find((c) => c.role === 'name') ?? p.columns.find((c) => c.role === 'biz_no');
-    const party = known ? { role: known.role as 'name' | 'biz_no', index: known.index } : null;
-    if (ask && p.sheet && (source === 'file' || party) && p.sample.some((r) => r.length >= 2)) return { kind: 'pick', sheet: p.sheet, party, headers: p.headers.slice(0, 40), sample: p.sample.map((r) => r.slice(0, 40)) };
+    const [name, bizNo] = (['name', 'biz_no'] as const).map((role) => p.columns.find((c) => c.role === role)?.index);
+    const nameElsewhere = p.sample.slice(1).some((r) => r.some((c, i) => /\p{L}/u.test(c) && !p.columns.some((x) => x.index === i)));
+    const party = name !== undefined ? { role: 'name' as const, index: name } : bizNo !== undefined && !nameElsewhere ? { role: 'biz_no' as const, index: bizNo } : null;
+    if (ask && p.sheet && (source === 'file' || name !== undefined || bizNo !== undefined) && p.sample.some((r) => r.length >= 2)) return { kind: 'pick', sheet: p.sheet, party, headers: p.headers.slice(0, 40), sample: p.sample.map((r) => r.slice(0, 40)) };
     return { kind: 'none', reason: 'header_not_found' };
   }
   if (!p.rows.length) return { kind: 'none', reason: 'no_rows' };

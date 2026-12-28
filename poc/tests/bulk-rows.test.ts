@@ -171,6 +171,8 @@ describe('여러 건 발급 경계값(ADR-059, ADR-063)', () => {
     assert.deepEqual(asked.kind === 'pick' && [asked.sheet, asked.party], ['text', { role: 'name', index: 0 }]);
     const byNumber = readBulkText(`11월 매출 장부\n사업자번호\t품목\t10월 금액\t11월 금액\n${BUYER}\t컵\t500,000\t100,000`, TODAY);
     assert.deepEqual(byNumber.kind === 'pick' && [byNumber.party, byNumber.sample[0]], [{ role: 'biz_no', index: 0 }, ['사업자번호', '품목', '10월 금액', '11월 금액']]);
+    const byBoth = readBulkText(`사업자번호\t이름\t품목\t10월 금액\t11월 금액\n${BUYER}\t가온\t컵\t500,000\t100,000`, TODAY);
+    assert.deepEqual(byBoth.kind === 'pick' && byBoth.party, null, '이름 칸이 따로 있어 보이면 거래처 칸을 묻는다');
     const r = readBulkText(text, TODAY, 'supply', { sheet: 'text', headerRow: 0, columns: { name: 0, supply: 3 } });
     assert.deepEqual(r.kind === 'rows' && r.rows.map((x) => [x.name, x.item, x.supply, x.vat]), [['가온', '컵', 100_000, 10_000]]);
     assert.equal(readBulkText('안녕하세요\n내일 봬요', TODAY).kind, 'none');
