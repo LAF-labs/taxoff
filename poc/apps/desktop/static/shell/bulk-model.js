@@ -81,7 +81,7 @@ export function rowIssues(row, cps, today, status = {}) {
     row.item = cps.find((c) => c.id === row.cpId)?.item ?? '';
     row.itemOfCp = row.item ? row.cpId : null;
   }
-  if (!String(row.item ?? '').trim()) out.add('item_missing');
+  if (!/[가-힣A-Za-z]/.test(row.item ?? '')) out.add('item_missing');
   if (row.supply == null) out.add('amount_missing');
   else if (row.supply === 0) out.add('amount_zero');
   else if (row.supply < 0) out.add('amount_negative');

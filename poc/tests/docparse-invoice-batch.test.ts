@@ -218,6 +218,30 @@ describe('여러 건 발급 표 읽기(ADR-059)', () => {
     }
   });
 
+  it('머리글의 부가세 말, 이름이 비슷한 칸, 소계 줄, 단위, 머리글 없는 표를 말없이 틀리게 읽지 않는다', () => {
+    const read = (s: string) => {
+      const p = parseInvoiceText(s, { today: TODAY });
+      return p.warnings.includes('header_not_found') ? '묻기' : p.rows.map((r) => `${r.name} ${r.lines[0]?.item ?? ''} ${r.supply}+${r.vat}`).join(' / ');
+    };
+    const money = (heads: string, cells: string) => read(`거래처\t품목\t${heads}\n가온\t컵\t${cells}`).replace('가온 컵 ', '');
+    for (const h of ['금액(VAT포함)', '금액(세금포함)', '공급가액(부가세 포함)', '합계(공급가액+세액)', '공급대가', '합계']) assert.equal(money(h, '110,000'), '100000+10000', h);
+    for (const h of ['합계(VAT별도)', '청구금액(부가세 별도)', '금액(VAT 미포함)', '금액', '공급가액 합계']) assert.equal(money(h, '110,000'), '110000+11000', h);
+    assert.equal(money('합계', '200,000'), '181819+18181');
+    assert.equal(money('수량\t단가(VAT포함)\t금액', '10\t11,000\t110,000'), '100000+10000');
+    assert.equal(money('금액\t부가세', '110,000\t포함'), '100000+10000');
+    assert.equal(money('금액\t부가세', '110,000\t미포함'), '110000+11000');
+    assert.equal(money('전월금액\t금액(원)', '500,000\t100,000'), '100000+10000');
+    assert.equal(money('10월 금액\t11월 금액', '500,000\t100,000'), '묻기');
+    assert.equal(money('공급가액(천원)', '1,000'), '1000000+100000');
+    for (const total of ['100,000', '110,000']) assert.equal(money('수량\t공급가\t금액', `10\t10,000\t${total}`), '100000+10000', '공급가가 단가다');
+    assert.equal(read('거래처\t품목\t금액\n\t\t합계\t공급가액\t세액\n가온\t컵\t110,000\t100,000\t10,000'), '가온 컵 100000+10000', '두 줄 머리글');
+    assert.equal(read('주식회사 가온\t금액 조정\t110,000\n나래\t컵\t200,000'), '주식회사 가온 금액 조정 110000+11000 / 나래 컵 200000+20000');
+    assert.equal(read('거래처번호\t거래처명\t품목코드\t품명 및 규격\t공급가액\n1001\t가온\tA-1\t컵 10개\t100,000'), '가온 컵 10개 100000+10000');
+    assert.equal(read('거래처\t품목\t금액\n가온\t컵\t100,000\n가온\t계\t100,000'), '가온 컵 100000+10000');
+    assert.equal(read('1\t가온\t컵\t10\t10,000\t100,000\n2\t나래\t컵\t20\t10,000\t200,000'), '가온 컵 100000+10000 / 나래 컵 200000+20000');
+    assert.equal(read('가온\t컵\t100,000\t261124\n나래\t컵\t200,000\t261124'), '묻기');
+  });
+
   it('경계값: 0원, 음수, 빈 칸, 공백만 있는 줄, 없는 날짜, 5000줄 상한', () => {
     const p = parseInvoiceText([
       '거래처\t사업자등록번호\t작성일자\t품목\t공급가액\t세액\t합계',
