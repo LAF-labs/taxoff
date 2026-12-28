@@ -930,8 +930,8 @@ export function amendCard(run, act) {
     input.addEventListener('keydown', keys(() => save(), cancel));
     input.addEventListener('blur', (e) => {
       const next = e.relatedTarget?.closest?.(`[data-run="${run.id}"] [data-act=amend-edit]`)?.dataset.field;
-      // 카드를 다시 그려 칸이 빠질 때도 blur가 온다. 그때는 저장하지 않는다
-      queueMicrotask(() => input.isConnected && save(next));
+      const removedByRedraw = () => !input.isConnected;
+      queueMicrotask(() => removedByRedraw() || save(next));
     });
     // 금액은 치는 동안 나머지 두 칸이 그 자리에서 따라 바뀐다(저장은 칸을 벗어날 때 한 번)
     if (kind === 'amount') input.addEventListener('input', () => act.amendPreview(run.id, field, input.value));
