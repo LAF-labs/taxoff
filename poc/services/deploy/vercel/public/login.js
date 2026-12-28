@@ -17,6 +17,7 @@ const day = (ms) => {
   const k = new Date(ms + 9 * 3600_000);
   return `${k.getUTCFullYear()}년 ${k.getUTCMonth() + 1}월 ${k.getUTCDate()}일`;
 };
+const REFUND_NOTE = { refunding: '환불을 확인하고 있어요.', refused: '환불을 처리하지 못했어요. 잠시 뒤 다시 해 주세요. 계속 안 되면 contact@laf-co.com으로 알려 주세요.' };
 const won = (n) => `${n.toLocaleString('ko-KR')}원`;
 
 const form = passForm({
@@ -49,7 +50,9 @@ async function load() {
   const r = await fetch('/v1/billing/subscription', { headers: auth(), cache: 'no-store' });
   if (r.status === 401) return signedOut();
   if (!r.ok) throw new Error('subscription');
-  show(await r.json());
+  const v = await r.json();
+  show(v);
+  return v;
 }
 
 function rowsOf({ subscription: sub, entitlement: e }) {
@@ -80,7 +83,7 @@ function buttons(v) {
   const sub = v.subscription;
   const failed = sub?.status === 'past_due' && !sub.checking;
   const live = failed || sub?.status === 'active' || (sub?.checking && sub.status !== 'canceled');
-  note.textContent = '';
+  note.textContent = REFUND_NOTE[sub?.refund?.state] ?? '';
   main.hidden = !!sub?.checking || (live && !failed);
   main.textContent = failed ? '다른 카드로 등록' : v.entitlement.state === 'paid' ? '다시 구독하기' : '구독하기';
   main.onclick = subscribe;
@@ -90,7 +93,7 @@ function buttons(v) {
   back.hidden = !sub?.refund;
   if (!sub?.refund) return;
   back.textContent = `청약철회(${day(sub.refund.refundableUntil)}까지)`;
-  back.onclick = () => ask(v, '환불받고 끝내기', `구독이 바로 끝나고 ${won(sub.refund.amountKrw)}을 돌려받아요.`, refund);
+  back.onclick = () => void askRefund();
 }
 
 function ask(v, label, text, run) {
@@ -101,6 +104,18 @@ function ask(v, label, text, run) {
   main.onclick = () => buttons(v);
   quiet.textContent = label;
   quiet.onclick = (e) => e.detail < 2 && run();
+}
+
+async function askRefund() {
+  main.disabled = quiet.disabled = back.disabled = true;
+  try {
+    const v = await load();
+    if (v?.subscription?.refund) ask(v, '환불받고 끝내기', `구독이 바로 끝나고 ${won(v.subscription.refund.amountKrw)}을 돌려받아요.`, refund);
+  } catch {
+    note.textContent = LATER;
+  } finally {
+    main.disabled = quiet.disabled = back.disabled = false;
+  }
 }
 
 async function act(path, done) {
@@ -125,9 +140,9 @@ const cancel = () =>
   });
 const refund = () =>
   act('/v1/billing/refund', async (r) => {
-    if (r.status !== 200) return false;
+    if (r.status !== 200 && r.status !== 202) return false;
     await reload();
-    note.textContent = `${won(r.body.amountKrw)} 환불을 요청했어요.`;
+    if (r.status === 200) note.textContent = `${won(r.body.amountKrw)} 환불을 요청했어요.`;
     return true;
   });
 

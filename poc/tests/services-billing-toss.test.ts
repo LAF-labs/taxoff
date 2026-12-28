@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import type { Server } from 'node:http';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { Logger, TokenIssuer, TokenVerifier, createServer, ed25519RawPublic, listen, migrate, openSqlite, type Sql } from '../services/shared/src/index.ts';
-import { AccountService, BILLING, MIGRATIONS_DIR, MockBillingGateway, MockMailSender, TossPaymentGateway, accountRouter, addMonthKst, buildAccount, tossEndpointAllowed } from '../services/account/src/index.ts';
+import { AccountService, BILLING, MIGRATIONS_DIR, MockBillingGateway, MockMailSender, TossPaymentGateway, accountRouter, addMonthKst, buildAccount, tossEndpointAllowed, type LookupResult, type UsedDays } from '../services/account/src/index.ts';
 import { kstDateLabel } from '../services/account/src/pg-toss.ts';
 import { Clock, D, H, client, edKey, internalAuth } from './services-kit.ts';
 import { MockPassProvider, type PassProvider } from '../services/account/src/pass.ts';
@@ -26,7 +26,7 @@ interface Env {
   flush: () => Promise<void>;
 }
 
-async function start(o: { pass?: PassProvider } = {}): Promise<Env> {
+async function start(o: { pass?: PassProvider; usedDays?: UsedDays } = {}): Promise<Env> {
   const clock = new Clock();
   const db = openSqlite();
   await migrate(db, 'account', MIGRATIONS_DIR);
@@ -40,6 +40,7 @@ async function start(o: { pass?: PassProvider } = {}): Promise<Env> {
     mail,
     payments: pg,
     billingKeySealKey: randomBytes(32),
+    usedDays: o.usedDays,
     tokens: new TokenIssuer('k1', signKey),
     pass: { provider: o.pass ?? new MockPassProvider(), ciKey: randomBytes(32) },
     publicOrigin: ORIGIN,
@@ -128,20 +129,66 @@ describe('카드 정기결제(빌링키 PG)', () => {
     assert.equal(r!.billing_key_sealed, null);
   });
 
-  it('결과를 모르면(네트워크·5xx) 같은 주문번호로 다시 묻는다: 임대 안에는 다시 청구하지 않음', async () => {
+  const settle = async (...answers: LookupResult[]) => {
+    e.clock.advance(BILLING.chargeLeaseMs + 1);
+    e.pg.nextLookup.push(...answers);
+    await e.svc.runCharges(Infinity);
+  };
+
+  it('결과를 모르면(네트워크·5xx) 주문번호로 물어 끝낸다: 답을 알기 전에는 다시 청구하지 않는다. 토스에 없는 주문이면 같은 주문번호를 새 멱등키로, 된 결제면 그대로', async () => {
     const s = await login(e, 'uncertain@example.com');
-    e.pg.next.push({ ok: false, uncertain: true, code: 'network' });
+    e.pg.next.push({ ok: false, uncertain: true, code: 'FAILED_INTERNAL_SYSTEM_PROCESSING' });
     const { ref, done } = await subscribe(e, s);
     assert.equal(done.status, 202);
     assert.equal((await st(e, ref)).status, 'pending');
     assert.equal((await sub(e, s)).checking, true);
-    const first = e.pg.charges.at(-1)!.orderId;
-    assert.deepEqual(await e.svc.chargeDue(), { paid: 0, declined: 0, uncertain: 0 });
-    e.clock.advance(BILLING.chargeLeaseMs + 1);
-    assert.deepEqual(await e.svc.chargeDue(), { paid: 1, declined: 0, uncertain: 0 });
-    assert.equal(e.pg.charges.at(-1)!.orderId, first);
+    await e.svc.runCharges(Infinity);
+    await settle({ state: 'uncertain', code: 'network' });
+    await settle({ state: 'none' });
+    assert.equal(e.pg.charges.length, 1);
+    await settle();
     assert.equal((await st(e, ref)).status, 'active');
     assert.ok(!('checking' in (await sub(e, s))));
+    assert.deepEqual([new Set(e.pg.charges.map((c) => c.orderId)).size, new Set(e.pg.charges.map((c) => c.idempotencyKey)).size], [1, 2]);
+
+    const due = (await st(e, ref)).renewAt as number;
+    e.clock.t = due + 1;
+    e.pg.next.push({ ok: false, uncertain: true, code: 'FAILED_INTERNAL_SYSTEM_PROCESSING' });
+    await e.svc.runCharges(Infinity);
+    await settle({ state: 'paid', paymentKey: 'pay_despite_500' });
+    await settle();
+    assert.equal(e.pg.charges.length, 3);
+    assert.deepEqual(await st(e, ref), { status: 'active', renewAt: addMonthKst(due) });
+  });
+
+  it('답을 못 받은 청구가 거절이었으면 거절로 다룬다: 첫 결제는 그 카드로 다시 청구하지 않고, 갱신은 past_due로 하루 뒤 새 주문번호', async () => {
+    const first = await login(e, 'lostfirst@example.com');
+    e.pg.next.push({ ok: false, uncertain: true, code: 'network' });
+    const { ref } = await subscribe(e, first);
+    await settle({ state: 'declined', code: 'ABORTED' });
+    e.clock.advance(2 * D);
+    await e.svc.runCharges(Infinity);
+    assert.deepEqual([(await st(e, ref)).status, e.pg.charges.length], ['pending', 1]);
+
+    const { ref: ref2 } = await subscribe(e, await login(e, 'lostrenewal@example.com'));
+    e.clock.t = ((await st(e, ref2)).renewAt as number) + 1;
+    e.pg.next.push({ ok: false, uncertain: true, code: 'network' });
+    await e.svc.runCharges(Infinity);
+    await settle({ state: 'declined', code: 'ABORTED' });
+    assert.equal((await st(e, ref2)).status, 'past_due');
+    await settle();
+    assert.equal(e.pg.charges.length, 3);
+    e.clock.advance(BILLING.retryAfterMs);
+    await e.svc.runCharges(Infinity);
+    assert.equal((await st(e, ref2)).status, 'active');
+    assert.notEqual(e.pg.charges[2]!.orderId, e.pg.charges[3]!.orderId);
+
+    e.clock.t = ((await st(e, ref2)).renewAt as number) + 1;
+    e.pg.next.push(...['LIMIT', 'LIMIT', 'network'].map((code) => ({ ok: false as const, uncertain: code === 'network', code })));
+    for (let i = 0; i < 3; i++, e.clock.advance(BILLING.retryAfterMs)) await e.svc.runCharges(Infinity);
+    e.pg.nextLookup.push({ state: 'declined', code: 'ABORTED' });
+    assert.equal((await e.svc.billingCardPage(ref2, 'n')).status, 404);
+    assert.equal((await st(e, ref2)).status, 'canceled');
   });
 
   it('답을 못 받은 결제는 해지한 뒤에도 주문번호로 물어 기록에 남기고 환불할 수 있다', async () => {
@@ -313,7 +360,11 @@ describe('카드 정기결제(빌링키 PG)', () => {
 
 describe('청약철회 환불·유료 기능 권리(체험 1달)', () => {
   let e: Env;
-  beforeEach(async () => (e = await start()));
+  let usedDays: UsedDays;
+  beforeEach(async () => {
+    usedDays = async () => 0;
+    e = await start({ usedDays: (id, since) => usedDays(id, since) });
+  });
   afterEach(() => e.server.close());
 
   const accountOf = async (ref: string) => (await e.db.one<{ account_id: string }>('SELECT account_id FROM subscriptions WHERE pg_customer_ref = $1', [ref]))!.account_id;
@@ -349,22 +400,47 @@ describe('청약철회 환불·유료 기능 권리(체험 1달)', () => {
     assert.ok(e.mail.outbox.some((m) => m.to === 'refund@example.com' && m.kind === 'subscription_refunded'));
   });
 
-  it('사흘 쓰고 철회하면 쓴 날만큼 빼고, 7일이 지나면 철회할 수 없다. PG 실패면 되돌려 다시 할 수 있다', async () => {
-    const s = await login(e, 'prorate@example.com');
+  it('쓰지 않았으면 며칠이 지나도 전액, 썼으면 쓴 날만큼만 빼고, 7일이 지나면 철회할 수 없다', async () => {
+    const s = await login(e, 'unused@example.com');
     const { ref } = await subscribe(e, s);
-    const renew = (await st(e, ref)).renewAt!;
-    const periodDays = Math.round((renew - e.clock.now()) / D);
-    e.clock.advance(3 * D + H);
-    e.pg.nextRefund.push({ ok: false, uncertain: true, code: 'network' });
-    await assert.rejects(e.svc.refundSubscription(await session(ref)), /account.refund_failed/);
-    const r = await e.svc.refundSubscription(await session(ref));
-    assert.equal(r.amountKrw, 19900 - Math.ceil((19900 * 3) / periodDays));
-    assert.equal(e.pg.refunds[0]!.idempotencyKey, e.pg.refunds[1]!.idempotencyKey);
+    e.clock.advance(6 * D);
+    assert.deepEqual(await e.svc.refundSubscription(await session(ref)), { amountKrw: 19900, state: 'refunded' });
 
-    const s2 = await login(e, 'late@example.com');
+    const s2 = await login(e, 'prorate@example.com');
+    const paidAt = e.clock.now();
     const { ref: ref2 } = await subscribe(e, s2);
+    const periodDays = Math.round(((await st(e, ref2)).renewAt! - paidAt) / D);
+    const asked: Array<[string, number]> = [];
+    usedDays = async (id, since) => (asked.push([id, since]), 2);
+    e.clock.advance(5 * D);
+    assert.equal((await e.svc.refundSubscription(await session(ref2))).amountKrw, 19900 - Math.ceil((19900 * 2) / periodDays));
+    assert.deepEqual(asked, [[await accountOf(ref2), paidAt]]);
+
+    const s3 = await login(e, 'late@example.com');
+    const { ref: ref3 } = await subscribe(e, s3);
     e.clock.advance(7 * D);
-    await assert.rejects(e.svc.refundSubscription(await session(ref2)), /account.refund_unavailable/);
+    await assert.rejects(e.svc.refundSubscription(await session(ref3)), /account.refund_unavailable/);
+  });
+
+  it('PG 답을 못 받은 환불은 refunding이고, 다시 불러도 그사이 더 써도 처음 정한 금액과 같은 멱등키다. 거절이면 실패로 알린다', async () => {
+    const s = await login(e, 'unsure@example.com');
+    const paidAt = e.clock.now();
+    const { ref } = await subscribe(e, s);
+    e.clock.advance(3 * D);
+    e.pg.nextRefund.push({ ok: false, uncertain: true, code: 'network' });
+    const r = await e.req('POST', '/v1/billing/refund', { headers: bearer(await login(e, 'unsure@example.com')) });
+    assert.deepEqual([r.status, r.json], [202, { amountKrw: 19900 }]);
+    assert.equal((await st(e, ref)).status, 'active');
+    usedDays = async () => 1;
+    assert.deepEqual((await e.svc.subscription(await session(ref)))!.refund, { refundableUntil: paidAt + 7 * D, amountKrw: 19900, state: 'refunding' });
+    assert.deepEqual(await e.svc.refundSubscription(await session(ref)), { amountKrw: 19900, state: 'refunded' });
+    assert.deepEqual(e.pg.refunds[0], e.pg.refunds[1]);
+
+    const { ref: ref2 } = await subscribe(e, await login(e, 'refused@example.com'));
+    e.pg.nextRefund.push({ ok: false, uncertain: false, code: 'NOT_CANCELABLE_PAYMENT' });
+    await assert.rejects(e.svc.refundSubscription(await session(ref2)), /account.refund_failed/);
+    assert.equal((await st(e, ref2)).status, 'active');
+    assert.equal(((await e.svc.subscription(await session(ref2)))!.refund as { state: string }).state, 'refused');
   });
 
   it('체험 중 첫 구독: 오늘은 결제 없음, 체험 끝나는 날 첫 결제, 체험 중 해지하면 결제 없음', async () => {
@@ -490,19 +566,21 @@ describe('토스페이먼츠 어댑터(가짜 fetch)', () => {
     assert.equal(await toss().billing.issueBillingKey({ authKey: 'ak', customerKey: 'cus_aaaaaaaaaaaaaaaaaaaaaaaa' }), null);
   });
 
-  it('청구: 멱등 키 = 주문번호, DONE·금액 일치만 성공, 5xx·처리 중·네트워크는 결과 모름, 카드 사유는 거절', async () => {
-    const o = { billingKey: 'bk_1', customerKey: 'cus_x', orderId: 'order-1', amountKrw: 19900, orderName: '구독' };
+  it('청구: 멱등 키, DONE·금액 일치만 성공, 5xx·처리 중·중복 주문번호·네트워크는 결과 모름, 카드 사유는 거절', async () => {
+    const o = { billingKey: 'bk_1', customerKey: 'cus_x', orderId: 'order-1', idempotencyKey: 'order-1-try', amountKrw: 19900, orderName: '구독' };
     calls.length = 0;
     reply = () => Response.json({ status: 'DONE', orderId: 'order-1', totalAmount: 19900 });
     assert.deepEqual(await toss().billing.charge(o), { ok: true });
     assert.equal(calls[0]!.url, 'https://api.tosspayments.com/v1/billing/bk_1');
-    assert.equal((calls[0]!.init.headers as Record<string, string>)['idempotency-key'], 'order-1');
+    assert.equal((calls[0]!.init.headers as Record<string, string>)['idempotency-key'], 'order-1-try');
     assert.deepEqual(JSON.parse(calls[0]!.init.body as string), { customerKey: 'cus_x', amount: 19900, orderId: 'order-1', orderName: '구독' });
     reply = () => Response.json({ status: 'DONE', orderId: 'order-1', totalAmount: 100 });
     assert.equal((await toss().billing.charge(o)).ok, false);
     reply = () => Response.json({ code: 'FAILED_INTERNAL_SYSTEM_PROCESSING' }, { status: 500 });
     assert.deepEqual(await toss().billing.charge(o), { ok: false, uncertain: true, code: 'FAILED_INTERNAL_SYSTEM_PROCESSING' });
     reply = () => Response.json({ code: 'IDEMPOTENT_REQUEST_PROCESSING' }, { status: 409 });
+    assert.equal((await toss().billing.charge(o) as { uncertain: boolean }).uncertain, true);
+    reply = () => Response.json({ code: 'DUPLICATED_ORDER_ID' }, { status: 400 });
     assert.equal((await toss().billing.charge(o) as { uncertain: boolean }).uncertain, true);
     reply = () => Response.json({ code: 'REJECT_CARD_COMPANY', message: '카드사 거절' }, { status: 400 });
     assert.deepEqual(await toss().billing.charge(o), { ok: false, uncertain: false, code: 'REJECT_CARD_COMPANY' });
@@ -514,7 +592,7 @@ describe('토스페이먼츠 어댑터(가짜 fetch)', () => {
     assert.deepEqual(await toss().billing.charge(o), { ok: false, uncertain: true, code: 'network' });
   });
 
-  it('주문 조회: 된 결제와 없는 주문만 확실한 답이고, 나머지는 모른다고 한다', async () => {
+  it('주문 조회: 된 결제, 거절되거나 취소된 결제, 없는 주문만 확실한 답이고, 나머지는 모른다고 한다', async () => {
     const ask = () => toss().billing.lookup({ orderId: 'order-1', amountKrw: 19900 });
     calls.length = 0;
     reply = () => Response.json({ status: 'DONE', orderId: 'order-1', totalAmount: 19900, paymentKey: 'pk_1' });
@@ -524,7 +602,7 @@ describe('토스페이먼츠 어댑터(가짜 fetch)', () => {
     reply = () => Response.json({ code: 'NOT_FOUND_PAYMENT' }, { status: 404 });
     assert.deepEqual(await ask(), { state: 'none' });
     reply = () => Response.json({ status: 'ABORTED', orderId: 'order-1' });
-    assert.deepEqual(await ask(), { state: 'none' });
+    assert.deepEqual(await ask(), { state: 'declined', code: 'ABORTED' });
     for (const [body, status] of [[{ code: 'NOT_FOUND' }, 404], [{ code: 'UNAUTHORIZED_KEY' }, 401], [{ status: 'IN_PROGRESS', orderId: 'order-1' }, 200], [{ status: 'DONE', orderId: 'order-1', totalAmount: 1, paymentKey: 'pk_1' }, 200]] as const) {
       reply = () => Response.json(body, { status });
       assert.equal((await ask()).state, 'uncertain', JSON.stringify(body));

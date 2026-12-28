@@ -74,9 +74,9 @@
 | 메서드·경로 | 인증 | 요청 | 응답 | 오류 |
 |---|---|---|---|---|
 | `POST /v1/billing/checkout` | 세션 또는 데스크톱 기기 토큰(devlist) | — | `200 {checkoutUrl}` | 이미 활성이면 `400 request.param_rejected`. pending·past_due는 같은 PG 참조로 다시(동시 클릭도 같은 참조), 해지 뒤는 새 참조 |
-| `GET /v1/billing/subscription` | 세션 | — | `200 {subscription: {plan:"standard", status, renewAt, amountKrw:19900, period:"month", refund?: {refundableUntil, amountKrw}, checking?: true} \| null, entitlement: {state, until, trialMonths}}` | `entitlement`는 `GET /v1/billing/entitlement`와 같다. `refund`는 지금 청약철회할 수 있을 때만(빌링키 PG). `checking`은 답을 못 받은 결제가 있을 때만 |
+| `GET /v1/billing/subscription` | 세션 | — | `200 {subscription: {plan:"standard", status, renewAt, amountKrw:19900, period:"month", refund?: {refundableUntil, amountKrw, state?: "refunding"\|"refused"}, checking?: true} \| null, entitlement: {state, until, trialMonths}}` | `entitlement`는 `GET /v1/billing/entitlement`와 같다. `refund`는 지금 청약철회할 수 있거나 환불을 확인 중일 때만(빌링키 PG). `state`는 청한 환불의 답을 아직 못 받았으면 `refunding`, PG가 거절했으면 `refused`. `checking`은 답을 못 받은 결제가 있을 때만 |
 | `POST /v1/billing/cancel` | 세션 | — | `204` | 다음 결제 없음, 낸 기간(`renewAt`)까지 사용. 접수 메일(`subscription_canceled`) |
-| `POST /v1/billing/refund` | 세션 | — | `200 {amountKrw}` | 청약철회(결제 후 7일, 빌링키 PG만). 금액 = 결제액 − 쓴 날 일할(올림), 당일이면 전액. 구독은 바로 끝난다. `409 account.refund_unavailable`(기간 지남·환불할 결제 없음), `502 account.refund_failed`(PG 거절·결과 모름, 다시 해도 같은 멱등 키라 두 번 환불되지 않음) |
+| `POST /v1/billing/refund` | 세션 | — | `200 {amountKrw}` 환불됨, `202 {amountKrw}` 확인 중 | 청약철회(결제 후 7일, 빌링키 PG만). 금액 = 결제액 − 쓴 날 일할(올림, 약관 제14조). 쓴 날 = 결제한 뒤 대화에서 AI 답을 받은 날(KST, 게이트웨이 `call_records`)이고, 하루도 없으면 전액이다. 서버는 대화 없이 쓴 날을 모르므로 빼지 않는다. `200`이면 구독은 바로 끝난다. `202`는 PG 답을 못 받아 정리가 다시 묻는 중이고, 구독은 답이 올 때까지 그대로다. 다시 불러도 같은 금액·같은 멱등 키라 두 번 환불되지 않는다. `409 account.refund_unavailable`(기간 지남·환불할 결제 없음), `502 account.refund_failed`(PG 거절) |
 | `GET /v1/billing/entitlement` | 세션 | — | `200 {state:"trial"\|"paid"\|"none", until, trialMonths}` | 유료 기능 권리. 체험 = 가입 뒤 1달(KST 달력, 카드 없음, 사용자 결정 2026-11-16). paid = 활성(갱신일까지, 연체·청구 대기는 +3일 유예)·해지했지만 갱신일 전. `GET /v1/me`에도 `entitlement`가 있다 |
 
 **유료 기능 잠금**: 권리가 `none`이면 데스크톱 기기 토큰에서 `gateway` 범위를 뺀다(연결·기기 관리 범위는 그대로). `gateway`만 요청하면 `402 account.subscription_required`. 게이트웨이는 범위 없는 토큰을 `account.scope_denied`로 거부한다. 토큰 수명이 15분이라 구독·만료가 15분 안에 반영된다.
@@ -94,7 +94,7 @@ PG에는 무작위 `pgCustomerRef`만 넘기고 이메일을 주지 않는다. �
 | `GET /v1/billing/card/success?customerKey&authKey` | 없음(토스가 돌려보냄) | `200` 결제됨 \| `202` 확인 중 \| `402` 거절 \| `400` | 빌링키 발급 → 봉인 저장 → 이번 기간 청구. 약관 판 `terms-2026-12-21`을 동의 이력에 남긴다. 새로 고쳐도 두 번 청구하지 않는다 |
 | `GET /v1/billing/card/fail?code` | 없음 | `200 text/html` | 고정 문구(토스 메시지는 보여주지 않음) |
 
-갱신: 청구 cron(`/api/charge-cron`, 10분마다, 정리와 따로)이 갱신일이 된 구독을 청구한다. 25초가 지나면 새 청구를 시작하지 않고 남은 것은 다음 실행이 기한이 이른 것부터 이어 한다. 주문번호 = 참조·기간 시작·실패 수이고 토스 멱등 키로도 쓴다(결과를 모르면 15분 뒤 같은 주문번호로 다시 물어 두 번 결제되지 않음). 카드 사유 실패는 `past_due` → 하루 뒤 재시도, 세 번이면 해지. 첫 결제 실패는 빌링키를 지우고 다른 카드로 다시 등록하게 한다. 해지는 빌링키를 지우고 `renewAt`(이미 낸 기간 끝)은 남긴다.
+갱신: 청구 cron(`/api/charge-cron`, 10분마다, 정리와 따로)이 갱신일이 된 구독을 청구한다. 25초가 지나면 새 청구를 시작하지 않고 남은 것은 다음 실행이 기한이 이른 것부터 이어 한다. 주문번호 = 참조·기간 시작·실패 수다. 결과를 모르면 15분 뒤 그 주문번호를 조회하고, 답을 알기 전에는 다시 청구하지 않는다(두 번 결제되지 않음). 토스에 없는 주문이면 같은 주문번호를 새 멱등 키로 다시 청구하고, 거절된 주문이면 카드 사유 실패로 다룬다. 카드 사유 실패는 `past_due` → 하루 뒤 재시도, 세 번이면 해지. 첫 결제 실패는 빌링키를 지우고 다른 카드로 다시 등록하게 한다. 해지는 빌링키를 지우고 `renewAt`(이미 낸 기간 끝)은 남긴다.
 
 ## 기기(계정 세션)
 

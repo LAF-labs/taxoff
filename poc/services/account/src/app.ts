@@ -180,7 +180,10 @@ export function accountRouter(o: AccountAppOpts): Router {
     return json(200, { subscription: await svc.subscription(who), entitlement: await svc.entitlementOf(who) });
   });
   r.add('GET', '/v1/billing/entitlement', async (ctx) => json(200, await svc.entitlementOf(await billingAuth(ctx))));
-  r.add('POST', '/v1/billing/refund', async (ctx) => json(200, await svc.refundSubscription(await billingAuth(ctx))));
+  r.add('POST', '/v1/billing/refund', async (ctx) => {
+    const { amountKrw, state } = await svc.refundSubscription(await billingAuth(ctx));
+    return json(state === 'refunded' ? 200 : 202, { amountKrw });
+  });
   r.add('POST', '/v1/billing/cancel', async (ctx) => {
     await svc.cancelSubscription(await billingAuth(ctx));
     return json(204, undefined);
