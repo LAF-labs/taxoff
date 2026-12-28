@@ -87,8 +87,9 @@ export const batchAllowed = (req: Pick<GateRequest, 'fields'>, rest: readonly Ba
 export function batchSummary(first: SummaryLine[], req: Pick<GateRequest, 'fields'>, rest: readonly BatchLine[]): SummaryLine[] {
   const f = new Map<string, string>(req.fields.map((x) => [x.fieldKey, x.value]));
   const sum = (field: string, k: 'supply' | 'tax' | 'total') => String(rest.reduce((n, x) => n + x[k], Number(f.get(field))));
+  const own = first.filter((l) => l.label === '원래 계산서');
   return [
-    ...first.map((l) =>
+    ...[...first.filter((l) => !own.includes(l)), ...own].map((l) =>
       l.amount
         ? { ...l, pieces: amounts(sum('totalAmount', 'total'), sum('supplyAmount', 'supply'), sum('taxAmount', 'tax')) }
         : l.label === '원래 계산서'

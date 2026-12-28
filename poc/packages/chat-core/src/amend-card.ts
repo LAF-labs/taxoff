@@ -299,11 +299,11 @@ function valuesFor(o: AmendSource, card: Pick<AmendCard, 'what' | 'values' | 'sa
 }
 
 /**
- * 사유를 고른 카드의 사유와 값. 금액을 이미 고친 계산서는 홈택스의 계약의 해제(당초 금액 전액의 음수)로 남은 금액을 맞출 수 없어,
- * 거래 취소를 고르면 실제로 나갈 "금액이 바뀌었어요" 0원으로 둔다.
+ * 사유를 고른 카드의 사유와 값. 금액을 이미 고친 계산서는 홈택스의 전부 취소(당초 금액 전액의 음수)로 남은 금액을 맞출 수 없어,
+ * 거래 취소나 두 번 발급을 고르면 실제로 나갈 "금액이 바뀌었어요" 0원으로 둔다.
  */
 function rewhat(o: AmendSource, card: Pick<AmendCard, 'what' | 'values' | 'said'>, what: AmendWhat, today: string): Pick<AmendCard, 'what' | 'values'> {
-  const zero = what === 'deal_cancelled' && reduced(o);
+  const zero = AMEND_FULL_CANCEL.has(what) && reduced(o);
   const as = zero ? 'amount_changed' : what;
   return { what: as, values: { ...valuesFor(o, card, as, today), ...(zero ? { supply: 0, tax: 0 } : {}) } };
 }

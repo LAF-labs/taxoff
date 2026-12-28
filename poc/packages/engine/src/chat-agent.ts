@@ -1184,7 +1184,8 @@ export class ChatAgent {
   /** 열린 카드가 없는데 모델이 어느 카드인지 묻거나 고쳐 달라는 말에 답한 금액을 받지 못했으면, 부른 거래처의 이미 끊은 계산서를 고치는 카드를 연다 */
   private fixNamed(s: Session, turn: Turn, r: AgentReply, callId: string | null): StepResult | null {
     const key = 'fix-named';
-    if (turn.amends.size === 1 && !turn.done.size && dropsFix(turn.user)) return this.callAmend(turn, { tool: 'draft_discard', draft: [...turn.amends.keys()][0]! }, callId);
+    const dropped = turn.done.size ? null : this.droppedAmend(s, turn);
+    if (dropped) return this.callAmend(turn, { tool: 'draft_discard', draft: dropped }, callId);
     if (turn.frameRefs.size || turn.done.has(key)) return null;
     if (turn.amends.size && !turn.done.size && r.kind !== 'ask' && asksFix(turn.user)) {
       const ids = new Set(saidCounterparties(s.red, turn.user, ledgerRecords(this.db)).flat());
@@ -1203,6 +1204,14 @@ export class ChatAgent {
     const [id] = ids;
     if (ids.size !== 1 || s.denied.has(id!)) return null;
     return this.callAmend(turn, this.amendNamed(s, turn, id!, lost ? token : amountRole([turn.user], []).token), callId);
+  }
+
+  /** "안 고쳐"가 닫을 수정 카드. 열린 것이 하나이고 다른 거래처를 부르지 않았을 때다 */
+  private droppedAmend(s: Session, turn: Turn): string | null {
+    const [card, ...more] = turn.amends;
+    if (!card || more.length || !dropsFix(turn.user)) return null;
+    const said = saidCounterparties(s.red, turn.user, ledgerRecords(this.db)).flat();
+    return said.length && !said.includes(card[1]) ? null : card[0];
   }
 
   private callAmend(turn: Turn, call: Extract<DomainCall, { tool: 'invoice_amend' | 'draft_discard' }>, callId: string | null): StepResult {
@@ -1587,7 +1596,8 @@ export class ChatAgent {
         return d ? { tool: 'draft_discard', draft: d } : engineAnswer('no_such_draft');
       },
       invoice_amend: () => {
-        if (turn.amends.size === 1 && dropsFix(turn.user)) return { tool: 'draft_discard', draft: [...turn.amends.keys()][0]! };
+        const dropped = this.droppedAmend(s, turn);
+        if (dropped) return { tool: 'draft_discard', draft: dropped };
         const ref = a.invoice === null || a.invoice === undefined ? null : String(a.invoice).trim();
         if (ref !== null && !/^[rd][1-9]\d{0,5}$/.test(ref)) throw new ChatError('chat.bad_response');
         const id = a.counterparty === null || a.counterparty === undefined ? null : cp(a.counterparty);

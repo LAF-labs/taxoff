@@ -151,6 +151,11 @@ describe('말로 고치고 취소하기', () => {
     assert.deepEqual([card.amend!.what, card.amend!.view.label, card.amend!.view.amounts!.map((a) => [a.before, a.after]), card.amend!.view.ready, card.total], ['amount_changed', '금액이 바뀌었어요', [[50, 0], [5, 0], [55, 0]], true, -55]);
   });
 
+  it('금액을 이미 줄인 계산서에 두 번 발급을 골라도 앞서 줄인 금액이 남지 않게 0원으로 둔다', () => {
+    const c = amendCardUpdate(amendCardUpdate(amendCardNew([src(1, 100, { adjusted: { supply: -50, tax: -5 } })], {}, dayOffset(0)), { pick: 0 }), { what: 'duplicate' });
+    assert.deepEqual([c.what, c.values!.supply, c.values!.tax, c.view.ready], ['amount_changed', 0, 0, true]);
+  });
+
   it('분명한 말만 사유로 읽는다', () => {
     for (const [line, what] of [
       ['A상사 거래가 취소됐어', 'deal_cancelled'], ['계약 해지됐으니까 취소해줘', 'deal_cancelled'], ['두 번 발급했어 하나 취소해줘', 'duplicate'], ['물건 반품됐어', 'returned'],
@@ -172,7 +177,7 @@ describe('말로 고치고 취소하기', () => {
   });
 
   it('한 칸만 고치지 말라는 말이나 아니라고 한 사유로는 카드를 닫거나 사유를 고르지 않는다', () => {
-    for (const line of ['금액은 안 고쳐도 돼, 날짜만 5일로 바꿔줘', '품목은 수정 안 해도 되고 금액만 [AMT_1]으로', '안 고쳐도 되는 거야?']) assert.equal(dropsFix(line), false, line);
+    for (const line of ['금액은 안 고쳐도 돼, 날짜만 5일로 바꿔줘', '품목은 수정 안 해도 되고 금액만 [AMT_1]으로', '안 고쳐도 되는 거야?', '수정 안 해도 되니까 그냥 취소해 줘', '안 고칠 건 빼고 취소해 줘']) assert.equal(dropsFix(line), false, line);
     for (const line of ['안 고쳐', '수정 안 할래', '그냥 안 고칠래']) assert.equal(dropsFix(line), true, line);
     for (const line of ['반품된 거 말고 금액만 고쳐줘', '중복 발급하지 말고 취소해줘']) assert.equal(saysWhy(line), undefined, line);
   });

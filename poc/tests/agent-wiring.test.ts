@@ -297,6 +297,18 @@ describe('agentPorts redraft(준비 중 카드 고치기)', () => {
     assert.deepEqual(runs.batchRuns(batch).map((r) => [r.id, r.supply, r.batch!.index]), [[copy, 600_000, 0], [second!.id, 300_000, 1]]);
   });
 
+  it('이미 누른 묶음 취소에서 차례를 기다리는 건은 열린 수정 카드로 세지 않는다', async () => {
+    const runs = new ShellRuns(Object.assign(new FakeHost(), { rpc: async () => ({}) }) as never, { counterparties: () => [CP], auth: () => '' });
+    const ports = agentPorts({ rpc: async () => ({}), profileId: () => 'pf-1', runs, setupMissing: () => false, onCreated: () => {}, onProgress: () => {} });
+    const source = (n: number) => ({ approvalNo: `20261105-41000012-0000000${n}`, issueDate: '2026-11-05', issuedOn: '2026-11-05', counterpartyId: 'cpA', counterpartName: 'A상사', counterpartBizNo: CP.bizNo, item: '컨설팅', supply: 1_000_000, tax: 100_000, adjusted: null, cancelled: false, replaced: false });
+    const card = runs.createAmend([source(1), source(2)], { many: 2, what: 'deal_cancelled' });
+    assert.equal(ports.drafts.openAmends!().length, 1);
+    runs.updateAmend(card.id, { set: true });
+    await runs.prepare(card.id);
+    assert.equal(runs.list().filter((r) => r.status === 'draft').length, 1);
+    assert.deepEqual(ports.drafts.openAmends!(), []);
+  });
+
   it('같은 계산서를 고치자는 말이 이어지면 열린 수정 카드 하나에 새로 말한 값만 더한다. 고른 사유와 카드에서 고친 날은 그대로고, 다른 계산서나 이미 시작한 카드에는 새 카드를 만든다', () => {
     const runs = new ShellRuns(new FakeHost() as never, { counterparties: () => [CP], auth: () => '' });
     const ports = agentPorts({ rpc: async () => ({}), profileId: () => 'pf-1', runs, setupMissing: () => false, onCreated: () => {}, onProgress: () => {} });
