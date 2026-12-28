@@ -262,6 +262,7 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
     writeDate: run.writeDate, quantity: run.quantity ?? null, unitPrice: run.unitPrice ?? null,
     canPrepare: run.status === 'draft' && !w.setupMissing() && !invoiceDraftError(run),
   });
+  const correctedBy = new Map<string, string>();
   return {
     step: (p: StepParams) => w.rpc('chat.step', p as unknown as Record<string, unknown>) as Promise<StepResult>,
     ...(w.route === false ? {} : { route: (p: ChatStartParams) => w.rpc('chat.route', p as unknown as Record<string, unknown>) as Promise<RouteStep> }),
@@ -287,12 +288,19 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
         const old = w.runs.list().find((r) => r.id === runId && beforeApproval(r));
         const cp = old && w.runs.counterparties.find((c) => c.id === old.counterparty.id);
         if (!old || !cp) throw new Error('not_draft');
+        const waiting = w.runs.list().find((r) => r.id === correctedBy.get(old.id) && r.status === 'draft');
+        if (waiting) {
+          const run = w.runs.updateDraft(waiting.id, patch);
+          w.onReplaced?.(old.id, run.id);
+          return { runId: run.id, card: summary(run), replaced: true };
+        }
         const copy = w.runs.createDraft(cp, old.amount, old.vatGuessed ? null : old.vat, old.itemGuessed ? null : old.item, draftExtraOf(old));
         if (emailOk(old.email.value)) copy.email = { value: old.email.value };
         copy.remark = old.remark;
         const run = w.runs.updateDraft(copy.id, patch);
         const replaced = !sameInvoice(old, run) || !sameDetail(old, run);
         if (replaced) {
+          correctedBy.set(old.id, run.id);
           w.runs.takeBatchPlace?.(old.id, run.id);
           w.onReplaced?.(old.id, run.id);
         }
