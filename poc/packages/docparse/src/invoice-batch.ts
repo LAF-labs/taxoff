@@ -598,13 +598,22 @@ const KIND_OF_ROLE: Partial<Record<RuleRole, TokenKind>> = { biz_no: 'biz', emai
 function placeCells(cells: TokenKind[], cols: TokenKind[], vat: number): number[] | null {
   const all: TokenKind[] = [...cols, 'text'];
   const found: number[][] = [];
-  const walk = (from: number, at: number[]) => {
-    if (at.length === cells.length && !(at.includes(vat) && at.filter((c) => cols[c] === 'num').length === 1)) found.push(at);
-    for (let c = from; c < all.length && at.length < cells.length && found.length < 2; c++) {
+  const dead = new Set<string>();
+  const walk = (from: number, at: number[]): boolean => {
+    if (at.length === cells.length) {
+      if (!(at.includes(vat) && at.filter((c) => cols[c] === 'num').length === 1)) found.push(at);
+      return true;
+    }
+    const key = `${from}:${at.length}`;
+    if (dead.has(key)) return false;
+    let fits = false;
+    for (let c = from; c < all.length && found.length < 2; c++) {
       if (all[c] !== cells[at.length]) continue;
-      walk(c + 1, [...at, c]);
+      if (walk(c + 1, [...at, c])) fits = true;
       while (all[c] === 'text' && all[c + 1] === 'text') c++;
     }
+    if (!fits) dead.add(key);
+    return fits;
   };
   walk(0, []);
   return found.length === 1 ? found[0]! : null;
