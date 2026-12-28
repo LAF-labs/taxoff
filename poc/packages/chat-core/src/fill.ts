@@ -84,6 +84,12 @@ export function splitVat(amount: number, vat: Vat): { supply: number; tax: numbe
   return { supply, tax: amount - supply, total: amount };
 }
 
+/** 공급가액과 세액이 splitVat로 나온 것이면 그렇게 나뉜 금액, 아니면 null */
+export function splitOf(supply: number, tax: number): { amount: number; vat: Vat } | null {
+  const total = supply + tax;
+  return tax === splitVat(supply, 'separate').tax ? { amount: supply, vat: 'separate' } : tax === splitVat(total, 'included').tax ? { amount: total, vat: 'included' } : null;
+}
+
 export const ITEM_MAX = 100;
 /** 품목 값 정리: 제어 문자·꺾쇠 빼고, 공백 하나로, 상한까지. 글자가 없으면 null. */
 export function cleanItem(s: string): string | null {

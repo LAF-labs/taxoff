@@ -24,7 +24,7 @@ import { osOcrText } from './paper-ocr.ts';
 import { readKeypadImage } from './keypad-ocr.ts';
 import { prepareExistingExports, writeOpenCopy } from './private-exports.ts';
 import { batchAllowed, issueLocalApproval, kstToday, verifyLocalApproval, verifyLocalAttestation, type LocalApproval } from './approval-gate.ts';
-import { CERT_DOCS_SHOWN, CHAT_TEXT_MAX, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, isSoleProprietor, parseKrw, won, type CertCode, type CertDocDef, type CertPickKey } from '@sax/chat-core';
+import { CERT_DOCS_SHOWN, CHAT_TEXT_MAX, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, isSoleProprietor, parseKrw, splitOf, won, type CertCode, type CertDocDef, type CertPickKey } from '@sax/chat-core';
 import { normalizeForRedaction, numericSpans } from '@sax/redaction';
 import { certRows, keepIssuedOn, nextToRun, refreshEndKey, refreshEndOf, settleRefresh, type DocRefresh, type RefreshEnd } from './doc-refresh.ts';
 import { ACTIVE_RUN, addMonths, againCps, againDraft, againFor, boardIds, buildBoard, dismissSeen, groupAgain, issuedFromSales, lastMonthIssued, readSeen, stampSeen, type Board, type BoardItem, type BoardKind, type BoardSeen, type BoardSetup, type PartnerSale } from './board.ts';
@@ -3219,12 +3219,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'bulk.read': async (p) => {
       const today = kstToday(Date.now());
       const loose = vatDefault === 'included' ? 'total' : 'supply';
+      const mapping = typeof p.mapping === 'string' ? mappingFrom(p.mapping) : null;
+      if (typeof p.mapping === 'string' && !mapping) throw new Error('bad_request');
       let r: BulkRead;
-      if (typeof p.data === 'string') {
-        const mapping = typeof p.mapping === 'string' ? mappingFrom(p.mapping) : null;
-        if (typeof p.mapping === 'string' && !mapping) throw new Error('bad_request');
-        r = await readBulkFile(p.data, { readSheet: readSheetInSandbox, today: () => today }, mapping, loose);
-      } else if (typeof p.text === 'string') r = readBulkText(p.text, today, loose);
+      if (typeof p.data === 'string') r = await readBulkFile(p.data, { readSheet: readSheetInSandbox, today: () => today }, mapping, loose);
+      else if (typeof p.text === 'string') r = readBulkText(p.text, today, loose, mapping);
       else throw new Error('bad_request');
       if (r.kind === 'rows') r.status = await bizStatus(statusTargets(r.rows, cps));
       log.event('bulk.read', { source: typeof p.data === 'string' ? 'file' : 'text', kind: r.kind, rows: r.kind === 'rows' ? r.rows.length : 0, reason: r.kind === 'none' ? r.reason : undefined, mapped: typeof p.mapping === 'string' ? 'yes' : undefined, closed: r.kind === 'rows' ? Object.keys(r.status ?? {}).length : undefined });
@@ -3278,7 +3277,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       }
       const made: Array<{ key: string; runId: string }> = [];
       for (const [i, row] of rows.entries()) {
-        const d = runs.createDraft(parties[i]!, row.supply, 'separate', row.item, { writeDate: row.date });
+        const said = splitOf(row.supply, row.vat)!;
+        const d = runs.createDraft(parties[i]!, said.amount, said.vat, row.item, { writeDate: row.date });
         made.push({ key: row.key, runId: d.id });
       }
       pushBoard();

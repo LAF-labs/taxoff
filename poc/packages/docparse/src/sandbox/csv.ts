@@ -16,9 +16,11 @@ export function decodeText(bytes: Uint8Array, prefer?: 'utf-8' | 'euc-kr'): { te
   throw new SandboxError('text_decode_failed');
 }
 
+/** 첫 줄이 제목이면 탭이 없으니 글 전체도 센다. 따옴표 안, 금액의 천 단위 쉼표, 쉼표 파일의 값 앞뒤에 붙은 탭은 빼고 센다. */
 function delimiter(text: string): ',' | '\t' {
-  const first = text.slice(0, text.indexOf('\n') < 0 ? text.length : text.indexOf('\n'));
-  return (first.match(/\t/g)?.length ?? 0) > (first.match(/,/g)?.length ?? 0) ? '\t' : ',';
+  const tabs = (t: string) => t.split('\t').length > t.split(',').length;
+  const bare = text.replace(/"[^"\n]*"|\d,(?=\d{3}(?!\d))|(?<=,)\t|\t(?=,)/g, '');
+  return tabs(text.split('\n', 1)[0]!) || (/[^\t\n]\t+[^\t\r\n]/.test(bare) && tabs(bare)) ? '\t' : ',';
 }
 
 const QUOTE_ALONE = /" *(?=[\t\r\n]|$)/y;
@@ -95,7 +97,7 @@ export function parseCsvText(text: string, d: ',' | '\t' = delimiter(text)): { r
 
 export function readCsv(bytes: Uint8Array): SheetOutput {
   const { text, encoding } = decodeText(bytes);
-  const { rows, truncated, formulaLike } = parseCsvText(text);
+  const { rows, truncated, formulaLike } = parseCsvText(text.includes('\n') ? text : text.replace(/\r/g, '\n'));
   const flags = emptyFlags();
   flags.truncated = truncated;
   flags.formulaLikeText = formulaLike;

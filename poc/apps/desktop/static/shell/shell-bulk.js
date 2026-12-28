@@ -144,7 +144,7 @@ export function createBulk(ctx) {
     } finally {
       wait.remove();
     }
-    if (r?.kind === 'pick' && a.kind === 'file') {
+    if (r?.kind === 'pick') {
       askColumns(a, r);
       return true;
     }
@@ -221,16 +221,16 @@ export function createBulk(ctx) {
       ctx.appendThread(box, true);
     };
     const reread = async (role) => {
-      const amt = picked.amount;
+      const { amount: amt, ...party } = picked;
       const first = (r.sample[0]?.[amt] ?? '').trim();
       // 첫 줄 금액 칸이 글자면 머리글 줄이다. 비었거나 숫자면 머리글 없는 표로 읽는다(빈 칸을 머리글로 보면 첫 건을 잃는다).
       const looksHead = first !== '' && !/^[\d,.\s원₩()-]+$/.test(first);
-      const mapping = { sheet: r.sheet, headerRow: looksHead ? 0 : -1, columns: { name: picked.name, [role]: amt } };
+      const mapping = { sheet: r.sheet, headerRow: looksHead ? 0 : -1, columns: { ...party, [role]: amt } };
       const wait = h('div', { class: 'sx-app sx-typing', role: 'status', 'aria-label': '표를 읽고 있어요' }, h('i'), h('i'), h('i'));
       ctx.appendThread(wait);
       let res;
       try {
-        res = await ctx.call('bulk.read', { data: a.data, mapping: JSON.stringify(mapping) });
+        res = await ctx.call('bulk.read', { ...(a.kind === 'file' ? { data: a.data } : { text: a.text }), mapping: JSON.stringify(mapping) });
       } catch {
         res = null;
       } finally {
@@ -238,7 +238,10 @@ export function createBulk(ctx) {
       }
       showRows(res);
     };
-    ask('표에서 거래처 칸을 찾지 못했어요. 거래처는 어느 칸인가요?', 'name', () => ask('금액은 어느 칸인가요?', 'amount', basis));
+    const askAmount = () => ask('금액은 어느 칸인가요?', 'amount', basis);
+    if (!r.party) return ask('표에서 거래처 칸을 찾지 못했어요. 거래처는 어느 칸인가요?', 'name', askAmount);
+    picked[r.party.role] = r.party.index;
+    askAmount();
   }
 
   // 묶음 카드(결정 3)

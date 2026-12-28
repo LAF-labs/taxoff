@@ -35,7 +35,7 @@ describe('docparse 자기 점검: 코드', () => {
 
   it('모델·송신 패키지를 의존하지 않는다(급여·꾸러미 파일 읽기는 모델을 부르지 않는다, ADR-031·032)', () => {
     const pkg = JSON.parse(read('packages/docparse/package.json')) as { dependencies: Record<string, string> };
-    assert.deepEqual(Object.keys(pkg.dependencies).sort(), ['@sax/engine', 'ajv']);
+    assert.deepEqual(Object.keys(pkg.dependencies).sort(), ['@sax/chat-core', '@sax/engine', 'ajv']);
     for (const f of [...MAIN, ...SANDBOX]) assert.ok(!/@sax\/(model|net)/.test(read(f)), f);
   });
 });

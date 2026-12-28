@@ -317,6 +317,9 @@ importers:
 
   packages/docparse:
     dependencies:
+      '@sax/chat-core':
+        specifier: workspace:*
+        version: link:../chat-core
       '@sax/engine':
         specifier: workspace:*
         version: link:../engine
