@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, afterEach, before, describe, it } from 'node:test';
 import { DataService, BizVerifier, connectRunBrowser, cbor, jcs, cardHash, recomputeActionHash, gateSelfCheck, fixturePortal, HOMETAX_PORTAL, portalProblems, RunService, ariaValue, normalizeField, canonicalEmail, type GatePortMessage, type GateRequest, type LocalApproval, type PortalConfig, type RunEvent } from '@sax/engine';
-import { FileCipher, GateRepo, Ledger, openDatabase, RunJournal, RunRepo, type Db } from '@sax/db';
+import { AmendRepo, FileCipher, GateRepo, Ledger, openDatabase, RunJournal, RunRepo, type Db } from '@sax/db';
 import { Egress } from '@sax/net';
 import { FileEventLog } from '@sax/platform';
 import type { Page } from 'playwright-core';
@@ -98,6 +98,23 @@ describe('원장(D03 §4, ADR-021)', () => {
     assert.deepEqual([g.state('qa'), g.state('qb'), g.state('qc')], ['expired', 'expired', 'consumed']);
     assert.equal(new Ledger(db).get('IR', 's21')!.state, 'in_doubt');
     assert.equal(runs.status('rr'), 'interrupted');
+  });
+
+  it('기동 시 정리: 발급 확정까지 적고 꺼진 수정분은 원장의 승인번호로 마무리한다', () => {
+    new RunRepo(db).create({ id: 'ra', playbookId: 'p', playbookVersion: '1', packageDigest: 'd', profileId: 'x', trigger: 'local', inputsHash: 'i' });
+    const amends = new AmendRepo(db);
+    amends.open({ runId: 'ra', intentId: 'IA', originalApprovalNo: '20261201-10000001-00000001', what: 'deal_cancelled', blockKey: 'full_cancel', issueDate: '2026-12-28', supply: -1000, tax: -100, item: '유지보수', cpBizNo: '2148651233' });
+    const g = new GateRepo(db);
+    g.open('qd', 'ra');
+    g.decide('qd', 'approved', 'local');
+    const l = new Ledger(db);
+    l.consumeAndArm('qd', { intentId: 'IA', stepId: 's21', runId: 'ra', businessKey: 'bk3', playbookId: 'p', inputsHash: 'i', packageDigest: 'd', actionHash: 'a', deviceId: 'dv', cpBizNoHmac: 'h8', recipientEmailHmac: null });
+    l.dispatched('IA', 's21');
+    l.resolve('IA', 's21', 'committed', null, '20261228-10000001-00000002');
+    const data = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));
+    new RunService({ engine: 'h01', db, data, ledgerKey: new Uint8Array(32), portal: HOMETAX_PORTAL, log: new FileEventLog(null, 't'), page: () => Promise.reject(new Error('no')), postGate: () => {} });
+    const row = amends.byRun('ra')!;
+    assert.deepEqual([row.state, row.approvalNo], ['committed', '20261228-10000001-00000002']);
   });
 
   it('마이그레이션 v2: HMAC 열, 원장 쓰기는 synchronous=FULL', () => {
