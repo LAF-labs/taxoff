@@ -257,8 +257,8 @@ describe('여러 건 발급 표 읽기(ADR-059)', () => {
     assert.equal(read('거래처\t금액\t발행방식\n가온\t100,000\t합계\n나래\t200,000\t건별'), '가온  100000+10000 / 나래  200000+20000');
     const unit = (above: string, head = '공급가액') => read(`${above}\n거래처\t품목\t${head}\n가온\t컵\t100`);
     for (const u of ['단위: 천원', '(금액 단위 천원)', '단위:\t천원']) assert.equal(unit(u), '가온 컵 100000+10000', u);
-    for (const u of ['결제단위 만원 이상', '단위: 만원 절사']) assert.equal(unit(u), '가온 컵 100+10', u);
-    assert.equal(unit('단위: 천원', '공급가액(원)'), '가온 컵 100+10', '칸에 적은 단위가 먼저다');
+    for (const u of ['결제단위 만원 이상', '단위: 만원 절사']) assert.equal(unit(u), '가온 컵 null+null', `${u}: 금액의 단위인지 몰라 묻는다`);
+    assert.equal(unit('단위: 천원', '공급가액(원)'), '가온 컵 null+null', '칸과 표 위의 단위가 다르면 묻는다');
     for (const total of ['100,000', '110,000']) assert.equal(money('수량\t공급가\t금액', `10\t10,000\t${total}`), '100000+10000', '공급가가 단가다');
     assert.equal(read('거래처\t품목\t금액\n\t\t합계\t공급가액\t세액\n가온\t컵\t110,000\t100,000\t10,000'), '가온 컵 100000+10000', '두 줄 머리글');
     assert.equal(read('주식회사 가온\t금액 조정\t110,000\n나래\t컵\t200,000'), '주식회사 가온 금액 조정 110000+11000 / 나래 컵 200000+20000');
@@ -314,6 +314,73 @@ describe('여러 건 발급 표 읽기(ADR-059)', () => {
     assert.equal(read('거래처\t품목\t금액\t비고\n가온\t\t100,000\t합계\n나래\t컵\t200,000\t\n\t2건\t300,000\t합계\n\t접시\t50,000\t\n\t\t300,000\t합계'), '가온/ 100000+10000 item_missing | 나래/컵 200000+20000 | null/2건 300000+30000 party_missing | 나래/접시 50000+5000 party_filled_down');
     assert.equal(read('거래처\t거래명세서 금액(VAT포함)\n가온\t110,000'), '가온/ 100000+10000');
     assert.equal(read('가온\t컵\t김대리\t50,000\t70,000\n나래\t컵\t박대리\t20,000\t90,000', { mapping: { sheet: 'text', headerRow: -1, columns: { name: 0, supply: 4 } } }), '가온/ 70000+7000 item_missing | 나래/ 90000+9000 item_missing');
+  });
+
+  it('단위: "천원"이라고만 적은 것은 곱하고, 절사 안내처럼 단위인지 모를 말은 천 배로도 그대로도 읽지 않고 묻는다', () => {
+    const read = (s: string) => parseInvoiceText(s, { today: TODAY }).rows.map((r) => `${r.name} ${r.supply} ${r.issues.join()}`.trim()).join(' | ');
+    const head = (h: string, v = '1,500') => read(`거래처\t품목\t${h}\n가온\t컵\t${v}`);
+    const above = (line: string) => read(`${line}\n거래처\t품목\t금액\n가온\t컵\t1,500`);
+    for (const h of ['금액(천원)', '금액(천)', '금액(천원단위)', '금액(천원/VAT별도)']) assert.equal(head(h), '가온 1500000', h);
+    for (const h of ['금액(천원 미만 절사)', '금액(원, 천원 미만 버림)', '금액(1,000원)', '금액(억원)']) assert.equal(head(h), '가온 null amount_missing', h);
+    for (const u of ['단위: 천원', '(단위/천원)', '단위(천원)', '(단위: 개, 천원)', '(단위: 천원, 천원 미만 절사)']) assert.equal(above(u), '가온 1500000', u);
+    for (const u of ['견적 내역 (절사 단위: 천원)', '※ 최소 결제 단위: 1만원', '12월 매출 (천원)', '(단위: 1,000원)']) assert.equal(above(u), '가온 null amount_missing', u);
+    for (const u of ['※ 천원 미만은 버렸습니다', '원단위 절사', '(단위: 원)', '천원상회 12월 매출']) assert.equal(above(u), '가온 1500', u);
+    assert.equal(head('금액(만원)', '5백'), '가온 null amount_missing');
+    assert.equal(head('금액(만원)', '50만원'), '가온 500000');
+    assert.equal(read('거래처\t품목\t금액\n가온\t컵\t1,500\n\t\t(단위: 천원)'), '가온 1500000');
+  });
+
+  it('쉼표 표: 따옴표 없이 쓴 "1,500,000"은 머리글과 칸 수가 맞을 때만 잇고, 아니면 묻는다', async () => {
+    const show = (p: ReturnType<typeof parseInvoiceText>) => p.rows.map((r) => `${r.name}/${r.lines[0]?.item ?? ''} ${r.supply}+${r.vat} ${r.issues.join()}`.trim()).join(' | ');
+    const both = async (s: string, want: string) => {
+      assert.equal(show(parseInvoiceText(s, { today: TODAY })), want, s);
+      assert.equal(show(parseInvoiceBatch(await readSheetBytes(new TextEncoder().encode(s)), { today: TODAY })), want, `${s}(파일)`);
+    };
+    await both('거래처, 품목, 금액\n가온, 컵, 1,500,000\n나래, 접시, 2,500,000', '가온/컵 1500000+150000 | 나래/접시 2500000+250000');
+    await both('거래처,품목,금액\n가온,컵,1,500,000\n나래,접시,"2,500"\n다온,판,900', '가온/컵 1500000+150000 | 나래/접시 2500+250 | 다온/판 900+90');
+    await both('거래처,금액,합계\n가온,"100,000","110,000"', '가온/ 100000+10000');
+    await both('거래처,금액,품목\n가온,1,500,000,컵', '가온/컵 1500000+150000');
+    await both('거래처,품목,공급가액,세액\n가온,컵,1,500,000,150,000\n나래,접시,500000,50000', '가온/컵 1500000+150000 | 나래/접시 500000+50000');
+    await both('거래처,금액,비고\n가온,1,500', '가온/ null+null amount_missing');
+    await both('거래처,품목,수량,금액\n가온,컵,접시,3,500000', '가온/컵 null+null amount_missing');
+    await both('순번,코드,거래처,품목,금액\n1,101,가온,컵,1500000', '가온/컵 1500000+150000');
+    await both('거래처,품목,수량,단가\n가온,컵,10,500\n나래,접시,2,1,500', '가온/컵 5000+500 | 나래/접시 null+null amount_missing');
+    await both('거래처,품목,단가,수량,금액\n가온,컵,500,100,50000', '가온/컵 50000+5000');
+    assert.equal(show(parseInvoiceText('거래처, 공급가액, 세액\n가온, 1,500,000, 150,000', { today: TODAY })), '가온/ 1500000+150000', '칸마다 띄워 쓰면 어디까지가 한 금액인지 안다');
+    await both('거래처,품목,금액,비고\n가온,컵,1,500,000 원\n나래,컵,₩ 1,500,000\n다온,컵,1,500,000.00\n라온,컵,1,500,000원정,메모', '가온/컵 null+null amount_missing | 나래/컵 null+null amount_missing | 다온/컵 null+null amount_missing | 라온/컵 1500000+150000');
+    await both('거래처,품목,금액\n가온,컵,500,101', '가온/컵 null+null amount_missing');
+    await both('거래처,수량,단가,금액\n가온,10,500,5000,메모', '가온/ 5000+500');
+    await both('거래처,품목,수량,공급가액,세액\n나래,컵,3,900,90,', '나래/컵 900+90');
+    await both('거래처,품목,합계,수량,단가,과세구분\n가온,책,5000,10,500,면세', '가온/책 null+null amount_missing');
+    await both('거래처,품목,금액,비고\n가온,컵,5000,\n,접시,1,500', '가온/컵 5000+500 | 가온/접시 null+null amount_missing,party_filled_down');
+    const form = parseInvoiceText('사업자번호,상호,공급가액,세액,품목1,수량1,단가1,공급가액1,세액1,품목2,수량2,단가2,공급가액2,세액2\n,가온,5000,500,컵,10,500,5000,500,,,,,', { today: TODAY }).rows[0]!;
+    assert.deepEqual([form.supply, form.vat, form.issues, form.lines.map((l) => [l.item, l.qty, l.unitPrice])], [5000, 500, [], [['컵', 10, 500]]]);
+    const bare = '한빛물산,3,300,000\n가람건설,5,500,000';
+    assert.equal(parseInvoiceText(bare, { today: TODAY }).rows.length, 0, '3원으로 읽지 않는다');
+    assert.equal(show(parseInvoiceText(bare, { today: TODAY, mapping: { sheet: 'text', headerRow: -1, columns: { name: 0, supply: 1 } } })).split(' | ').length, 2, '열을 골라도 줄을 빼지 않는다');
+    assert.equal(show(parseInvoiceText('거래처\t품목\t금액\t코드\n가온\t컵\t150\t500', { today: TODAY })), '가온/컵 150+15', '탭으로 나눈 표는 잇지 않는다');
+  });
+
+  it('어느 칸이 이번 금액인지 모르면 열을 묻고, 세액 칸의 글과 매입 줄은 그대로 넘기지 않는다', () => {
+    const read = (s: string) => parseInvoiceText(s, { today: TODAY }).rows.map((r) => `${r.name} ${r.supply}+${r.vat} ${r.issues.join()}`.trim()).join(' | ');
+    for (const s of ['거래처\t품목\t금액\t\n\t\t전월\t당월\n가온\t컵\t1,000,000\t2,000,000', '거래처\t매입\t\t매출\t\n\t수량\t금액\t수량\t금액\n가온\t10\t1,000,000\t5\t2,000,000', '거래처\t품목\t수량\t매입단가\t판매단가\n가온\t컵\t10\t3,000\t5,000', '거래처\t품목\t금액\t부가세(별도)\n가온\t컵\t1,000,000\t100,000']) {
+      const p = parseInvoiceText(s, { today: TODAY });
+      assert.deepEqual([p.rows.length, p.mapping, p.warnings.includes('header_not_found')], [0, null, true], s);
+    }
+    assert.equal(read('거래처\t품목\t공급가액\t세액\n가온\t컵\t1,000,000\t면세\n다온\t컵\t1,000,000\t50,000원(일부면세)\n라온\t컵\t1,000,000\t'), '가온 1000000+null vat_unusual | 다온 1000000+null vat_unusual | 라온 1000000+100000');
+    assert.equal(read('한빛물산 55만원 부가세포함\n가람건설 110만원 (VAT 포함)'), '한빛물산 500000+50000 | 가람건설 1000000+100000');
+    assert.equal(read('거래처\t품목\t금액\t비고\n가온\t컵\t1,100,000\t부가세 포함 여부 확인'), '가온 1100000+null vat_unusual');
+    assert.equal(read('구분\t거래처\t금액\n매출\t가온\t1,500,000\n매입\t나래\t2,500,000'), '가온 1500000+150000 | 나래 null+null amount_missing');
+    assert.equal(read('거래처\t청구금액\t입금액\n가온\t\t840,000\n나래\t711,700\t'), '가온 840000+84000 amount_mismatch | 나래 647000+64700', '빈 청구금액을 입금액으로 채운 채 넘기지 않는다');
+    assert.equal(read('거래처\t품목\t수량\t금액\n\t\t(개)\t(천원)\n가온\t컵\t10\t1,000'), '가온 null+null amount_missing');
+    assert.equal(read('거래처\t품목\t금액\n\t컵\t무료\n가온\t컵\t1,000,000'), '가온 1000000+100000', '이름이 빈 첫 줄은 머리글이 아니다');
+    assert.equal(read('거래처\t품목\t금액(천원 미만 절사)\n가온\t컵\t1500\n\t접시\t2500'), '가온 null+null amount_missing | 가온 null+null amount_missing,party_filled_down', '금액을 못 읽은 줄도 빼지 않는다');
+    assert.equal(read('거래처\t품목\t금액\n가온\t기장료(부가세 신고 포함)\t1,000,000\n나래\t세금계산서 포함 자문\t1,000,000\n다온\t컵(부가세 포함)\t1,100,000'), '가온 1000000+100000 | 나래 1000000+100000 | 다온 1000000+100000');
+    assert.equal(read('거래처\t품목\t수량\t단가\t금액\t비고\n가온\t컵\t10\t10,000\t110,000\t부가세 포함\n나래\t컵\t10\t11,000\t110,000\t부가세 포함\n다온\t컵\t10\t10,000\t100,000\t부가세 별도 청구'), '가온 100000+10000 | 나래 100000+10000 | 다온 100000+10000');
+    assert.equal(read('사업단위: 천안공장\n거래처\t품목\t금액\n가온\t컵\t1,000'), '가온 1000+100');
+    for (const h of ['월일', '입금일자']) assert.equal(parseInvoiceText(`${h}\t거래처\t금액\t작성일자\n11/5\t가온\t1,000\t11/20`, { today: TODAY }).rows[0]?.date, '2026-11-20', h);
+    assert.equal(parseInvoiceText('거래처\t생산월일\t금액\t작성일자\n가온\t11/1\t1,000\t12/1', { today: TODAY }).rows[0]?.date, '2026-12-01');
+    for (const h of ['월일', '날자']) assert.equal(parseInvoiceText(`${h}\t거래처\t금액\n11/5\t가온\t1,500,000`, { today: TODAY }).rows[0]?.date, '2026-11-05', h);
   });
 
   it('제목 줄이 있는 탭 파일과 줄 끝이 \\r인 파일도 읽는다', async () => {

@@ -31,8 +31,9 @@ function quotedCell(text: string, at: number): string | null {
   return end >= 0 && (end + 1 === text.length || '\t\r\n'.includes(text[end + 1]!)) ? text.slice(at + 1, end) : null;
 }
 
-export function parseCsvText(text: string, d: ',' | '\t' = delimiter(text)): { rows: Cell[][]; truncated: boolean; formulaLike: number } {
+export function parseCsvText(text: string, d: ',' | '\t' = delimiter(text)): { rows: Cell[][]; widths?: number[]; truncated: boolean; formulaLike: number } {
   const rows: Cell[][] = [];
+  const widths: number[] = [];
   let row: Cell[] = [];
   let field = '';
   let quoted = false;
@@ -67,8 +68,10 @@ export function parseCsvText(text: string, d: ',' | '\t' = delimiter(text)): { r
   const pushRow = () => {
     pushField();
     width = Math.max(width, row.length);
-    if (rows.length < SHEET_LIMITS.maxRows) rows.push(trimRow(row));
-    else truncated = true;
+    if (rows.length < SHEET_LIMITS.maxRows) {
+      rows.push(trimRow(row));
+      widths.push(row.length);
+    } else truncated = true;
     row = [];
   };
   for (let i = 0; i < text.length; i++) {
@@ -92,14 +95,14 @@ export function parseCsvText(text: string, d: ',' | '\t' = delimiter(text)): { r
     }
   }
   if (field !== '' || row.length) pushRow();
-  return { rows, truncated, formulaLike };
+  return { rows, ...(d === ',' ? { widths } : {}), truncated, formulaLike };
 }
 
 export function readCsv(bytes: Uint8Array): SheetOutput {
   const { text, encoding } = decodeText(bytes);
-  const { rows, truncated, formulaLike } = parseCsvText(text.includes('\n') ? text : text.replace(/\r/g, '\n'));
+  const { rows, widths, truncated, formulaLike } = parseCsvText(text.includes('\n') ? text : text.replace(/\r/g, '\n'));
   const flags = emptyFlags();
   flags.truncated = truncated;
   flags.formulaLikeText = formulaLike;
-  return { format: 'csv', encoding, sheets: [{ name: 'csv', hidden: false, rows, hiddenRows: 0 }], flags };
+  return { format: 'csv', encoding, sheets: [{ name: 'csv', hidden: false, rows, hiddenRows: 0, ...(widths ? { widths } : {}) }], flags };
 }
