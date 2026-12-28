@@ -395,6 +395,90 @@ describe('청약철회 환불·유료 기능 권리(체험 1달)', () => {
     assert.equal((await st(e, ref)).status, 'canceled');
   });
 
+  it('탈퇴를 기다리는 동안 다시 구독하면 탈퇴를 거둔다: 체험이 끝났으면 첫 결제가 됐을 때, 남았으면 카드를 등록했을 때', async () => {
+    for (const trial of [false, true]) {
+      const s = await login(e, `back${trial}@example.com`, { trial });
+      const { accountId } = await e.svc.session(`Bearer ${s}`);
+      await e.svc.requestAccountDelete(accountId);
+      e.clock.advance(60_000);
+      const { ref } = await subscribe(e, s);
+      assert.equal((await e.svc.accountDeletion(accountId)).deleteAfter, null);
+      e.clock.advance(8 * D);
+      await e.svc.sweep();
+      assert.equal((await st(e, ref)).status, 'active');
+    }
+    assert.equal(e.pg.charges.length, 1);
+  });
+
+  it('첫 결제가 거절되거나 답을 모르거나, 나가 있던 갱신 결제가 됐다고 밝혀진 것으로는 탈퇴를 거두지 않는다. 첫 결제를 다시 보내거나 답을 기다리는 동안에는 계정을 지우지 않는다', async () => {
+    const leaving = async (email: string) => {
+      const s = await login(e, email);
+      const { accountId } = await e.svc.session(`Bearer ${s}`);
+      return { s, accountId, after: () => e.svc.accountDeletion(accountId).then((r) => r.deleteAfter) };
+    };
+    const refused = await leaving('refused@example.com');
+    const at = (await e.svc.requestAccountDelete(refused.accountId)).deleteAfter;
+    e.clock.advance(60_000);
+    e.pg.next.push({ ok: false, uncertain: false, code: 'REJECT_CARD_COMPANY' });
+    await subscribe(e, refused.s);
+    assert.equal(await refused.after(), at);
+
+    const renewing = await leaving('renewing@example.com');
+    const { ref } = await subscribe(e, renewing.s);
+    e.clock.t = (await st(e, ref)).renewAt! + 1;
+    e.pg.cancel = async () => {
+      e.clock.advance(1000);
+      e.pg.next.push({ ok: false, uncertain: true, code: 'network' });
+      await e.svc.chargeDue();
+    };
+    const left = (await e.svc.requestAccountDelete(renewing.accountId)).deleteAfter;
+    e.pg.cancel = async () => {};
+    e.clock.advance(BILLING.chargeLeaseMs + 1);
+    e.pg.nextLookup.push({ state: 'paid', paymentKey: 'pay_renewal' });
+    await e.svc.runCharges(Infinity);
+    assert.equal(await renewing.after(), left);
+
+    const waiting = async (email: string) => {
+      const w = await leaving(email);
+      const due = (await e.svc.requestAccountDelete(w.accountId)).deleteAfter;
+      e.clock.t = due - 1;
+      e.pg.next.push({ ok: false, uncertain: true, code: 'network' });
+      const { ref } = await subscribe(e, await login(e, email));
+      assert.equal(await w.after(), due);
+      e.clock.advance(H);
+      return { ...w, state: async () => [await w.after(), (await st(e, ref)).status] };
+    };
+    const lost = await waiting('lost@example.com');
+    await e.svc.settleCharges();
+    await e.svc.sweep();
+    await e.svc.runCharges(Infinity);
+    assert.deepEqual(await lost.state(), [null, 'active']);
+
+    const stopped = await waiting('stopped@example.com');
+    await e.svc.cancelSubscription({ accountId: stopped.accountId });
+    await e.svc.sweep();
+    e.pg.nextLookup.push({ state: 'paid', paymentKey: 'pay_stopped' });
+    await e.svc.runCharges(Infinity);
+    await e.svc.sweep();
+    assert.deepEqual(await stopped.state(), [null, 'canceled']);
+    assert.deepEqual(await e.db.all("SELECT email FROM accounts WHERE email IN ('refused@example.com', 'renewing@example.com')"), []);
+  });
+
+  it('카드를 등록하는 순간에 준 프로모션도 첫 결제를 그 뒤로 미룬다', async () => {
+    const s = await login(e, 'promo-now@example.com');
+    const { accountId } = await e.svc.session(`Bearer ${s}`);
+    const until = e.clock.now() + 60 * D;
+    const tx = e.db.tx.bind(e.db);
+    let promo = 0;
+    e.db.tx = async (fn) => {
+      if (!promo && (await e.db.one("SELECT 1 FROM subscriptions WHERE account_id = $1 AND status = 'pending'", [accountId])) && ++promo) await tx((q) => e.svc.setPromo(q, accountId, until));
+      return tx(fn);
+    };
+    const { ref } = await subscribe(e, s);
+    assert.equal(e.pg.charges.length, 0);
+    assert.deepEqual(await st(e, ref), { status: 'active', renewAt: until });
+  });
+
   it('결제 당일 철회는 전액, 구독은 바로 끝나고 접수 메일. 같은 결제를 두 번 환불하지 않는다', async () => {
     const s = await login(e, 'refund@example.com');
     const { ref } = await subscribe(e, s);
