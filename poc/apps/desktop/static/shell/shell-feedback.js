@@ -20,15 +20,16 @@ export function createFeedback({ call, toast, rerender }) {
   };
 
   async function send() {
-    const note = s.input.value.trim();
-    if (!note || s.busy) return s.input.focus();
-    s.busy = true;
-    s.sendBtn.disabled = true;
-    const r = await call('feedback.send', { note, shot: s.shot, logs: s.logs }).catch(() => ({ result: 'failed' }));
+    const mine = s;
+    const note = mine.input.value.trim();
+    if (!note || mine.busy) return mine.input.focus();
+    mine.busy = true;
+    mine.sendBtn.disabled = true;
+    const r = await call('feedback.send', { note, shot: mine.shot, logs: mine.logs }).catch(() => ({ result: 'failed' }));
     toast(FEEDBACK_DONE[r.result] ?? FEEDBACK_DONE.failed, r.result === 'sent' ? 'done' : 'note');
-    if (r.result === 'sent') return close();
-    s.busy = false;
-    s.sendBtn.disabled = false;
+    if (r.result === 'sent') return s === mine ? close() : undefined;
+    mine.busy = false;
+    mine.sendBtn.disabled = false;
   }
 
   function build() {

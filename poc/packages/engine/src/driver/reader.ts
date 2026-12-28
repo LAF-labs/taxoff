@@ -48,6 +48,9 @@ export function ariaHead(snapshot: string): { role: string; name: string } {
   return { role: m[1]!, name: m[2] === undefined ? '' : (JSON.parse(`"${m[2]}"`) as string) };
 }
 
+/** 정부24는 화면 안에 body를 하나 더 넣는다(#tracerWaitPage). */
+export const pageBody = (page: Page): Locator => page.locator(':root > body');
+
 const withoutHash = (url: string): string => url.split('#')[0]!;
 
 export class PlaywrightPageReader implements PageReader {
@@ -227,7 +230,7 @@ export class PlaywrightPageReader implements PageReader {
   }
 
   async ariaSnapshot(el: ElementRef | null): Promise<string | null> {
-    if (!el) return this.page.mainFrame().locator('body').ariaSnapshot({ timeout: this.timeoutMs }).catch(() => null);
+    if (!el) return pageBody(this.page).ariaSnapshot({ timeout: this.timeoutMs }).catch(() => null);
     const h = this.held.get(el.ref);
     if (!h) return null;
     if (!(await this.current(h))) return null;
@@ -326,7 +329,7 @@ export class PlaywrightPageReader implements PageReader {
   }
 
   async bodyText(): Promise<string> {
-    return this.page.mainFrame().locator('body').innerText({ timeout: this.timeoutMs }).catch(() => '');
+    return pageBody(this.page).innerText({ timeout: this.timeoutMs }).catch(() => '');
   }
 
   async waitNavigation(timeoutMs: number): Promise<boolean> {

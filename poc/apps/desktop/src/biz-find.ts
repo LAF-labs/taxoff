@@ -71,6 +71,7 @@ export class BizFind {
           } else if (e.type === 'end') resolve(capped ? { status: 'stopped', code: 'find.timeout' } : e);
         });
       });
+      if (this.#stopped) return out({ result: 'stopped' });
       await o.rpc('run.startFind', { runId, certName });
       const e = await ended;
       if (this.#stopped) return out({ result: 'stopped' });

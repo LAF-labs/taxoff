@@ -376,7 +376,7 @@ export class RunService extends EventEmitter {
   }
 
   startCert(p: CertStartParams): { runId: string; intentId: string } {
-    if (this.active) throw new RunEnd('failed', 'busy');
+    if (this.active || this.reverifying) throw new RunEnd('failed', 'busy');
     if (this.engine !== 'ir') throw new RunEnd('failed', 'package.not_loaded');
     if (typeof p?.runId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(p.runId)) throw new RunEnd('failed', 'bad_run_id');
     if (typeof p.playbookId !== 'string' || !/^[a-z0-9_.]{1,80}$/.test(p.playbookId)) throw new RunEnd('failed', 'package.not_loaded');
@@ -1598,6 +1598,7 @@ export class RunService extends EventEmitter {
 
   private async reverifyToday(again: boolean): Promise<ReverifyResult> {
     const none = { checked: 0, committed: 0, notCommitted: 0, unknown: 0, skipped: 0 };
+    if (this.prewarming) await this.prewarming;
     if (this.active || this.reverifying) return { ok: false, code: 'busy', ...none };
     if (this.engine !== 'ir') return { ok: false, code: 'reverify.unsupported', ...none };
     const page = this.d.currentPage?.() ?? null;
@@ -1712,7 +1713,7 @@ export class RunService extends EventEmitter {
   prewarm(o: { force?: boolean } = {}): Promise<{ result: string }> {
     const done = (result: string) => Promise.resolve({ result });
     if (this.engine !== 'ir' || this.d.portal.kind !== 'hometax') return done('unsupported');
-    if (this.active || this.prewarming) return done('busy');
+    if (this.active || this.prewarming || this.reverifying) return done('busy');
     const page = this.d.openPage?.() ?? null;
     if (!page || page.isClosed()) return done('no_page');
     let files: IrPackage['pkg']['files'];

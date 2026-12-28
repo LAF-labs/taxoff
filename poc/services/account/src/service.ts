@@ -589,7 +589,7 @@ export class AccountService {
     if (until !== null) {
       await this.db.run('INSERT INTO consents (account_id, version, at) VALUES ($1, $2, $3) ON CONFLICT (account_id, version) DO NOTHING', [sub.account_id, TERMS_VERSION, now]);
       this.d.onEvent?.(`account.billing_key_issued_trial.${b.mode}`);
-      if (ent!.state === 'paid') return this.subscribedPage(nonce);
+      if (ent!.state === 'paid') return { status: 200, html: this.resultPage('카드를 등록했어요', `${kstDateLabel(until).slice(6)}부터 매월 ${PLAN.amountKrw.toLocaleString('ko-KR')}원이 결제돼요.`, nonce) };
       return { status: 200, html: this.resultPage('카드를 등록했어요', `무료 체험은 그대로 이어져요. ${kstDateLabel(until)}부터 매월 ${PLAN.amountKrw.toLocaleString('ko-KR')}원이 자동 결제돼요. 그 전에 해지하면 결제되지 않아요.`, nonce) };
     }
     await this.db.run('INSERT INTO consents (account_id, version, at) SELECT account_id, $2, $3 FROM subscriptions WHERE pg_customer_ref = $1 ON CONFLICT (account_id, version) DO NOTHING', [customerKey, TERMS_VERSION, now]);
@@ -756,7 +756,7 @@ export class AccountService {
     if (await this.chargeOpen(q, id)) return false;
     if (s && s.renew_at !== null && (s.status === 'active' || s.status === 'past_due' || (s.status === 'pending' && s.billing_key_sealed))) {
       const renew = Number(s.renew_at);
-      const pushed = a.promo_until !== null && renew === Number(a.promo_until) + 1;
+      const pushed = a.promo_until !== null && [0, 1].includes(renew - Number(a.promo_until));
       const owed = pushed ? Math.max(trialEnd(Number(a.created_at)), s.last_paid_at === null ? 0 : addMonthKst(Number(s.last_paid_at))) : renew;
       await q.run("UPDATE subscriptions SET status = 'active', renew_at = $2, charge_attempts = 0, next_charge_at = NULL WHERE account_id = $1", [id, Math.max(owed, until + 1)]);
     }

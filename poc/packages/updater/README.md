@@ -70,6 +70,7 @@ main(데스크톱 트랙)이 이 순서로 부른다. 모두 `app.isPackaged`일
 | `update.transparency_unverified` | 로그 포함 증명·미러 확인 못 함 | 아니오 |
 | `update.feed_mismatch` | electron-updater가 읽은 latest.yml ≠ 검증한 매니페스트 | 예 |
 | `update.size_mismatch` / `update.digest_mismatch` | 받은 설치본 크기 / sha512 불일치 | 아니오 / 예 |
+| `update.file_unreadable` | 받은 설치본을 읽지 못함(지워짐·잠김) | 아니오 |
 
 ## 클라우드에 제안하는 계약 변경(팀장 경유)
 

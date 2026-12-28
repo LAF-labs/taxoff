@@ -105,11 +105,7 @@ jobs:
         run: pnpm build
       - name: 단위 시험
         run: |
-          test_log="$RUNNER_TEMP/linux-unit-test.log"
-          test_status=0
-          SAX_MEASURE_DIR="$RUNNER_TEMP/ci-out/measure" xvfb-run -a pnpm test > "$test_log" 2>&1 || test_status=$?
-          cat "$test_log"
-          exit "$test_status"
+          SAX_MEASURE_DIR="$RUNNER_TEMP/ci-out/measure" xvfb-run -a pnpm test 2>&1
 
   lint:
     name: 린트

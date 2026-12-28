@@ -230,8 +230,9 @@ export async function boardOf(w: AgentWiring): Promise<BoardFacts> {
   };
 }
 
-function retry(w: AgentWiring, runId: string): { runId: string } | 'not_redoable' | 'setup' {
+function retry(w: AgentWiring, runId: string): { runId: string; open: boolean } | 'not_redoable' | 'setup' {
   if (w.setupMissing()) return 'setup';
+  const before = new Set(w.runs.list().map((r) => r.id));
   let run: RunView;
   try {
     run = w.runs.redraft!(runId);
@@ -239,8 +240,9 @@ function retry(w: AgentWiring, runId: string): { runId: string } | 'not_redoable
     if ((e as Error).message === 'not_redoable' || (e as Error).message === 'no_counterparty') return 'not_redoable';
     throw e;
   }
-  w.onCreated(run);
-  return { runId: run.id };
+  const open = before.has(run.id);
+  if (!open) w.onCreated(run);
+  return { runId: run.id, open };
 }
 
 function inboxOf(inbox: NonNullable<MainBoardFacts['inbox']>, known: ReadonlySet<string>): NonNullable<BoardFacts['inbox']> {

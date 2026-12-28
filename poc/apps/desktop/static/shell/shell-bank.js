@@ -255,6 +255,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     }
     rerender();
   }
+  const openSide = (k) => Object.assign(s, { side: k, cp: null, sel: null, detail: null, form: null, filter: 'open', day: null });
   async function commitStatement() {
     if (!s.previewAccount) {
       s.formErr = { where: 'import', text: '어느 계좌의 거래내역인지 골라 주세요.' };
@@ -266,6 +267,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     try {
       const r = await call('bank.commitStatement', { token: s.preview.token, accountId: s.previewAccount, columns: s.cols });
       s.preview = null;
+      openSide('recv');
       s.tab = 'unpaid';
       s.view = 'list';
       s.filter = r.match.review || r.match.unknown ? 'review' : 'open';
@@ -279,12 +281,16 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     }
     await refresh();
   }
+  const importedText = (r) => {
+    const already = r.merged + r.purchase - r.purchaseCreated;
+    return [`새로 ${r.created + r.purchaseCreated}건을 더했어요`, already ? `${already}건은 이미 있었어요` : null].filter(Boolean).join('. ');
+  };
   async function pickInvoices() {
     try {
       const r = await call('bank.pickInvoices');
       if (!r) return;
       if (!r.ok) tell('발급 목록 칸(작성일자/승인번호/합계금액)을 찾지 못했어요. 홈택스 [내려받기] 파일인지 확인해 주세요.', { bad: true });
-      else tell(`세금계산서 ${r.rows}건을 읽었어요.`, { extra: [`새로 ${r.created}건을 더했어요`, r.merged ? `${r.merged}건은 이미 있었어요` : null, r.purchase ? `매입 ${r.purchase}건은 아직 받지 않아요` : null].filter(Boolean).join('. ') });
+      else tell(`세금계산서 ${r.rows}건을 읽었어요.`, { extra: importedText(r) });
     } catch (e) {
       fail(e);
     }
@@ -359,7 +365,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
   }
 
   function head() {
-    const pickSide = (k) => ((s.side = k), (s.cp = null), (s.sel = null), (s.detail = null), (s.form = null), (s.filter = 'open'), (s.day = null), rerender());
+    const pickSide = (k) => (openSide(k), rerender());
     return pageTabs([['recv', '받을 돈'], ['pay', '낼 돈']], s.side, pickSide, ...(s.data && s.tab === 'unpaid' && !nothingYet() ? [...sourceActs(), viewSwitch()] : []));
   }
 

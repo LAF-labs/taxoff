@@ -119,8 +119,8 @@
   };
 
   const TABS = [['', '대시보드'], ['members?all', '회원'], ['payments', '결제'], ['log', '기록']];
-  const frame = (tab, ...kids) =>
-    app.replaceChildren(
+  const frame = (mine, tab, ...kids) =>
+    mine === turn && app.replaceChildren(
       h('header', { class: 'top' }, h('strong', {}, '택스오프'), ...TABS.map(([to, text]) => h('a', { href: `#${to}`, 'aria-current': to.split('?')[0] === tab ? 'page' : null }, text)), h('span', { class: 'me' }, sessionStorage.getItem(NAME) ?? ''), h('button', { type: 'button', onclick: () => call('/logout').then(signedOut, signedOut) }, '나가기')),
       h('main', { class: tab === 'payments' ? 'pay' : '' }, ...kids),
     );
@@ -149,7 +149,7 @@
     });
 
   const big = (label, value, sub, to) => h(to === undefined ? 'div' : 'a', to === undefined ? {} : { href: to }, h('span', {}, label), h('b', {}, value), h('span', {}, sub ?? ''));
-  const home = async () => {
+  const home = async (mine) => {
     const d = await call('/home');
     const max = Math.max(3, ...d.joined.map((x) => x.n));
     const bars = d.joined.map((x) => {
@@ -160,7 +160,7 @@
     const joined = d.joined.reduce((a, x) => a + x.n, 0);
     const sms = h('b', {}, '');
     const todo = (label, value, to) => h('li', {}, h('span', {}, label), h('span', {}, value, to ? h('a', { href: to }, btn('보기', 'sm', () => (location.hash = to))) : null));
-    frame('', h('h1', {}, md(Date.now())),
+    frame(mine, '', h('h1', {}, md(Date.now())),
       h('section', { class: 'nums' }, big('회원', `${d.members}명`, `체험 ${d.trial}, 끝남 ${d.ended}`, '#members?all'), big('구독', `${d.paid}명`, d.failed ? `결제 실패 ${d.failed}` : '', '#members?paid'), big('프로모션', `${d.promo}명`, '', '#members?promo'), big('이번 달 결제', won(d.month.amount), `${d.month.count}건`, '#payments')),
       h('div', { class: 'two' },
         h('section', {}, h('h2', {}, '가입 ', h('small', {}, `최근 30일 ${joined}명`)), h('div', { class: 'bars', role: 'img', 'aria-label': `최근 30일 하루 가입자 수, 모두 ${joined}명` }, bars), h('div', { class: 'ends' }, h('span', {}, md(Date.parse(d.joined[0].day))), h('span', {}, '오늘'))),
@@ -200,7 +200,7 @@
   };
 
   let find = { q: '', state: null };
-  const members = async (id, preset) => {
+  const members = async (mine, id, preset) => {
     if (preset !== undefined) find = { q: '', state: preset === 'all' ? null : preset };
     const side = h('aside', { class: 'side' });
     const list = h('div', { class: 'list' });
@@ -228,7 +228,7 @@
       );
     };
     const [m] = await Promise.all([id ? call(`/member/${id}`) : null, load(0)]);
-    frame('members', h('div', { class: 'bar' }, h('h1', {}, '회원'), h('form', { onsubmit: (e) => (e.preventDefault(), (find = { q: q.value, state: null }), go()) }, q), btn('회원 추가', 'pri', add)), chips, split);
+    frame(mine, 'members', h('div', { class: 'bar' }, h('h1', {}, '회원'), h('form', { onsubmit: (e) => (e.preventDefault(), (find = { q: q.value, state: null }), go()) }, q), btn('회원 추가', 'pri', add)), chips, split);
     if (!m) return;
     const kv = (k, v) => h('div', {}, h('dt', {}, k), h('dd', {}, v));
     const act = (path, body) => call(`/member/${id}${path}`, body);
@@ -263,11 +263,11 @@
     s.append(p);
     return s;
   };
-  const payments = async (month = today().slice(0, 7)) => {
+  const payments = async (mine, month = today().slice(0, 7)) => {
     const d = await call('/payments', { month });
     const [y, m] = month.split('-').map(Number);
     const go = (n) => () => (location.hash = `payments/${new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7)}`);
-    frame('payments',
+    frame(mine, 'payments',
       h('div', { class: 'bar' }, btn(arrow('M10 3 5 8l5 5'), 'round', go(-1), { 'aria-label': '지난달' }), h('h1', {}, `${String(y) === today().slice(0, 4) ? '' : `${y}년 `}${m}월`), btn(arrow('m6 3 5 5-5 5'), 'round', go(1), { 'aria-label': '다음 달', disabled: month >= today().slice(0, 7) }), d.test ? h('span', { class: 'att' }, '시험 결제') : null),
       h('section', { class: 'nums' }, big('결제', won(d.paid), `${d.count}건`), big('환불', won(d.refunded), `${d.refundCount}건`), big('남은 금액', won(d.paid - d.refunded))),
       d.rows.length
@@ -279,7 +279,7 @@
     const v = r.val;
     return { login: '로그인', refund: `환불 ${won(v ?? 0)}`, refund_failed: `환불 실패 ${won(v ?? 0)}`, promo: `프로모션 ${md(v ?? 0)}까지`, cancel: '구독 해지', delete: '삭제', restore: '되돌리기', add: '회원 추가', name: '이름 바꾸기' }[r.act];
   };
-  const log = async () => {
+  const log = async (mine) => {
     let rows = [];
     const box = h('div');
     const load = async () => {
@@ -288,7 +288,7 @@
       box.replaceChildren(table([['언제'], ['누가'], ['회원'], ['한 일']], rows.map((r) => h('tr', {}, h('td', {}, time(r.at)), h('td', {}, r.by), h('td', {}, r.member ?? ''), h('td', {}, did(r))))), ...(d.more ? [btn('더 보기', 'more', load)] : []));
     };
     await load();
-    frame('log', h('h1', {}, '기록'), box);
+    frame(mine, 'log', h('h1', {}, '기록'), box);
   };
 
   let turn = 0;
@@ -300,14 +300,14 @@
     const [path, preset] = location.hash.slice(1).split('?');
     const [tab, arg] = path.split('/');
     try {
-      if (tab === 'members') await members(arg, preset);
-      else if (tab === 'payments') await payments(arg);
-      else if (tab === 'log') await log();
-      else await home();
+      if (tab === 'members') await members(mine, arg, preset);
+      else if (tab === 'payments') await payments(mine, arg);
+      else if (tab === 'log') await log(mine);
+      else await home(mine);
       if (preset && mine === turn) history.replaceState(null, '', `#${path}`);
     } catch (x) {
       if (x.status === 401) signedOut();
-      else frame(tab, none(x.status === 404 ? '없는 회원이에요' : say(x)), btn('다시', 'more', route));
+      else frame(mine, tab, none(x.status === 404 ? '없는 회원이에요' : say(x)), btn('다시', 'more', route));
     }
   };
   addEventListener('hashchange', route);
