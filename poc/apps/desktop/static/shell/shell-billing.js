@@ -72,7 +72,11 @@ export function createBilling(ctx) {
   const subscribeOnce = (e) => void ((e.detail < 2 || !s.paying) && subscribe());
   window.addEventListener('focus', () => s.paying && void load());
   const cancel = () => act('billing.cancel', (r) => (r?.subscription?.renewAt && r.entitlement?.state === 'paid' ? `해지했어요. ${day(r.subscription.renewAt)}까지 쓸 수 있고 더 결제되지 않아요. 확인 메일을 보냈어요.` : '해지했어요. 더 결제되지 않아요. 확인 메일을 보냈어요.'));
-  const refund = () => act('billing.refund', (r) => `${won(r.refundedKrw)}을 환불 요청했어요. 카드사에 따라 3~7일 걸려요. 접수 메일을 보냈어요.`);
+  const refund = () => act('billing.refund', (r) => (r.subscription?.refund?.state === 'refunding' ? null : `${won(r.refundedKrw)}을 환불 요청했어요. 카드사에 따라 3~7일 걸려요. 접수 메일을 보냈어요.`));
+  const askRefund = async () => {
+    await load();
+    if (s.view && !s.err && !s.confirm) set({ confirm: 'refund', msg: null });
+  };
 
   function status(v) {
     const e = v.entitlement;
@@ -99,7 +103,7 @@ export function createBilling(ctx) {
     if (!live) out.push(btn(sub?.status === 'canceled' && v.entitlement.state === 'paid' ? '다시 구독하기' : '구독하기', subscribeOnce, 'sx-btn-primary', { disabled: s.busy, 'data-billing': 'subscribe' }));
     if (sub?.status === 'past_due') out.push(btn('다른 카드로 등록', subscribeOnce, 'sx-btn-primary', { disabled: s.busy, 'data-billing': 'subscribe' }));
     if (live) out.push(btn('해지', () => set({ confirm: 'cancel', msg: null }), 'sx-btn-quiet', { 'data-billing': 'cancel' }));
-    if (sub?.refund) out.push(btn(`청약철회(${day(sub.refund.refundableUntil)}까지)`, () => set({ confirm: 'refund', msg: null }), 'sx-btn-quiet', { 'data-billing': 'refund' }));
+    if (sub?.refund) out.push(btn(`청약철회(${day(sub.refund.refundableUntil)}까지)`, () => void askRefund(), 'sx-btn-quiet', { 'data-billing': 'refund' }));
     return h('div', { class: 'sx-actions' }, out);
   }
 
@@ -120,14 +124,17 @@ export function createBilling(ctx) {
 
   function view() {
     const v = s.view;
+    const refund = v?.subscription?.refund?.state;
+    const msg = s.msg ?? (refund === 'refunding' ? '환불을 확인하고 있어요.' : null);
+    const err = s.err ?? (refund === 'refused' ? 'account.refund_failed' : null);
     const body = !v
       ? setGroup(setHead('구독'), h('article', { class: 'sx-card', 'data-billing': s.loading ? 'loading' : 'empty' }, h('p', { class: 'sx-body-sm is-muted' }, s.loading ? '불러오는 중이에요' : '구독 상태를 불러오지 못했어요.'), s.loading ? null : h('div', { class: 'sx-actions' }, RELOGIN.has(s.err) ? btn('다시 로그인', ctx.relogin, 'sx-btn-primary', { 'data-act': 'billing-relogin' }) : btn('다시 시도', () => void load(), ''))))
       : setGroup(setHead('구독'), h('article', { class: 'sx-card', 'data-billing': 'card' }, status(v), actions(v)));
     return [
       body,
       s.usage ? usageCard(s.usage) : null,
-      s.msg ? h('p', { class: 'sx-body-sm', role: 'status', 'data-billing-msg': '' }, s.msg) : null,
-      s.err ? h('p', { class: 'sx-note is-attention', role: 'alert', 'data-billing-err': s.err }, billingErrText(s.err)) : null,
+      msg ? h('p', { class: 'sx-body-sm', role: 'status', 'data-billing-msg': '' }, msg) : null,
+      err ? h('p', { class: 'sx-note is-attention', role: 'alert', 'data-billing-err': err }, billingErrText(err)) : null,
     ];
   }
   return { load, reset, view };
