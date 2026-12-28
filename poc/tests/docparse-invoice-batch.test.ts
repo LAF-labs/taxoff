@@ -436,3 +436,27 @@ describe('여러 건 발급 표 읽기(ADR-059)', () => {
     assert.ok(big.warnings.includes('sheet_truncated'));
   });
 });
+
+describe('시트가 여럿인 엑셀 파일', () => {
+  const head = ['거래처', '품목', '금액'];
+  const oct = { name: '10월', rows: [head, ['가온', '컵', 1_000_000]] };
+  const nov = { name: '11월', rows: [head, ['가온', '컵', 900_000]] };
+  const cover = { name: '표지', rows: [['월별 매출'], ['작성', '김대리']] };
+  const bare = (x: typeof oct) => ({ name: x.name, rows: [...x.rows.slice(1), ['나래', '컵', 50_000]] });
+  const [right, ask] = [[[900_000, 0]], [[1_000_000, 1]]];
+  const cases: Array<[why: string, sheets: Array<typeof oct & { hidden?: boolean }>, activeTab: number | undefined, want: number[][]]> = [
+    ['저장할 때 열려 있던 시트를 읽는다', [oct, nov], 1, right],
+    ['열려 있던 시트에 열이 적어도 그 시트를 읽는다', [{ name: '매입', rows: [[...head, '비고'], ['다온', '원단', 1_000_000, '']] }, nov], 1, right],
+    ['열려 있던 시트를 모르면 묻는다', [oct, nov], undefined, ask],
+    ['열려 있던 표지 말고 표가 둘이면 묻는다', [cover, oct, nov], 0, ask],
+    ['열려 있던 표지 말고 표가 하나면 그 표를 읽는다', [cover, nov], 0, right],
+    ['빈 시트는 표가 아니다', [{ name: 'Sheet1', rows: [] }, nov], undefined, right],
+    ['숨긴 시트는 표가 아니다', [{ ...oct, hidden: true }, nov], undefined, right],
+    ['머리글이 없어도 열려 있던 시트를 읽는다', [bare(oct), bare(nov)], 1, [[900_000, 0], [50_000, 0]]],
+    ['머리글이 없고 열려 있던 시트를 모르면 묻는다', [bare(oct), bare(nov)], undefined, [[1_000_000, 1], [50_000, 1]]],
+  ];
+  for (const [why, sheets, activeTab, want] of cases) it(why, async () => {
+    const p = parseInvoiceBatch(await readSheetBytes(await writeXlsx(sheets, [], { activeTab })), { today: TODAY });
+    assert.deepEqual(p.rows.map((r) => [r.supply, r.issues.length]), want);
+  });
+});

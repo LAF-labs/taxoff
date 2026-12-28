@@ -4,6 +4,7 @@ export type Cell = string | number | boolean | null;
 export interface SheetTable {
   name: string;
   hidden: boolean;
+  active?: boolean;
   rows: Cell[][];
   hiddenRows: number;
   /** 쉼표로 나눈 글에만 있다. 줄마다 끝의 빈 칸까지 센 칸 수. 따옴표 없이 쓴 "1,500,000"은 세 칸으로 갈라져 있다 */
