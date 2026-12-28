@@ -66,13 +66,17 @@ function typedBizNo(text) {
 }
 const ownBizNo = (row) => row.saidBizNo ?? row.fileBizNo;
 
-/** 거래처 목록과 맞춘다: 거래처 칸에 친 번호, 파일 번호(이름을 다른 거래처로 고치지 않았으면) → 같은 이름 한 곳 → 여럿이면 확인 */
+/** 거래처 목록과 맞춘다: 거래처 칸에 친 번호, 파일 번호(이름을 다른 거래처로 고치지 않았으면) → 같은 이름 한 곳 → 여럿이면 확인. 번호와 이름이 목록의 다른 거래처를 가리켜도 확인 */
 export function matchParty(row, cps) {
   if (row.nameBeforeWrongNo != null) return { bizNo: null, cpId: null, issue: 'bizno_invalid' };
   const own = ownBizNo(row);
-  if (own && !row.renamed) return { bizNo: own, cpId: cps.find((c) => c.bizNo === own)?.id ?? null, issue: null };
-  if (!nameKey(row.name)) return { bizNo: null, cpId: null, issue: 'party_missing' };
   const hits = partiesNamed(row.name, cps);
+  if (own && !row.renamed) {
+    const cp = cps.find((c) => c.bizNo === own);
+    if (cp && hits.length && !hits.some((c) => c.bizNo === own)) return { bizNo: null, cpId: null, issue: 'bizno_invalid' };
+    return { bizNo: own, cpId: cp?.id ?? null, issue: null };
+  }
+  if (!nameKey(row.name)) return { bizNo: null, cpId: null, issue: 'party_missing' };
   if (hits.length === 1) return { bizNo: hits[0].bizNo || null, cpId: hits[0].id, issue: hits[0].bizNo ? null : 'bizno_missing' };
   if (hits.length > 1) return { bizNo: null, cpId: null, issue: 'cp_ambiguous' };
   return { bizNo: null, cpId: null, issue: 'bizno_missing' };
@@ -136,7 +140,7 @@ export function reviveBatch(saved, cps, today) {
   return { ...saved, today, rows: [...saved.rows.filter((r) => r.flagged), ...saved.rows.filter((r) => !r.flagged)], rev: 0 };
 }
 
-/** 칸 하나를 고친다. 거래처 칸에 사업자번호를 치면 그 번호의 거래처로 바꾼다. 이름을 거래처 목록에 하나뿐인 이름으로 고치면 그 거래처로 바꾸고, 아니면 줄의 번호를 그대로 둔다. 공급가액을 고치면 부가세가 따라 바뀐다(따로 고친 뒤에는 그대로). 확인할 것이 다 풀리면 체크가 저절로 켜진다. */
+/** 칸 하나를 고친다. 거래처 칸에 사업자번호를 치면 그 번호의 거래처로 바꾼다. 이름을 거래처 목록에 있는 이름으로 고치면 그 거래처로 바꾸고, 그 이름이 여럿인데 줄의 번호가 그중에 없으면 묻는다. 목록에 없는 이름으로 고치면, 줄의 번호가 목록에 있는 거래처의 것일 때는 묻고 아니면 번호를 그대로 둔다. 공급가액을 고치면 부가세가 따라 바뀐다(따로 고친 뒤에는 그대로). 확인할 것이 다 풀리면 체크가 저절로 켜진다. */
 export function editRow(batch, row, field, value, cps) {
   if ((typeof value === 'string' ? value.trim() : value) === row[field]) return;
   for (const c of CLEARS[field] ?? []) row.fileIssues = row.fileIssues.filter((x) => x !== c);
@@ -149,10 +153,11 @@ export function editRow(batch, row, field, value, cps) {
       Object.assign(row, { saidBizNo: typed.no, saidName: row.name, renamed: false });
     } else {
       row.name = String(value).trim();
-      const to = matchParty({ name: row.name }, cps).bizNo;
+      const named = partiesNamed(row.name, cps);
       const first = row.saidName ?? row.fileName;
       const asFirst = nameKey(row.name) === nameKey(first) && formsOf(row.name) === formsOf(first);
-      row.renamed = !asFirst && (to ? to !== ownBizNo(row) : row.renamed);
+      const isOwn = (c) => c.bizNo === ownBizNo(row);
+      row.renamed = !asFirst && (named.length ? !named.some(isOwn) : row.renamed || cps.some(isOwn));
     }
   } else if (field === 'item') {
     row.item = String(value).trim();

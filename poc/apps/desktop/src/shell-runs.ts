@@ -35,6 +35,7 @@ export const STEP_NOW: Readonly<Record<RunView['doc'], readonly (string | null)[
   'H-01': [null, '세금계산서 화면 여는 중', '홈택스에 넣는 중', '넣은 값 확인 중', '승인 기다리는 중', null, VERIFY_NOW],
   cert: [null, '신청 화면 여는 중', '신청 내용 넣는 중', '넣은 값 확인 중', '승인 기다리는 중', '발급 신청 중', '발급 확인 중'],
 };
+const freshOf = (card: AmendCard, src: AmendSource): AmendCard => amendCardFresh(card, card.originals.map((o) => (o.approvalNo === src.approvalNo ? src : o)));
 const stepsOf = (r: Pick<RunView, 'doc' | 'cert'>) => STEP_LABELS[r.doc].map((label) => ({ label: portalText(r, label), state: 'todo' as StepState }));
 export const portalText = (r: Pick<RunView, 'cert'> | undefined, text: string): string => (r?.cert && r.cert.portal !== 'hometax' ? text.replaceAll(PORTAL_NAME.hometax, PORTAL_NAME[r.cert.portal]) : text);
 
@@ -82,7 +83,8 @@ export function handoffTurn(phase: Phase, code: string | undefined, auth?: strin
   const byCode = code ? HANDOFF_BY_CODE[code] : undefined;
   if (byCode && RESUME_ONLY.has(code!)) return { kind: 'login', ...byCode };
   if (phase === 'sign') return { kind: 'sign', ...(code === 'human.ttl_expired' ? HANDOFF_SIGN_TTL : HANDOFF_SIGN), ...(signFor(auth) ? { text: signFor(auth)!.text } : {}) };
-  if (byCode) return { kind: phase === 'login' ? 'login' : 'other', ...byCode };
+  if (byCode && phase === 'login') return { kind: 'login', ...byCode, ...(byCode.note.includes('[다 했어요]') ? { note: HANDOFF_LOGIN.note } : {}) };
+  if (byCode) return { kind: 'other', ...byCode };
   if (phase === 'login') return { kind: 'login', ...HANDOFF_LOGIN };
   return { kind: 'other', text: `'${labels[PHASES.indexOf(phase)] ?? ''}'는 홈택스 창에서 직접 해 주세요`, note: code && NOTE[code] && !/아무것도 발급하지 않았어요/.test(NOTE[code]!) ? NOTE[code]! : HANDOFF_HINT };
 }
@@ -679,7 +681,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
   openAmend(src: AmendSource): RunView {
     const open = [...this.runs.values()].find((x) => x.status === 'draft' && x.amend && amendOriginal(x.amend)?.approvalNo === src.approvalNo);
     if (!open) return this.amendDraft(amendCardOf(src, dayOffset(0)));
-    open.amend = amendCardFresh(open.amend!, open.amend!.originals.map((o) => (o.approvalNo === src.approvalNo ? src : o)));
+    open.amend = freshOf(open.amend!, src);
     this.syncAmend(open);
     return open;
   }
@@ -1335,7 +1337,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     this.markDate(r);
   }
 
-  redraft(id: string): RunView {
+  redraft(id: string, src?: AmendSource | null): RunView {
     // 같은 카드의 [다시 준비]를 또 눌러도 새 카드를 쌓지 않는다. 이어서 만든 마지막 카드가 아직 시작 전이거나 도는 중이거나 발급했거나 발급했을 수 있으면 그 카드를 돌려준다.
     const next = this.latest(id);
     if (next && (next.status === 'draft' || this.isActive(next.id) || (!next.cert && (next.status === 'done' || (next.status === 'attention' && !next.redo))))) return next;
@@ -1343,7 +1345,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     if (r?.certEnd && !(r.certEnd.kind === 'missing' && r.certEnd.again)) throw new Error('not_redoable');
     if (r?.cert && (r.status === 'done' || ((r.status === 'attention' || r.status === 'stopped') && !r.inDoubt))) return this.markRestarted(r, this.createCertDraft(r.cert.code, r.cert.inputs));
     if (!r || !r.redo || !(r.status === 'attention' || r.status === 'stopped')) throw new Error('not_redoable');
-    if (r.amend) return this.markRestarted(r, this.amendAgain(r.amend));
+    if (r.amend) return this.markRestarted(r, this.amendAgain(src ? freshOf(r.amend, src) : r.amend));
     const cp = this.src.counterparties().find((c) => c.id === r.counterparty.id);
     if (!cp) throw new Error('no_counterparty');
     const d = this.createDraft(cp, r.amount, r.vatGuessed ? null : r.vat, r.itemGuessed ? null : r.item, draftExtraOf(r));

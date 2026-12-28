@@ -248,6 +248,7 @@ export function amendPlan(o: AmendOriginal, what: AmendWhat, v: AmendValues, tod
     }
     case 'duplicate':
       sheets = [neg(orig, o.issueDate)];
+      if (cur.supply !== orig.supply || cur.tax !== orig.tax) add('already_replaced');
       break;
     case 'deal_cancelled':
       sheets = [neg(cur, date)];

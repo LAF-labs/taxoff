@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { describe, it } from 'node:test';
-import { amendCardNew, amendCardSay, amendCardUpdate, amendDay, saysMany, saysWhy, type AmendSaid, type AmendSource } from '@sax/chat-core';
+import { amendCardNew, amendCardPlan, amendCardSay, amendCardToday, amendCardUpdate, amendDay, amendStart, saysMany, saysWhy, type AmendSaid, type AmendSource } from '@sax/chat-core';
 import { buildGateRequest, type GateRequest } from '@sax/engine/gate';
 import { pendingWork, resumePlan, RunResumeStore } from '../apps/desktop/src/run-resume.ts';
 import { dayOffset, type Counterparty, type RunView } from '../apps/desktop/src/shell-model.ts';
@@ -156,6 +156,16 @@ describe('말로 고치고 취소하기', () => {
     assert.deepEqual([c.what, c.values!.supply, c.values!.tax, c.view.ready], ['amount_changed', 0, 0, true]);
   });
 
+  it('금액을 이미 줄인 계산서의 전부 취소가 폰이나 저장해 둔 카드에서 와도 남은 금액만 뺀다', () => {
+    const less = src(1, 100, { adjusted: { supply: -50, tax: -5 } });
+    for (const [what, date] of [['duplicate', dayOffset(0)], ['deal_cancelled', dayOffset(-1)]] as const) {
+      const values = amendStart(less, what, dayOffset(0), { issueDate: dayOffset(-1) });
+      const phone = make().runs.createAmendFrom(less, what, values);
+      const saved = amendCardToday({ ...phone.amend!, what, values }, dayOffset(0));
+      for (const c of [phone.amend!, saved]) assert.deepEqual([c.what, amendCardPlan(c)!.main.total, c.values!.issueDate, c.view.ready], ['amount_changed', -55, date, true], what);
+    }
+  });
+
   it('분명한 말만 사유로 읽는다', () => {
     for (const [line, what] of [
       ['A상사 거래가 취소됐어', 'deal_cancelled'], ['계약 해지됐으니까 취소해줘', 'deal_cancelled'], ['두 번 발급했어 하나 취소해줘', 'duplicate'], ['물건 반품됐어', 'returned'],
@@ -214,8 +224,22 @@ describe('말로 고치고 취소하기', () => {
     runs.updateAmend(card.id, { set: true });
     const now = runs.sayAmend([src(1, 100, { cancelled: true }), src(2), src(3)], {})!.amend!;
     assert.deepEqual([now.view.stage, now.view.which.map((w) => [w.tag, w.off, w.on])], ['which', [['취소됨', true, false], [null, false, false], [null, false, false]]]);
+    const zeroed = runs.sayAmend([src(1, 100, { cancelled: true }), src(2, 100, { adjusted: { supply: -100, tax: -10 } }), src(3, 100, { adjusted: { supply: -50, tax: -5 } })], {})!.amend!;
+    assert.deepEqual(zeroed.view.which.map((w) => [w.tag, w.off]), [['취소됨', true], ['취소됨', true], ['55원 줄임', false]]);
     const own = runs.openAmend(src(2));
     runs.updateAmend(own.id, { what: 'amount_changed' });
     assert.equal(runs.openAmend(src(2, 100, { adjusted: { supply: -50, tax: -5 } })).amend!.view.stage, 'which');
+  });
+
+  it('홈택스에서 직접 줄인 계산서라 멈춘 취소 카드는 [다시 준비]를 누르면 새 상태로 다시 고른다', async () => {
+    for (const [now, want] of [[src(1), ['values', 'deal_cancelled', -110]], [src(1, 100, { adjusted: { supply: -50, tax: -5 } }), ['which', null, 0]]] as const) {
+      const { host, runs } = make();
+      const card = runs.openAmend(src(1));
+      runs.updateAmend(card.id, { what: 'deal_cancelled' });
+      await runs.prepare(card.id);
+      ended(host, card, 'failed', 'assert.original_mismatch');
+      const again = runs.redraft(card.id, now);
+      assert.deepEqual([again.amend!.view.stage, again.amend!.what, again.total], want);
+    }
   });
 });

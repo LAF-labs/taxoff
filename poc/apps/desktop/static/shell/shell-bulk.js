@@ -189,6 +189,7 @@ export function createBulk(ctx) {
     keep(batch);
   }
   function cardFor(b) {
+    b.cps = ctx.cps();
     st.batches.set(b.id, b);
     b.cardEl = h('div', { class: 'sx-app bk-wrap', 'data-bulk': b.id });
     paintCard(b);
@@ -306,8 +307,17 @@ export function createBulk(ctx) {
     b.cardEl.replaceChildren(h('article', { class: 'sx-card bk-card', 'data-bulk-card': all.length <= CARD_ROWS ? 'rows' : 'summary' }, ...kids));
   }
 
+  function asOfNow(b) {
+    const cps = ctx.cps();
+    if (b.today === ctx.today() && b.cps === cps) return;
+    Object.assign(b, reviveBatch(b, cps, ctx.today()), { cps });
+    paintCard(b);
+    keep(b);
+  }
+
   // 승인 카드(결정 5): 단추는 [승인하고 발급] [자세히 보기] [중지]
   function askApproval(b) {
+    asOfNow(b);
     const s = summary(b);
     if (!s.ready) return ctx.toast('발급할 건이 없어요');
     withdraw(b);
@@ -348,10 +358,13 @@ export function createBulk(ctx) {
     b.digest = null;
   }
   async function approve(b) {
+    asOfNow(b);
     if (b.digest !== batchDigest(b)) {
+      closeModal();
       withdraw(b);
       askApproval(b);
-      return ctx.toast('값이 바뀌어 승인 카드를 다시 띄웠어요');
+      if (b.approvalEl) ctx.toast('값이 바뀌어 승인 카드를 다시 띄웠어요');
+      return;
     }
     if (b.starting) return;
     closeModal();
@@ -402,6 +415,7 @@ export function createBulk(ctx) {
 
   // 모달 공통: scrim + 가운데 면, 닫기 단추와 바깥 누르기와 Esc(shell.js dismissModal)
   function openList(b, filter) {
+    asOfNow(b);
     withdraw(b);
     st.modal = { kind: 'list', b, filter, q: '' };
     st.modalEl = editModal(st.modal);

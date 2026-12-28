@@ -286,7 +286,7 @@ export function isDraftAmount(lines: readonly string[], token: string, asked: Ag
   if (saysChange(lines, token) && !sumsUp(lines.at(-1)!, line, token, card)) return false;
   const [before, after] = [line.slice(0, at), line.slice(at + token.length)];
   if (asked === 'amount') return !PART_BEFORE.test(before) && !saysOtherCard(lines, token, asked, card);
-  if (picksCard(before, card) === false || saysOtherCard(lines, token, asked, card)) return false;
+  if (picksCard(before, card) === false || saysOtherCard(lines, token, asked, card) || ordersOwn(line, HAS_NAME.test(line))) return false;
   const field = FIELD_AFTER.exec(after);
   return before.length <= LINE_MAX && after.length <= LINE_MAX && (TOTAL_BEFORE.test(before) || TOTAL_BEFORE.test(withoutFields(before)) || (SUM_BEFORE.test(before) && TO.test(after)) || (/^\[AMT_\d+\]원?에서 $/u.test(before) && TO.test(after))) && TOTAL_AFTER.test((field ? after.slice(0, field.index) : after).trimEnd());
 }
@@ -409,7 +409,8 @@ export function ordersOwn(line: string, named: boolean): boolean {
 }
 const BILL = '(?:(?:(?:전자)?세금)?계산서(?:를)? ?)?';
 const PLAIN_ORDER = new RegExp(String.raw`^\[(?:NAME|BIZNO)_\d+\] ?(?:에|에게|한테|앞으로)? ?${BILL}(?:# ?)?(?:부가세 ?(?:포함|별도) )?\[AMT_\d+\]원?(?:짜리)?(?:으로|로)? ?(?:부가세 ?(?:포함|별도)(?:으로|로|해서)? ?)?${BILL}(?:(?:하나|한 ?장|좀) ?)*(?:끊어|발급해?|발행해?|만들어)(?: ?${GIVE}| ?부탁(?:해|해요|드려요|합니다)?)?$`, 'u');
-export const plainOrder = (line: string, item: string | null): boolean => PLAIN_ORDER.test((item ? plain(line).replace(item, '#') : plain(line)).replace(NAME_REFUSED, '').trim());
+const DAY_ORDERED = new RegExp(`(?<![^ ])${DAY_SAID} `, 'u');
+export const plainOrder = (line: string, item: string | null): boolean => PLAIN_ORDER.test((item ? plain(line).replace(item, '#') : plain(line)).replace(NAME_REFUSED, '').replace(DAY_ORDERED, '').trim());
 /** 이 품목을 끊어 달라는 말인가("볼펜 300원 끊어줘"). "볼펜으로 해서 끊어줘"나 "아니 볼펜"은 품목을 고치는 말이다 */
 export const ordersItem = (line: string, item: string): boolean => asksOrder(line) && !refused(line) && new RegExp(`${item.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?! ?(?:으로|로)(?![가-힣]))`, 'u').test(line);
 const DONE = /고마|감사|됐어|됐습|수고|완료/u;

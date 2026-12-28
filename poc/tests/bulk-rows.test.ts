@@ -101,13 +101,13 @@ describe('여러 건 발급 경계값(ADR-059, ADR-063)', () => {
     assert.equal(b.rows[0].on, false, '체크가 꺼진 채로 시작한다');
   });
 
-  it('목록 화면: 거래처를 목록에 있는 다른 이름으로 고치면 그 거래처로 발급하고, 모르는 이름이면 파일의 번호를 지킨다', () => {
+  it('목록 화면: 거래처를 목록에 있는 다른 이름으로 고치면 그 거래처로 발급하고, 모르는 이름이면 앞 거래처로 발급하지 않고 묻는다', () => {
     const other = SUPPLIER.bizNo;
     const cps = [{ id: 'cp1', name: '거래처1', bizNo: BUYER, item: '용역' }, { id: 'cp2', name: '거래처2', bizNo: other, item: '용역' }];
-    for (const [name, bizNo, cpId] of [['거래처2', other, 'cp2'], ['거래처1 강남점', BUYER, 'cp1']] as const) {
+    for (const [name, sent, issues] of [['거래처2', [['거래처2', other, 'cp2']], []], ['거래처1 강남점', [], ['bizno_missing']]] as const) {
       const b = makeBatch([{ key: 'r1', line: 2, name: '거래처1', bizNo: BUYER, date: TODAY, item: '용역', supply: 1000, vat: 100, taxable: true, fileIssues: [] }], cps, TODAY, 'b1');
       editRow(b, b.rows[0], 'name', name, cps);
-      assert.deepEqual(issuePayload(b).map((r: { name: string; bizNo: string; cpId: string }) => [r.name, r.bizNo, r.cpId]), [[name, bizNo, cpId]]);
+      assert.deepEqual([issuePayload(b).map((r: { name: string; bizNo: string; cpId: string }) => [r.name, r.bizNo, r.cpId]), b.rows[0].issues], [sent, issues]);
     }
     const b = makeBatch([{ key: 'r1', line: 2, name: '새거래처', bizNo: BUYER, date: TODAY, item: '용역', supply: 1000, vat: 100, taxable: true, fileIssues: [] }], cps.slice(1), TODAY, 'b1');
     for (const name of ['거래처2', '새거래처']) editRow(b, b.rows[0], 'name', name, cps.slice(1));
@@ -141,6 +141,13 @@ describe('여러 건 발급 경계값(ADR-059, ADR-063)', () => {
     assert.deepEqual(typed(['124-81-00999', '1248100998']), ['일호유통', '1248100998', null, true], '틀린 번호를 이름으로 남기지 않는다');
     assert.deepEqual(typed(['124-81-00998', '새거래처'], { name: '' }), ['새거래처', '1248100998', null, true]);
     assert.deepEqual(rowOf({ fileIssues: ['bizno_invalid'] }).rows[0].issues, ['bizno_invalid'], '번호를 잘못 적은 줄은 이름이 아니라 번호를 말한다');
+    const gaon = { name: '가온', bizNo: SUPPLIER.bizNo };
+    assert.deepEqual(typed(['일호유통'], gaon), ['일호유통', null, null, false, 'cp_ambiguous'], '이름을 고친 줄에 앞 거래처의 번호를 남기지 않는다');
+    assert.deepEqual(typed(['일호유통', '649-58-00524'], gaon), ['일호유통', '6495800524', 'cp1', true]);
+    assert.deepEqual(typed(['일호유통', '가온'], gaon), ['가온', SUPPLIER.bizNo, 'cp3', true]);
+    assert.deepEqual(typed(['일호유통'], { name: '일호유통 강남점', bizNo: BUYER }), ['일호유통', BUYER, 'cp2', true], '줄의 번호가 그중 하나면 그 번호다');
+    assert.deepEqual(typed([], { name: '가온', bizNo: BUYER }), ['가온', null, null, false, 'bizno_invalid'], '파일의 이름과 번호가 다른 거래처면 묻는다');
+    assert.deepEqual(typed(['일호유통'], { name: '가온', bizNo: BUYER }), ['일호유통', BUYER, 'cp2', true]);
   });
 
   it('목록 화면: 파일에 같은 건이 또 있는 줄은 고쳤다가 되돌리면 이유가 다시 붙고 체크가 꺼진다', () => {

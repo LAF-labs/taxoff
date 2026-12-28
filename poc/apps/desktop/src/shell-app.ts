@@ -24,7 +24,7 @@ import { osOcrText } from './paper-ocr.ts';
 import { readKeypadImage } from './keypad-ocr.ts';
 import { prepareExistingExports, writeOpenCopy } from './private-exports.ts';
 import { batchAllowed, issueLocalApproval, kstToday, verifyLocalApproval, verifyLocalAttestation, type LocalApproval } from './approval-gate.ts';
-import { amendable, amendCurrent, mdText, type AmendSource, CERT_DOCS_SHOWN, CHAT_TEXT_MAX, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, isSoleProprietor, parseKrw, splitOf, won, type CertCode, type CertDocDef, type CertPickKey } from '@sax/chat-core';
+import { amendable, amendCardOriginal, amendCurrent, mdText, type AmendSource, CERT_DOCS_SHOWN, CHAT_TEXT_MAX, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, isSoleProprietor, parseKrw, splitOf, won, type CertCode, type CertDocDef, type CertPickKey } from '@sax/chat-core';
 import { normalizeForRedaction, numericSpans } from '@sax/redaction';
 import { certRows, keepIssuedOn, nextToRun, refreshEndKey, refreshEndOf, settleRefresh, type DocRefresh, type RefreshEnd } from './doc-refresh.ts';
 import { ACTIVE_RUN, addMonths, againCps, againDraft, againFor, boardIds, buildBoard, dismissSeen, groupAgain, issuedFromSales, lastMonthIssued, readSeen, stampSeen, type Board, type BoardItem, type BoardKind, type BoardSeen, type BoardSetup, type PartnerSale } from './board.ts';
@@ -1744,6 +1744,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     setupMissing: setupBlocked,
     onCreated: (run) => agentCreated.push(run),
     onReplaced: (id, by) => stopReplaced(id, by),
+    redraft: (id) => redraft(id),
     receivables: () => bank.receivables(),
     payables: () => bank.payables(),
     invoices: (kind, month, months, ofPartner) => bank.invoices(kind, month, months, ofPartner),
@@ -2211,6 +2212,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       approvalNo, issueDate: row.issueDate ?? row.date, issuedOn: row.date, counterpartyId: cp.id, counterpartName: cp.name, counterpartBizNo: cp.bizNo,
       item: row.item ?? cp.item ?? '', supply: row.supply, tax: row.tax, adjusted: a?.adjusted ?? null, cancelled: a?.cancelled ?? false, replaced: a?.replaced ?? false, unconfirmed: a?.unconfirmed ?? false,
     };
+  };
+  const redraft = async (id: string): Promise<RunView> => {
+    const amend = runs.get(id)?.amend;
+    const o = amend && amendCardOriginal(amend);
+    return runs.redraft(id, o && (await amendSource(o.approvalNo)));
   };
   const wakeClient = opts.remote?.keys ? (opts.remote.cloud?.account ?? null) : null;
   const phoneWaker = new PhoneWaker({
@@ -3061,8 +3067,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       await withSeen((s) => ({ seen: readSeen(s, profile, boardShown, boardSetup), out: null }));
       return bootBoard();
     },
-    'run.redraft': (p) => {
-      const d = runs.redraft(String(p.id));
+    'run.redraft': async (p) => {
+      const d = await redraft(String(p.id));
       pushBoard();
       return d;
     },

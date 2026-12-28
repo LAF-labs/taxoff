@@ -22,7 +22,7 @@ const RULES: RoleRule<RuleRole>[] = [
   { role: 'total', any: ['vat포함', '부가세포함', '세금포함', '세액포함', '공급대가', '공급가액+', '공급가+'], not: ['여부', '포함안', '포함하지', '포함x'] },
   { role: 'total', any: ['세포함'], not: ['여부', '명세', '포함안', '포함하지', '포함x'] },
   { role: 'supply', any: ['vat별도', '부가세별도', '세금별도', 'vat제외', '부가세제외', 'vat미포함', '부가세미포함', 'vat불포함', '부가세불포함', 'vat비포함', '부가세비포함'], not: ['여부'] },
-  { role: 'supply', any: ['세전'], not: ['여부', '명세'] },
+  { role: 'supply', any: ['세전', '세별도', '세제외', '세미포함', '세불포함', '세비포함', '세액별도', '세액제외', '세액미포함', '세액불포함', '세액비포함'], not: ['여부', '명세'] },
   { role: 'email', any: ['이메일', 'email', 'e-mail', '메일'] },
   { role: 'sub_biz_no', any: ['종사업장'] },
   { role: 'address', any: ['주소', '소재지'] },
@@ -235,6 +235,10 @@ const digits = (v: Cell | undefined): string => (typeof v === 'number' && Number
 
 const looksBizNo = (v: Cell | undefined): boolean => /^\d{10}$/.test(digits(v)) && (typeof v === 'number' || /^\d{3}-?\d{2}-?\d{5}$/.test(normText(cellText(v ?? null)).replace(/\s/g, '')));
 
+const FOOTER = /합계|합산|[총소누]계|총액|금액|total|sum|^(?:(?:합|총|계)(?=$|\P{L}|부가|vat)|공급가|세액|부가(?:가치)?세|vat)/iu;
+const NOT_AMOUNT = /\d+(?:-\d+){2,}|\d{11,}|(?<!\d)20\d\d[-./년] ?\d{1,2}(?:[-./월] ?\d{1,2})?|\d+ ?(?:%|[건개명곳장차월일년쪽호층번회]|\/ ?\d+)/g;
+const SAID_AMOUNT = /\d[\d,]*(?:\.\d+)?(?: ?[십백천만억]+)*(?: ?원)?|[일이삼사오육칠팔구][일이삼사오육칠팔구십백천만억]*원/g;
+
 function taxTypeOf(v: Cell | undefined): InvoiceDraftRow['taxType'] {
   const t = compact(cellText(v ?? null));
   if (/영세/.test(t) || t === '02' || t === '2') return 'zero';
@@ -248,11 +252,12 @@ function vatKind(raw: Cell | undefined): 'in' | 'out' | '?' | null {
   if (/^(?:-*|과세|10%)$/.test(s)) return null;
   const without = /별도|제외|[미불비]포함|포함(?:안|하지)/;
   if (/(?:별도|제외|[미불비]포함|포함안함)(?:임|입니다|청구)?$/.test(s) && !/(?<![미불비])포함(?!안)/.test(s)) return 'out';
-  return /포함$/.test(s) && !without.test(s) ? 'in' : '?';
+  return /포함(?:임|입니다)?$/.test(s) && !without.test(s) ? 'in' : '?';
 }
 
 /** 품목이나 비고에 적은 "부가세 포함", "면세". "부가세 신고 포함"은 품목이다 */
-const VAT_NOTE = /(?:부가(?:가치)?세|vat|세금|(?<![가-힣])세)[은는이가를]?[\s\d%:()]*(?:[미불비]?포함|별도|제외)|^(?:면세|영세율?)$/i;
+const VAT_NOTE = /(?:부[가과](?:가치)?세액?|v\.? ?a\.? ?t\.?|세[금액]|(?<![가-힣])세)[은는이가를]?[\s\d%:()]*(?:[미불비]?포함|별도|제외)|^(?:면세|영세율?)$/i;
+const vatRemark = (c: Cell | undefined) => /^(?=.*(?:포함|별도|제외|따로|[빼뺀뺌]|합[산치친쳐한]|exc|inc|\+)).*(?:부[가과](?:가치)?세|v\.?a\.?t(?!(?!exc|inc)[eio]))(?![\d년월기분예정확]*(?:신고|납부|환급|대행))|(?:^|[([※*])부가?(?:포함?|별도?)(?:$|[)\]])/i.test(normText(cellText(c)).replace(/\s/g, ''));
 
 interface Found {
   sheet: SheetTable;
@@ -265,6 +270,7 @@ interface Found {
   inferred: boolean;
   itemUnclear?: boolean;
   amountUnclear?: boolean;
+  above?: SheetTable;
 }
 
 const hasParty = (c: InvoiceColumn[]) => c.some((x) => x.role === 'name' || x.role === 'biz_no');
@@ -358,7 +364,7 @@ function twoLines(row: Cell[], under: Cell[]): { row: Cell[]; upper: Cell[] } {
   };
   const upper = width.map((i) => row[groupOf(i)] ?? null);
   const alone = (i: number) => !width.some((k) => groupOf(k) === groupOf(i) && ['supply', 'total'].includes(role(k) ?? ''));
-  const joined = (i: number) => (role(i) === 'amount' && alone(i) && /포함|별도|제외|세전/.test(cellText(upper[i])) ? `${cellText(upper[i])} ${cellText(under[i])}` : under[i]!);
+  const joined = (i: number) => (role(i) === 'amount' && alone(i) && (/포함|별도|제외|세전/.test(cellText(upper[i])) || vatRemark(upper[i])) ? `${cellText(upper[i])} ${cellText(under[i])}` : under[i]!);
   return { row: width.map((i) => (cellText(under[i]) ? joined(i) : (row[i] ?? null))), upper };
 }
 
@@ -374,15 +380,20 @@ function detectHeader(out: SheetOutput): { best: Found | null; others: number } 
   for (const sheet of out.sheets) {
     if (sheet.hidden) continue;
     let mine: Found | null = null;
+    const tables: Array<{ r: number; columns: InvoiceColumn[] }> = [];
     const heads = sheet.rows.slice(0, 40).flatMap((row, i) => [{ r: i, row, upper: [] }, { r: i + 1, ...twoLines(row, sheet.rows[i + 1] ?? []) }]);
     for (const { r, row, upper } of heads) {
       const read = readHeader(row);
       const h = !upper.length && secondHead(read.columns, sheet.rows[r + 1] ?? []) ? { ...read, clash: true, columns: read.columns.filter((c) => !hasAmount([c])) } : read;
       if (h.exact < 2 && row.some((c) => looksBizNo(c) || hasFigure(c))) continue;
       if (!hasParty(h.columns) || !(h.clash || hasAmount(h.columns) || h.lineCols.some((l) => l.field === 'supply'))) continue;
+      if (!row.some(hasFigure)) tables.push({ r, columns: h.columns });
       if (!mine || h.columns.length + h.lineCols.length > mine.columns.length + mine.lineCols.length) mine = { sheet, headerRow: r, ...h, head: row, upper, inferred: false };
     }
     if (!mine) continue;
+    const end = sheet.rows.slice(0, mine.headerRow - Number(mine.upper.length > 0)).findLastIndex((row) => row.filter((c) => cellText(c).trim()).length > 1) + 1;
+    const first = tables.find(({ r, columns }) => sheet.rows.slice(r + 1, end).some((row) => columns.some((c) => hasParty([c]) && (/\p{L}/u.test(cellText(row[c.index] ?? null)) || looksBizNo(row[c.index]))) && columns.some((c) => hasAmount([c]) && hasFigure(row[c.index]))));
+    if (first) mine = { ...mine, above: { ...sheet, rows: sheet.rows.slice(0, end) } };
     matched++;
     if (!best || sheet.active || (!best.sheet.active && mine.columns.length + mine.lineCols.length > best.columns.length + best.lineCols.length)) best = mine;
   }
@@ -576,7 +587,7 @@ const floorVat = (supply: number) => (supply < 0 ? -Math.floor(-supply / 10) : M
  */
 const LINE_AMOUNT = /^(?:(?:거래|매출|판매|품목)?금액원?|매출|amount)$/i;
 
-export function parseInvoiceBatch(out: SheetOutput, opts: InvoiceBatchOptions): InvoiceBatchParse {
+export function parseInvoiceBatch(out: SheetOutput, opts: InvoiceBatchOptions, vatRead?: 'in' | 'out' | '?'): InvoiceBatchParse {
   const KEEP: readonly string[] = ['sheet_truncated', 'encoding_euc_kr', 'hidden_rows_skipped', 'formula_cached_values'];
   const warnings = new Set<InvoiceBatchWarning>(sheetWarnings(out).filter((w) => KEEP.includes(w)) as InvoiceBatchWarning[]);
   const visible = out.sheets.find((s) => s.active) ?? out.sheets.find((s) => !s.hidden);
@@ -629,27 +640,77 @@ export function parseInvoiceBatch(out: SheetOutput, opts: InvoiceBatchOptions): 
   const isNote = (row: Cell[], i: number) => i < headerRow - Number(upper.length > 0) || row.filter((c) => cellText(c).trim()).length === 1 || (i > headerRow && (firstRow < 0 || i < firstRow) && !columns.some((c) => hasParty([c]) && cellText(row[c.index] ?? null).trim()));
   const spare = (row: Cell[]) => row.filter((c, i) => cellText(c) && !headerRule(cellText(c)) && !columns.some((x) => x.index === i));
   const unitsIn = (row: Cell[]) => unitSaid(row.map(cellText).join('|').replace(/단위:\|+/, '단위:'), false) ?? [];
-  const outside = sheet.rows.filter(isNote).flatMap(unitsIn);
+  const footer = (row: Cell[]) => FOOTER.test(compact(row.map(cellText).find((c) => /\p{L}/u.test(c)) ?? ''));
+  const lastRow = sheet.rows.findLastIndex((row) => row.some(hasFigure) && !footer(row));
+  const noted = (read: (row: Cell[]) => string[], usual: string) => {
+    const said = sheet.rows.flatMap((row, i) => (isNote(row, i) ? read(row).map((word) => ({ word, inside: i > Math.max(firstRow, headerRow) && i < lastRow })) : []));
+    return said.map(({ word, inside }) => (!inside || word === usual || said.some((x) => !x.inside && x.word === word) ? word : '?'));
+  };
+  const outside = noted((row) => [unitsIn(row)].flat(), '원');
   const beside = [head, upper].flatMap((row) => unitsIn(row.filter((c, i) => cellText(c) && !columns.some((x) => x.index === i))));
   /** 표 밖에 적은 "부가세 포함" */
-  const vatOutside = [...sheet.rows.filter(isNote), spare(head), spare(upper)].flat().flatMap((c) => {
+  const vatWords = (row: Cell[]) => row.flatMap((c) => {
     const s = normText(cellText(c));
     const m = VAT_NOTE.exec(s);
-    return m ? [s.slice(m.index).split(/[)\],/]/)[0]!] : [];
+    return m ? (vatKind(m[0] + s.slice(m.index + m[0].length).split(/[)\],/\d]/)[0]!) ?? []) : vatRemark(c) ? ['?'] : [];
   });
+  const vatLine = (row: Cell[]) => {
+    const said = vatWords(row);
+    const line = row.filter((c) => cellText(c).trim()).length === 1 ? compact(row.map(cellText).join('')).toLowerCase() : '';
+    const unread = said.length > 0 && /합계|합산|[총소누]계|총금?액|total/.test(line);
+    return unread && !amountsIn(row).length ? ['?'] : said;
+  };
+  const amountsIn = (row: Cell[]) => {
+    const line = normText(row.map((c) => (typeof c === 'number' ? c.toLocaleString('en-US') : cellText(c).trim())).filter(Boolean).join(sheet.widths ? ',' : '|'));
+    const all: string[] = line.replace(NOT_AMOUNT, ' ').match(SAID_AMOUNT) ?? [];
+    const sum = FOOTER.test(line);
+    const clear = all.filter((x) => (sum ? /[,원십백천만억]|\d{5}/ : /[,원십백천만억]/).test(x));
+    return [...new Set((clear.length || !sum ? clear : all).map((x) => parseAmountKo(x) ?? NaN))];
+  };
+  const totals = sheet.rows.flatMap((row, i) => {
+    const at = row.findIndex((c) => vatWords([c]).length > 0);
+    const word = cellText(row[at] ?? null);
+    const apart = i > headerRow ? isNote(row, i) || footer(row) || (VAT_NOTE.test(normText(word)) && FOOTER.test(compact(normText(word).replace(VAT_NOTE, '')))) : i < headerRow || found.inferred;
+    if (at < 0 || !apart) return [];
+    const [vat, said, under] = [vatWords(row)[0], amountsIn(row), sheet.rows[i + 1] ?? []];
+    if (said.length) return [{ i, rows: [row], vat, said }];
+    const plain = under.every((c) => !cellText(c) || hasFigure(c));
+    const label = under.some(hasFigure) && (plain || ((i < headerRow || !isNote(row, i)) && hasFigure(under[at]))) && ![head, upper].some((h) => cellText(h[at] ?? null) === word);
+    return label ? [{ i, rows: [row, under], vat, said: [parseAmountKo(under[at]) ?? NaN] }] : [];
+  });
+  const emptyTotal = col('supply') === undefined && columns.some((c) => c.role === 'total' && VAT_NOTE.test(c.header) && !sheet.rows.some((row, i) => i > headerRow && cellText(row[c.index] ?? null).trim()));
+  const vatOutside = [...noted((row) => (totals.some((t) => t.rows[0] === row) ? [] : vatLine(row)), opts.looseAmount === 'total' ? 'in' : 'out'), ...[spare(head), spare(upper)].flatMap(vatWords), ...(vatRead ? [vatRead] : emptyTotal ? ['?'] : [])];
   const unitOf = (i: number) => {
     const own = [head, upper].flatMap((row) => unitSaid(cellText(row[i] ?? null), true) ?? []);
     const units = new Set([...own, ...outside, ...beside.filter((u) => u !== '?' || !own.length)]);
     return units.size > 1 ? '?' : ([...units][0] ?? null);
   };
+  const times = parseAmountKo(`1${unitOf(moneyCols[0] ?? -1)}원`) ?? 1;
+  if (totals.length && !vatRead) {
+    const sold = (x: InvoiceDraftRow) => {
+      const row = sheet.rows[x.line - 1]!;
+      return !footer(row) && !totals.some((t) => t.rows.includes(row)) && !isNote(row, x.line - 1) && (x.total !== null || [...moneyCols, ...lineCols.map((l) => l.index)].some((c) => cellText(row[c] ?? null).trim() && !headerRule(cellText(row[c] ?? null))));
+    };
+    const [asOut, asIn] = [parseInvoiceBatch(out, opts, 'out'), parseInvoiceBatch(out, opts, 'in')];
+    if (asOut.rows.every((x, i) => !sold(x) || (x.supply === asIn.rows[i]!.supply && x.total === asIn.rows[i]!.total))) return asOut;
+    const fits = [asOut, asIn].filter((p) => totals.every(({ i, vat, said }, k) => vat !== '?' && [[totals[k - 1]?.i ?? headerRow, i], [i, totals[k + 1]?.i ?? Infinity], [headerRow, Infinity]].some(([from, to]) => {
+      const rows = p.rows.filter((x) => x.line - 1 > from! && x.line - 1 < to! && sold(x));
+      const sums = (said.length > 1 ? (['supply', 'total'] as const) : [vat === 'out' ? ('supply' as const) : ('total' as const)]).map((k) => rows.reduce((n, x) => n + (x.total === null ? NaN : x[k]!), 0));
+      return rows.length > 0 && sums.every((sum) => said.some((v) => near(sum, v, rows.length) || near(sum, v * times, rows.length)));
+    })));
+    return fits.length === 1 ? fits[0]! : parseInvoiceBatch(out, opts, '?');
+  }
   const lineNos = [...new Set(lineCols.map((l) => l.n))].sort((a, b) => a - b);
+  const unitHead = columns.find((c) => c.role === 'unit_price')?.header ?? '';
+  const unitIn = opts.looseAmount === 'total' && col('unit_price') !== undefined && !VAT_NOTE.test(unitHead) && !vatOutside.length && !columns.some((c) => ['vat', 'total'].includes(c.role) || (c.role === 'supply' && !found.inferred)) && !lineCols.some((l) => l.field === 'supply');
+  const supplyCol = col('supply') !== undefined && !unitIn;
   const amountBasis: InvoiceBatchParse['amountBasis'] =
-    col('supply') !== undefined || col('unit_price') !== undefined || lineCols.some((l) => l.field === 'supply') || (col('amount') !== undefined && col('total') !== undefined) ? 'supply' : col('total') !== undefined ? 'total' : opts.looseAmount === 'total' ? 'assumed_total' : 'assumed_supply';
+    supplyCol || (col('unit_price') !== undefined && !unitIn) || lineCols.some((l) => l.field === 'supply') || (col('amount') !== undefined && col('total') !== undefined) ? 'supply' : col('total') !== undefined ? 'total' : opts.looseAmount === 'total' ? 'assumed_total' : 'assumed_supply';
   if (amountBasis === 'assumed_supply' || amountBasis === 'assumed_total') warnings.add('amount_basis_assumed');
 
   /** 머리글 없는 표에서 품목 열을 고를 수 없거나, 거래처와 금액 사이에 어느 열로도 읽지 않은 글이 있다 */
   const unclearItem = (row: Cell[]) => found.itemUnclear || (found.inferred && row.some((c, i) => i > (col('name') ?? -1) && i < Math.min(...moneyCols) && !columns.some((x) => x.index === i) && /\p{L}/u.test(cellText(c)) && tokenKind(cellText(c), opts.today) === 'text'));
-  const rows: InvoiceDraftRow[] = [];
+  const rows: InvoiceDraftRow[] = found.above ? parseInvoiceBatch({ ...out, sheets: [found.above] }, opts).rows.map((x) => ({ ...x, issues: x.issues.length ? x.issues : ['amount_mismatch'] })) : [];
   let skipped = 0;
   let prev: InvoiceDraftRow | null = null;
   /** 윗줄에 적힌 날짜가 오늘이 아니다. 그 아래 빈 날짜는 오늘인지 윗줄과 같은지 모른다 */
@@ -755,10 +816,9 @@ export function parseInvoiceBatch(out: SheetOutput, opts: InvoiceBatchOptions): 
     let supply = amt('supply');
     let vat = amt('vat');
     const loose = amt('amount');
-    const notes = raw.filter((c, i) => VAT_NOTE.test(cellText(c)) && !columns.some((x) => x.index === i && x.role !== 'item' && x.role !== 'memo'));
-    const unitHead = columns.find((c) => c.role === 'unit_price')?.header ?? '';
-    const kinds = new Set([at('vat'), ...notes, VAT_NOTE.test(unitHead) ? unitHead : null, ...vatOutside].map(vatKind).filter((k) => k !== null));
-    const vatSaid = kinds.size > 1 ? '?' : ([...kinds][0] ?? null);
+    const notes = raw.filter((_, i) => !columns.some((x) => x.index === i && x.role !== 'item' && x.role !== 'memo')).flatMap((c) => (VAT_NOTE.test(cellText(c)) ? [c] : vatRemark(c) ? ['?'] : []));
+    const kinds = new Set([...[at('vat'), ...notes, VAT_NOTE.test(unitHead) ? unitHead : null].map(vatKind), ...vatOutside].filter((k) => k !== null));
+    const vatSaid = kinds.size > 1 ? '?' : ([...kinds][0] ?? (unitIn ? 'in' : null));
     const vatOut = vatSaid === 'out';
     const fileTotal = amountBasis === 'assumed_total' && !vatOut ? loose : amt('total');
     const whole = loose ?? fileTotal;
@@ -778,8 +838,8 @@ export function parseInvoiceBatch(out: SheetOutput, opts: InvoiceBatchOptions): 
     }
     if (supply === null && col('supply') === undefined && mainUnit !== null && mainQty === null && col('qty') === undefined) supply = mainUnit;
     if (vat === null && lines.some((l) => l.vat !== null)) vat = lines.reduce((s, l) => s + (l.vat ?? 0), 0);
-    const vatIn = vat === null && col('supply') === undefined && (fileTotal === null || fileTotal === supply) && vatSaid === 'in';
-    const vatUnread = vat === null && taxType === 'taxable' && (vatSaid === '?' || (vatSaid === 'in' && col('supply') !== undefined && fileTotal === null) || (vatOut && amountBasis === 'total'));
+    const vatIn = vat === null && !supplyCol && (fileTotal === null || fileTotal === supply) && vatSaid === 'in';
+    const vatUnread = vat === null && taxType === 'taxable' && (vatSaid === '?' || (vatSaid === 'in' && supplyCol && fileTotal === null) || (vatOut && amountBasis === 'total'));
     const stated = supply !== null && (loose !== null || at('supply') !== undefined) && !(mainQty !== null && mainUnit !== null);
     const total0 = vatIn ? ((lineAmount ? loose : null) ?? supply) : fileTotal;
     if (vatIn) supply = null;
@@ -895,6 +955,10 @@ export function parseInvoiceBatch(out: SheetOutput, opts: InvoiceBatchOptions): 
       break;
     }
   }
+  const own = new Map(rows.filter((x) => (x.bizNo || (x.name && !hasFigure(x.name))) && !footer(sheet.rows[x.line - 1]!)).map((x) => [x.line - 1, x]));
+  const [net, gross] = (['supply', 'total'] as const).map((k) => [...own].reduce((n, [i, x]) => n + (i > headerRow ? (x[k] ?? 0) : 0), 0));
+  const offByVat = sheet.rows.filter((_, i) => !own.has(i)).flatMap((row) => [row, ...row.map((c) => [c])]).flatMap(amountsIn).some((v) => v && [v, v * times].some((x) => near(net! / 1.1, x, own.size) || near(gross! * 1.1, x, own.size)));
+  if (offByVat) for (const x of own.values()) if (!x.issues.length) x.issues.push('amount_mismatch');
   if (skipped) warnings.add('rows_skipped');
   if (!rows.length) warnings.add('no_rows');
   const ready = rows.filter((x) => x.issues.length === 0);

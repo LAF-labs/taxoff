@@ -5,7 +5,7 @@ import {
   AMOUNT_MAX, AmendRepo, BankRepo, bizNoKind, CardRepo, CounterpartyRepo, docFileLabel, DocumentRepo, isValidBizNo, normalizePayerName, normalizePayTerms, portalApprovalNo, ProfileRepo, ReceiptRepo, ValidationError,
   type Alloc, type AllocMethod, type BankTxn, type ColumnCipher, type Db, type FileCipher, type PayTerms, type Profile, type Receivable, type ReceivableEvent, type TxnInput, type SaleAdjust,
 } from '@sax/db';
-import { amendStates, type RunHistoryAmend } from '../amend-state.ts';
+import { amendChain, amendLinks, amendStates, withLinks, type RunHistoryAmend } from '../amend-state.ts';
 import { SOURCE_NEEDS_USER, SourceError, type SourceProgress, type SourceRow, type TxnSource } from './source.ts';
 import { analyzeCashFlow, cashFlowMonths, classifyTxns, coveredThrough, HUMAN_CATEGORIES, isOwnerAccount, isPayout, isReturned, lastDay, onInvoices, paidPairs, rangesCover, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfCardTxn, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
 import { coveredTo, partnerStep, syncPlan, syncDue, SYNC_KINDS, type SyncRecord } from './hometax-sync.ts';
@@ -877,24 +877,33 @@ export class BankService {
 
   /**
    * 홈택스 목록의 매출 수정분(음수) 가운데 장부에 제 줄로 두지 않을 줄의 승인번호. 이미 제 줄로 들어가 있으면 지운다.
-   * 앱에서 낸 수정세금계산서는 당초분 줄을 이미 줄였으니(syncLedger), 같은 거래처, 작성일자, 금액의 목록 줄을 그 수만큼 뺀다. 남는 줄(앱 밖에서 낸 수정분)만 제 줄로 들어간다.
+   * 앱에서 낸 수정세금계산서는 당초분 줄을 이미 줄였으니(syncLedger) 승인번호로 뺀다. 승인번호를 모르는 것(잘못 적음의 취소 장 등)은 같은 거래처, 작성일자, 금액이고 다른 당초분의 것이 아닌 목록 줄을 그 수만큼 뺀다. 남는 줄(앱 밖에서 낸 수정분)만 제 줄로 들어간다.
    */
   private creditsOnOriginal(pid: string, rows: ReadonlyArray<Record<string, unknown>>): Set<string> {
     const digits = (x: unknown) => (typeof x === 'string' ? x.replace(/\D/g, '') : '');
-    const applied = new Map<string, number>();
-    for (const a of this.repo.saleAdjusts(pid)) applied.set(`${a.cpBizNo}|${a.day}|${a.total}`, (applied.get(`${a.cpBizNo}|${a.day}|${a.total}`) ?? 0) + 1);
-    const listed = new Map<string, string[]>();
-    for (const raw of rows) {
-      if (!Number.isSafeInteger(raw.total) || (raw.total as number) >= 0) continue;
-      const key = `${digits(raw.buyerBizNo)}|${String(raw.writtenOn)}|${raw.total as number}`;
-      if (applied.has(key)) listed.set(key, [...(listed.get(key) ?? []), approvalKey(String(raw.approvalNo))]);
-    }
+    const originalOf = new Map(new AmendRepo(this.db).all().map((a) => [a.runId, approvalKey(a.originalApprovalNo)]));
+    const links = withLinks(amendLinks(this.db), rows.map((r) => ({ approvalNo: String(r.approvalNo), amendOf: r.amendOf as string | null | undefined, total: r.total as number })));
     const out = new Set<string>();
-    for (const [key, approvals] of listed) {
-      const own = approvals.filter((a) => this.repo.byApproval(pid, a)).sort();
-      const rest = approvals.filter((a) => !own.includes(a)).sort();
-      const ownLines = Math.max(0, approvals.length - applied.get(key)!);
-      for (const a of [...own.slice(ownLines), ...rest.slice(Math.max(0, ownLines - own.length))]) out.add(a);
+    const applied = new Map<string, string[]>();
+    for (const a of this.repo.saleAdjusts(pid)) {
+      const key = `${a.cpBizNo}|${a.day}|${a.total}`;
+      if (a.approvalNo) out.add(approvalKey(a.approvalNo));
+      else applied.set(key, [...(applied.get(key) ?? []), originalOf.get(a.runId) ?? '']);
+    }
+    const listed = new Map<string, Array<{ no: string; sure: boolean }>>();
+    for (const raw of rows) {
+      const no = approvalKey(String(raw.approvalNo));
+      const key = `${digits(raw.buyerBizNo)}|${String(raw.writtenOn)}|${raw.total as number}`;
+      const originals = applied.get(key);
+      if (!originals || out.has(no) || !Number.isSafeInteger(raw.total) || (raw.total as number) >= 0) continue;
+      const { up, whole } = amendChain(no, links);
+      const sure = originals.some((o) => up.includes(o));
+      if (sure || !whole) listed.set(key, [...(listed.get(key) ?? []), { no, sure }]);
+    }
+    for (const [key, sheets] of listed) {
+      const rank = (s: { no: string; sure: boolean }) => (s.sure ? 2 : 0) + (this.repo.byApproval(pid, s.no) ? 0 : 1);
+      sheets.sort((a, b) => rank(b) - rank(a) || (a.no < b.no ? 1 : -1));
+      for (const s of sheets.slice(0, applied.get(key)!.length)) out.add(s.no);
     }
     for (const a of out) this.db.prepare('DELETE FROM receivables WHERE profile_id = ? AND approval_no = ? AND total < 0').run(pid, a);
     return out;
@@ -1154,11 +1163,13 @@ export class BankService {
     const out = new Map<string, number>();
     if (![...over.values()].some((x) => x > 0)) return out;
     const originalOf = new Map(new AmendRepo(this.db).all().flatMap((a) => (a.state === 'committed' ? [[a.runId, approvalKey(a.originalApprovalNo)] as const] : [])));
+    const links = amendLinks(this.db);
     for (const orig of rows) {
       let left = over.get(orig.id) ?? 0;
       if (left <= 0 || !orig.approvalNo) continue;
+      const no = approvalKey(orig.approvalNo);
       for (const r of rows) {
-        if (!r.runId || r.excludedAt || originalOf.get(r.runId) !== approvalKey(orig.approvalNo)) continue;
+        if (r.excludedAt || !(r.runId ? originalOf.get(r.runId) === no : r.approvalNo && amendChain(r.approvalNo, links).up.slice(1).includes(no))) continue;
         const x = Math.min(left, Math.max(0, r.total - (paid.get(r.id) ?? 0)));
         left -= x;
         if (x) out.set(r.id, x);

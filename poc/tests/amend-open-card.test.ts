@@ -1,4 +1,4 @@
-import { amendAmountSaid, kstDate } from '@sax/chat-core';
+import { amendAmountSaid, amendCardOriginal, kstDate, type AmendSource } from '@sax/chat-core';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
@@ -59,6 +59,7 @@ function app(issuedOn: [string, string] = ['2026-12-07', '2026-12-01'], today: I
   const engine = new ChatAgent(db, { model: gatewayChatAgentModel(new Egress({ env: {}, testOrigins: { gateway: mock.origin }, gateway: { auth: { headers: async () => ({ authorization: 'DPoP device-token', dpop: 'proof' }) }, bundles: catalog.allowEntries() } })), now: () => NOW, closeOnCards: true });
   const host = Object.assign(new EventEmitter(), { rpc: async () => ({}) });
   const runs = new ShellRuns(host as never, { counterparties: () => cps, auth: () => '', soleProprietor: () => sole });
+  const books: { now?: AmendSource } = {};
   const issued = [
     ...today,
     { cp: 0, at: '2026-12-07', no: '20261207-41000012-00000001', supply: 100, tax: 10 },
@@ -69,6 +70,7 @@ function app(issuedOn: [string, string] = ['2026-12-07', '2026-12-01'], today: I
     route: false,
     profileId: () => profileId,
     runs,
+    redraft: async (id: string) => runs.redraft(id, books.now),
     setupMissing: () => false,
     onCreated: () => {},
     onProgress: () => {},
@@ -90,7 +92,7 @@ function app(issuedOn: [string, string] = ['2026-12-07', '2026-12-01'], today: I
     runs.updateAmend(card!.id, { what: 'amount_changed' });
     return card!;
   };
-  return { say, cards, open, runs };
+  return { say, cards, open, runs, books };
 }
 
 it('열린 수정 카드가 있을 때 "10원 줄여 줘"는 거래처를 묻지 않고 그 카드의 금액을 바꾼다', async () => {
@@ -242,6 +244,21 @@ it('열린 수정 카드를 닫아 달라면 그 카드만 버린다', async () 
   assert.equal(t.runs.list().some((r) => r.id === card.id), false);
 });
 
+it('[발급하기]를 누르고 앞 건을 기다리는 수정 카드는 모델이 그 번호로 불러도 그대로 두고 새 카드를 연다. 하지 말라면 거둔다', async () => {
+  const t = app(undefined, [{ cp: 0, at: '2026-12-21', no: '20261221-41000012-00000003', supply: 300_000, tax: 30_000 }]);
+  const number = (b: Item) => /카드 (d\d+)\(수정세금계산서/.exec(nowText(b))![1];
+  await t.say('가람유통 거래가 취소됐어. 계산서 취소해줘', (b) => amend({ counterparty: name1(b) }));
+  const { id } = t.cards()[0]!;
+  t.runs.updateAmend(id, { pick: 0 });
+  t.runs.markStarting(id, true);
+  const { originals, pick, what } = t.runs.get(id)!.amend!;
+  await t.say('12월 7일 거도 취소해 줘', (b) => amend({ invoice: number(b) }));
+  const now = t.runs.get(id)!.amend!;
+  assert.deepEqual([now.originals, now.pick, now.what, t.cards().length], [originals, pick, what, 2]);
+  await t.say('아까 누른 취소 하지 마', (b) => fc('draft_discard', { draft: number(b) }));
+  assert.deepEqual([t.runs.get(id), t.cards().length], [undefined, 1]);
+});
+
 it('날짜로 부른 계산서가 하나뿐이면 모델이 거래처를 물어도 그 계산서의 수정 카드를 연다. 그날 것이 없으면 묻는다', async () => {
   for (const kind of ['counterparty', 'which_card']) {
     const t = app();
@@ -364,6 +381,17 @@ it('잘못 적어 새로 끊은 계산서는 다시 고를 수 있다. 취소분
   assert.deepEqual(await shown([{ ...again, supply: -100, tax: -9 }, old]), ['1']);
   assert.deepEqual(await shown([again, { ...old, amend: state({ adjusted: { supply: 100, tax: 9 } }) }]), ['71']);
   assert.deepEqual(await shown([again, { ...old, cp: 1 }]), ['81'], '거래처를 고쳐 새로 끊은 것');
+});
+
+it('홈택스에서 직접 줄인 계산서라 멈춘 취소 카드를 대화로 다시 하면 새 상태로 다시 고른다', async () => {
+  const t = app();
+  const card = await t.open();
+  t.runs.updateAmend(card.id, { what: 'deal_cancelled' });
+  Object.assign(card, { status: 'attention', redo: true, endedAt: NOW });
+  t.books.now = { ...amendCardOriginal(card.amend!)!, adjusted: { supply: -50, tax: -5 } };
+  await t.say('다시 해 줘', (b) => fc('task_retry', { task: /다시 할 수 있는 일: 작업 (j\d+) /.exec(userText(b))![1] }), () => did('다시 준비했어요.'));
+  const [again] = t.cards().filter((x) => x.id !== card.id);
+  assert.deepEqual([again!.amend!.view.stage, again!.amend!.what, again!.total], ['which', null, 0]);
 });
 
 const localTaxStopped = (t: ReturnType<typeof app>) => {

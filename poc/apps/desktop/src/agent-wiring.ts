@@ -46,8 +46,6 @@ export interface AgentRuns {
   createCertDraft?(code: CertCode, inputs: Record<string, string>): RunView;
   certOffered?(code: CertCode): boolean;
   soleProprietor?(): boolean;
-  /** 카드의 [다시 준비]. 다시 할 수 없으면 not_redoable·no_counterparty를 던진다 */
-  redraft?(id: string): RunView;
   takeBatchPlace?(from: string, to: string): void;
 }
 
@@ -58,6 +56,8 @@ interface AgentWiring {
   setupMissing(): boolean;
   onCreated(run: RunView): void;
   onReplaced?(runId: string, by: string): void;
+  /** 카드의 [다시 준비]. 다시 할 수 없으면 not_redoable·no_counterparty를 던진다 */
+  redraft?(id: string): Promise<RunView>;
   onProgress(phase: AgentPhase): void;
   route?: boolean;
   onReaction?(reaction: ReactionId): void;
@@ -238,12 +238,12 @@ export async function boardOf(w: AgentWiring): Promise<BoardFacts> {
   };
 }
 
-function retry(w: AgentWiring, runId: string): { runId: string; open: boolean } | 'not_redoable' | 'setup' {
+async function retry(w: AgentWiring, runId: string): Promise<{ runId: string; open: boolean } | 'not_redoable' | 'setup'> {
   if (w.setupMissing()) return 'setup';
   const before = new Set(w.runs.list().map((r) => r.id));
   let run: RunView;
   try {
-    run = w.runs.redraft!(runId);
+    run = await w.redraft!(runId);
   } catch (e) {
     if ((e as Error).message === 'not_redoable' || (e as Error).message === 'no_counterparty') return 'not_redoable';
     throw e;
@@ -329,7 +329,7 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
           return open ? { runId: open.id, open: true as const } : { runId: w.runs.createAmend!(originals, said, named).id };
         },
         ...(w.runs.sayAmendCard ? {
-          openAmends: () => w.runs.list().filter((r) => r.amend && r.status === 'draft' && !w.runs.batchWaiting?.(r)).map((r) => ({ runId: r.id, counterpartyId: r.counterparty.id })),
+          openAmends: () => w.runs.list().filter((r) => r.amend && r.status === 'draft' && !w.runs.batchWaiting?.(r)).map((r) => ({ runId: r.id, counterpartyId: r.counterparty.id, ...(r.starting ? { pressed: true as const } : {}) })),
           amendSay: (runId: string, said: AmendSaid) => {
             const was = w.runs.list().find((r) => r.id === runId)!.amend!;
             return amendCardMoved(was, w.runs.sayAmendCard!(runId, said).amend!);
@@ -378,7 +378,7 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
     ...(w.reportSync ? { reportSync: w.reportSync } : {}),
     ...(w.lockAfterTurn ? { lockAfterTurn: w.lockAfterTurn } : {}),
     ...(w.again ? { again: w.again } : {}),
-    ...(w.runs.redraft ? { retry: (runId: string) => retry(w, runId) } : {}),
+    ...(w.redraft ? { retry: (runId: string) => retry(w, runId) } : {}),
     ...(w.promise ? { promise: w.promise } : {}),
     ...(w.depositMatch ? { depositMatch: w.depositMatch } : {}),
     ...(w.authChoices ? { authChoices: w.authChoices } : {}),

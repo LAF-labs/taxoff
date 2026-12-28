@@ -59,16 +59,17 @@ export function amendChain(no: string, links: AmendLinks): { up: string[]; whole
   return { up, whole: true };
 }
 
-function cutsOf(db: Db): Map<string, string> {
-  const rows = db.prepare(`SELECT approval_no AS no, original_approval_no AS amendOf FROM invoice_amends WHERE state <> 'failed' AND approval_no IS NOT NULL AND supply < 0
-    UNION ALL SELECT approval_no, amend_of FROM receivables WHERE kind = 'sale' AND amend_of IS NOT NULL AND approval_no IS NOT NULL AND supply < 0`).all() as Array<{ no: string; amendOf: string }>;
-  return new Map(rows.map((r) => [portalApprovalNo(r.no), portalApprovalNo(r.amendOf)]));
+function cutsOf(db: Db): Map<string, string | null> {
+  const rows = db.prepare(`SELECT approval_no AS no, amend_of AS amendOf, supply < 0 OR NOT EXISTS (SELECT 1 FROM receivables m WHERE m.kind = 'sale' AND m.amend_of = r.amend_of AND m.supply < 0 AND m.supply = coalesce((SELECT -o.supply FROM receivables o WHERE o.kind = 'sale' AND o.approval_no = r.amend_of), m.supply)) AS cut
+      FROM receivables r WHERE kind = 'sale' AND amend_of IS NOT NULL AND approval_no IS NOT NULL
+    UNION ALL SELECT approval_no, original_approval_no, what <> 'wrong_entry' FROM invoice_amends WHERE state <> 'failed' AND approval_no IS NOT NULL`).all() as Array<{ no: string; amendOf: string; cut: number }>;
+  return new Map(rows.map((r) => [portalApprovalNo(r.no), r.cut ? portalApprovalNo(r.amendOf) : null]));
 }
 
-function amendedOf(no: string, cuts: ReadonlyMap<string, string>): string {
+function amendedOf(no: string, cuts: ReadonlyMap<string, string | null>): string {
   const seen = new Set<string>();
   for (let of = portalApprovalNo(no); ; of = cuts.get(of)!) {
-    if (!cuts.has(of) || seen.has(of)) return of;
+    if (!cuts.get(of) || seen.has(of)) return of;
     seen.add(of);
   }
 }
@@ -83,7 +84,7 @@ export function amendmentOf(db: Db, approvalNo: string): { of: string; reissued:
   if (!amendOf) return null;
   const cuts = cutsOf(db);
   const of = amendedOf(amendOf, cuts);
-  const positive = rows.filter((r) => amendedOf(r.amendOf, cuts) === of && (r.supply ?? 0) > 0).map((r) => portalApprovalNo(r.no));
+  const positive = rows.map((r) => ({ ...r, no: portalApprovalNo(r.no) })).filter((r) => amendedOf(r.amendOf, cuts) === of && (r.supply ?? 0) > 0 && !cuts.get(r.no)).map((r) => r.no);
   return { of: portalApprovalNo(amendOf), reissued: amendStates(db).get(of)?.replaced === true && positive.length === 1 && positive[0] === no };
 }
 

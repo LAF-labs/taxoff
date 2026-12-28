@@ -103,7 +103,9 @@ export function prepareQueue(runs: QueueRuns, log: (name: string, data: Record<s
     const d = runs.get(id);
     if (!d || preparing.has(id)) return false;
     const active = runs.activeRun();
-    const ahead = runs.list().filter((x) => x.id !== id && (x.id === active?.id || x.settling === true || preparing.has(x.id) || (x.status === 'draft' && nextUp.includes(x.id))));
+    const on = (x: RunView): boolean => x.id === active?.id || x.settling === true || (x.status === 'draft' && (preparing.has(x.id) || nextUp.includes(x.id)));
+    const all = runs.list().filter((x) => x.id !== id);
+    const ahead = all.filter((x) => on(x) || (x.status === 'draft' && x.batch && x.batch.id !== d.batch?.id && all.some((y) => y.batch?.id === x.batch!.id && on(y))));
     if (!ahead.length) return false;
     runs.startable(id);
     const corrects = active && correctedBy.get(active.id) === id && runs.replaceable(active.id) ? active : null;
