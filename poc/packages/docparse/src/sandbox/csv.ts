@@ -16,8 +16,8 @@ export function decodeText(bytes: Uint8Array, prefer?: 'utf-8' | 'euc-kr'): { te
   throw new SandboxError('text_decode_failed');
 }
 
+/** 첫 줄이 제목이면 탭이 없으니 글 전체도 센다. 금액의 천 단위 쉼표는 빼고 센다. */
 function delimiter(text: string): ',' | '\t' {
-  // 첫 줄이 제목이면 탭이 없으니 글 전체도 센다. 금액의 천 단위 쉼표는 빼고 센다
   const tabs = (t: string) => t.split('\t').length > t.replace(/\d,(?=\d{3}(?!\d))/g, '').split(',').length;
   return tabs(text.split('\n', 1)[0]!) || tabs(text) ? '\t' : ',';
 }

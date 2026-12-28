@@ -139,11 +139,18 @@ describe('여러 건 발급 경계값(ADR-059, ADR-063)', () => {
     const read = readBulkText(`거래처\t합계\n가나테크\t100,000\n(유)가나테크\t300,000\n주식회사 마루\t110,000\n마루\t110,000`, TODAY) as { rows: BulkRow[] };
     const b = makeBatch(read.rows, cps, TODAY, 'b1');
     const seen = [2, 3, 4, 5].map((line) => b.rows.find((r: { line: number }) => r.line === line));
-    assert.deepEqual(seen.map((r) => [r.cpId, r.supply + r.vat, r.issues]), [['cp1', 100_000, []], ['cp1', 300_000, []], ['cp2', 110_000, []], [null, 110_000, ['cp_ambiguous', 'item_missing']]]);
+    assert.deepEqual(seen.map((r) => [r.cpId, r.supply + r.vat, r.issues]), [['cp1', 100_000, []], ['cp1', 300_000, []], ['cp2', 110_000, []], [null, 110_000, ['cp_ambiguous', 'duplicate_in_file', 'item_missing']]]);
     assert.deepEqual(statusTargets(read.rows, cps).sort(), [BUYER, SUPPLIER.bizNo].sort());
     const sent = issueRowsFrom(JSON.stringify(issuePayload(b)), TODAY);
     assert.equal(sent.ok && bulkRoute(sent.rows, TODAY), 'each');
     assert.deepEqual(sent.ok && sent.rows.map((r) => splitOf(r.supply, r.vat)), [{ amount: 100_000, vat: 'included' }, { amount: 272_728, vat: 'separate' }, { amount: 100_000, vat: 'separate' }]);
+  });
+
+  it('붙여 넣은 표: 법인 표기가 어긋나면 다른 곳이고, 한 곳을 두 가지로 적은 같은 건은 한 번만 켠다', () => {
+    const cps = [{ id: 'cp1', name: '유한회사 마루', bizNo: BUYER, item: '용역' }];
+    const read = (s: string) => makeBatch((readBulkText(`거래처\t품목\t금액\n${s}`, TODAY) as { rows: BulkRow[] }).rows, cps, TODAY, 'b1').rows.map((r: { name: string; cpId: string | null; issues: string[] }) => [r.name, r.cpId, ...r.issues]);
+    assert.deepEqual(read('(주)마루\t컵\t100,000'), [['(주)마루', null, 'bizno_missing']]);
+    assert.deepEqual(read('마루\t컵\t100,000\n(유)마루\t컵\t100,000'), [['(유)마루', 'cp1', 'duplicate_in_file'], ['마루', 'cp1']]);
   });
 
   it('목록 화면: 10건까지 체크된 줄은 main이 건별 길로 받는다(지난날, 영세율, 부가세 10% 아님은 뺀 채 시작)', () => {

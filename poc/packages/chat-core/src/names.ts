@@ -13,10 +13,12 @@ export const nameKey = (name: string): string => nameCore(name).replace(/ /g, ''
 const FORM_SHORT: Record<string, string> = { 주식회사: '(주)', 유한회사: '(유)', 합자회사: '(합)', 사단법인: '(사)', 재단법인: '(재)' };
 const formsOf = (name: string): string => (normalizeForRedaction(name).replace(/\s/g, '').match(LEGAL_FORMS) ?? []).map((f) => FORM_SHORT[f] ?? f).sort().join();
 
+/** 상호가 같고 법인 표기가 어긋나지 않는다. 한쪽에 표기가 없으면 같은 곳으로 보고, (주)마루와 유한회사 마루는 다른 곳이다 */
+export const sameName = (a: string, b: string): boolean => nameKey(a) === nameKey(b) && (!formsOf(a) || !formsOf(b) || formsOf(a) === formsOf(b));
+
 /** 표에 적은 이름이 가리키는 거래처들: 법인 표기까지 같은 곳, 없으면 상호가 같은 곳. 둘 이상이면 부르는 쪽이 묻는다. */
 export function partiesNamed<T extends { name: string }>(said: string, cps: readonly T[]): T[] {
-  const key = nameKey(said);
-  const hits = key ? cps.filter((c) => nameKey(c.name) === key) : [];
+  const hits = nameKey(said) ? cps.filter((c) => sameName(c.name, said)) : [];
   const exact = hits.filter((c) => formsOf(c.name) === formsOf(said));
   return exact.length ? exact : hits;
 }

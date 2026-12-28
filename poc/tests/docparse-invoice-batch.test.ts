@@ -166,6 +166,15 @@ describe('여러 건 발급 표 읽기(ADR-059)', () => {
     assert.deepEqual(p.rows.map((r) => [r.name, r.supply, r.vat, r.total]), [['한빛물산', 2400000, 240000, 2640000], ['나래소프트', 900000, 90000, 990000]]);
   });
 
+  it('사람이 금액 칸만 골라도 머리글에서 읽은 번호, 날짜, 품목과 위에 적은 단위는 그대로다', async () => {
+    const out = await xlsx([['거래처', '사업자번호', '작성일', '품목', '결제금액', '청구금액'], ['가온', biz(1), '2026-11-20', '컵', 30000, 30000]]);
+    assert.ok(parseInvoiceBatch(out, { today: TODAY }).warnings.includes('header_not_found'));
+    const r = parseInvoiceBatch(out, { today: TODAY, mapping: { sheet: '매출', headerRow: 0, columns: { name: 0, supply: 4 } } }).rows[0]!;
+    assert.deepEqual([r.bizNo, r.date, r.lines[0]?.item, r.supply], [biz(1), '2026-11-20', '컵', 30_000]);
+    const unit = parseInvoiceBatch(await xlsx([['단위: 천원'], ['가온', '1,000'], ['나래', '2,000']]), { today: TODAY, mapping: { sheet: '매출', headerRow: -1, columns: { name: 0, supply: 1 } } });
+    assert.deepEqual(unit.rows.slice(1).map((x) => x.supply), [1_000_000, 2_000_000]);
+  });
+
   it('CSV(EUC-KR)와 읽을 열이 없는 표', async () => {
     const csv = encodeEucKr(['거래처,사업자번호,공급가액,세액', `라온디자인,${dash(biz(8))},"4,000,000","400,000"`].join('\r\n'));
     const p = parseInvoiceBatch(await readSheetBytes(csv), { today: TODAY });
@@ -230,9 +239,15 @@ describe('여러 건 발급 표 읽기(ADR-059)', () => {
     assert.equal(money('계', '110,000'), '100000+10000');
     assert.equal(money('수량\t단가(VAT포함)\t금액', '10\t11,000\t110,000'), '100000+10000');
     assert.equal(money('금액\t부가세', '110,000\t포함'), '100000+10000');
-    assert.equal(money('금액\t부가세', '110,000\t미포함'), '110000+11000');
+    for (const no of ['미포함', '비포함', '포함 안 함', '별도']) assert.equal(money('금액\t부가세', `110,000\t${no}`), '110000+11000', no);
     assert.equal(money('전월금액\t금액(원)', '500,000\t100,000'), '100000+10000');
     assert.equal(money('10월 금액\t11월 금액', '500,000\t100,000'), '묻기');
+    assert.equal(money('10월 금액\t11월 금액\t합계', '500,000\t100,000\t600,000'), '묻기');
+    assert.equal(money('공급가액\t합계금액\t합계', '2,000\t2,500\t2,500'), '2000+500', '합계가 둘이어도 공급가액과 맞춰 본다');
+    assert.equal(money('명세전표일자\t공급가액', '2026-11-20\t2,000'), '2000+200');
+    assert.equal(money('공급가액\t세액\t청구 총계\t1,100,000', '100,000\t10,000'), '100000+10000', '머리글 줄의 숫자');
+    assert.equal(money('공급가액\t세액\t비고', '100,000\t10,000\t합계'), '100000+10000', '비고의 합계는 합계 줄이 아니다');
+    assert.equal(read('거래처\t품목\t금액\t담당자\n고객센터\t서비스 대금\t\t메일 확인\n나래\t컵\t20,000\t'), '고객센터 서비스 대금 null+null / 나래 컵 20000+2000', '금액이 빈 첫 줄은 머리글이 아니다');
     assert.equal(money('공급가액(천원)', '1,000'), '1000000+100000');
     for (const total of ['100,000', '110,000']) assert.equal(money('수량\t공급가\t금액', `10\t10,000\t${total}`), '100000+10000', '공급가가 단가다');
     assert.equal(read('거래처\t품목\t금액\n\t\t합계\t공급가액\t세액\n가온\t컵\t110,000\t100,000\t10,000'), '가온 컵 100000+10000', '두 줄 머리글');
@@ -253,6 +268,11 @@ describe('여러 건 발급 표 읽기(ADR-059)', () => {
     assert.deepEqual(read('거래처  수량  단가  금액\n가람  3  10,000  30,000\n나래  2  5,000  10,000'), ['가람/ 11-24 30000+3000', '나래/ 11-24 10000+1000']);
     const gap = ['가람/ 11-24 30000+3000', '나래/ 11-24 10000+1000', '다온/ 11-24 null+null'];
     assert.deepEqual(read('거래처 공급가액 세액 합계\n가람 30,000 3,000 33,000\n나래 10,000 1,000 11,000\n다온 11,000'), gap);
+    assert.deepEqual(read('거래처  작성일  품목  수량  공급가액  세액\n가람  20261103  6204  3개  30,000  -'), ['가람/6204 11-03 30000+3000'], '칸 수가 머리글과 같으면 차례대로');
+    const total = parseInvoiceText('NO  거래처  품목  공급가액\n1  가람  컵  30,000\n2  나래  컵  10,000', { today: TODAY, looseAmount: 'total' });
+    assert.deepEqual(total.rows.map((r) => [r.name, r.supply]), [['가람', 30_000], ['나래', 10_000]], '모르는 머리글이 있어도 공급가액은 공급가액이다');
+    const lost = parseInvoiceText('거래처 작성일 품목 수량 공급가액\n가람 11/3 컵 2 20,000\n나래 병 20,000', { today: TODAY }).rows[1]!;
+    assert.deepEqual([lost.supply, lost.date, lost.issues], [null, null, ['amount_missing', 'date_invalid']], '못 맞춘 줄의 날짜를 오늘로 두지 않는다');
     assert.deepEqual(read('가람 30,000 3,000 33,000\n나래 10,000 1,000 11,000\n다온 20,000 22,000'), gap, '머리글이 없어도');
   });
 

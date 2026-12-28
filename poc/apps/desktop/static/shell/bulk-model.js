@@ -42,16 +42,15 @@ const FORM_SHORT = { 주식회사: '(주)', 유한회사: '(유)', 합자회사:
 const plain = (s) => String(s ?? '').normalize('NFKC').replace(/[\p{Default_Ignorable_Code_Point}\p{Cf}]/gu, '').replace(/[‐-―−﹘﹣－]/g, '-');
 const nameKey = (s) => plain(s).replace(LEGAL_FORMS, ' ').replace(/\s+/g, '').toLowerCase();
 const formsOf = (s) => (plain(s).replace(/\s/g, '').match(LEGAL_FORMS) ?? []).map((f) => FORM_SHORT[f] ?? f).sort().join();
+const sameName = (a, b) => nameKey(a) === nameKey(b) && (!formsOf(a) || !formsOf(b) || formsOf(a) === formsOf(b));
 export function partiesNamed(said, cps) {
-  const key = nameKey(said);
-  const hits = key ? cps.filter((c) => nameKey(c.name) === key) : [];
+  const hits = nameKey(said) ? cps.filter((c) => sameName(c.name, said)) : [];
   const exact = hits.filter((c) => formsOf(c.name) === formsOf(said));
   return exact.length ? exact : hits;
 }
 export const vatOf = (supply) => (supply == null ? null : Math.floor(supply / 10));
 /** 공급가액의 10%(원 아래 버림)이거나, 부가세 포함 금액(100,000원 = 90,909 + 9,091)을 나눈 값이다 */
 export const vatFits = (supply, vat) => vat === vatOf(supply) || (supply % 10 === 9 && vat === vatOf(supply) + 1);
-const sameName = (a, b) => nameKey(a) === nameKey(b) && (!formsOf(a) || !formsOf(b) || formsOf(a) === formsOf(b));
 const lineKey = (r) => `${r.date}|${r.supply}|${nameKey(r.item)}`;
 
 /** 거래처 목록과 맞춘다: 파일 번호(이름을 다른 거래처로 고치지 않았으면) → 같은 이름 한 곳 → 여럿이면 확인 */
