@@ -3966,6 +3966,7 @@ function addDoc(doc) {
 window.sax.onEvent((ev) => {
   if (ev.type === 'update') {
     state.update = ev.ready === true;
+    if (!state.update) state.updateCheck = null;
     renderToday();
     if (state.view === 'settings' && state.setTab === 'general') render();
     return renderRail();
