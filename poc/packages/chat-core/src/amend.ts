@@ -161,7 +161,7 @@ const MAX = 1e12;
 const intOk = (n: number, min: number) => Number.isSafeInteger(n) && n >= min && n <= MAX;
 
 /** 지금 남은 값 = 원본 + 이미 나간 수정분. */
-export function amendCurrent(o: AmendOriginal): AmendAmounts & { total: number } {
+export function amendCurrent(o: Pick<AmendOriginal, 'supply' | 'tax' | 'adjusted'>): AmendAmounts & { total: number } {
   const supply = o.supply + (o.adjusted?.supply ?? 0);
   const tax = o.tax + (o.adjusted?.tax ?? 0);
   return { supply, tax, total: supply + tax };

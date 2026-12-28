@@ -1589,7 +1589,11 @@ function renderAgent(r, again) {
   for (const x of r.show) if (x.type === 'bank') bankChat.start(x);
   state.asking = !!r.ask;
   const cards = r.show.filter((x) => x.type === 'card');
-  for (const c of cards) putRun(c.run);
+  for (const c of cards) {
+    putRun(c.run);
+    const el = c.run.amend && !c.run.batch && chat.thread.querySelector(`[data-run="${c.run.id}"]`);
+    if (el && el !== chat.thread.lastElementChild) appendThread(el);
+  }
   for (const x of r.show) if (x.type === 'g24') startG24(x.doc, r.via, r.sent);
   renderQuick();
 }
@@ -2317,7 +2321,7 @@ function docPreview(d) {
 }
 
 /** 고칠 수 있는 장인가(chat-core amendable과 같은 뜻): 취소분, 금액만 바꾼 장, 이미 취소하거나 고친 장은 아니다. */
-const fixable = (x) => !!x?.approvalNo && x.total > 0 && x.amend !== '취소됨' && x.amend !== '고침' && (!x.amendOf || (state.issued ?? []).some((o) => o.approvalNo === x.amendOf && o.amend === '고침'));
+const fixable = (x) => !!x?.approvalNo && x.total > 0 && x.amend !== '취소됨' && x.amend !== '고침' && !x.nothingLeft && (!x.amendOf || (state.issued ?? []).some((o) => o.approvalNo === x.amendOf && o.amend === '고침'));
 async function amendOpen(approvalNo) {
   try {
     const run = await call('amend.open', { approvalNo });

@@ -12,7 +12,7 @@ import { cleanRemark } from '@sax/db';
 import type { IssueCheckState } from './issue-check.ts';
 import type { ResumeCert, ResumeItem, UnsureRun } from './run-resume.ts';
 import type { DraftExtraValues } from './agent-chat.ts';
-import { AMEND_FULL_CANCEL, amendCardMany, amendCardNew, amendCardOf, amendStart, amendCardPlan, amendCardSay, amendCardToday, amendCardUpdate, amendCardWith, type AmendCard, type AmendValues, type AmendView, type AmendWhat, amendCardOriginal as amendOriginal, amendKey, type AmendPatch, type AmendSaid, type AmendSource } from '@sax/chat-core';
+import { AMEND_FULL_CANCEL, amendCardAgain, amendCardFits, amendCardFresh, amendCardMany, amendCardNew, amendCardOf, amendStart, amendCardPlan, amendCardSay, amendCardToday, amendCardUpdate, amendCardWith, type AmendCard, type AmendValues, type AmendView, type AmendWhat, amendCardOriginal as amendOriginal, type AmendPatch, type AmendSaid, type AmendSource } from '@sax/chat-core';
 import type { CrashSink } from './crash-host.ts';
 
 
@@ -678,7 +678,10 @@ export class ShellRuns extends EventEmitter implements Drafts {
   /** 문서함의 [고치기]: 그 계산서로 정해진 카드. 같은 계산서로 정한 카드가 열려 있으면 그 카드다. */
   openAmend(src: AmendSource): RunView {
     const open = [...this.runs.values()].find((x) => x.status === 'draft' && x.amend && amendOriginal(x.amend)?.approvalNo === src.approvalNo);
-    return open ?? this.amendDraft(amendCardOf(src, dayOffset(0)));
+    if (!open) return this.amendDraft(amendCardOf(src, dayOffset(0)));
+    open.amend = amendCardFresh(open.amend!, open.amend!.originals.map((o) => (o.approvalNo === src.approvalNo ? src : o)));
+    this.syncAmend(open);
+    return open;
   }
 
   /** 여러 장으로 정한 취소 카드를 장마다 한 건으로 나눠 묶는다. 이 카드가 첫 건이 된다. */
@@ -690,17 +693,20 @@ export class ShellRuns extends EventEmitter implements Drafts {
     this.makeBatch([r.id, ...cards.slice(1).map((x) => this.amendDraft(x).id)]);
   }
 
-  /** 같은 계산서를 고칠 카드가 이미 열려 있으면 새로 말한 값만 더해 그 카드를 돌려준다. 없으면 null. */
+  /** 그 거래처의 수정 카드가 이미 열려 있으면 그 카드를 다시 쓴다(amendCardAgain). 없으면 null. */
   sayAmend(originals: readonly AmendSource[], said: AmendSaid, named?: readonly string[]): RunView | null {
-    const want = amendKey(amendCardNew(originals, said, dayOffset(0)));
-    const r = [...this.runs.values()].find((x) => x.status === 'draft' && x.amend && amendKey(x.amend) === want);
-    return r ? this.sayAmendCard(r.id, said, named) : null;
+    const r = [...this.runs.values()].find((x) => x.status === 'draft' && !x.starting && !x.batch && x.amend && amendCardFits(x.amend, originals, named));
+    if (!r) return null;
+    r.amend = amendCardAgain(r.amend!, originals, said, dayOffset(0), named);
+    this.syncAmend(r);
+    this.emit('update', r);
+    return r;
   }
 
-  sayAmendCard(id: string, said: AmendSaid, named?: readonly string[]): RunView {
+  sayAmendCard(id: string, said: AmendSaid): RunView {
     const r = this.mustDraft(id);
     if (!r.amend) throw new Error('not_draft');
-    r.amend = amendCardSay(r.amend, said, dayOffset(0), named);
+    r.amend = amendCardSay(r.amend, said, dayOffset(0));
     this.syncAmend(r);
     this.emit('update', r);
     return r;
@@ -1528,6 +1534,8 @@ export class ShellRuns extends EventEmitter implements Drafts {
       this.unfoldBefore(id);
       return r;
     }
+    const b = this.batchFor(id);
+    if (b && !b.halted && this.batchQueued(b, id).length) this.batchHalt(b, 'stop');
     if (!['preparing', 'turn', 'waiting'].includes(r.status)) {
       if (r.status === 'issuing' && !r.stopsNow) throw new Error('already_issuing');
       if (r.status !== 'issuing') return r;

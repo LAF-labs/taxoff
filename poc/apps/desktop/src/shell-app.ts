@@ -24,7 +24,7 @@ import { osOcrText } from './paper-ocr.ts';
 import { readKeypadImage } from './keypad-ocr.ts';
 import { prepareExistingExports, writeOpenCopy } from './private-exports.ts';
 import { batchAllowed, issueLocalApproval, kstToday, verifyLocalApproval, verifyLocalAttestation, type LocalApproval } from './approval-gate.ts';
-import { amendable, mdText, type AmendSource, CERT_DOCS_SHOWN, CHAT_TEXT_MAX, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, isSoleProprietor, parseKrw, splitOf, won, type CertCode, type CertDocDef, type CertPickKey } from '@sax/chat-core';
+import { amendable, amendCurrent, mdText, type AmendSource, CERT_DOCS_SHOWN, CHAT_TEXT_MAX, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, isSoleProprietor, parseKrw, splitOf, won, type CertCode, type CertDocDef, type CertPickKey } from '@sax/chat-core';
 import { normalizeForRedaction, numericSpans } from '@sax/redaction';
 import { certRows, keepIssuedOn, nextToRun, refreshEndKey, refreshEndOf, settleRefresh, type DocRefresh, type RefreshEnd } from './doc-refresh.ts';
 import { ACTIVE_RUN, addMonths, againCps, againDraft, againFor, boardIds, buildBoard, dismissSeen, groupAgain, issuedFromSales, lastMonthIssued, readSeen, stampSeen, type Board, type BoardItem, type BoardKind, type BoardSeen, type BoardSetup, type PartnerSale } from './board.ts';
@@ -3080,7 +3080,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'amend.open': async (p) => {
       if (!amendReady()) throw new Error('amend_not_ready');
       const src = await amendSource(String(p.approvalNo));
-      if (!src || src.cancelled || src.replaced) throw new Error('amend.not_amendable');
+      if (!src || src.cancelled || src.replaced || amendCurrent(src).total <= 0) throw new Error('amend.not_amendable');
       return runs.openAmend(src);
     },
     'amend.update': (p) => {

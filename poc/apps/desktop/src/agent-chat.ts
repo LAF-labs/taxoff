@@ -7,7 +7,7 @@ import { CHAT_ERROR_TEXT } from './chat-reply.ts';
 import { g24DocOf, type BizState, type G24Doc } from './shell-model.ts';
 import type { AgainDraft } from './board.ts';
 import { dayRange, withoutText } from './report-pdf.ts';
-import { amendSaidMoney, heardFor, saysMany, saysWhy, amendStateText, type AmendSaid, type AmendSource, type WebBank } from '@sax/chat-core';
+import { amendSaidMoney, asksFix, heardFor, saysMany, saysWhy, amendStateText, type AmendSaid, type AmendSource, type WebBank } from '@sax/chat-core';
 
 export type BankStart = { bank: WebBank | null } & ({ state: 'fetching'; accountId: string } | { state: 'connect'; banks: WebBank[] } | { state: 'unsupported' });
 export type OpenScreen = Extract<DomainCall, { tool: 'open_screen' }>['screen'];
@@ -328,6 +328,8 @@ interface Session {
   replacing: Set<string>;
   chatCards: ChatCardShow[];
   banks: Array<Exclude<BankStart, { state: 'unsupported' }>>;
+  /** 이번 말로 다시 쓴 수정 카드. 대화 끝으로 옮겨 보인다 */
+  raised: Set<string>;
   issuedAt: Map<string, string>;
 }
 
@@ -517,7 +519,7 @@ export class AgentChat {
     const t = this.now();
     const s = this.session;
     if (s && s.profileId === profileId && chatDayOf(s.lastAt) === chatDayOf(t)) return s;
-    this.session = { profileId, lastAt: t, results: new Map(), refOfRun: new Map(), runOfRef: new Map(), g24: [], screens: [], replacing: new Set(), chatCards: [], banks: [], issuedAt: new Map() };
+    this.session = { profileId, lastAt: t, results: new Map(), refOfRun: new Map(), runOfRef: new Map(), g24: [], screens: [], replacing: new Set(), chatCards: [], banks: [], raised: new Set(), issuedAt: new Map() };
     return this.session;
   }
 
@@ -993,8 +995,10 @@ export class AgentChat {
     if (!this.ports.drafts.amend) return out('not_amendable');
     if (this.ports.drafts.amendReady?.() === false) return out('amend_not_ready');
     if (this.ports.drafts.setupMissing()) return out('setup_missing');
-    if (call.card) {
+    const anew = !call.amount && !call.item && !call.date && asksFix(s.said ?? '');
+    if (call.card && !anew) {
       const runId = s.runOfRef.get(call.card);
+      if (runId) s.raised.add(runId);
       if (!runId || !this.ports.drafts.openAmends?.().some((d) => d.runId === runId)) return out('no_such_draft');
       return out(this.ports.drafts.amendSay!(runId, this.amendSaid(s, call, [], null)) ? 'card_updated' : 'amend_card_shown', call.card);
     }
@@ -1005,13 +1009,16 @@ export class AgentChat {
     const pool = res ? res.rows : newestFirst(history);
     const ofCp = (xs: readonly IssuedRow[]) => (cp ? xs.filter((x) => x.counterpartyId === cp.id || (x.counterpartyId === null && x.counterparty === cp.name)) : xs);
     const just = call.issued === JUST_ISSUED ? justIssued(ofCp(newestFirst(history)), this.ports.today()) : null;
-    const rows = cp || res ? ofCp(pool) : just ? [just] : pool.filter((x) => [x.date, x.issueDate].some((d) => d?.endsWith(call.issued!)));
-    if (!res && !cp && rows.length !== 1) return out('needs_input', null, ['counterparty']);
+    const day = call.issued && call.issued !== JUST_ISSUED ? call.issued : null;
+    const onIt = (xs: readonly IssuedRow[]) => (day ? xs.filter((x) => [x.date, x.issueDate].some((d) => d?.endsWith(day))) : xs);
+    const rows = cp ? ofCp(pool) : just ? [just] : onIt(pool);
+    if (!cp && new Set(rows.map((x) => x.counterpartyId ?? x.counterparty)).size > 1) return out('needs_input', null, ['counterparty']);
+    if (day && !onIt(rows).length) return out('empty');
     if (!rows.length) return out('empty');
     const issued = new Map(history.filter((x) => x.approvalNo).map((x) => [x.approvalNo!, x]));
-    const all = cp && rows.some((x) => x.amendOf) ? await this.ports.issued() : history;
     const who = cp ?? (new Set(rows.map((x) => x.counterpartyId)).size === 1 ? book.find((c) => c.id === rows[0]!.counterpartyId) : undefined);
     const rest = who ? newestFirst(who === cp ? history : await this.ports.issued(who.id)).filter((x) => x.counterpartyId === who.id && x.approvalNo && !rows.some((r) => r.approvalNo === x.approvalNo)) : [];
+    const all = cp && [...rows, ...rest].some((x) => x.amendOf) ? await this.ports.issued() : history;
     const sources = [...rows, ...rest].flatMap((r): AmendSource[] => {
       const x = r.approvalNo ? (issued.get(r.approvalNo) ?? r) : null;
       const c = x?.counterpartyId ? book.find((b) => b.id === x.counterpartyId) : undefined;
@@ -1030,7 +1037,8 @@ export class AgentChat {
     const named = just ? [just.approvalNo!] : res || !cp ? rows.map((x) => x.approvalNo ?? '') : [];
     const r = this.ports.drafts.amend(sources, settleDay(rows, this.amendSaid(s, call, open, just?.approvalNo ?? null)), named);
     if ('setup' in r) return out('setup_missing');
-    if (!r.open) created.push(r.runId);
+    if (r.open) s.raised.add(r.runId);
+    else created.push(r.runId);
     return out('amend_card_shown', this.cardRef(s, r.runId));
   }
 
@@ -1161,7 +1169,8 @@ export class AgentChat {
         show.push({ type: 'card', runId });
       }
     }
-    for (const runId of created) if (!cards.has(runId)) show.push({ type: 'card', runId });
+    for (const runId of new Set([...created, ...s.raised])) if (!cards.has(runId)) show.push({ type: 'card', runId });
+    s.raised.clear();
     show.push(...s.chatCards.splice(0), ...s.g24.splice(0).map((doc) => ({ type: 'g24' as const, doc })), ...s.screens.splice(0).map((g) => ({ type: 'screen' as const, ...g })), ...s.banks.splice(0).map((b) => ({ type: 'bank' as const, ...b })));
     const name = reply.unknownName?.trim();
     const unknown = name && !this.ports.counterparties().some((c) => c.name === name) ? { name } : null;

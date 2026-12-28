@@ -37,6 +37,8 @@ export interface AgentRuns {
   discardDraft(id: string): RunView;
   /** 카드의 [중지]와 같다. 승인 전이면 홈택스에 아무것도 내지 않고 멈춘다. */
   stop?(id: string): Promise<RunView>;
+  /** 묶음에서 차례를 기다리는 건인가 */
+  batchWaiting?(r: RunView): boolean;
   createAmend?(originals: readonly AmendSource[], said: AmendSaid, named?: readonly string[]): RunView;
   vatDefault?(): Vat;
   sayAmend?(originals: readonly AmendSource[], said: AmendSaid, named?: readonly string[]): RunView | null;
@@ -177,17 +179,23 @@ async function stopTasks(w: AgentWiring, ids: string[] | 'all'): Promise<ToolOut
     const r = list.find((x) => x.id === id);
     const way = r ? stopWay(r) : 'ended';
     if (!r || way === 'ended') got.add(r?.inDoubt && !r.cert ? 'unsure' : 'ended');
-    else if (way === 'after_check' || !w.runs.stop) got.add('finishing');
+    else if (!w.runs.stop) got.add('finishing');
     else {
       const filed = r.stopsNow === true;
       try {
         await w.runs.stop(r.id);
-        got.add(filed ? 'filed' : 'stopped');
+        got.add(way === 'after_check' ? 'finishing' : filed ? 'filed' : 'stopped');
       } catch (e) {
         if ((e as Error).message !== 'already_issuing') throw e;
         got.add('finishing');
       }
     }
+  }
+  const left = ids === 'all' && list.find((r) => w.runs.batchWaiting?.(r));
+  const mate = left && list.find((r) => r.batch?.id === left.batch!.id && r.status !== 'draft');
+  if (mate && w.runs.stop) {
+    await w.runs.stop(mate.id);
+    got.add('stopped').add('finishing');
   }
   if (got.has('stopped') || got.has('filed')) return got.has('finishing') ? 'task_partly' : got.has('filed') ? 'cert_stopped' : 'task_stopped';
   if (got.has('finishing')) return 'task_finishing';

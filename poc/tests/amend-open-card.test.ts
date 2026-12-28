@@ -223,13 +223,13 @@ it('"방금 발급한"은 가장 나중에 발급한 계산서이고, 말한 금
 it('말한 날의 계산서가 아닌 것 하나만 고칠 수 있으면 말한 금액을 그 계산서에 넣지 않는다', async () => {
   const said = async (text: string, today: Issued[] = []) => {
     const t = app(undefined, today);
-    await t.say(text, (b) => amend({ counterparty: name1(b), amount: amt(b) }));
+    await t.say(text, (b) => amend({ counterparty: name1(b), amount: amt(b) }), () => did('그날 끊은 계산서가 없어요.'));
     return seen(t).map((c) => [c.no, c.said]);
   };
   const fixed = { ...TODAY[0]!, amend: { adjusted: null, cancelled: false, replaced: true } };
   assert.deepEqual(await said('방금 발급한 가람유통 계산서 90원으로 고쳐줘', [fixed]), [['', null]], '이미 고친 것은 맨 위에 보이지만 누를 수 없다');
-  for (const when of ['방금 발급한 가람유통', '오늘 발급한 가람유통', '어제 끊은 가람유통', '지난달 가람유통', '가람유통 10월', '가람유통 11월 5일']) assert.deepEqual(await said(`${when} 계산서 90원으로 고쳐줘`), [['1', null]], when);
-  assert.deepEqual(await said('가람유통 5일 거 90원으로 고쳐줘'), [['1', null]]);
+  for (const when of ['방금 발급한 가람유통', '지난달 가람유통', '가람유통 10월']) assert.deepEqual(await said(`${when} 계산서 90원으로 고쳐줘`), [['1', null]], when);
+  for (const text of ['오늘 발급한 가람유통 계산서 90원으로 고쳐줘', '어제 끊은 가람유통 계산서 취소해줘', '가람유통 11월 5일 계산서 90원으로 고쳐줘', '가람유통 5일 거 90원으로 고쳐줘']) assert.deepEqual(await said(text), [], text);
   for (const text of ['가람유통 7일 거 90원으로 고쳐줘', '가람유통 12월 7일 계산서 90원으로 고쳐줘', '가람유통 계산서 90원으로 고쳐줘']) assert.deepEqual(await said(text), [['1', 90]], text);
 });
 
@@ -320,4 +320,23 @@ it('줄일 만큼에 합계나 공급가액을 붙였거나 둘 다 말했으면
   assert.deepEqual(read('공급가액을 잘못 적었어', '합계 [AMT_1]으로 고쳐줘'), ['unclear', null]);
   assert.deepEqual(read('합계를 잘못 적었어', '[AMT_1]으로 고쳐줘'), ['new', 'included']);
   assert.deepEqual(read('공급가액을 잘못 적었어. [AMT_1]으로 고쳐줘'), ['new', 'separate']);
+});
+
+it('여러 거래처의 발급 기록에서 어느 거래처인지 모르면 섞어 보이지 않고 거래처를 묻는다', async () => {
+  const t = app(undefined, TODAY);
+  const r = await t.say('발급한 거 보여줘. 하나만 취소해 줘', () => fc('invoice_history', { counterparty: null }), () => amend({ invoice: 'r1' }));
+  assert.ok(r.kind === 'agent');
+  assert.equal(r.ask?.kind, 'counterparty');
+  assert.equal(t.cards().length, 0);
+});
+
+it('열린 수정 카드가 있을 때 다시 취소해 달라고 하면 모델이 말로만 답해도 카드가 대화 끝에 다시 뜨고, "안 고쳐"는 카드를 닫는다', async () => {
+  const t = app();
+  const card = await t.open();
+  const r = await t.say('가람유통 계산서 취소해 줘', () => did('카드가 이미 열려 있어요.'));
+  assert.ok(r.kind === 'agent');
+  assert.deepEqual(r.show.map((x) => [x.type, 'run' in x ? (x.run as { id: string }).id : 'runId' in x ? x.runId : null]), [['card', card.id]]);
+  assert.equal(t.runs.get(card.id)!.amend!.view.stage, 'which');
+  await t.say('안 고쳐', () => did('네.'));
+  assert.equal(t.cards().filter((c) => c.status === 'draft').length, 0);
 });
