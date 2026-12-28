@@ -230,4 +230,16 @@ describe('말로 고치고 취소하기', () => {
     runs.updateAmend(own.id, { what: 'amount_changed' });
     assert.equal(runs.openAmend(src(2, 100, { adjusted: { supply: -50, tax: -5 } })).amend!.view.stage, 'which');
   });
+
+  it('홈택스에서 직접 줄인 계산서라 멈춘 취소 카드는 [다시 준비]를 누르면 새 상태로 다시 고른다', async () => {
+    for (const [now, want] of [[src(1), ['values', 'deal_cancelled', -110]], [src(1, 100, { adjusted: { supply: -50, tax: -5 } }), ['which', null, 0]]] as const) {
+      const { host, runs } = make();
+      const card = runs.openAmend(src(1));
+      runs.updateAmend(card.id, { what: 'deal_cancelled' });
+      await runs.prepare(card.id);
+      ended(host, card, 'failed', 'assert.original_mismatch');
+      const again = runs.redraft(card.id, now);
+      assert.deepEqual([again.amend!.view.stage, again.amend!.what, again.total], want);
+    }
+  });
 });

@@ -69,6 +69,15 @@ describe('수정세금계산서 패키지: 가짜 홈택스 건조 실행(ADR-05
     await assert.rejects(again('in_doubt'), /amend\.unconfirmed/);
   });
 
+  it('금액을 이미 줄인 계산서는 그 전에 띄운 카드의 "두 번 발급했어요"를 시작에서 막는다', async () => {
+    const o = realDryRun({ loggedIn: true, amend: { what: 'duplicate', prior: (db) => {
+      const repo = new AmendRepo(db);
+      repo.open({ runId: 'r0', intentId: 'i0', originalApprovalNo: AMEND_ORIGINAL.etan, what: 'amount_changed', blockKey: null, issueDate: kstToday(), supply: -300_000, tax: -30_000, item: '유지보수', cpBizNo: '2148651233' });
+      repo.finish('r0', 'committed', null);
+    } } });
+    await assert.rejects(o, /amend\.already_replaced/);
+  });
+
   it('작성일자를 되읽지 못해 멈추면 로그인이 아니라 내용 넣기 차례를 사장님께 넘긴다', async () => {
     const o = await realDryRun({ loggedIn: true, handoffCapMs: 500, amend: { what: 'deal_cancelled' }, patchIssue: (f) => void (f.selectors.entries['hometax.amend.form.writeDate']!.inputType = 'text') });
     assert.deepEqual([o.end?.code, o.handoffs, o.gate], ['run.handoff_timeout', ['input:step.readback_mismatch'], false], show(o));

@@ -165,12 +165,12 @@ const JUST_DAY = [/^(?:네|예|응|음|아니|그냥|그럼)?[ ,]*$/u, /^(?:이�
 
 /**
  * 열린 카드의 작성일을 바꾸라는 말에서 앱이 읽은 날("작성일 오늘로 바꿔줘", "날짜를 12월 26일로 하고 400원으로"). 오늘은 모델이 따로 넘길 길이 없어 늘 여기서 읽는다.
- * asked는 앱이 막 작성일을 물었는가다. 날을 둘 말했거나 마다했거나 돈이 오간 날일 수 있으면 null이다.
+ * asked는 앱이 막 작성일을 물었는가다. 날이나 거래처를 둘 말했거나 마다했거나 돈이 오간 날일 수 있으면 null이다.
  */
 export function saidEditDay(line: string, today: string, asked: boolean): string | null {
   const masked = line.replace(LIKE_LAST, '');
   const days = saidDays(masked);
-  if (OTHER_DAY.test(masked) || DAY_WORDS.test(masked) || days.length > 1 || /말고|아니[라고]|빼고/u.test(masked)) return null;
+  if (OTHER_DAY.test(masked) || DAY_WORDS.test(masked) || days.length > 1 || (masked.match(/\[NAME_\d+\]/g) ?? []).length > 1 || /말고|아니[라고]|빼고/u.test(masked)) return null;
   if (TO_TODAY.test(masked) || (asked && ONLY_TODAY.test(masked))) return days.length ? null : today;
   const [day] = days;
   if (!day) return null;
