@@ -104,16 +104,33 @@ describe('앞 건이 도는 동안 부탁한 건', () => {
     assert.deepEqual([seen(a2, b2), host.started(), runs.anyActive()], [[['draft', null], ['draft', null]], [a, b], false]);
   });
 
-  it('같은 거래처의 고친 값은 승인 전 준비를 멈추고 기다리던 다른 건보다 먼저 시작한다', async () => {
-    const { host, runs, ask, end, seen } = wired();
+  it('대화가 준비 중인 건을 고친 카드는 그 준비를 멈추고 기다리던 다른 건보다 먼저 시작한다', async () => {
+    const { host, runs, queue, ask, end, seen } = wired();
     const a = await ask('A상사에 10만원 세금계산서');
     const b = await ask('B상사에 20만원 세금계산서');
-    const a2 = await ask('A상사에 15만원 세금계산서');
+    const a2 = runs.createDraft(CPS[0]!, 150_000, null, null).id;
+    queue.stopReplaced(a, a2);
+    assert.equal(queue.queueIfBusy(a2), true);
+    await tick();
     assert.deepEqual([seen(b, a2), host.calls.filter(([m]) => m === 'run.stop')], [[['draft', QUEUED_NOTE], ['draft', REPLACING_NOTE]], [['run.stop', a]]]);
     await end(a, { status: 'stopped', code: 'run.stopped' });
     assert.deepEqual([runs.get(a)!.replaced, seen(a2, b)], [true, [['preparing', null], ['draft', QUEUED_NOTE]]]);
     await end(a2, { status: 'success', approvalNo: APPROVAL });
     assert.deepEqual([seen(b), host.started()], [[['preparing', null]], [a, a2, b]]);
+  });
+
+  it('준비 중인 건과 같은 거래처에 새로 부탁한 계산서는 앞 건을 멈추지 않고 뒤에서 기다린다. 품목이 같아도 그렇다', async () => {
+    const { host, runs, queue, ask, end, seen } = wired();
+    const first = await ask('A상사에 10만원 세금계산서');
+    const second = await ask('A상사에 30만원 세금계산서');
+    const sameAgain = runs.createDraft(CPS[0]!, 100_000, null, null).id;
+    runs.get(sameAgain)!.remark = '12월분';
+    assert.equal(queue.queueIfBusy(sameAgain), true);
+    assert.deepEqual([seen(first, second, sameAgain), host.calls.filter(([m]) => m === 'run.stop')], [[['preparing', null], ['draft', QUEUED_NOTE], ['draft', SAME_NOTE]], []]);
+    await end(first, { status: 'success', approvalNo: APPROVAL });
+    assert.deepEqual([seen(second), host.started()], [[['preparing', null]], [first, second]]);
+    await end(second, { status: 'success', approvalNo: APPROVAL });
+    assert.deepEqual([seen(sameAgain), host.started()], [[['draft', null]], [first, second]]);
   });
 
   it('화면이 늦어 앱이 스스로 한 번 더 하는 건이 기다리던 건보다 먼저다', async () => {

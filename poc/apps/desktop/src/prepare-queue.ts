@@ -1,4 +1,4 @@
-import { sameDetail, sameInvoice } from './shell-model.ts';
+import { sameInvoice } from './shell-model.ts';
 import { QUEUED_NOTE, REPLACED_NOTE, REPLACING_NOTE, SAME_NOTE, type ShellRuns } from './shell-runs.ts';
 
 type QueueRuns = Pick<ShellRuns, 'get' | 'list' | 'activeRun' | 'anyActive' | 'replaceable' | 'startable' | 'say' | 'unsay' | 'markStarting' | 'stop' | 'on'>;
@@ -6,7 +6,7 @@ type QueueRuns = Pick<ShellRuns, 'get' | 'list' | 'activeRun' | 'anyActive' | 'r
 export interface PrepareQueue {
   prepareNow(id: string): Promise<unknown>;
   queueIfBusy(id: string): boolean;
-  stopReplaced(id: string): void;
+  stopReplaced(id: string, by: string): void;
 }
 
 export function prepareQueue(runs: QueueRuns, log: (name: string, data: Record<string, string>) => void, prepareOnce: (id: string) => Promise<unknown>): PrepareQueue {
@@ -14,6 +14,7 @@ export function prepareQueue(runs: QueueRuns, log: (name: string, data: Record<s
   let replacer: string | null = null;
   const sameAs = new Set<string>();
   const replacing = new Set<string>();
+  const correctedBy = new Map<string, string>();
   const preparing = new Map<string, Promise<unknown>>();
 
   const leave = (id: string): void => {
@@ -56,6 +57,7 @@ export function prepareQueue(runs: QueueRuns, log: (name: string, data: Record<s
     const going = preparing.get(id);
     if (going) return going;
     leave(id);
+    for (const [old, by] of correctedBy) if (by === id) correctedBy.delete(old);
     const p = prepareOnce(id).finally(() => {
       preparing.delete(id);
       runs.markStarting(id, false);
@@ -64,7 +66,8 @@ export function prepareQueue(runs: QueueRuns, log: (name: string, data: Record<s
     preparing.set(id, p);
     return p;
   };
-  const stopReplaced = (id: string): void => {
+  const stopReplaced = (id: string, by: string): void => {
+    correctedBy.set(id, by);
     if (replacing.has(id)) return;
     replacing.add(id);
     runs.stop(id).then(
@@ -83,13 +86,14 @@ export function prepareQueue(runs: QueueRuns, log: (name: string, data: Record<s
     const ahead = runs.list().filter((x) => x.id !== id && (x.id === active?.id || x.settling === true || preparing.has(x.id) || (x.status === 'draft' && nextUp.includes(x.id))));
     if (!ahead.length) return false;
     runs.startable(id);
-    if (ahead.some((x) => sameInvoice(x, d) && (sameDetail(x, d) || !runs.replaceable(x.id)))) {
+    const corrects = active && correctedBy.get(active.id) === id && runs.replaceable(active.id) ? active : null;
+    if (ahead.some((x) => x.id !== corrects?.id && sameInvoice(x, d))) {
       log('main.prepare_same', {});
       sameAs.add(id);
       runs.say(id, SAME_NOTE);
       return true;
     }
-    if (active && runs.replaceable(active.id) && active.counterparty.id === d.counterparty.id) {
+    if (corrects) {
       log('main.prepare_replace', {});
       if (replacer && replacer !== id) {
         const old = replacer;
@@ -101,7 +105,6 @@ export function prepareQueue(runs: QueueRuns, log: (name: string, data: Record<s
       replacer = id;
       runs.markStarting(id, true);
       runs.say(id, REPLACING_NOTE);
-      stopReplaced(active.id);
     } else {
       log('main.prepare_queued', {});
       if (!nextUp.includes(id)) nextUp.push(id);

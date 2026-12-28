@@ -282,8 +282,8 @@ describe('agentPorts redraft(준비 중 카드 고치기)', () => {
 
   it('묶음에서 승인을 기다리는 카드를 고치면 새 초안이 묶음의 그 자리를 이어받고 앞 카드는 바로 멈춘다. 바뀐 값이 없으면 그대로 둔다', () => {
     const runs = new ShellRuns(new FakeHost() as never, { counterparties: () => [CP], auth: () => '' });
-    const replaced: string[] = [];
-    const ports = agentPorts({ rpc: async () => ({}), profileId: () => 'pf-1', runs, setupMissing: () => false, onCreated: () => {}, onReplaced: (id) => replaced.push(id), onProgress: () => {} });
+    const replaced: string[][] = [];
+    const ports = agentPorts({ rpc: async () => ({}), profileId: () => 'pf-1', runs, setupMissing: () => false, onCreated: () => {}, onReplaced: (id, by) => replaced.push([id, by]), onProgress: () => {} });
     const [first, second] = [500_000, 300_000].map((n) => runs.createDraft(CP, n, 'separate', '컨설팅'));
     const batch = runs.makeBatch([first!.id, second!.id])!;
     first!.status = 'waiting';
@@ -291,7 +291,7 @@ describe('agentPorts redraft(준비 중 카드 고치기)', () => {
     ports.drafts.redraft(first!.id, { amount: 500_000 });
     assert.deepEqual([replaced, runs.batchRuns(batch).map((r) => r.id)], [[], [first!.id, second!.id]]);
     const copy = ports.drafts.redraft(first!.id, { amount: 600_000 }).runId;
-    assert.deepEqual(replaced, [first!.id]);
+    assert.deepEqual(replaced, [[first!.id, copy]]);
     assert.equal(runs.batchApproved(first!.id, offer), false);
     assert.deepEqual(runs.batchRuns(batch).map((r) => [r.id, r.supply, r.batch!.index]), [[copy, 600_000, 0], [second!.id, 300_000, 1]]);
   });

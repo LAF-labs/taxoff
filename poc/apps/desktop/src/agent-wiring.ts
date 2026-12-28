@@ -55,7 +55,7 @@ interface AgentWiring {
   runs: AgentRuns;
   setupMissing(): boolean;
   onCreated(run: RunView): void;
-  onReplaced?(runId: string): void;
+  onReplaced?(runId: string, by: string): void;
   onProgress(phase: AgentPhase): void;
   route?: boolean;
   onReaction?(reaction: ReactionId): void;
@@ -294,7 +294,7 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
         const replaced = !sameInvoice(old, run) || !sameDetail(old, run);
         if (replaced) {
           w.runs.takeBatchPlace?.(old.id, run.id);
-          w.onReplaced?.(old.id);
+          w.onReplaced?.(old.id, run.id);
         }
         w.onCreated(run);
         return { runId: run.id, card: summary(run), replaced };
