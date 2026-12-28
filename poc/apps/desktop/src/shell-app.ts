@@ -1737,7 +1737,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     runs,
     setupMissing: setupBlocked,
     onCreated: (run) => agentCreated.push(run),
-    onReplaced: (id) => stopReplaced(id),
+    onReplaced: (id, by) => stopReplaced(id, by),
     receivables: () => bank.receivables(),
     payables: () => bank.payables(),
     invoices: (kind, month, months, ofPartner) => bank.invoices(kind, month, months, ofPartner),

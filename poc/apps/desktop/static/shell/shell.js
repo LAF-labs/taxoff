@@ -38,6 +38,7 @@ const state = {
   profile: 'business',
   sending: false,
   runs: new Map(),
+  batchGone: new Map(),
   g24: new Map(),
   docs: [],
   cps: [],
@@ -1666,6 +1667,7 @@ function renderHandoff() {
 
 function putRun(run) {
   if (run.discarded) {
+    if (run.batch) state.batchGone.set(run.id, run);
     renderRun(run);
     state.runs.delete(run.id);
     if (state.panel?.kind === 'run' && state.panel.id === run.id) openPanel(null);
@@ -1698,7 +1700,7 @@ function renderRun(run) {
   const wasNear = nearEnd();
   const cardAct = { ...act, amendEdit: state.amendEdit, editing: state.editing, editingFields: state.editingFields, editingFocus: state.editingFocus, draftErr: state.draftErr, editingCp: state.editingCp, counterparties: state.cps, stepsOpen: state.stepsOpen, toggleSteps: (id, open) => (open ? state.stepsOpen.add(id) : state.stepsOpen.delete(id)) };
   if (run.batch) {
-    const mates = [...state.runs.values()].filter((x) => x.batch?.id === run.batch.id && x.id !== run.id);
+    const mates = [...state.runs.values(), ...state.batchGone.values()].filter((x) => x.batch?.id === run.batch.id && x.id !== run.id);
     const all = [...mates, run].sort((a, b) => a.batch.index - b.batch.index);
     const el = batchCard(all, cardAct);
     const alone = [...chat.thread.querySelectorAll(`[data-run="${run.id}"]`)].find((x) => !x.closest('[data-batch]'));
