@@ -687,15 +687,17 @@ describe('토스페이먼츠 어댑터(가짜 fetch)', () => {
     assert.deepEqual(await toss().billing.charge(o), { ok: false, uncertain: true, code: 'network' });
   });
 
-  it('까닭을 읽을 수 없는 답(끊긴 본문, HTML)은 청구도 환불도 거절이 아니라 결과 모름이다', async () => {
+  it('까닭이 없는 답(끊긴 본문, HTML)은 청구도 환불도 거절이 아니라 결과 모름이고, 처음 보는 코드라도 있으면 거절이다', async () => {
     const charge = () => toss().billing.charge({ billingKey: 'bk_1', customerKey: 'cus_x', orderId: 'order-1', idempotencyKey: 'order-1-try', amountKrw: 19900, orderName: '구독' });
     const refund = () => toss().billing.refund({ paymentKey: 'pay_1', amountKrw: 19900, reason: '시험', idempotencyKey: 'refund-1' });
     for (const answer of [() => new Response(new ReadableStream({ start: (c) => c.error(new Error('cut')) })), () => new Response('<html></html>', { status: 403 })]) {
       reply = answer;
       for (const ask of [charge, refund]) assert.deepEqual(await ask(), { ok: false, uncertain: true, code: 'unknown' });
     }
-    reply = () => Response.json({ code: 'NOT_CANCELABLE_AMOUNT' }, { status: 403 });
-    assert.deepEqual(await refund(), { ok: false, uncertain: false, code: 'NOT_CANCELABLE_AMOUNT' });
+    for (const [given, code] of [['NOT_CANCELABLE_AMOUNT', 'NOT_CANCELABLE_AMOUNT'], ['NOT_SUPPORTED_3DS_CARD', 'NOT_SUPPORTED_3DS_CARD'], ['한도 초과', 'unlisted']]) {
+      reply = () => Response.json({ code: given }, { status: 403 });
+      for (const ask of [charge, refund]) assert.deepEqual(await ask(), { ok: false, uncertain: false, code });
+    }
   });
 
   it('주문 조회: 된 결제, 거절되거나 취소된 결제, 없는 주문만 확실한 답이고, 나머지는 모른다고 한다', async () => {

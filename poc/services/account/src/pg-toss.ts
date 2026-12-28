@@ -146,7 +146,8 @@ export class TossPaymentGateway implements PaymentGateway {
 }
 
 function code(j: Record<string, unknown>): string {
-  return typeof j.code === 'string' && /^[A-Z_]{1,64}$/.test(j.code) ? j.code : 'unknown';
+  if (typeof j.code !== 'string' || !j.code) return 'unknown';
+  return /^[A-Z0-9_]{1,64}$/.test(j.code) ? j.code : 'unlisted';
 }
 
 export const kstDateLabel = (ms: number) => {
