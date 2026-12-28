@@ -414,6 +414,7 @@ export interface RunViewBase {
   /** 맥이나 PC가 잠들었다 깨어나 앱이 스스로 다시 시작한 실행. 여기서 또 멈추면 다시 하지 않는다. */
   wakeRestart?: boolean;
   replaced?: boolean;
+  restarting?: boolean;
   portalChecks?: Array<{ step: number; text: string; ok: boolean }>;
   retry?: 'extension';
   approvedPending?: boolean;
