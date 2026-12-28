@@ -1790,11 +1790,12 @@ describe('PR #296 r3 판정 반영', () => {
     assert.deepEqual(await run('A상사 10만원짜리 두 장, 20만원짜리 한 장 끊어줘', (b) => [...draft(0)(b), ...draft(1)(b)]), [[['A상사', 100_000, true], ['A상사', 200_000, true], ['A상사', 100_000, true]], null, null]);
   });
 
-  it('한 장 더 끊으려고 물은 금액에 답하면 모델이 열린 카드를 고치려 해도 새 카드를 만든다. 고쳐 달라고 해서 물은 금액이면 그 카드를 고친다', async () => {
+  it('한 장 더 끊으려고 물은 금액에 답한 말로 모델이 새 계산서를 부르면 새 카드를 만들고, 열린 카드를 고르면 그 카드를 고친다. 고쳐 달라고 해서 물은 금액이면 어느 쪽이든 그 카드를 고친다', async () => {
     const draft = (b: Item) => fc('invoice_draft', { counterparty: toks(userText(b), 'NAME')[0], amount: toks(nowLine(b), 'AMT')[0] ?? null, vat: null, item: '원두' });
+    const other = (b: Item) => fc('invoice_draft', { counterparty: toks(userText(b).split('도 끊어줘')[0]!, 'NAME').at(-1), amount: toks(nowLine(b), 'AMT')[0], vat: null, item: null });
     const edit = (b: Item) => fc('draft_edit', { draft: 'd1', amount: toks(nowLine(b), 'AMT')[0] ?? null, vat: null, item: null });
     const ask = () => reply({ kind: 'ask', text: '얼마로 할까요?', ask: 'amount' });
-    const run = async (second: string, step: (b: Item) => Item[], third: string) => {
+    const run = async (second: string, step: (b: Item) => Item[], third: string, last: (b: Item) => Item[]) => {
       const a = closing();
       const pc = new FakePc();
       const exec = pc.exec.bind(pc);
@@ -1803,22 +1804,22 @@ describe('PR #296 r3 판정 반영', () => {
       await say(a, pc, 'A상사 200원 계산서 끊어줘');
       script(step);
       const asked = (await say(a, pc, second)).reply;
-      script(edit);
+      script(last);
       const { calls } = await say(a, pc, third);
       return [asked.ask, calls.map((c) => [c.tool, 'amount' in c && c.amount && 'value' in c.amount ? c.amount.value : null])];
     };
     const fresh = ['amount', [['invoice_draft', 300]]];
     const fixed = ['amount', [['draft_edit', 300]]];
-    assert.deepEqual(await run('응 그것도 끊어줘', draft, '300원'), fresh);
-    assert.deepEqual(await run('A상사 한 장 더 끊어줘', ask, '300원으로 해줘'), fresh);
-    assert.deepEqual(await run('하나 더 끊어줘', ask, '300원'), fresh);
-    assert.deepEqual(await run('B상사도 끊어줘', ask, '300원'), fresh);
-    assert.deepEqual(await run('A상사 한 장 더 끊어줘', ask, '아니 그 카드를 300원으로 바꿔줘'), fixed);
-    assert.deepEqual(await run('금액 바꿔줘', ask, '300원'), fixed);
-    assert.deepEqual(await run('금액 바꿔줘', edit, '300원'), fixed);
+    assert.deepEqual(await run('응 그것도 끊어줘', draft, '300원', draft), fresh);
+    assert.deepEqual(await run('A상사 한 장 더 끊어줘', ask, '300원으로 해줘', draft), fresh);
+    assert.deepEqual(await run('하나 더 끊어줘', ask, '300원', draft), fresh);
+    assert.deepEqual(await run('B상사도 끊어줘', ask, '300원', other), fresh);
+    assert.deepEqual(await run('하나 더 끊어줘', ask, '300원', edit), fixed);
+    assert.deepEqual(await run('A상사 한 장 더 끊어줘', ask, '아니 그 카드를 300원으로 바꿔줘', edit), fixed);
+    for (const last of [draft, edit]) for (const step of [ask, edit]) assert.deepEqual(await run('금액 바꿔줘', step, '300원', last), fixed);
   });
 
-  it('카드가 열린 거래처의 새 계산서와 고치기는 모델이 고른 도구가 아니라 사장님 말로 가른다', async () => {
+  it('카드가 열린 거래처와 금액만 대고 끊어 달라고 하면 모델이 고치기를 불러도 새 카드를 만든다. 다른 말이 끼면 모델이 고른 도구를 따르고, 새 계산서를 불러도 고치는 말이면 새 카드를 만들지 않는다. 알 수 없으면 묻는다', async () => {
     const run = async (lines: readonly string[], tool: 'draft_edit' | 'invoice_draft') => {
       const a = closing();
       const pc = new FakePc();
@@ -1838,12 +1839,21 @@ describe('PR #296 r3 판정 반영', () => {
       return calls.map((c) => c.tool);
     };
     const fixes = ['아니 300원으로', '아니다 300원', '금액 잘못 말했어 30만원이야', '300원으로 바꿔줘', 'A상사 300원으로 바꿔서 끊어줘', 'A상사 300원이야', '금액은 300원', '200원 말고 300원', '300원으로 끊어줘', '부가세 포함으로 바꿔줘', '300원 부가세 포함으로', '품목은 볼펜으로 해줘',
-      '300원 끊어줘', '300원 발급해줘', 'A상사 부가세 포함으로 바꿔서 끊어줘', '아니 300원 끊어줘', '아니 A상사 300원으로 끊어줘', '아니 300원짜리로 끊어줘', '아니 300원이야 끊어줘', '아 미안 300원 끊어줘', '잘못 말했어 300원 끊어줘', '200원 말고 300원 끊어줘', 'A상사 200원 아니고 300원 끊어줘', '300원인데 다시 끊어줘', 'A상사 거 300원으로 해줘'];
-    const more = [['한 장 더', '300원'], ['A상사 한 장 더 끊어줘', '300원으로 해줘'], ['같은 곳에 30만원짜리 하나 더'], ['A상사 300원 하나 더 끊어줘'], ['A상사 300원 또 끊어줘'], ['A상사에 300원 계산서 새로 만들어줘'], ['A상사 300원 발급해줘'], ['A상사 300원으로 끊어줘'], ['300원짜리도 하나 끊어줘'], ['볼펜 300원 끊어줘'], ['A상사 계산서 끊어줘', '300원']];
+      '300원 끊어줘', '300원 발급해줘', 'A상사 부가세 포함으로 바꿔서 끊어줘', '아니 300원 끊어줘', '아니 A상사 300원으로 끊어줘', '잘못 말했어 300원 끊어줘', '200원 말고 300원 끊어줘', 'A상사 200원 아니고 300원 끊어줘', 'A상사 거 300원으로 해줘'];
+    const unsure = ['아니 300원짜리로 끊어줘', '아니 300원이야 끊어줘', '아 미안 300원 끊어줘', '300원인데 다시 끊어줘', 'A상사 계산서는 300원이라고'];
+    const more = ['같은 곳에 30만원짜리 하나 더', '300원짜리도 하나 끊어줘', '볼펜 300원 끊어줘'];
+    const named = ['A상사 300원 끊어줘', 'A상사 300원 발급해줘', 'A상사 300원으로 끊어줘', 'A상사 300원 하나 더 끊어줘', 'A상사 300원 또 끊어줘', 'A상사에 300원 계산서 새로 만들어줘', 'A상사 300원 계산서 끊어줘', 'A상사 300원 부가세 포함으로 끊어줘', 'A상사 부가세 포함 300원 끊어줘', 'A상사 볼펜 300원 끊어줘'];
+    const either = [['한 장 더', '300원'], ['A상사 한 장 더 끊어줘', '300원으로 해줘'], ['A상사 계산서 끊어줘', '300원']];
+    const bare = ['A상사 볼펜 계산서', '이번엔 볼펜 계산서 끊어줘', 'A상사 부가세 포함 계산서요'];
     for (const tool of ['draft_edit', 'invoice_draft'] as const) {
       for (const line of fixes) assert.deepEqual(await run([line], tool), ['draft_edit'], `${tool} ${line}`);
-      for (const lines of more) assert.deepEqual(await run(lines, tool), ['invoice_draft'], `${tool} ${lines.join(', ')}`);
+      for (const line of unsure) assert.deepEqual(await run([line], tool), [], `${tool} ${line}`);
+      for (const line of more) assert.deepEqual(await run([line], tool), tool === 'draft_edit' ? [] : [tool], `${tool} ${line}`);
+      for (const line of named) assert.deepEqual(await run([line], tool), ['invoice_draft'], `${tool} ${line}`);
+      for (const lines of either) assert.deepEqual(await run(lines, tool), [tool], `${tool} ${lines.join(', ')}`);
     }
+    assert.deepEqual(await run(['A상사 방금 거 300원으로 끊어줘'], 'draft_edit'), []);
+    for (const line of bare) assert.deepEqual(await run([line], 'invoice_draft'), ['invoice_draft'], line);
   });
 
   it('열린 카드를 고치면서 새로 끊어 달라고 한 번에 말하면, 그 카드만 고치고 새 계산서는 따로 만든다. 한 금액으로 카드를 두 장 만들지 않는다', async () => {
@@ -1855,6 +1865,7 @@ describe('PR #296 r3 판정 반영', () => {
     const fresh = (at: number): Ask => (amount, names) => fc('invoice_draft', { ...blank, counterparty: names[at], amount });
     const drop = (draft: string): Ask => () => fc('draft_discard', { draft });
     const won = (amount: object | null) => (amount && 'value' in amount ? (amount.value as number) : null);
+    let asked: string | null = null;
     const cardsAfter = async (names: readonly string[], line: string, ...asks: Ask[]) => {
       const a = closing();
       const pc = new FakePc();
@@ -1864,7 +1875,9 @@ describe('PR #296 r3 판정 반영', () => {
         await say(a, pc, `${name} 200원 계산서 끊어줘`);
       }
       script((b) => asks.flatMap((ask) => ask(toks(nowLine(b), 'AMT')[0]!, toks(nowLine(b), 'NAME'))), () => reply({ kind: 'did', text: '했어요.' }));
-      for (const c of (await say(a, pc, line)).calls) {
+      const said = await say(a, pc, line);
+      asked = said.reply.ask;
+      for (const c of said.calls) {
         if (c.tool === 'draft_discard') cards.delete(c.draft);
         else if (c.tool === 'invoice_draft') cards.set(`새 카드 ${cards.size}`, [Object.entries(cpId).find(([, id]) => id === c.counterpartyId)![0], won(c.amount), c.vat, c.item]);
         else if (c.tool === 'draft_edit') cards.set(c.draft, cards.get(c.draft)!.map((had, i) => [null, won(c.amount), c.vat, c.item][i] ?? had) as Card);
@@ -1877,11 +1890,18 @@ describe('PR #296 r3 판정 반영', () => {
       [['A상사'], 'A상사 300원 끊어주고 A상사 품목은 볼펜으로 바꿔줘', [fresh(0), edit('d1', { item: '볼펜' })], [['A상사', 200, null, '볼펜'], ['A상사', 300, null, null]]],
       [['B상사', 'A상사'], 'A상사 말고 B상사 300원 끊어줘', [drop('d2'), fresh(1)], [['B상사', 200, null, '원두'], ['B상사', 300, null, null]]],
       [['A상사'], 'A상사 300원 끊어줘', [total('d1'), fresh(0)], [['A상사', 200, null, '원두'], ['A상사', 300, null, null]]],
+      [['B상사', 'A상사'], 'A상사 말고 B상사 300원 끊어줘', [total('d1')], [['A상사', 200, null, '원두'], ['B상사', 200, null, '원두'], ['B상사', 300, null, null]]],
+      [['A상사'], '300원으로 하고 B상사 계산서도 끊어줘', [total('d1')], [['A상사', 200, null, '원두']]],
       [['A상사'], '아니 A상사 300원 부가세 포함으로 끊어줘', [edit('d1', { vat: 'included' }), fresh(0)], [['A상사', 300, 'included', '원두']]],
+      [['A상사'], '아니 A상사 300원으로 끊어줘', [total('d9'), fresh(0)], [['A상사', 300, null, '원두']]],
+      [['A상사'], 'A상사 그거 말고 A상사 300원으로 끊어줘', [total('d1'), fresh(1)], [['A상사', 200, null, '원두']]],
+      [['A상사'], 'A상사 고쳐줘. A상사 300원으로 끊어줘', [total('d1'), fresh(1)], [['A상사', 200, null, '원두']]],
+      [['A상사'], 'A상사 지워줘. A상사 300원으로 끊어줘', [drop('d1'), fresh(1)], [['A상사', 300, null, null]]],
+      [['A상사'], '부가세 포함으로 바꾸고 300원 하나 더 끊어줘', [edit('d1', { vat: 'included' })], [['A상사', 200, 'included', '원두']]],
       [['A상사'], 'A상사 품목은 볼펜으로 해줘 그리고 A상사에 300원 부가세 포함해서 끊어줘', [edit('d1', { item: '볼펜' })], [['A상사', 200, null, '볼펜']]],
-      [['A상사'], 'A상사 300원 부가세 포함으로 끊어줘', [edit('d1', { vat: 'included' })], [['A상사', 200, null, '원두'], ['A상사', 300, 'included', null]]],
     ];
     for (const [open, line, asks, cards] of rows) for (const order of [asks, [...asks].reverse()]) assert.deepEqual(await cardsAfter(open, line, ...order), cards, line);
+    assert.deepEqual([await cardsAfter(['A상사'], 'A상사 300원으로 하고 하나 더 끊어줘', total('d1'), fresh(0)), asked], [[['A상사', 200, null, '원두'], ['A상사', 300, null, null]], 'amount']);
   });
 
   it('"A상사 말고 B상사"에 모델이 A상사 카드만 취소해도 앱이 같은 내용의 B상사 카드를 만든다. A상사에 댄 금액이라 B상사가 이번 달에 이미 발급한 곳이면 막히게 sameMonthOk는 넘기지 않는다. 금액도 새로 말했거나 이름 뒤에 다른 말이 붙었으면 앱이 만들지 않는다', async () => {
@@ -2212,13 +2232,6 @@ describe('PR #296 r3 판정 반영', () => {
     assert.deepEqual(await asked('A상사 10만원 깎아줘'), [[[cpId['A상사'], 100_000, 'less', null]], null]);
     assert.deepEqual(await asked('A상사 5일거 290만원으로 고쳐줘'), [[[cpId['A상사'], 2_900_000, 'new', '-05']], null]);
     for (const text of ['A상사 지워줘', '290만원으로 바꿔 줘', 'A상사 10만원 더', 'A상사랑 B상사 290만원으로 바꿔 줘']) assert.deepEqual(await asked(text), [[], 'which_card'], text);
-    const made = async (text: string) => {
-      const pc = new FakePc();
-      script(() => reply({ kind: 'ask', text: '어느 건 말씀이세요?', ask: 'which_card' }));
-      await say(closing(), pc, text);
-      return pc.calls.filter((c) => c.tool === 'invoice_draft').length;
-    };
-    assert.deepEqual([await made('A상사 15만원 끊어줘'), await made('아니 A상사 15만원 끊어줘'), await made('잘못 말했어 A상사 15만원 끊어줘')], [1, 0, 0], '고칠 카드가 없는데 앞의 말을 물리는 말은 새 계산서로 만들지 않는다');
     const none = Object.assign(new FakePc(), { exec: () => ({ ref: null, status: 'empty', fields: null, needs: null }) as ToolOutput });
     script(() => fc('reply', { kind: 'ask', text: '어느 계산서예요?', ask: 'which_card', reason: null }), (b) => (assert.equal(lastOutput(b)!.status, 'empty'), reply({ kind: 'ask', text: '끊은 계산서를 못 찾았어요. 어느 계산서예요?', ask: 'which_card' })));
     assert.equal((await say(closing(), none, 'A상사 290만원으로 바꿔 줘')).reply.ask, 'which_card');

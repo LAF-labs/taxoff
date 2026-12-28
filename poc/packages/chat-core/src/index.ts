@@ -15,7 +15,7 @@ export * from './amend.ts';
 export * from './amend-card.ts';
 export * from './amend-said.ts';
 export { leftOverText } from './orders-said.ts';
-export { newInvoiceAsked, ordersNotAmend, orderHeard, ordersAnother, ordersFresh, wantsAnother } from './asked-new.ts';
+export { namedOrder, newInvoiceAsked, ordersFresh, wantsAnother } from './asked-new.ts';
 export * from './turn-said.ts';
 export * from './contacts.ts';
 export * from './cert-docs.ts';
