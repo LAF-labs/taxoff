@@ -1,6 +1,7 @@
 import type { CommittedReason, Ledger, LedgerRow } from '@sax/db';
 import type { EventLog } from '@sax/platform';
 import type { Page } from 'playwright-core';
+import { amendChain, withLinks, type AmendLinks } from '../amend-state.ts';
 import { stringPattern } from '../core/conds.ts';
 import { normalizeName } from '../core/constants.ts';
 import { systemClock, type PageReader } from '../core/page.ts';
@@ -228,6 +229,7 @@ export interface SaleListRow {
   buyerBizNo: string;
   supply: number;
   tax: number;
+  amendOf?: string | null | undefined;
 }
 
 interface SaleListPorts {
@@ -241,6 +243,7 @@ interface SaleListPorts {
 interface SaleListSettleInput extends SaleListPorts {
   settle: Settle;
   log: EventLog;
+  links?: AmendLinks;
   /** mine: 이 사업자의 목록인 것을 확인했다. 아니면 목록에 없는 것이 발급 안 됨의 근거가 아니다. */
   list: { from: string; to: string; rows: readonly SaleListRow[]; mine: boolean };
 }
@@ -250,22 +253,41 @@ const refOf = (s: string) => s.replace(/[^0-9A-Za-z]/g, '');
 
 type SaleListVerdict = { state: 'committed'; ref: string } | { state: 'not_committed' } | null;
 
-function saleListVerdict(rows: readonly SaleListRow[], want: Pick<SaleListCandidate, 'bizNo' | 'writtenOn' | 'issuedOn' | 'supply' | 'tax' | 'b0' | 'onlyWindow'>, taken: ReadonlySet<string>, settled: boolean): SaleListVerdict {
-  const unseen = rows.filter((r) => !want.b0.has(r.approvalNo));
-  const buyer = (r: SaleListRow) => r.buyerBizNo === want.bizNo;
-  const day = (r: SaleListRow) => r.writtenOn === want.writtenOn;
-  const amount = (r: SaleListRow) => r.supply === want.supply && r.tax === want.tax;
+type Kin = 'own' | 'above' | 'other' | 'unknown';
+
+function kinOf(r: SaleListRow, original: string, links: AmendLinks): Kin {
+  if (!original) return r.amendOf ? 'other' : 'own';
+  const { up, whole } = amendChain(r.approvalNo, links);
+  if (up.includes(original)) return 'own';
+  const above = amendChain(original, links).up;
+  if (up.slice(1).some((no) => above.includes(no))) return 'above';
+  return whole ? 'other' : 'unknown';
+}
+
+function saleListVerdict(rows: readonly SaleListRow[], want: Pick<SaleListCandidate, 'amendOf' | 'bizNo' | 'writtenOn' | 'issuedOn' | 'supply' | 'tax' | 'b0' | 'onlyWindow'>, links: AmendLinks, taken: ReadonlySet<string>, settled: boolean): SaleListVerdict {
+  const unseen = rows.flatMap((r) => {
+    const kin = want.b0.has(r.approvalNo) ? 'other' : kinOf(r, want.amendOf, links);
+    return kin === 'other' ? [] : [{ ...r, kin }];
+  });
+  type Row = (typeof unseen)[number];
+  const buyer = (r: Row) => r.buyerBizNo === want.bizNo;
+  const day = (r: Row) => r.writtenOn === want.writtenOn;
+  const amount = (r: Row) => r.supply === want.supply && r.tax === want.tax;
+  const onDay = (r: Row) => r.approvalNo.startsWith(digitsOf(want.issuedOn));
   const same = unseen.filter((r) => buyer(r) && day(r) && amount(r));
-  const fresh = same.filter((r) => !taken.has(r.approvalNo));
+  const fresh = same.filter((r) => !taken.has(r.approvalNo) && (r.kin === 'own' || (r.kin === 'above' && onDay(r))));
   if (fresh.length === 1) return { state: 'committed', ref: fresh[0]!.approvalNo };
-  const onDay = (r: SaleListRow) => r.approvalNo.startsWith(digitsOf(want.issuedOn));
-  const near = unseen.filter((r) => (want.onlyWindow ? [buyer(r), day(r), amount(r)].filter((x) => !x).length <= 1 || (buyer(r) && onDay(r)) : buyer(r) && day(r)));
+  const original = rows.find((r) => r.approvalNo === want.amendOf);
+  const minus = (r: Row) => r.kin === 'own' && want.supply > 0 && r.supply < 0 && (!original || (r.writtenOn === original.writtenOn && r.supply === -original.supply && r.tax === -original.tax));
+  const later = (r: Row) => r.kin === 'own' && !!want.amendOf && r.approvalNo.slice(0, 8) >= digitsOf(want.issuedOn);
+  const near = unseen.filter((r) => (want.onlyWindow ? [buyer(r), day(r), amount(r)].filter((x) => !x).length <= 1 || (buyer(r) && onDay(r)) || later(r) : (r.kin !== 'above' && buyer(r) && day(r)) || minus(r)));
   if (settled && !same.length && near.every((r) => taken.has(r.approvalNo))) return { state: 'not_committed' };
   return null;
 }
 
 interface SaleListCandidate {
   row: LedgerRow;
+  amendOf: string;
   bizNo: string;
   writtenOn: string;
   issuedOn: string;
@@ -287,7 +309,7 @@ function saleListCandidates(i: SaleListPorts): SaleListCandidate[] {
     if (!inp || !bizNo || i.bizNoHmac(bizNo) !== row.cpBizNoHmac || !Number.isFinite(started)) return [];
     const sentAt = Date.parse(row.dispatchedAt ?? row.armedAt);
     return [{
-      row, bizNo: digitsOf(bizNo), writtenOn: inp.issueDate ?? kstDay(started), issuedOn: kstDay(sentAt), sentAt, supply: inp.supply, tax: inp.tax,
+      row, amendOf: refOf(inp.amendOf ?? ''), bizNo: digitsOf(bizNo), writtenOn: inp.issueDate ?? kstDay(started), issuedOn: kstDay(sentAt), sentAt, supply: inp.supply, tax: inp.tax,
       blind, onlyWindow: onlyWindow(row), b0: new Set([...(row.baselineRefs ?? []), ...(inp.amendOf ? [inp.amendOf] : [])].map(refOf)),
     }];
   });
@@ -302,9 +324,10 @@ export function settleInDoubtFromSaleList(i: SaleListSettleInput): { checked: nu
   const today = kstDay(i.now);
   const taken = new Set([...i.ledger.committedRefs()].map(refOf));
   const covers = (d: string) => i.list.from <= d && d <= i.list.to;
+  const links = withLinks(i.links ?? new Map(), i.list.rows.map((r) => ({ ...r, total: r.supply + r.tax })));
   for (const c of saleListCandidates(i)) {
     const settled = i.list.mine && c.issuedOn < today && i.now - c.sentAt >= UNLISTED_AFTER_MS && covers(c.issuedOn) && covers(c.writtenOn);
-    const v = saleListVerdict(i.list.rows, c, taken, settled);
+    const v = saleListVerdict(i.list.rows, c, links, taken, settled);
     n.checked++;
     if (!v || (c.blind && v.state === 'committed') || !i.settle(c.row, v.state === 'committed' ? { state: 'committed', reason: 'sale_list', ref: v.ref } : { state: 'not_committed', reason: 'sale_list' })) continue;
     if (v.state === 'committed') {

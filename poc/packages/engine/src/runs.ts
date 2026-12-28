@@ -19,7 +19,7 @@ import { type AddressTurn, CERT_CARDS, type CertAddress, certBusinessKey, certBy
 import { certByYear, readCertPaper, type CertPaperPort, type FiledBy } from './run/cert-paper.ts';
 import type { HumanPort } from './run/controller.ts';
 import type { SimpleAuthIdentity } from '@sax/platform';
-import { amendStates, amendmentOf } from './amend-state.ts';
+import { amendLinks, amendStates, amendmentOf } from './amend-state.ts';
 import { amendedOnHometax, readSaleList, type AmendedOriginal } from './run/amend-check.ts';
 import type { ActResult } from './core/page.ts';
 import { ratePolicyFrom, runSignalDict, type RunEnforcer } from './enforcer.ts';
@@ -1694,10 +1694,10 @@ export class RunService extends EventEmitter {
     if (suppliers.some((x) => x !== me)) return;
     const list = rows.flatMap((r): SaleListRow[] =>
       typeof r.approvalNo === 'string' && typeof r.writtenOn === 'string' && typeof r.buyerBizNo === 'string' && Number.isSafeInteger(r.supply) && Number.isSafeInteger(r.tax)
-        ? [{ approvalNo: r.approvalNo, writtenOn: r.writtenOn, buyerBizNo: r.buyerBizNo, supply: r.supply as number, tax: r.tax as number }]
+        ? [{ approvalNo: r.approvalNo, writtenOn: r.writtenOn, buyerBizNo: r.buyerBizNo, supply: r.supply as number, tax: r.tax as number, amendOf: r.amendOf === null || typeof r.amendOf === 'string' ? r.amendOf : undefined }]
         : [],
     );
-    settleInDoubtFromSaleList({ ...this.salePorts(), settle: (row, s) => this.settle(row, s), log: this.d.log, list: { from, to, rows: list, mine: mine || suppliers.length > 0 } });
+    settleInDoubtFromSaleList({ ...this.salePorts(), settle: (row, s) => this.settle(row, s), log: this.d.log, links: amendLinks(this.d.db), list: { from, to, rows: list, mine: mine || suppliers.length > 0 } });
   }
 
   get activeRunId(): string | null {
