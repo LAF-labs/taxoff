@@ -231,10 +231,11 @@ it('계산서를 부른 날짜는 작성일이 되지 않고, 거래가 취소�
     const v = t.runs.updateAmend(card.id, { what }).amend!;
     return [v.view.original!.date, v.values!.issueDate];
   };
-  for (const text of ['가람유통 12월 10일 110원 계산서 거래가 취소됐어', '가람유통 12월 10일 세금계산서 거래가 취소됐어', '가람유통 12월 10일에 거래가 취소됐어', '12월 10일 가람유통 계산서 취소해줘']) assert.deepEqual(await dated(text, '10', 'deal_cancelled'), ['2026-12-10', kstDate(Date.now())], text);
+  for (const text of ['가람유통 12월 10일 110원 계산서 거래가 취소됐어', '가람유통 12월 10일 세금계산서 거래가 취소됐어', '가람유통 12월 10일에 거래가 취소됐어', '12월 10일 가람유통 계산서 취소해줘', '12월 10일로 끊은 가람유통 계산서 취소해줘', '작성일이 12월 10일인 가람유통 계산서 취소해줘']) assert.deepEqual(await dated(text, '10', 'deal_cancelled'), ['2026-12-10', kstDate(Date.now())], text);
   assert.deepEqual(await dated('가람유통 12월 10일 110원 계산서 잘못 적었어', '10', 'wrong_entry'), ['2026-12-10', '2026-12-10']);
   assert.deepEqual(await dated('가람유통 계약이 12월 15일에 깨졌어 취소해줘', '15', 'deal_cancelled'), ['2026-12-10', '2026-12-15']);
-  for (const text of ['가람유통 계산서 작성일을 12월 7일로 바꿔줘', '가람유통 계산서 취소해줘 작성일은 12월 7일']) assert.equal((await dated(text, '7', 'deal_cancelled'))[1], '2026-12-07', text);
+  for (const text of ['가람유통 12월 10일 계산서 12월 15일에 취소됐어', '12월 15일에 가람유통 계산서 취소하기로 했어']) assert.deepEqual(await dated(text, '15', 'deal_cancelled'), ['2026-12-10', '2026-12-15'], text);
+  for (const text of ['가람유통 12월 7일 날짜로 취소해줘', '가람유통 계산서 작성일을 12월 7일로 바꿔줘', '가람유통 계산서 취소해줘 작성일은 12월 7일']) assert.equal((await dated(text, '7', 'deal_cancelled'))[1], '2026-12-07', text);
 });
 
 it('잘못 적어 새로 끊은 계산서는 다시 고를 수 있다. 취소분, 금액만 바꾼 장, 이미 취소한 것은 고를 수 없다', async () => {

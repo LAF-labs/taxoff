@@ -940,6 +940,7 @@ export class RunService extends EventEmitter {
     const ir = a.pkg!;
     const playbookId = ir.pkg.files.manifest.id;
     const cert = a.cert;
+    const takesBack = !!a.amend && a.amend.sheet.supply + a.amend.sheet.tax < 0;
     const runInputs = inputs ? { ...irInputs(inputs), ...(a.amend?.extra ?? {}) } : a.bulk ? a.bulk.inputs : a.report ? a.report.inputs : { ...a.cert?.inputs };
     if (this.d.record && !a.rec && !a.warm && a.portal.kind !== 'gov24') {
       a.rec = new RunRecorder({
@@ -987,7 +988,7 @@ export class RunService extends EventEmitter {
           return [...listed].filter((n) => !known.has(portalApprovalNo(n)));
         },
       } : {}),
-      ...(a.amend ? { beforeFiling: (p, policy, signal) => this.amendStillSame(a, a.amend!.original, p, policy, signal) } : {}),
+      ...(a.amend ? { takesBack, beforeFiling: (p, policy, signal) => this.amendStillSame(a, a.amend!.original, p, policy, signal) } : {}),
       history: (rb, card, listed) => {
         if (a.kind === 'cert') return CERT_CARDS.has(card) ? this.certHistory(a, profile, playbookId) : null;
         if (a.bulk || card === BULK_CARD) return a.bulk && card === BULK_CARD ? this.bulkHistory(a, playbookId) : null;
@@ -998,7 +999,7 @@ export class RunService extends EventEmitter {
           recipientEmailHmac: h01.counterpartEmail ? this.hmac('email', canonicalEmail(h01.counterpartEmail)) : null,
           businessKey: businessKey(h01),
         };
-        const h = this.ledger.history({ ...history, intentId: a.intentId, ...(a.amend ? { amends: a.amend.originalApprovalNo } : {}) });
+        const h = this.ledger.history({ ...history, intentId: a.intentId, ...(takesBack ? { amends: a.amend!.originalApprovalNo } : {}) });
         const reserved: GateField[] = [{ fieldKey: '$first.bizNo', value: String(h.firstBizNo) }, { fieldKey: '$first.email', value: String(h.firstEmail) }];
         // 일괄발급 줄(ADR-063)도 같은 사업 키로 본다. 일괄 줄의 running은 결과를 아직 모르는 것이라 in_doubt로 보인다.
         const dupStates = [...h.businessKeyStates, ...new BulkRepo(this.d.db).states(history.businessKey).map((st) => (st === 'running' ? 'in_doubt' : st))];

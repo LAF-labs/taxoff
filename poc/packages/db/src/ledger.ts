@@ -230,7 +230,7 @@ export class Ledger {
     return this.db.prepare('SELECT state FROM irreversible_log WHERE business_key = ? ORDER BY armed_at, rowid').pluck().all(businessKey) as LedgerState[];
   }
 
-  /** amends(당초 승인번호)를 주면 그 당초분을 고친 것만 같은 건이다. 이 의도(intentId)가 창만 맡긴 줄과, 창만 맡겼고 발급되지 않은 것으로 끝난 줄은 같은 건의 시도로 치지 않는다. */
+  /** amends(줄이거나 없앨 당초분의 승인번호)를 주면 그 당초분을 고친 것만 같은 건이다. 이 의도(intentId)가 창만 맡긴 줄과, 창만 맡겼고 발급되지 않은 것으로 끝난 줄은 같은 건의 시도로 치지 않는다. */
   history(q: { cpBizNoHmac: string; recipientEmailHmac: string | null; businessKey: string; intentId?: string; amends?: string }): History {
     const committedBiz = this.db.prepare(`SELECT 1 FROM irreversible_log WHERE cp_biz_no_hmac = ? AND state = 'committed' LIMIT 1`).get(q.cpBizNoHmac);
     const committedEmail = q.recipientEmailHmac

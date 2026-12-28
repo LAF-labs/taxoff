@@ -60,6 +60,14 @@ describe('수정세금계산서: 발급 직전에 홈택스 목록을 다시 읽
     await assert.rejects(again(null), /amend\.not_amendable/);
     blockedLink(await again('replace', '20261117-10000001-00000008'));
   });
+  it('잘못 적은 것을 고쳐 새로 나가는 계산서가 이미 발급한 다른 계산서와 같으면 전처럼 이미 발급됐다고 알린다', async () => {
+    const o = await realDryRun({
+      loggedIn: true, approve: false, maxMs: 40_000, listed: [{ ...byHand(3_300_000), sumSplCftStr: '3,000,000', sumTxamtStr: '300,000', etan: '20261201-10000077-00000078', amendOf: undefined }],
+      amend: { what: 'wrong_entry', values: { supply: 3_000_000, tax: 300_000 } },
+    });
+    assert.equal(o.dup.at(-1), 'committed', show(o));
+  });
+
   const blockedLink = (o: Outcome) => assert.deepEqual([o.end?.code, commits(o)], ['assert.original_mismatch', []], show(o));
 
   it('승인 카드를 띄워 둔 사이 홈택스에서 취소했으면 승인해도 발급하지 않는다', async () => {

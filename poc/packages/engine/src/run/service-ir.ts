@@ -129,6 +129,8 @@ export interface IrRunInput {
   history: (rb: Readonly<Record<string, string>>, card: string, listed: boolean) => GateHistory | null;
   issuedElsewhere?: (listed: ReadonlySet<string>) => string[];
   /** 승인 카드를 띄운 동안과 승인 뒤 누르기 전에 한 번씩 더 보는 것. ok가 아니면 발급하지 않는다 */
+  /** 당초분을 줄이거나 없애는 장만 나간다. 같은 금액의 다른 장이 있어도 beforeFiling이 이 당초분을 확인했으면 같은 건이 아니다 */
+  takesBack?: boolean;
   beforeFiling?: (page: Page, policy: RunEnforcer, signal: AbortSignal) => Promise<ActResult>;
   readbackFixed?: (values: ReadonlyMap<string, string>, card: string) => void;
   manualRow: (stepId: string) => ArmRow | null;
@@ -944,6 +946,7 @@ export class IrRun {
           if (!i.beforeFiling || !(r.ok || r.code === PORTAL_EXISTING)) return r;
           const more = await i.beforeFiling(page, enforcer, AbortSignal.any([signal, this.stopAbort.signal]));
           if (!more.ok) return more;
+          if (!r.ok && !i.takesBack) return r;
           if (!r.ok) {
             elsewhere = false;
             nothingByHand();
