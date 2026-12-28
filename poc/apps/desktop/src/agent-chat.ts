@@ -7,7 +7,7 @@ import { CHAT_ERROR_TEXT } from './chat-reply.ts';
 import { g24DocOf, type BizState, type G24Doc } from './shell-model.ts';
 import type { AgainDraft } from './board.ts';
 import { dayRange } from './report-pdf.ts';
-import { amendSaidMoney, heardFor, saysMany, amendStateText, type AmendSaid, type AmendSource, type WebBank } from '@sax/chat-core';
+import { amendSaidMoney, heardFor, saysMany, saysWhy, amendStateText, type AmendSaid, type AmendSource, type WebBank } from '@sax/chat-core';
 
 export type BankStart = { bank: WebBank | null } & ({ state: 'fetching'; accountId: string } | { state: 'connect'; banks: WebBank[] } | { state: 'unsupported' });
 export type OpenScreen = Extract<DomainCall, { tool: 'open_screen' }>['screen'];
@@ -1065,6 +1065,8 @@ export class AgentChat {
     if (call.issued && call.issued !== JUST_ISSUED) said.issued = call.issued;
     const many = saysMany(s.said ?? '');
     if (many !== undefined) said.many = many;
+    const what = saysWhy(s.said ?? '');
+    if (what) said.what = what;
     return said;
   }
 

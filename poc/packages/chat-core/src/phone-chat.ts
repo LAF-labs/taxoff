@@ -33,7 +33,7 @@ import { amendCurrent } from './amend.ts';
 import { certDocOf, certInputsFor, needsPersonalLogin, otherCertSaid, personalLoginText, type CertCode } from './cert-docs.ts';
 import { isSoleProprietor } from './bizno.ts';
 import { asksForAmount, newCardVatSaid, vatSaid } from './turn-said.ts';
-import { unsaidAmount, amendAmountSaid, amountRole, amountToken, answersChange, asksNew, asksOrder, correctsIssued, fillingOrder, fixesDay, fixesIssued, followsChange, plainFix, isDraftAmount, leavesOutAmount, newInvoiceFor, picksByDate, picksInvoice, onlyAmount, JUST_ISSUED, saidInvoiceDay, saidNew, summedItem, type AmendAmountSaid, type CardAmount, changeAnswer, amendDay } from './amend-said.ts';
+import { unsaidAmount, amendAmountSaid, amountRole, amountToken, answersChange, asksNew, asksOrder, correctsIssued, fillingOrder, fixesDay, fixesIssued, followsChange, plainFix, isDraftAmount, leavesOutAmount, newInvoiceFor, picksByDate, picksInvoice, onlyAmount, JUST_ISSUED, saidInvoiceDay, saidNew, summedItem, type AmendAmountSaid, type CardAmount, changeAnswer, amendDay, saysWhy } from './amend-said.ts';
 import { amendCardNew, amendCardOriginal, amendCardSay, amendKey, amendSaidMoney, heardFor, type AmendCard, type AmendSaid, type AmendSource, amendable, settleDay } from './amend-card.ts';
 import { ACK_REPLY_HINT, REACTIONS, TurnRecorder, capStreak, isReaction, reactedLine, replayRounds, routeAck, type ReactionId, type RouteAck, type TurnEvent } from './turn.ts';
 
@@ -1161,7 +1161,7 @@ export class PhoneChat {
   private amend(copy: PhoneCopy | null, now: number, call: Extract<DomainCall, { tool: 'invoice_amend' }>, turn: Turn): ToolOutput {
     const card = call.card ? turn.open.get(call.card)?.card : undefined;
     if (card) {
-      turn.amends.push({ originals: card.originals, said: this.amendSaid(copy, now, call, [], null) });
+      turn.amends.push({ originals: card.originals, said: this.amendSaid(copy, now, call, [], null, turn) });
       return out('amend_card_shown');
     }
     if (!copy?.issued) return out('not_on_phone');
@@ -1184,11 +1184,11 @@ export class PhoneChat {
     if (!open.length) return out('not_amendable');
     if (open.length === 1 && amendCurrent(open[0]!).total <= 0) return out('nothing_left');
     const named = just ? [just.approvalNo!] : res || !cp ? rows.map((x) => x.approvalNo ?? '') : [];
-    turn.amends.push({ originals: sources, named, said: settleDay(rows, this.amendSaid(copy, now, call, open, just?.approvalNo ?? null)) });
+    turn.amends.push({ originals: sources, named, said: settleDay(rows, this.amendSaid(copy, now, call, open, just?.approvalNo ?? null, turn)) });
     return out('amend_card_shown');
   }
 
-  private amendSaid(copy: PhoneCopy | null, now: number, call: Extract<DomainCall, { tool: 'invoice_amend' }>, open: readonly AmendSource[], just: string | null): AmendSaid {
+  private amendSaid(copy: PhoneCopy | null, now: number, call: Extract<DomainCall, { tool: 'invoice_amend' }>, open: readonly AmendSource[], just: string | null, turn: Turn): AmendSaid {
     const said: AmendSaid = {};
     const today = kstDate(now);
     const d = call.date ? draftDate(today, call.date.monthOffset, call.date.day) : null;
@@ -1198,6 +1198,8 @@ export class PhoneChat {
     const item = call.item === null ? null : cleanItem(call.item);
     if (item) said.item = item;
     if (call.issued && call.issued !== JUST_ISSUED) said.issued = call.issued;
+    const what = saysWhy(turn.user);
+    if (what) said.what = what;
     return said;
   }
 

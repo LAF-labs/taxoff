@@ -27,6 +27,20 @@ describe('수정세금계산서: 발급 직전에 홈택스 목록을 다시 읽
     it(`${name} 발급하지 않는다`, async () => blocked(await realDryRun({ loggedIn: true, listed: [...listed], amend: { what: 'deal_cancelled' } }), code));
   }
 
+  it('금액을 줄인 계산서를 거래 취소로 고르면 남은 금액만큼 공급가액 변동으로 0원을 만든다', async () => {
+    const less = byHand(-330_000);
+    const o = await realDryRun({
+      loggedIn: true, listed: [less],
+      amend: { what: 'deal_cancelled', prior: (db) => {
+        const repo = new AmendRepo(db);
+        repo.open({ runId: 'r0', intentId: 'i0', originalApprovalNo: AMEND_ORIGINAL.etan, what: 'amount_changed', blockKey: null, issueDate: kstToday(), supply: -300_000, tax: -30_000, item: '유지보수', cpBizNo: '2148651233' });
+        repo.finish('r0', 'committed', less.etan);
+      } },
+    });
+    assert.equal(o.end?.status, 'success', show(o));
+    assert.deepEqual(o.fx.state.invoices.filter((i) => i.amendOf === AMEND_ORIGINAL.etan).map((i) => i.totaAmtStr), ['-330,000', '-3,300,000']);
+  });
+
   it('같은 거래처에 같은 금액, 같은 날짜로 다른 계산서를 이미 취소했어도 이미 발급됐다고 하지 않는다. 앱에서 취소한 것도 홈택스에서 직접 취소한 것도 같다', async () => {
     const other = '20261117-10000001-00000002';
     const o = await realDryRun({

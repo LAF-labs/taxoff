@@ -1,3 +1,4 @@
+import type { AmendWhat } from './amend.ts';
 import { draftDate } from './draft-extra.ts';
 import { PICKED } from './rules.ts';
 import { SLOT_MONEY_PATHS, slotPattern } from './tables.ts';
@@ -402,7 +403,7 @@ export function amendDay<T extends { monthOffset: number | null; day: string | n
   const away = (Date.parse(today) - Date.parse(d)) / 86_400_000;
   const day = `(?:(?<!\\d)0?${Number(d.slice(8, 10))} ?일${away === 0 ? '|오늘' : away === 1 ? '|어제' : ''})`;
   const says = (after: string) => new RegExp(after, 'u').test(line);
-  if (says(`${day}(?:자| ?날짜)?(?:로|으로)(?! ?(?:끊은|끊었|된|돼|되어|나간|찍|(?:발급|발행)[한했된됐]))|(?:작성일|날짜)[^\\d]{0,12}(?:\\d+ ?년 ?)?(?:\\d+ ?월 ?)?${day}(?!자? ?(?:거|건|것|꺼|인|짜리|세금|계산서|\\[))`)) return { ...date, to: true };
+  if (says(`${day}(?:자| ?날짜)?(?:로|으로)(?! ?(?:끊은|끊었|된|돼|되어|나간|찍|(?:발급|발행)[한했된됐]|[가-힣]{1,6}(?<![줘고해서]) ?(?:세금)?(?:계산서|거|건|것)))|(?:작성일|날짜)[^\\d]{0,12}(?:\\d+ ?년 ?)?(?:\\d+ ?월 ?)?${day}(?!자? ?(?:거|건|것|꺼|인|짜리|세금|계산서|\\[))`)) return { ...date, to: true };
   return picksByDate(line) || says(`${day}자? ?(?:\\[(?:NAME|AMT)_\\d+\\](?:짜리)? ?)*(?:세금)?계산서(?!로)`) ? null : date;
 }
 
@@ -469,3 +470,17 @@ export function saysMany(line: string): number | undefined {
   if (n !== undefined) return /\d/.test(n) ? (Number(n) > 1 ? Number(n) : undefined) : MANY_WORD.indexOf(n) + 2;
   return /(?:계산서|거|것)(?:들|를|을)? ?(?:모두|전부|싹|다(?= ?취소))/u.test(line) && !/(?:^|\s)(?:이|그|저|방금) ?(?:세금)?(?:계산서|거|것)/u.test(line) ? 0 : undefined;
 }
+
+const WHY: ReadonlyArray<[AmendWhat, RegExp]> = [
+  ['deal_cancelled', /(?:거래|계약|주문)(?:가|이|은|는|를|을)? ?(?:취소|해제|해지|파기|무산) ?(?:됐|되었|된|돼서|했|한 ?거)|(?:거래|계약|주문)(?:가|이|은|는)? ?(?:깨졌|없던 ?일)/u],
+  ['duplicate', /(?:두|2) ?번 ?(?:발급|발행|끊)(?:했|됐|되었|된|한|었|은)|(?:중복|이중)(?:으로)? ?(?:발급|발행|끊)/u],
+  ['returned', /반품 ?(?:됐|되었|된|받았|받은|들어왔)|물건(?:을|이)? ?(?:돌려받았|돌아왔)/u],
+];
+/** 수정 사유를 분명히 말했으면 그 사유. 둘을 말했거나 묻거나 아니라고 한 말이면 undefined이고 카드에서 고른다. */
+export function saysWhy(line: string): AmendWhat | undefined {
+  const said = /[?？]|아니|아닌|않/u.test(line) ? [] : WHY.filter(([, re]) => re.test(line));
+  return said.length === 1 ? said[0]![0] : undefined;
+}
+
+/** 고치려던 것을 그만두겠다는 말("안 고쳐", "수정 안 할래"). "안 고쳐져"나 "고치지 말고 취소해 줘"는 아니다. */
+export const dropsFix = (line: string): boolean => /(?:^|\s)안 ?(?:고쳐(?!져|졌|지)|고칠)|(?:수정|정정) ?안 ?(?:해|할)|(?:고치|수정하)지 ?(?:마|않을|말(?!고))/u.test(line);

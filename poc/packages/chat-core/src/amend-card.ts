@@ -44,6 +44,8 @@ export interface AmendSaid {
   issued?: string;
   /** 취소해 달라고 한 장 수. 0이면 "모두" */
   many?: number;
+  /** 분명히 말한 사유. 계산서를 고르면 미리 골라 둔다 */
+  what?: AmendWhat;
 }
 
 /** 말한 금액과 그 뜻을 카드에 넘길 값으로 바꾼다. fallback은 말에 없을 때 쓰는 부가세 별도/포함 설정이다. 모델이 준 부가세 값은 사장님이 하지 않은 말일 수 있어 받지 않는다. */
@@ -171,6 +173,7 @@ export function amendCardPlan(card: AmendCard): AmendPlan | null {
 
 const closed = (o: AmendSource): boolean => o.cancelled === true || o.replaced === true || amendCurrent(o).total <= 0;
 const manyOk = (os: readonly AmendSource[]): boolean => new Set(os.map((o) => o.counterpartyId)).size === 1 && os.filter((o) => !closed(o)).length > 1;
+const sum = (ns: readonly number[]): number => ns.reduce((a, b) => a + b, 0);
 const line = (o: AmendSource) => ({ date: o.issueDate, item: o.item });
 
 function viewOf(card: Omit<AmendCard, 'view'>): AmendView {
@@ -193,7 +196,7 @@ function viewOf(card: Omit<AmendCard, 'view'>): AmendView {
     original: o ? { ...line(o), total: o.supply + o.tax } : null,
     repick: card.originals.length > 1,
     canMany: manyOk(card.originals),
-    many: card.ticks ? { count: ticked.length, total: ticked.reduce((n, x) => n + amendCurrent(x).total, 0), picked: all.map((x) => ({ ...line(x), total: amendCurrent(x).total })) } : null,
+    many: card.ticks ? { count: ticked.length, total: plans.length ? -sum(plans.map((p) => p.main.total)) : sum(ticked.map((x) => amendCurrent(x).total)), picked: all.map((x, i) => ({ ...line(x), total: plans[i] ? -plans[i].main.total : amendCurrent(x).total })) } : null,
     groups,
     groupLabels: AMEND_GROUP_LABEL,
     label: what ? AMEND_LABEL[what] : null,
@@ -291,6 +294,12 @@ function rewhat(o: AmendSource, card: Pick<AmendCard, 'what' | 'values' | 'said'
   return out;
 }
 
+/** 계산서를 골랐고 사유를 분명히 말했으면 그 사유를 골라 둔다. 카드에서 바꿀 수 있다. */
+function sayWhy(card: AmendCard, what: AmendWhat | undefined): AmendCard {
+  const o = amendCardOriginal(card) ?? amendCardMany(card)[0];
+  return !o || !what || what === card.what || (card.set && !AMEND_FULL_CANCEL.has(what)) ? card : withView({ ...card, what, values: rewhat(o, card, what, card.today) });
+}
+
 /** 날이 바뀌었을 수 있을 때(준비 직전) 오늘만 새로 정해 다시 계산한다. 고친 값은 그대로다. */
 export function amendCardToday(card: AmendCard, today: string): AmendCard {
   return withView({ ...card, today });
@@ -326,12 +335,13 @@ function relist(was: AmendCard, said: AmendSaid, named: readonly string[]): Amen
  */
 export function amendCardSay(was: AmendCard, words: AmendSaid, today: string = was.today, named: readonly string[] = []): AmendCard {
   const heard = settleDay(was.originals, words);
-  const card = relist(was, words, named);
+  const card = sayWhy({ ...relist(was, words, named), today }, words.what);
+  const what = words.what ?? card.said.what;
   const others: AmendSaid = { ...(heard.issueDate ? { issueDate: heard.issueDate } : {}), ...(heard.item ? { item: heard.item } : {}) };
   const said: AmendSaid = heard.repeated && sameMoney(card.said, heard) ? others : !heard.repeated && heard.delta && moneyMoved(card, today) ? { ...others, unclear: true } : heard;
   const { issueDate, item } = card.said;
   const told: AmendSaid = !tellsMoney(said) ? { ...card.said, ...said } : { ...(issueDate ? { issueDate } : {}), ...(item ? { item } : {}), ...said };
-  const next = { ...card, said: told, today };
+  const next = { ...card, said: { ...told, ...(what ? { what } : {}) }, today };
   const o = amendCardOriginal(card);
   if (!o || !card.what || !card.values) return withView(next);
   const v = saidFor(o, card.what, said);
@@ -366,7 +376,7 @@ export function amendCardUpdate(card: AmendCard, p: AmendPatch, today: string = 
   const pickable = (i: number) => !!card.originals[i] && !closed(card.originals[i]);
   if ('pick' in p) {
     if (!pickable(p.pick)) throw new Error('bad_pick');
-    return withView({ ...open, pick: p.pick });
+    return sayWhy(withView({ ...open, pick: p.pick }), card.said.what);
   }
   if ('reopen' in p) return withView({ ...open, ...(ticks ? { ticks } : {}) });
   if ('many' in p && p.many && !manyOk(card.originals)) throw new Error('bad_pick');
@@ -379,7 +389,7 @@ export function amendCardUpdate(card: AmendCard, p: AmendPatch, today: string = 
   }
   if ('set' in p) {
     if (!ticks?.length || !ticks.every(pickable)) throw new Error('bad_pick');
-    return withView(ticks.length === 1 ? { ...open, pick: ticks[0]! } : { ...open, ticks, set: true });
+    return sayWhy(withView(ticks.length === 1 ? { ...open, pick: ticks[0]! } : { ...open, ticks, set: true }), card.said.what);
   }
   if ('repick' in p) return withView({ ...base, what: null, values: null });
   const o = amendCardOriginal(card) ?? amendCardMany(card)[0];

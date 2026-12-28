@@ -126,6 +126,23 @@ it('거래처나 날짜로 다른 계산서를 부르면 열린 수정 카드의
   assert.equal(one.runs.get(only.id)!.amend!.values!.supply, 100);
 });
 
+it('"이거 취소할래, 안 고쳐"는 계산서를 취소하지 않고 열린 수정 카드를 버린다. 거래가 취소됐다고 하면 계산서를 고른 뒤 그 사유가 골라져 있다', async () => {
+  const drop = (b: Item) => /카드 (d\d+)\(수정세금계산서/.exec(nowText(b))![1]!;
+  for (const step of [() => amend({}), (b: Item) => amend({ invoice: drop(b) })]) {
+    const t = app();
+    await t.open();
+    const r = await t.say('이거 취소할래, 안 고쳐', step, () => did('카드를 닫았어요.'));
+    assert.ok(r.kind === 'agent');
+    assert.deepEqual(t.cards().filter((c) => c.status === 'draft'), []);
+  }
+  const t = app();
+  await t.say('가람유통 거래가 취소됐어. 계산서 취소해줘', (b) => amend({ counterparty: /\[NAME_\d+\]/.exec(nowText(b).split('사용자: ')[1]!)![0] }));
+  const [card] = t.cards();
+  assert.deepEqual([card!.amend!.view.stage, card!.amend!.what], ['which', null]);
+  t.runs.updateAmend(card!.id, { pick: 0 });
+  assert.deepEqual([card!.amend!.view.stage, card!.amend!.what], ['values', 'deal_cancelled']);
+});
+
 it('열린 수정 카드를 닫아 달라면 그 카드만 버린다', async () => {
   const t = app();
   const card = await t.open();
