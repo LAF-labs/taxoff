@@ -12,7 +12,8 @@ export const newCardVatSaid = (lines: readonly string[], asked: string | null): 
 const VAT_REFUSED = /말고|아니[라고]|(?:포함|별도|따로)(?:은|는|이|가|을|를|도)? ?(?:안|않|아[닌니]|하지|못|빼|없)/u;
 const VAT_NEAR = /(?:부가(?:가치)?세|부과세|v\.?a\.?t\.?|세금(?! ?계산서)|세액)[는를은도이]? ?(포함|별도|따로)/giu;
 /** 사장님 말에서 앱이 읽은 부가세. 모델이 빠뜨렸거나 부가세 칸이 없는 도구를 불렀을 때 쓴다. 부가세를 말한 마지막 줄만 보고("배송비 포함 20만원"은 부가세가 아니다), 포함과 별도를 둘 다 말했거나 마다했거나 여러 거래처를 함께 부른 줄이면 null */
-const VAT_DOUBTED = /아니|아님|아닌|안 ?[된돼되]|않|[?？]|인지|모르/u;
+/** 포함이나 별도 바로 뒤에서 그 말을 마다하거나 물었는가. 뒤의 다른 말("포함으로 끊어줄래?", "포함 아니면 안 돼", "포함인 거 알지?")은 아니다 */
+const VAT_DOUBTED = /^[가-힣]{0,2}(?: ?(?:거|건|것|게|금액|가격)[은는이가도]?)? ?(?:안 ?[된돼되]|않|아니(?!면)|아님|아닌)|^(?!해)[가-힣]{0,3}(?<![지죠])(?: ?거(?![지죠])[가-힣]{1,2})? ?[?？]|^인지/u;
 function vatHeard(lines: readonly string[], asked: string | null): 'separate' | 'included' | 'doubted' | null {
   const answers = (i: number) => i === lines.length - 1 && asked === 'vat';
   const at = lines.findLastIndex((line, i) => saidVat(line.split(PICKED)[0]!) || (answers(i) && /포함|별도/u.test(line)));

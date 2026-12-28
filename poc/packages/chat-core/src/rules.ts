@@ -241,7 +241,7 @@ const numberBeside = (user: string, name: string): string[] => {
 /** 이 이름과 금액 사이에 다른 말이 없는가. 있으면("A상사 10만원, 새상사 20만원") 장부에 없는 다른 거래처를 부른 말일 수 있다 */
 function soleName(user: string, name: string): boolean {
   const at = user.lastIndexOf(name);
-  const said = (v: string) => orderOnly(v.replace(/^(?:에게|에|한테|께|거|건)(?= |$)/u, ' '));
+  const said = (v: string) => orderOnly(v.replace(/^(?:에게|에|한테|께|거|건)(?= |$)/u, ' ').replace(/ [두세네] ?[장건](?![가-힣])/u, ' '));
   const [first, ...rest] = user.slice(at + name.length).split(/\[AMT_\d+\]/);
   const head = user.slice(0, at).replace(/^ *\[AMT_\d+\]원?(?:짜리|을|를)? *$/u, '');
   return said(head) && said(first!) && rest.slice(0, -1).every((v) => /^원?(?:짜리)? ?(?:하나|[두세네\d] ?[장건])? ?(?:이?랑|하고|이고|그리고|와|과|및|도)?[ ,]*(?:그리고 ?)?$/u.test(v));
@@ -291,8 +291,10 @@ export function pickCounterparty(red: Redactor, turn: CounterpartyTurn, v: unkno
   if (turn.drafting && nameToken && !picked && ids(t).length && numberBeside(turn.user, t).some((tok) => !ids(tok).length)) return null;
   if (numbers.size === 1) {
     const only = [...numbers][0]!;
-    const named = nameToken && here.includes(t) ? ids(t) : [];
-    if (named.includes(only) || (!named.length && names.length <= 1)) return id(only);
+    const own = names.filter((tok) => ids(tok).includes(only));
+    const number = here.find((tok) => tok.startsWith('[BIZNO_') && ids(tok).length)!;
+    const unsaid = nameToken ? !here.includes(t) && own.length === names.length : !t && (turn.user.includes(PICKED) || soleName(own.reduce((line, tok) => line.replaceAll(tok, ''), turn.user), number));
+    if (own.includes(t) || unsaid) return id(only);
   }
   if (nameToken && !old && !turn.message.includes(t)) return null;
   const line = (turn.said ?? turn.user).split('\n').findLast((l) => l.includes(t)) ?? turn.user;
@@ -436,7 +438,7 @@ export function hearAnswer(red: Redactor, ask: CounterpartyAsk, said: string, cp
   return user;
 }
 
-const NAME_TAIL = /^(?:입니다|이라고|이니까|이라서|에다가|이에요|에서|에게|인데|이고|이니|이라|라고|이지|이었|에다|보고|더러|인|였|한테|께서|이랑|으로|부터|까지|하고|처럼|보다|이나|이요|예요|이야|께|에|도|랑|와|과|은|는|이|가|을|를|의|로|만|나|요|야|건|거|꺼|것|쪽|측|님|서)*(?![\p{L}\p{N}])/u;
+const NAME_TAIL = /^(?:입니다|이었는데|이었어|였는데|였어|이라고|이니까|이라서|에다가|이에요|에서|에게|인데|이고|이니|이라|라고|이지|이었|에다|보고|더러|인|였|한테|께서|이랑|으로|부터|까지|하고|처럼|보다|이나|이요|예요|이야|께|에|도|랑|와|과|은|는|이|가|을|를|의|로|만|나|요|야|건|거|꺼|것|쪽|측|님|서)*(?![\p{L}\p{N}])/u;
 
 const CASE_JOSA = /^(?:에서|에게|한테|께서|이랑|으로|에|께|도|랑|와|과|은|는|을|를|의|로|만)(?![가-힣])/u;
 

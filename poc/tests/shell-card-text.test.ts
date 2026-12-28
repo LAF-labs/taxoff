@@ -166,7 +166,7 @@ describe('묶음 카드', () => {
     assert.doesNotMatch(text, /차례로 발급하고 있어요/);
   });
 
-  it('취소한 줄은 눌러도 열리지 않는다. 열 카드가 없기 때문이다', async () => {
+  it('취소한 줄은 눌러도 열리지 않는다. 열 카드가 없기 때문이다. [취소]로 멈춘 줄도 합계에서 빠진다', async () => {
     const runs = new ShellRuns(new FakeHost(), { counterparties: () => CPS, auth: () => '공동인증서' });
     const drafts = [100_000, 200_000, 300_000].map((n) => runs.createDraft(CPS[0]!, n, 'separate'));
     runs.makeBatch(drafts.map((d) => d.id));
@@ -174,6 +174,7 @@ describe('묶음 카드', () => {
     const opened: string[] = [];
     const card = V.batchCard([runs.get(drafts[0]!.id)!, runs.discardDraft(drafts[1]!.id), runs.get(drafts[2]!.id)!], { ...act, open: (id: string) => opened.push(id) }) as FakeEl;
     const rows = (n: FakeNode): FakeEl[] => (n instanceof FakeEl ? [...(n.attrs['data-batch-row'] ? [n] : []), ...n.children.flatMap(rows)] : []);
+    assert.match(shownText(card).join(' '), /모두 330,000원\./);
     for (const row of rows(card)) row.on.click?.({});
     assert.deepEqual(opened, [drafts[0]!.id, drafts[2]!.id]);
   });

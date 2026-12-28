@@ -104,7 +104,7 @@ export interface AmountRole {
   token: string | null;
 }
 
-const ORDER = /끊어(?! ?준|졌)|끊자|끊을|발급(?! ?(?:한|했|된|됐))|발행(?! ?(?:한|했|된|됐))|만들어(?!진|졌)|청구해|보내 ?(?:줘|주)|써 ?(?:줘|주)|처럼|똑같이|새로|한 ?장|(?:계산서|(?<![가-힣])세계) ?(?:하나 ?|좀 ?)?(?:해|부탁|[ㄱ\u1100])/gu;
+const ORDER = /끊어(?! ?준|졌)|끊자|끊을|발급(?! ?(?:한|했|된|됐|완료(?! ?해)))|발행(?! ?(?:한|했|된|됐|완료(?! ?해)))|만들어(?!진|졌)|청구해|보내 ?(?:줘|주)|써 ?(?:줘|주)|처럼|똑같이|새로|한 ?장|(?:계산서|(?<![가-힣])세계) ?(?:하나 ?|좀 ?)?(?:해|부탁|[ㄱ\u1100])/gu;
 const AGAIN = /(?:수정|정정|재|다시) ?$/u;
 const NEAR = 25;
 const HAS_AMOUNT = /\[AMT_\d+\]/;
@@ -236,10 +236,12 @@ export function rowSaid(line: string): number | null {
   return /^\d{1,2} ?번(?:이?요|이에요|으로)?[.! ]*$/u.test(line.trim()) ? Number.parseInt(line, 10) : null;
 }
 
-/** 번호나 거래처로 부른 카드가 이 카드인가. 부르지 않았으면 null */
+const NAME_REFUSED = new RegExp(`^\\[(?:NAME|BIZNO)_\\d+\\](?:은|는|이|가|을|를)?${NOT_THIS}`, 'u');
+/** 번호나 거래처로 부른 카드가 이 카드인가. 거래처는 마지막에 부른 곳이다("A상사 말고 B상사 300원"의 B상사). 부르지 않았으면 null */
 function picksCard(said: string, card: CardAmount): boolean | null {
   const rows = [...said.matchAll(ROW_SAID)].map((m) => ({ mine: rowNo(m[0]) === card.row, not: m[1] !== undefined }));
-  const mine = card.mine(said);
+  const last = said.slice(Math.max(0, said.lastIndexOf('[NAME_'), said.lastIndexOf('[BIZNO_')));
+  const mine = NAME_REFUSED.test(last) ? false : card.mine(last);
   if (rows.some((r) => r.not && r.mine)) return false;
   const named = rows.filter((r) => !r.not);
   return named.length ? mine !== false && named.some((r) => r.mine) : mine;
