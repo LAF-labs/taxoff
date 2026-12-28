@@ -885,7 +885,7 @@ body:has(#modal > *, #onb) #toast { left: 0; right: 0; bottom: 12px; max-width: 
 .pg-rows { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-1); }
 .pg-group { flex: none; display: flex; justify-content: space-between; align-items: center; margin: 0 var(--space-4) var(--space-2); padding: var(--space-5) 0 var(--space-2); border-bottom: 1px solid var(--line); font-size: var(--text-sub); line-height: var(--line-sub); font-variant-numeric: tabular-nums; }
 .pg-group.is-first { padding-top: var(--space-2); }
-.pg-row { flex: none; box-sizing: border-box; width: 100%; display: flex; justify-content: space-between; align-items: center; gap: var(--space-4); padding: var(--space-3) var(--space-4); border: 0; border-radius: var(--radius-md); background: transparent; color: var(--ink); font: inherit; font-size: var(--text-body); line-height: var(--line-body); text-align: left; cursor: pointer; }
+.pg-row { flex: none; box-sizing: border-box; width: 100%; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 var(--space-4); padding: var(--space-3) var(--space-4); border: 0; border-radius: var(--radius-md); background: transparent; color: var(--ink); font: inherit; font-size: var(--text-body); line-height: var(--line-body); text-align: left; cursor: pointer; }
 .pg-row:hover, .pg-row.is-on { background: var(--surface-tint); }
 .pg-row-main { display: flex; flex-direction: column; gap: var(--space-0); min-width: 0; }
 .pg-row-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -896,7 +896,7 @@ body:has(#modal > *, #onb) #toast { left: 0; right: 0; bottom: 12px; max-width: 
 .pg-row-sub .is-payer { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-weight: 600; }
 .pg-row-sub .is-payer ~ :last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pg-sep { flex: none; width: 1px; height: 10px; background: var(--line-strong); }
-.pg-row-end { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pg-row-end { flex: none; margin-left: auto; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .pg-row-end.is-quiet { color: var(--ink-2); font-weight: 400; }
 .pg-row-end.is-dim { color: var(--ink-3); font-weight: 400; }
 .pg-row-end.is-attention { color: var(--attention); }
