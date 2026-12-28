@@ -616,7 +616,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       })
     : null;
   host.on('browser', (m: unknown) => eb?.feed(m));
-  win.once('closed', () => eb?.closeAll('window'));
+  win.once('closed', () => {
+    // 탭이 먼저 닫히면 엔진이 하던 실행을 "브라우저가 닫힘"으로 적는다
+    void host.shutdown();
+    eb?.closeAll('window');
+  });
   const web = new WebBrowser({ win, log, changed: (st) => send({ type: 'web', ...st }) });
   win.once('closed', () => web.closeAll());
   if (eb) {

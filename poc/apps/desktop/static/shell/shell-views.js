@@ -917,21 +917,26 @@ export function amendCard(run, act) {
   const editor = (field, value, kind) => {
     const input = kind === 'date' ? dateInput({ name: field, value, compact: true }) : kind === 'biz' ? bizNoInput({ name: field, value, compact: true }) : kind === 'amount' ? amountInput({ name: field, value, required: false, compact: true }) : textInput({ name: field, value, max: LIMITS.item, compact: true });
     let done = false;
-    const save = () => {
+    const save = (next) => {
       if (done) return;
       done = true;
-      act.amendSave(run.id, field, input.value);
+      act.amendSave(run.id, field, input.value, next);
     };
     const cancel = () => {
       if (done) return;
       done = true;
       act.amendEditOff(run.id);
     };
-    input.addEventListener('keydown', keys(save, cancel));
-    input.addEventListener('blur', save);
+    input.addEventListener('keydown', keys(() => save(), cancel));
+    input.addEventListener('blur', (e) => {
+      const next = e.relatedTarget?.closest?.(`[data-run="${run.id}"] [data-act=amend-edit]`)?.dataset.field;
+      const removedByRedraw = () => !input.isConnected;
+      queueMicrotask(() => removedByRedraw() || save(next));
+    });
     // 금액은 치는 동안 나머지 두 칸이 그 자리에서 따라 바뀐다(저장은 칸을 벗어날 때 한 번)
     if (kind === 'amount') input.addEventListener('input', () => act.amendPreview(run.id, field, input.value));
     input.classList.add('sx-amend-input');
+    input.dataset.field = field;
     setTimeout(() => (input.focus(), input.select?.()), 0);
     return input;
   };
