@@ -52,7 +52,6 @@ export function prepareQueue(runs: QueueRuns, log: (name: string, data: Record<s
   };
   runs.on('update', whenFree);
 
-  // 준비가 시작을 기다리는 동안(미리 로그인·지난 발급 확인) 같은 건의 [준비]를 다시 눌러도 횟수를 쓰지 않고 그 준비를 이어 준다(대표 지적 2026-11-24).
   const prepareNow = (id: string): Promise<unknown> => {
     const going = preparing.get(id);
     if (going) return going;
