@@ -206,8 +206,8 @@ export async function boardOf(w: AgentWiring): Promise<BoardFacts> {
   const today = kstToday(w.now?.() ?? Date.now());
   const known = new Set(w.runs.counterparties.map((c) => c.id));
   const now = w.now?.() ?? Date.now();
-  const running = w.runs
-    .list()
+  const cards = w.runs.list().filter((r) => !r.replaced && !r.restartedAs);
+  const running = cards
     .filter((r) => !isCardRun(r) && !['draft', 'stopped'].includes(r.status) && (r.status !== 'done' || r.settling === true) && (r.cert || known.has(r.counterparty.id)))
     .map((r): BoardRun => {
       const stop = stopWay(r);
@@ -215,8 +215,7 @@ export async function boardOf(w: AgentWiring): Promise<BoardFacts> {
       const progress = { id: r.id, state: runState(r), step: at?.label.slice(0, 40) ?? null, minutes: at && r.stepAt !== undefined ? Math.max(0, Math.floor((now - r.stepAt) / 60_000)) : 0, attempt: at ? (r.verifyAttempt ?? 0) : 0, stop };
       return r.cert ? { ...progress, kind: 'cert', doc: r.cert.code } : { ...progress, kind: r.amend ? 'amend' : 'invoice', counterpartyId: r.counterparty.id };
     });
-  const redo = w.runs
-    .list()
+  const redo = cards
     .filter((r) => (r.status === 'attention' || r.status === 'stopped') && !r.inDoubt && (r.cert ? !r.certEnd || (r.certEnd.kind === 'missing' && r.certEnd.again) : r.redo === true && partyOf(w.runs.counterparties, r.counterparty)) && r.endedAt !== undefined && kstToday(r.endedAt) === today)
     .sort((a, b) => a.endedAt! - b.endedAt!)
     .map((r): BoardRedo => (r.cert ? { id: r.id, kind: 'cert', doc: r.cert.code } : { id: r.id, kind: r.amend ? 'amend' : 'invoice', counterpartyId: partyOf(w.runs.counterparties, r.counterparty)!.id }));
