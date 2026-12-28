@@ -576,6 +576,23 @@ describe('chat.step 턴 상한·세션 폐기', () => {
     assert.equal(rep.filtered, null);
   });
 
+  it('모델이 부가세를 빠뜨려도 말한 "부가세 포함"은 카드에 들어간다. 마다했거나 둘 다 말했으면 비워 둔다', async () => {
+    const vatFor = async (text: string) => {
+      const pc = new FakePc();
+      script((b) => fc('invoice_draft', { counterparty: toks(nowLine(b), 'NAME')[0], amount: toks(nowLine(b), 'AMT')[0], vat: null, item: '디자인' }), () => reply({ kind: 'did', text: '카드를 만들었어요.' }));
+      await say(agent(), pc, text);
+      return (pc.calls[0] as Extract<DomainCall, { tool: 'invoice_draft' }>).vat;
+    };
+    assert.deepEqual([await vatFor('A상사 부가세 포함 110만원 끊어줘'), await vatFor('A상사 110만원 부가세 별도로 끊어줘'), await vatFor('A상사 부가세 포함 말고 별도로 110만원 끊어줘'), await vatFor('A상사 110만원 끊어줘')], ['included', 'separate', null, null]);
+    const a = agent();
+    const pc = new FakePc();
+    script(() => reply({ kind: 'ask', text: '얼마로 할까요?', ask: 'amount' }));
+    await say(a, pc, 'A상사 부가세 포함으로 끊어줘');
+    script((b) => fc('invoice_draft', { counterparty: toks(userText(b), 'NAME')[0], amount: toks(nowLine(b), 'AMT')[0], vat: null, item: '디자인' }), () => reply({ kind: 'did', text: '카드를 만들었어요.' }));
+    const { calls } = await say(a, pc, '15만원');
+    assert.equal((calls[0] as Extract<DomainCall, { tool: 'invoice_draft' }>).vat, 'included');
+  });
+
   it('턴 상한에서는 마지막 결과(취소)의 문장 대신 일반 문장을 쓴다', async () => {
     const a = agent();
     const pc = new FakePc();

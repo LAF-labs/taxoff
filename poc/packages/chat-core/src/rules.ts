@@ -1,7 +1,7 @@
 import { AMOUNT_RE, AMOUNT_TAIL, insideAmount, normalizeForRedaction, privateDays, readAmount, type RedactedText, type Redactor } from '@sax/redaction';
 import { fixesCard, rowSaid } from './amend-said.ts';
 import { certDocOf } from './cert-docs.ts';
-import type { AgentAsk } from './tables.ts';
+import { INVOICE_COPIES_MAX, type AgentAsk } from './tables.ts';
 import { choiceLabel, CP_CHOICES_MAX, counterpartiesLike, counterpartiesNamed, counterpartyChoiceText, nameCore, nameKey, nameWord } from './names.ts';
 
 const SINO = '영일이삼사오육칠팔구십백천만억';
@@ -232,6 +232,21 @@ export function tokenCounterparties(red: Redactor, tok: string, recs: readonly C
   return counterpartiesNamed(TYPO_OF.get(red)?.get(value) ?? value, recs);
 }
 
+/** 이 이름 바로 옆에 적은 사업자번호 토큰. 장부에 없는 번호면 이름이 같은 다른 회사다 */
+const numberBeside = (user: string, name: string): string[] => {
+  const n = name.replace(/[[\]]/g, '\\$&');
+  return [...user.matchAll(new RegExp(`(?:(\\[BIZNO_\\d+\\])[ (]*)?${n}(?:[ (]*(\\[BIZNO_\\d+\\]))?`, 'g'))].flatMap((m) => [m[1], m[2]].flatMap((x) => x ?? []));
+};
+
+/** 이 이름과 금액 사이에 다른 말이 없는가. 있으면("A상사 10만원, 새상사 20만원") 장부에 없는 다른 거래처를 부른 말일 수 있다 */
+function soleName(user: string, name: string): boolean {
+  const at = user.lastIndexOf(name);
+  const said = (v: string) => orderOnly(v.replace(/^(?:에게|에|한테|께|거|건)(?= |$)/u, ' '));
+  const [first, ...rest] = user.slice(at + name.length).split(/\[AMT_\d+\]/);
+  const head = user.slice(0, at).replace(/^ *\[AMT_\d+\]원?(?:짜리|을|를)? *$/u, '');
+  return said(head) && said(first!) && rest.slice(0, -1).every((v) => /^원?(?:짜리)? ?(?:하나|[두세네\d] ?[장건])? ?(?:이?랑|하고|이고|그리고|와|과|및|도)?[ ,]*(?:그리고 ?)?$/u.test(v));
+}
+
 /**
  * 도구 인자 counterparty(토큰)를 거래처 ID('cp:' 없이)로 푼다. 계산서를 만들 때도, 고치거나 취소할 때도, 찾아볼 때도 여기서만 정한다.
  * 단추로 고른 거래처, 이번 말의 사업자번호, 이름 차례로 본다. 이름 토큰은 이번 말이나 앞 대화에 나온 것만 받는다.
@@ -245,7 +260,7 @@ export function tokenCounterparties(red: Redactor, tok: string, recs: readonly C
 export function pickCounterparty(red: Redactor, turn: CounterpartyTurn, v: unknown, recs: readonly ChatRecord[]): CounterpartyPick {
   const id = (rec: string): CounterpartyPick => ({ id: rec.slice(3) });
   const picked = turn.ask?.picked ?? null;
-  if (picked?.alone) return { id: picked.id };
+  if (picked?.alone) return recs.some((r) => r.recordId === `cp:${picked.id}` && !r.deleted) ? { id: picked.id } : null;
   const ids = (tok: string) => tokenCounterparties(red, tok, recs);
   const here: string[] = turn.user.match(/\[(?:NAME|BIZNO)_\d+\]/g) ?? [];
   const names = [...new Set(here.filter((tok) => tok.startsWith('[NAME_')))];
@@ -257,7 +272,7 @@ export function pickCounterparty(red: Redactor, turn: CounterpartyTurn, v: unkno
   let t = typeof v === 'string' ? v.trim() : '';
   if (!t && turn.drafting) {
     if (wanted && recs.some((r) => r.recordId === wanted && !r.deleted)) return id(wanted);
-    if (names.length === 1) t = names[0]!;
+    if (names.length === 1 && soleName(turn.user, names[0]!)) t = names[0]!;
   }
   const parts: string[] = t.match(/\[(?:NAME|BIZNO)_\d+\]/g) ?? [];
   if (parts.length === 2 && parts.some((tok) => tok.startsWith('[BIZNO_'))) t = parts.find((tok) => tok.startsWith('[BIZNO_') && ids(tok).length === 1) ?? parts.find((tok) => tok.startsWith('[NAME_')) ?? t;
@@ -273,6 +288,7 @@ export function pickCounterparty(red: Redactor, turn: CounterpartyTurn, v: unkno
     old = true;
   }
   const nameToken = /^\[NAME_\d+\]$/.test(t);
+  if (turn.drafting && nameToken && !picked && ids(t).length && numberBeside(turn.user, t).some((tok) => !ids(tok).length)) return null;
   if (numbers.size === 1) {
     const only = [...numbers][0]!;
     const named = nameToken && here.includes(t) ? ids(t) : [];
@@ -292,6 +308,7 @@ export function pickCounterparty(red: Redactor, turn: CounterpartyTurn, v: unkno
     const hit = [numbers, new Set(picked ? [`cp:${picked.id}`] : []), new Set([wanted]), new Set((!here.length && !asking) || fixesCard(turn.user) ? open : [])].map(among).find((x) => x.length === 1);
     if (hit) return one(hit[0]!);
   }
+  if (picked && named.length === 1 && named[0] !== `cp:${picked.id}` && [named[0]!.slice(3), picked.id].every((x) => shown.includes(x))) return { id: picked.id };
   if (named.length === 1) return glued ? one(named[0]!) : unasked(named[0]!);
   const like = named.length ? [] : counterpartiesLike(said, recs);
   if (like.length === 1 && nameWord(said, recs.find((r) => r.recordId === like[0])!.names[0]!)) return one(like[0]!);
@@ -342,12 +359,16 @@ export function takenAsName(word: string, reply: { kind: string; text: string; a
 export const refused = (text: string): boolean => /말고|아(?:니|닌|님|닙|뇨|냐|녀|녜|닐)|틀[려렸린]|안 ?맞|맞지 ?않/u.test(text) && !/(?<!안 ?)맞(?:아|다|네|습니다)/u.test(text);
 const YES = /^(?:응+|어|엉|네+|넵|넹|예|그래요?|그렇지|맞(?:아|어|네|다|습니다)?요?|ㅇㅇ|오케이|ok)(?![가-힣a-z])/iu;
 
+/** 몇 번째 곳인지만 답한 말. "2월 2번째 주에 끊은 거", "두 번째 계산서"는 고른 말이 아니다 */
+const ROW_ONLY = /^((?:(?:네|응|아|음|그럼|아니) ?)?[^ ]+ ?(?:번째|째|번)(?: ?(?:거래처|거|것|곳|데|줄))?)(?=$|[ .,!~]|이?요|이에요|으?로|에|한테)(?! ?(?:세금)?계산서)(?:이?요|이에요|으?로요?|에|한테)?(.*)$/u;
+
 /** 고를 거래처를 보인 뒤 몇 번째인지로 답한 말("두 번째 거")이나 상호 일부로 답한 말("상사에", "식품이요")이 그중 한 곳에만 맞거나, 하나만 보였는데 "응"이면 그 곳. "식품 말고"처럼 빼는 말이면 null */
 export function choiceSaid<T extends { name: string }>(text: string, choices: readonly T[]): T | null {
   if (refused(text)) return null;
   if (choices.length === 1 && !text.includes('?') && YES.test(normalizeForRedaction(text).trim())) return choices[0]!;
-  const row = rowSaid(normalizeForRedaction(text));
-  if (row !== null && choices[row - 1]) return choices[row - 1]!;
+  const row = ROW_ONLY.exec(normalizeForRedaction(text).trim());
+  const at = row && orderOnly(row[2]!) ? rowSaid(row[1]!) : null;
+  if (at !== null && choices[at - 1]) return choices[at - 1]!;
   const hit = new Set<T>();
   for (const word of normalizeForRedaction(text).split(/\s+/)) {
     const like = nameHeads(word).map((head) => choices.filter((c) => nameKey(c.name).includes(nameKey(head)))).find((x) => x.length);
@@ -405,7 +426,7 @@ export function hearAnswer(red: Redactor, ask: CounterpartyAsk, said: string, cp
   const shown = ask.asked === 'counterparty' ? ask.choices : [];
   const known = (id: string) => [cpOf(id)].flatMap((c) => (c ? [{ id, name: c.name, bizNo: c.bizNo }] : []));
   const pick = (by === null ? [] : known(by))[0] ?? choiceSaid(said, shown.flatMap(known));
-  ask.picked = pick ? { id: pick.id, alone: pick.id === by && ask.asked !== 'counterparty' } : null;
+  ask.picked = by !== null && !known(by).length ? { id: by, alone: true } : pick ? { id: pick.id, alone: pick.id === by && ask.asked !== 'counterparty' } : null;
   const user = red.apply(pick && said !== choiceLabel(pick) ? `${said} ${PICKED}${choiceLabel(pick)})` : said, { frame: 'none' }).redacted;
   const named = new Set(saidCounterparties(red, user, recs, true).flat());
   if (shown.length === 1 && refused(said) && !named.has(shown[0]!)) ask.denied.add(ask.choices.pop()!);
@@ -542,12 +563,12 @@ function listedSheets(said: string, token: string): number | null {
     const rest = said.slice(m.index + m[0].length, all[i + 1]?.index);
     const part = SHEET_PART.exec(rest);
     const n = part && (part[1] ? countOf(part[1]) : 1);
-    if (!part || !n || (part[2] === '개' && n !== 1)) return null;
+    if (!part || !n || n > INVOICE_COPIES_MAX || (part[2] === '개' && n !== 1)) return null;
     const tail = rest.slice(part[0].length);
     if (all[i + 1] ? !SHEET_JOIN.test(tail) : !orderOnly(tail)) return null;
-    if (m[0] === token) mine = n;
+    if (m[0] === token) mine = (mine ?? 0) + n;
   }
-  return mine;
+  return mine !== null && mine <= INVOICE_COPIES_MAX ? mine : null;
 }
 
 /**

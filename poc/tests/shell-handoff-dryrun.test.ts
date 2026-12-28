@@ -231,7 +231,7 @@ describe('사람 차례 → 셸 카드(게시본 건조 실행, 실제 엔진)',
       x.seen.length = 0;
       await x.shell.stop(d.id);
       assert.ok(await until(() => r().status === 'done' && !r().settling, 60_000), `발급 완료가 오지 않음: ${r().status} ${r().stoppedNote ?? ''}`);
-      assert.deepEqual([x.seen[0]?.status, r().result?.approvalNo, x.fx.inner.posts()], ['issuing', approvalNo, 0]);
+      assert.deepEqual([x.seen.find((s) => s.status !== 'turn')?.status, r().result?.approvalNo, x.fx.inner.posts()], ['issuing', approvalNo, 0]);
     } finally {
       await x.close();
     }

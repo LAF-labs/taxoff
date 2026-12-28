@@ -28,7 +28,7 @@ import {
   type ToolCall,
 } from '@sax/model';
 import type { Egress } from '@sax/net';
-import { asksNew, ordersNotAmend, orderHeard, ordersFresh, wantedAmounts, fieldToAsk, fixesCard, saidEditDay, tokenCounterparties, ordersAnother, wantsAnother, type AskedNew, type CounterpartyAsk, leftOverText, namesCard, newInvoiceAsked, saysOtherCard, PHONE_AMEND_TEXT, PHONE_NUMBER_TEXT, BACKGROUND_STOP, BACKGROUND_TEXT, BOARD_DEADLINES, CHAT_CALL_UNTIL_MS, TAB_SITE_LABEL, INBOX_LABEL, type InboxKind, RUN_STATE_TEXT, stuck, type StopWay, CERT_DOCS, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, isSoleProprietor, needsPersonalLogin, personalLoginText, counterpartiesNamed, partlyNamed, CP_CHOICES_MAX, counterpartyChoiceText, parseKrw, pickCounterparty, routeAck, saidAgain, saidShowDoc, saidBundle, saidTrend, hearAnswer, saidCounterparties, PICKED, refused, takenAsName, onlySwaps, unreadAmount, ownAmountWord, unsaidAmount, meansPastMoney, pricedGoods, type PricedGoods, saidTotal, amendAmountSaid, amountRole, amountToken, answersChange, asksOrder, fillingOrder, fixesDay, fixesIssued, plainFix, correctsIssued, followsChange, leavesOutAmount, itemWithoutCount, summedItem, isDraftAmount, newInvoiceFor, picksInvoice, onlyAmount, otherCertSaid, vatSaid, newCardVatSaid, rememberedVat, asksForAmount, saidInvoiceDay, saidNew, saysChange, type AmendAmountSaid, type CardAmount, type OpenScreen, REMARK_SCOPES, type RemarkScope, CP_INFO_ABOUT, type CpInfoAbout, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, OPEN_SITES, type OpenSite, WEB_BANKS, type WebBank, CARD_KINDS, type CardKind, type CertCode, aheadDate, koDate, dayFromNumber, draftDate, saidOtherDay, saidWriteDate, shortDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed, changeAnswer, quantitySaid, saysTotal, saysUnitPrice, parseQuantity, countThenTotal, amendDay } from '@sax/chat-core';
+import { CHAT_AGENT_ASK_TEXT, vatOf, asksNew, ordersNotAmend, orderHeard, ordersFresh, wantedAmounts, fieldToAsk, fixesCard, saidEditDay, tokenCounterparties, ordersAnother, wantsAnother, type AskedNew, type CounterpartyAsk, leftOverText, namesCard, newInvoiceAsked, saysOtherCard, PHONE_AMEND_TEXT, PHONE_NUMBER_TEXT, BACKGROUND_STOP, BACKGROUND_TEXT, BOARD_DEADLINES, CHAT_CALL_UNTIL_MS, TAB_SITE_LABEL, INBOX_LABEL, type InboxKind, RUN_STATE_TEXT, stuck, type StopWay, CERT_DOCS, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, isSoleProprietor, needsPersonalLogin, personalLoginText, counterpartiesNamed, partlyNamed, CP_CHOICES_MAX, counterpartyChoiceText, parseKrw, pickCounterparty, routeAck, saidAgain, saidShowDoc, saidBundle, saidTrend, hearAnswer, saidCounterparties, PICKED, refused, takenAsName, onlySwaps, unreadAmount, ownAmountWord, unsaidAmount, meansPastMoney, pricedGoods, type PricedGoods, saidTotal, amendAmountSaid, amountRole, amountToken, answersChange, asksOrder, fillingOrder, fixesDay, fixesIssued, plainFix, correctsIssued, followsChange, leavesOutAmount, itemWithoutCount, summedItem, isDraftAmount, newInvoiceFor, picksInvoice, onlyAmount, otherCertSaid, vatSaid, newCardVatSaid, rememberedVat, asksForAmount, saidInvoiceDay, saidNew, saysChange, type AmendAmountSaid, type CardAmount, type OpenScreen, REMARK_SCOPES, type RemarkScope, CP_INFO_ABOUT, type CpInfoAbout, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, OPEN_SITES, type OpenSite, WEB_BANKS, type WebBank, CARD_KINDS, type CardKind, type CertCode, aheadDate, koDate, dayFromNumber, draftDate, saidOtherDay, saidWriteDate, shortDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed, changeAnswer, quantitySaid, saysTotal, saysUnitPrice, parseQuantity, countThenTotal, amendDay } from '@sax/chat-core';
 import { CHAT_SCOPE_IDLE_MS, ChatTokenMaps, TOKEN_RE, chatDayOf, detokenize, nextChatDayAt, type Redactor } from '@sax/redaction';
 import { ChatError, ChatScope, SCOPE_SPENT, chatSecretShaped, errorOf, thrownErrorOf, type ChatErrorCode } from './chat.ts';
 import { ledgerRecords, registerLedgerRecords } from './ledger-records.ts';
@@ -61,14 +61,7 @@ export const CHAT_AGENT_CANNOT_TEXT: Record<CannotReason, string> = {
  * 엔진이 직접 되묻는 고정 문장(되묻기 칸별). 모델이 같은 호출을 되풀이하거나 되묻는 문장에 숫자를 섞었을 때 쓴다.
  * 화면은 이 문장 아래 그 칸의 선택지를 붙인다.
  */
-export const CHAT_AGENT_ASK_TEXT: Record<AgentAsk, string> = {
-  amount: '얼마로 할까요? 부가세 포함이면 같이 알려 주세요.',
-  item: '품목은 뭐라고 적을까요? 디자인 용역처럼 짧게 주시면 돼요.',
-  counterparty: '어느 거래처로 할까요? 아래에서 골라 주셔도 돼요.',
-  vat: '부가세는 별도예요, 포함이에요?',
-  which_card: '어느 건 말씀이세요? 아래에서 골라 주세요.',
-  date: '작성일은 며칠로 할까요?',
-};
+export { CHAT_AGENT_ASK_TEXT };
 export const CHAT_AGENT_CERT_TEXT = (docs: readonly string[]): string => `네, ${docs.join(', ')} 발급을 준비할게요.`;
 export const CHAT_AGENT_TOO_MANY_TEXT = '한 번에 하기엔 일이 많아요. 하나씩 나눠서 말씀해 주세요.';
 /** 거래처를 못 찾았고 사장님이 적은 사업자번호가 번호 규칙(끝자리 검사)에 맞지 않을 때 */
@@ -407,7 +400,7 @@ export type DomainCall =
   | { tool: 'cash_flow'; monthOffset: number }
   | { tool: 'vat_summary' }
   | ({ tool: 'invoice_draft'; counterpartyId: string; amount: DraftAmount; vat: Vat | null; item: string | null; sameMonthOk: boolean; restored?: boolean } & DraftExtra)
-  | { tool: 'invoice_again'; counterpartyId: string }
+  | { tool: 'invoice_again'; counterpartyId: string; date?: DraftExtra['date'] }
   | ({ tool: 'draft_edit'; draft: string; amount: DraftAmount; vat: Vat | null; item: string | null } & DraftExtra)
   | { tool: 'draft_discard'; draft: string }
   | { tool: 'open_screen'; screen: OpenScreen }
@@ -1273,8 +1266,8 @@ export class ChatAgent {
 
   private settled(s: Session, turn: Turn, r: AgentReply): AgentReply {
     if (r.kind === 'ask' && r.ask === 'amount' && this.unread(s, turn)) return { ...r, text: CHAT_AGENT_ASK_TEXT.amount, filtered: 'closed' };
-    const left = turn.unfinished && r.ask === null ? this.leftOver(s, turn) : null;
-    if (left) return this.closeUnfinished({ reply: turn.unfinished!.reply, left });
+    const left = r.ask === null ? this.leftOver(s, turn) : null;
+    if (left) return this.closeUnfinished({ reply: turn.unfinished?.reply ?? r, left });
     if (r.kind !== 'ask' && r.kind !== 'answer') return r;
     return turn.done.size ? this.trend(turn, r) : this.askPartName(s, turn, r);
   }
@@ -1433,7 +1426,7 @@ export class ChatAgent {
     };
     const on = String(a.draft).trim();
     const fresh = c.name === 'draft_edit' ? ordersAnother(s.red, s, turn.user, recs, { of: turn.frameRefs.get(on), amending: turn.amends.has(on), ...itemsOn(on) }) : c.name === 'invoice_amend' ? ordersNotAmend(s.red, s, turn.user, recs) : null;
-    if (fresh) return this.parseCall(s, turn, { ...c, name: 'invoice_draft', arguments: { ...a, counterparty: null, amount: fresh.token, copies: null } }, fresh.counterpartyId);
+    if (fresh) return this.parseCall(s, turn, { ...c, name: 'invoice_draft', arguments: { ...a, counterparty: null, amount: amountToken(a.unit_price) === fresh.token ? null : fresh.token, copies: null } }, fresh.counterpartyId);
     const several = new Set<unknown>();
     const looked = new Set<unknown>();
     const cp = (v: unknown): string | null => {
@@ -1550,8 +1543,9 @@ export class ChatAgent {
     };
     const editAsk = (ref: string, field: 'amount' | 'date' | 'item' | null): ToolOutput => ({ ref, status: 'needs_input', fields: null, needs: field && [field] });
     const vat = (v: unknown): Vat | null => (v === 'separate' || v === 'included' ? v : null);
+    const saidVat = (v: unknown, lines: readonly string[] = [turn.user]): Vat | null => vat(v) ?? vatOf(lines, s.asked);
     const newVat = (id: string): Vat | null =>
-      newCardVatSaid(this.linesFor(s, turn, id, recs), s.asked) ? vat(a.vat) : rememberedVat(turn.memory, (tok) => s.red.map.recordOf(tok) === `cp:${id}`);
+      newCardVatSaid(this.linesFor(s, turn, id, recs), s.asked) ? saidVat(a.vat, this.linesFor(s, turn, id, recs)) : rememberedVat(turn.memory, (tok) => s.red.map.recordOf(tok) === `cp:${id}`);
     const extra = (): DraftExtra => {
       const mo = a.date_month_offset;
       const day = a.date_day;
@@ -1632,8 +1626,8 @@ export class ChatAgent {
         const own = turn.user.match(/\[AMT_\d+\]/g) ?? [];
         const goods = this.goodsOf(s, turn, own[0]);
         if (unread || new Set(own).size > 1 || (goods && (goods.unclear || (goods.count !== null && goods.invoices)))) return amountAsk(null, id);
-        if (!own.length) return meansPastMoney(spoken, app) ? { tool: 'invoice_again', counterpartyId: id } : amountAsk(null, id);
-        return { tool: 'invoice_draft', counterpartyId: id, ...(goods?.count ? { amount: null, quantity: String(goods.count), unitPrice: amount(own[0]) } : { amount: amount(own[0]) }), vat: newVat(id), item: null, sameMonthOk: this.amountSaidFor(s, turn, own[0]!, id, recs) || saidAgain(turn.user) };
+        if (!own.length) return meansPastMoney(spoken, app) ? { tool: 'invoice_again', counterpartyId: id, ...ownDate(id) } : amountAsk(null, id);
+        return { tool: 'invoice_draft', counterpartyId: id, ...(goods?.count ? { amount: null, quantity: String(goods.count), unitPrice: amount(own[0]) } : { amount: amount(own[0]) }), vat: newVat(id), item: null, sameMonthOk: this.amountSaidFor(s, turn, own[0]!, id, recs) || saidAgain(turn.user), ...ownDate(id) };
       },
       draft_edit: () => {
         const d = draft(a.draft);
@@ -1643,7 +1637,7 @@ export class ChatAgent {
         const [said, unit] = [a.amount, a.unit_price].map(amountToken);
         if (d && ((said && !isDraftAmount(spoken, said, s.asked, cardAmount(d))) || (unit && (amountRole(spoken, [unit]).diff || saysChange(spoken, unit) || saysOtherCard(spoken, unit, s.asked, cardAmount(d)))) || strayGoods || leftOut)) return amountAsk(d);
         if (!d) return engineAnswer('no_such_draft');
-        const call = { tool: 'draft_edit' as const, draft: d, amount: amount(a.amount), vat: vatSaid(spoken, s.asked) ? vat(a.vat) : null, item: ownItem(a.item), ...extra(), ...editDate(d) };
+        const call = { tool: 'draft_edit' as const, draft: d, amount: amount(a.amount), vat: vatSaid(spoken, s.asked) ? saidVat(a.vat) : null, item: ownItem(a.item), ...extra(), ...editDate(d) };
         const own = call.amount || call.quantity || call.unitPrice ? null : saidDraftAmount(d);
         if (own) call.amount = amount(own);
         if (call.amount || call.vat || call.item || call.date || call.quantity || call.unitPrice) return call;
@@ -1812,7 +1806,7 @@ export class ChatAgent {
       if (to === 'ask' || (to === 'draft' && fills && ((said && !isDraftAmount(spoken, said, s.asked, cardAmount(open))) || (unit && (saysChange(spoken, unit) || saysOtherCard(spoken, unit, s.asked, cardAmount(open)))) || strayGoods || leftOut))) return amountAsk(open, p.counterpartyId);
       if (p.tool === 'invoice_draft' && fills) {
         p.item = ownItem(a.item);
-        const edit = { tool: 'draft_edit' as const, draft: open, amount: p.amount, vat: vatSaid(spoken, s.asked) ? vat(a.vat) : null, item: p.item, ...editDate(open), ...(p.quantity ? { quantity: p.quantity } : {}), ...(p.unitPrice ? { unitPrice: p.unitPrice } : {}) };
+        const edit = { tool: 'draft_edit' as const, draft: open, amount: p.amount, vat: vatSaid(spoken, s.asked) ? saidVat(a.vat) : null, item: p.item, ...editDate(open), ...(p.quantity ? { quantity: p.quantity } : {}), ...(p.unitPrice ? { unitPrice: p.unitPrice } : {}) };
         if (to === 'draft' && !p.restored) {
           if (edit.amount || edit.vat || edit.item || edit.date || edit.quantity) return edit;
           const field = fieldToAsk(turn.user);

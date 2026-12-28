@@ -105,7 +105,6 @@ export interface AmountRole {
 }
 
 const ORDER = /끊어(?! ?준|졌)|끊자|끊을|발급(?! ?(?:한|했|된|됐))|발행(?! ?(?:한|했|된|됐))|만들어(?!진|졌)|청구해|보내 ?(?:줘|주)|써 ?(?:줘|주)|처럼|똑같이|새로|한 ?장|(?:계산서|(?<![가-힣])세계) ?(?:하나 ?|좀 ?)?(?:해|부탁|[ㄱ\u1100])/gu;
-const ORDERED = new RegExp(ORDER.source, 'u');
 const AGAIN = /(?:수정|정정|재|다시) ?$/u;
 const NEAR = 25;
 const HAS_AMOUNT = /\[AMT_\d+\]/;
@@ -285,10 +284,17 @@ export function isDraftAmount(lines: readonly string[], token: string, asked: Ag
   const [before, after] = [line.slice(0, at), line.slice(at + token.length)];
   if (asked === 'amount') return !PART_BEFORE.test(before) && !saysOtherCard(lines, token, asked, card);
   if (picksCard(before, card) === false || saysOtherCard(lines, token, asked, card)) return false;
-  if (ORDERED.test(line) && wantedAmounts(line).join() === token) return true;
+  if (wantedAmounts(line).join() === token && ordersWhole(before, after)) return true;
   const field = FIELD_AFTER.exec(after);
   return before.length <= LINE_MAX && after.length <= LINE_MAX && (TOTAL_BEFORE.test(before) || TOTAL_BEFORE.test(withoutFields(before)) || (SUM_BEFORE.test(before) && TO.test(after)) || (/^\[AMT_\d+\]원?에서 $/u.test(before) && TO.test(after))) && TOTAL_AFTER.test((field ? after.slice(0, field.index) : after).trimEnd());
 }
+
+/** 끊어 달라면서 부른 하나뿐인 금액이 계산서의 금액인가. 다른 칸에 적을 돈("비고에 계약금 5만원이라고")이나 더해 넣을 돈("배송비 5만원 넣어서 끊어줘")이면 아니다 */
+function ordersWhole(before: string, after: string): boolean {
+  const order = [...after.matchAll(ORDER)][0];
+  return order !== undefined && !OTHER_FIELD.test(withoutFields(before)) && !PART_BEFORE.test(before) && !JOINED_VERB.test(after.slice(0, order.index));
+}
+const JOINED_VERB = /(?<!계산)서 |[가-힣](?:다|라)고 |[가-힣]고 |도 (?=[가-힣]+서 )|입금|받[은았]/u;
 
 function withoutFields(before: string): string {
   const rest = before.replace(FIELD_BEFORE, '');

@@ -302,6 +302,27 @@ describe('같은 상호 두 곳은 사장님이 고른 곳으로만 끊는다(PC
       assert.deepEqual([both.calls, both.reply.ask], [[], 'counterparty'], how);
     }
   });
+
+  it('목록에 없는 거래처의 금액은 목록에 있는 거래처로 가지 않고, 이름 옆에 적은 모르는 사업자번호는 묻는다', async () => {
+    const both = (b: Item) => [...fc('invoice_draft', { counterparty: all(b, 'NAME')[0], amount: all(b, 'AMT').at(-2) }), ...fc('invoice_draft', { counterparty: '', amount: all(b, 'AMT').at(-1) })];
+    script(both, which);
+    const mixed = await say(agent(), '다온상사 10만원, 새상사 20만원 끊어줘');
+    assert.deepEqual(mixed.calls.map((c) => (c.tool === 'invoice_draft' ? [c.counterpartyId, c.amount] : c.tool)), [[id.다온, { value: 100_000 }]]);
+    script((b) => fc('invoice_draft', { counterparty: '', amount: tok(nowLine(b), 'AMT') }), which);
+    assert.deepEqual((await say(agent(), '다온상사 말고 새상사 20만원 끊어줘')).calls, []);
+    script((b) => fc('invoice_draft', { counterparty: tok(nowLine(b), 'NAME'), amount: tok(nowLine(b), 'AMT') }), which);
+    const stranger = await say(agent(), `다온상사 ${bizNoText(syntheticBizNo(777))} 10만원 끊어줘`);
+    assert.deepEqual([stranger.calls, stranger.reply.ask], [[], 'counterparty']);
+  });
+
+  it('눌러 고른 거래처가 그사이 지워졌으면 이름이 비슷한 다른 곳으로 끊지 않고 묻는다', async () => {
+    const repo = new CounterpartyRepo(db);
+    const gone = repo.create({ name: '다온상사 2호점', bizNo: syntheticBizNo(778) });
+    repo.delete(gone.id);
+    script((b) => fc('invoice_draft', { counterparty: tok(nowLine(b), 'NAME') ?? '', amount: tok(nowLine(b), 'AMT') }), which);
+    const r = await say(agent(), '다온상사 10만원 끊어줘', gone.id);
+    assert.deepEqual([r.calls, r.reply.ask], [[], 'counterparty']);
+  });
 });
 
 describe('흔한 낱말 "하나"와 띄어 말한 지점 이름, 앱이 셈하지 않는 금액', () => {

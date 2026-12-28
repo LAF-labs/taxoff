@@ -7,6 +7,7 @@ import { ReplyShapeError, braceTokens, chatSecretShaped, checkAgentReply, contac
 import { choicesNote, counterpartyChips, type AskChip } from './names.ts';
 import { chatInput, hearAnswer, issueIntent, namesCard, ownAmountWord, parseKrw, PICKED, pickCounterparty, pricedGoods, refused, registerChatRecords, saidAgain, saidCounterparties, unreadAmount, type AskedNew, type ChatRecord, type CounterpartyAsk, type IssueIntent } from './rules.ts';
 import {
+  CHAT_AGENT_ASK_TEXT,
   AGENT_ASKS,
   AGENT_SHOW_MAX,
   CHAT_DIGEST_MAX_CHARS,
@@ -32,7 +33,7 @@ import { draftDate, saidOtherDay } from './draft-extra.ts';
 import { amendCurrent } from './amend.ts';
 import { certDocOf, certInputsFor, needsPersonalLogin, otherCertSaid, personalLoginText, type CertCode } from './cert-docs.ts';
 import { isSoleProprietor } from './bizno.ts';
-import { asksForAmount, newCardVatSaid, vatSaid } from './turn-said.ts';
+import { asksForAmount, newCardVatSaid, vatOf, vatSaid } from './turn-said.ts';
 import { leftOverText } from './orders-said.ts';
 import { newInvoiceAsked, ordersNotAmend, orderHeard, ordersAnother, ordersFresh, wantsAnother } from './asked-new.ts';
 import { wantedAmounts, fieldToAsk, unsaidAmount, amendAmountSaid, amountRole, amountToken, answersChange, asksOrder, correctsIssued, fillingOrder, fixesDay, fixesIssued, followsChange, plainFix, isDraftAmount, leavesOutAmount, newInvoiceFor, picksByDate, picksInvoice, onlyAmount, JUST_ISSUED, saidInvoiceDay, saidNew, summedItem, type AmendAmountSaid, type CardAmount, changeAnswer, amendDay } from './amend-said.ts';
@@ -81,17 +82,13 @@ export const PHONE_UNCHECKED_TEXT = '제가 장부에서 확인하지 못했어�
  * 화면은 이 문장 아래 그 칸의 선택지를 붙인다.
  */
 export const PHONE_ASK_TEXT: Record<AgentAsk, string> = {
-  amount: '얼마로 할까요? 부가세 포함이면 같이 알려 주세요.',
-  item: '품목은 뭐라고 적을까요? 디자인 용역처럼 짧게 주시면 돼요.',
-  counterparty: '어느 거래처로 할까요? 아래에서 골라 주셔도 돼요.',
-  vat: '부가세는 별도예요, 포함이에요?',
-  which_card: '어느 건 말씀이세요? 아래에서 골라 주세요.',
+  ...CHAT_AGENT_ASK_TEXT,
   date: '작성일을 따로 정하는 건 폰에서 아직 못 해요. 오늘 날짜로 괜찮으면 그렇게 만들게요.',
 };
 /** 고를 것이 없는 되묻기에서 골라 달라는 말을 뺀 글. 남는 말이 없으면 그 칸을 묻는 고정 문장이다 */
-export const askWithoutPick = (text: string, ask: AgentAsk): string => {
+export const askWithoutPick = (text: string, ask: AgentAsk, fixed: Record<AgentAsk, string>): string => {
   const rest = (v: string) => v.split(/(?<=[.!?])\s+/u).filter((x) => !/고르|골라/u.test(x)).join(' ').trim();
-  return rest(text) || rest(PHONE_ASK_TEXT[ask]);
+  return rest(text) || rest(fixed[ask]);
 };
 export const PHONE_SLOT_MISSING_TEXT = '정확한 값은 아래 표에 있어요.';
 export const PHONE_UNAVAILABLE_TEXT = '답을 받지 못했어요. 잠시 뒤 다시 보내 주세요.';
@@ -903,6 +900,7 @@ export class PhoneChat {
     const itemAsk = (ref: string | null): ToolOutput => out('needs_input', ref, ['item']);
     const badItem = (v: unknown): boolean => v !== null && v !== undefined && contactShaped(item(v) ?? '');
     const vat = (v: unknown): Vat | null => (v === 'separate' || v === 'included' ? v : null);
+    const saidVat = (v: unknown, lines: readonly string[] = [turn.user]): Vat | null => vat(v) ?? vatOf(lines, s.asked);
     const unsaid = unsaidAmount(a.amount, turn.said, st.phone.findLast((m) => m.from === 'app')?.text ?? null, turn.message, (ref) => this.results.has(ref));
     const unread = unreadAmount(s.red, turn.user.split(PICKED)[0]!, s.asked === null || s.asked === 'amount') || ownAmountWord(a.amount, turn.said) || (unsaid && (c.name !== 'invoice_amend' || /\[AMT_\d+\]/.test(turn.user))) || this.goodsSaid(turn, a.amount);
     const cardAmount = (ref: string | undefined): CardAmount => {
@@ -939,7 +937,7 @@ export class PhoneChat {
           const ids = saidCounterparties(s.red, line, recs).flat();
           return !ids.length || (id !== null && ids.includes(id));
         });
-        return id ? { tool: 'invoice_draft', counterpartyId: id, amount: unread ? null : amount(a.amount), vat: newCardVatSaid(about, s.asked) ? vat(a.vat) : null, item: item(a.item) } : unknown(a.counterparty);
+        return id ? { tool: 'invoice_draft', counterpartyId: id, amount: unread ? null : amount(a.amount), vat: newCardVatSaid(about, s.asked) ? saidVat(a.vat, about) : null, item: item(a.item) } : unknown(a.counterparty);
       },
       draft_edit: () => {
         if (turn.open.has(a.draft as string)) return badItem(a.item) ? itemAsk(null) : unread ? out('needs_input', null, ['amount']) : onAmend(a.draft as string);
@@ -950,7 +948,7 @@ export class PhoneChat {
         if (d && leftOut) return out('needs_input', d, ['amount']);
         if (d && amountToken(a.amount) && !isDraftAmount(turn.said, amountToken(a.amount)!, s.asked, cardAmount(d))) return out('needs_input', d, ['amount']);
         if (!d) return out('no_such_draft');
-        const call = { tool: 'draft_edit' as const, draft: d, amount: amount(a.amount), vat: vatSaid(turn.said, s.asked) ? vat(a.vat) : null, item: ownItem(a.item) };
+        const call = { tool: 'draft_edit' as const, draft: d, amount: amount(a.amount), vat: vatSaid(turn.said, s.asked) ? saidVat(a.vat) : null, item: ownItem(a.item) };
         const own = wantedAmounts(turn.user);
         if (!call.amount && own.length === 1 && cards.length === 1 && !unread && isDraftAmount(turn.said, own[0]!, s.asked, cardAmount(d)) && !this.goodsSaid(turn, own[0])) call.amount = amount(own[0]);
         if (call.amount || call.vat || call.item) return call;
@@ -991,13 +989,13 @@ export class PhoneChat {
       if (fills && ((said && !isDraftAmount(turn.said, said, s.asked, cardAmount(open))) || leftOut)) return out('needs_input', open, ['amount']);
       const card = cardAmount(open ?? undefined);
       if (fills && said && !/\[AMT_\d+\]/.test(turn.user) && card.valueOf(said) === card.now) {
-        const edit = { tool: 'draft_edit' as const, draft: open, amount: null, vat: vatSaid(turn.said, s.asked) ? vat(a.vat) : null, item: ownItem(a.item) };
+        const edit = { tool: 'draft_edit' as const, draft: open, amount: null, vat: vatSaid(turn.said, s.asked) ? saidVat(a.vat) : null, item: ownItem(a.item) };
         if (edit.vat || edit.item) return edit;
         if (!turn.created.includes(open)) turn.created.push(open);
         return out('card_shown', open);
       }
       if (fills) {
-        const edit = { tool: 'draft_edit' as const, draft: open, amount: p.amount, vat: vatSaid(turn.said, s.asked) ? vat(a.vat) : null, item: ownItem(a.item) };
+        const edit = { tool: 'draft_edit' as const, draft: open, amount: p.amount, vat: vatSaid(turn.said, s.asked) ? saidVat(a.vat) : null, item: ownItem(a.item) };
         if (edit.amount || edit.vat || edit.item) return edit;
       }
       if (said && this.issuedThisMonth(copy, p.counterpartyId) && !this.saysAnother(s, turn, recs, p.counterpartyId, said)) {
@@ -1337,7 +1335,7 @@ export class PhoneChat {
     const shownChoices = s.asked === 'counterparty' && s.choices.length && !unknown ? s.choices : undefined;
     const choices = reply.ask === 'counterparty' ? (turn.choices?.choices ?? shownChoices) : undefined;
     const chips = reply.ask ? this.chips(st, copy, reply.ask, choices) : [];
-    if (reply.ask && !chips.length) [text, ctxText] = [askWithoutPick(text, reply.ask), askWithoutPick(ctxText, reply.ask)];
+    if (reply.ask && !chips.length) [text, ctxText] = [text, ctxText].map((v) => askWithoutPick(v, reply.ask!, PHONE_ASK_TEXT)) as [string, string];
     if (choices) ctxText += choicesNote(s.red, (copy?.counterparties ?? []).filter((c) => choices.includes(c.id)));
     const slotRefs = reply.filtered ? [] : [...reply.text.matchAll(slotAnywhere())].map((m) => m[1]!);
     const show: PhoneShow[] = [];

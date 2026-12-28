@@ -1,4 +1,4 @@
-import { AMOUNT_MAX, askWithoutPick, PHONE_NUMBER_TEXT, type AskChip, counterpartyChips, OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, finalOf, fixJosa, koDate, monthOf, newestFirst, justIssued, JUST_ISSUED, periodLabel, periodMonths, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOfRow, tally, VAT_DATE_FIELDS, won, type CashField, type InfoField, type SummaryPeriod, type VatField, amendable, settleDay } from '@sax/chat-core';
+import { AMOUNT_MAX, askWithoutPick, CHAT_AGENT_ASK_TEXT, PHONE_NUMBER_TEXT, type AskChip, counterpartyChips, OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, finalOf, fixJosa, koDate, monthOf, newestFirst, justIssued, JUST_ISSUED, periodLabel, periodMonths, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOfRow, tally, VAT_DATE_FIELDS, won, type CashField, type InfoField, type SummaryPeriod, type VatField, amendable, settleDay } from '@sax/chat-core';
 import { calcAnywhere, calcParts, certDocOf, type CpInfoAbout, draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, TurnRecorder, INBOX_KINDS, type BackgroundJob, type BoardDone, type BoardLinks, type BoardRedo, type BoardRun, type BoardTabs, type CertCode, type ChatBoard, type InboxKind, type OpenSite, type SettingKey, type SettingValue } from '@sax/chat-core';
 import { vatNet } from '@sax/engine/report';
 import type { AgentReply, DomainCall, DraftExtra, DraftResultCard, FrameCardState, LeftOut, ReactionId, ReportResult, ReportWindow, RouteStep, ScreenFrame, ShownReply, ChatStartParams, StepParams, StepResult, ToolOutput, TurnEvent, Vat, VatDue } from '@sax/engine';
@@ -734,7 +734,10 @@ export class AgentChat {
         if (open) return out('card_open', this.cardRef(s, open.runId));
         const last = await this.ports.again(cp.id);
         if (last === 'none' || last === 'this_month') return out(last === 'none' ? 'no_last_month' : 'issued_this_month');
-        const r = this.ports.drafts.create(cp.id, last.amount, last.vat, last.item);
+        const { date } = this.extra(s, { tool: 'invoice_draft', counterpartyId: cp.id, amount: null, vat: null, item: null, sameMonthOk: false, ...(call.date ? { date: call.date } : {}) });
+        if (date === 'none' || date === 'future' || date === 'closed') return out(date === 'none' ? 'date_invalid' : date === 'future' ? 'date_future' : 'date_closed');
+        if (date === 'bad') return out('needs_input', null, ['date']);
+        const r = this.ports.drafts.create(cp.id, last.amount, last.vat, last.item, date && date !== this.ports.today() ? { writeDate: date } : {});
         if ('setup' in r) return out('setup_missing');
         if ('busy' in r) return out(r.busy === 'running' ? 'already_running' : 'already_unsure');
         created.push(r.runId);
@@ -1163,7 +1166,7 @@ export class AgentChat {
     const said = askName ? `${askName}${finalOf(askName) ? fixJosa(askName, '은 거래처 목록에 없어요.') : '은(는) 거래처 목록에 없어요.'} 사업자번호를 넣으면 바로 만들게요.` : bare.length && !show.length && reply.text === PHONE_NUMBER_TEXT ? bare.join(' ') : slotted ? this.fill(s, reply) : reply.text;
     return {
       kind: 'agent',
-      text: reply.ask && !chips.length ? askWithoutPick(said, reply.ask) : said,
+      text: reply.ask && !chips.length ? askWithoutPick(said, reply.ask, CHAT_AGENT_ASK_TEXT) : said,
       show,
       ask: reply.ask && !(reply.ask === 'vat' && created.length > 0) ? { kind: reply.ask, chips } : null,
       filtered: reply.filtered,

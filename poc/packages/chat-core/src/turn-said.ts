@@ -9,6 +9,18 @@ export const vatSaid = (lines: readonly string[], asked: string | null): boolean
 /** 새 카드의 부가세를 사장님이 말했는가. lines는 이 거래처를 두고 한 말들이다. 아니면 모델이 넘긴 부가세를 쓰지 않는다 */
 export const newCardVatSaid = (lines: readonly string[], asked: string | null): boolean => vatSaid(lines, asked) || lines.some((line) => saidVat(line.split(PICKED)[0]!));
 
+const VAT_NEAR = /(?:부가(?:가치)?세|부과세|v\.?a\.?t\.?|세금(?! ?계산서)|세액)[는를은도이]? ?(포함|별도|따로)/giu;
+/** 사장님 말에서 앱이 읽은 부가세. 모델이 빠뜨렸거나 부가세 칸이 없는 도구를 불렀을 때 쓴다. 부가세를 말한 마지막 줄만 보고, 포함과 별도를 둘 다 말했거나 마다했으면 null */
+export function vatOf(lines: readonly string[], asked: string | null): 'separate' | 'included' | null {
+  const answers = (i: number) => i === lines.length - 1 && (asked === 'vat' || asked === 'amount');
+  const at = lines.findLastIndex((line, i) => saidVat(line.split(PICKED)[0]!) || (answers(i) && /포함|별도/u.test(line)));
+  const said = lines[at]?.split(PICKED)[0] ?? '';
+  if (/말고|아니[라고]/u.test(said)) return null;
+  const near = [...said.matchAll(VAT_NEAR)].map((m) => m[1]!);
+  const words = new Set(near.length ? near : BARE_VAT_RE.test(said.trim()) || answers(at) ? (said.match(/포함|별도/gu) ?? []) : []);
+  return words.size === 1 ? (words.has('포함') ? 'included' : 'separate') : null;
+}
+
 /** 기억에 적어 둔 부가세("[NAME_1]는 부가세 포함"). 이 거래처를 적은 줄이 먼저고, 거래처가 없는 줄이 다음이다. 포함과 별도가 함께 있거나 줄끼리 다르면 모르는 것이다 */
 export function rememberedVat(memory: string, isCp: (name: string) => boolean): 'separate' | 'included' | null {
   const lines = memory.split('\n').filter((line) => saidVat(line) && /포함|별도/u.test(line));

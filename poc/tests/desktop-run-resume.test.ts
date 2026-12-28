@@ -167,6 +167,17 @@ describe('앱이 꺼졌다 켜진 뒤 이어하기', () => {
     assert.deepEqual((await reopened(before.list())).items.map((it) => it.amount), [105_000]);
   });
 
+  it('보내기 전에 멈춘 뒤 같은 거래처와 금액을 새로 부탁했으면 앞 건은 되살리지 않는다. 금액이 다르면 되살린다', async () => {
+    const back = async (again: number) => {
+      const before = make();
+      const was = before.createDraft(CP, 100_000, 'separate', null);
+      Object.assign(was, { status: 'attention', redo: true, endedAt: was.madeAt + 1_000 });
+      Object.assign(before.createDraft(CP, again, 'separate', null), { madeAt: was.madeAt + 2_000, status: 'done' });
+      return (await reopened(before.list())).items.map((it) => it.amount);
+    };
+    assert.deepEqual([await back(100_000), await back(200_000)], [[], [100_000]]);
+  });
+
   it('사장님이 멈춘 건은 엔진이 멈추기 전에 앱이 꺼져도 이어 하지 않고 다음 건부터 한다. 멈추지 못했거나 브라우저만 닫혔으면 이어 하고, 보냈을 수 있으면 확인한다', async () => {
     const work = async (halt: (runs: ShellRuns, host: FakeHost, r: RunView) => Promise<unknown> | void) => {
       const host = new FakeHost();

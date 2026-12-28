@@ -63,6 +63,10 @@ const running = (r: RunView) => ['preparing', 'turn', 'waiting', 'issuing'].incl
 const going = (r: RunView) => running(r) && (maybeIssued(r) || !(r.replaced || r.stopAsked));
 const waitsMaintenance = (r: RunView) => r.status === 'attention' && !!r.maintenance?.until && !r.restartedAs && !r.inDoubt && !r.batch;
 
+/** 멈춘 뒤 같은 거래처와 금액으로 새로 부탁한 건. 앞 건까지 되살리면 두 번 발급할 수 있다 */
+const ordered = (x: RunView, was: RunView) =>
+  x.madeAt > (was.endedAt ?? Infinity) && !(x.batch && x.batch.id === was.batch?.id) && (x.status !== 'stopped' || maybeIssued(x)) && x.counterparty.id === was.counterparty.id && x.total === was.total && !x.amend === !was.amend;
+
 export function pendingWork(
   list: RunView[],
   batchWaiting: (r: RunView) => boolean,
@@ -70,7 +74,7 @@ export function pendingWork(
   followed: (r: RunView) => boolean = () => false,
 ): ResumeWork {
   const mine = list.filter((r) => !r.rehearsal && !r.cert);
-  const failed = (r: RunView) => (waitsMaintenance(r) || (r.status === 'attention' && r.redo === true && !r.inDoubt)) && !followed(r);
+  const failed = (r: RunView) => (waitsMaintenance(r) || (r.status === 'attention' && r.redo === true && !r.inDoubt)) && !followed(r) && !mine.some((x) => ordered(x, r));
   const next = mine.some(going) ? undefined : (mine.find((r) => r.status === 'draft' && r.starting && !r.batch) ?? mine.find((r) => waitsMaintenance(r) && failed(r)));
   const itemOf = (r: RunView): ResumeItem => ({
     from: r.id,

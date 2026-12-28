@@ -63,8 +63,8 @@ class FakeDrafts {
   list() {
     return this.cards.map((c) => ({ ...c }));
   }
-  create(counterpartyId: string, amount: number, vat: DraftCard['vat'], item: string | null) {
-    this.creates.push([counterpartyId, amount, vat, item]);
+  create(counterpartyId: string, amount: number, vat: DraftCard['vat'], item: string | null, extra?: { writeDate?: string | null }) {
+    this.creates.push([counterpartyId, amount, vat, item, ...(extra?.writeDate ? [extra.writeDate] : [])]);
     if (this.setupGap) return { setup: true as const };
     const runId = `run-${this.cards.length + 1}`;
     this.cards.push({ runId, counterpartyId, amount, vat, item: item ?? BOOK.find((c) => c.id === counterpartyId)!.item, status: 'draft' });
@@ -693,6 +693,19 @@ describe('지난달처럼(invoice_again)', () => {
     assert.deepEqual(drafts.creates, [['cpA', 1_000_000, 'separate', '컨설팅']]);
     assert.deepEqual(local, [['again', 'cpA'], ['again', 'cpB'], ['again', 'cpC']]);
     assert.deepEqual(strays, []);
+  });
+
+  it('지난달처럼 끊으면서 말한 작성일은 카드에 들어가고, 없는 날이나 오지 않은 날이면 만들지 않는다', async () => {
+    const a = chat();
+    againOf = { cpA: { amount: 1_000_000, vat: 'separate', item: '컨설팅' } };
+    const run = async (date: { monthOffset: number | null; day: string | null }) => {
+      let o: ToolOutput | undefined;
+      await say(a, '지난달처럼 끊어 줘', () => tools({ tool: 'invoice_again', counterpartyId: 'cpA', date }), (p) => ((o = outputs(p)[0]), reply({ kind: 'did' })));
+      return o!.status;
+    };
+    assert.deepEqual([await run({ monthOffset: 0, day: '32' }), await run({ monthOffset: 1, day: '1' }), drafts.creates], ['needs_input', 'needs_input', []]);
+    assert.equal(await run({ monthOffset: 0, day: '1' }), 'card_shown');
+    assert.match(String(drafts.creates[0]![4]), /-01$/);
   });
 
   it('이번 달에 이미 발급한 곳은 사장님이 금액을 말하거나 "또"라고 하지 않은 invoice_draft로도 만들지 않는다', async () => {
