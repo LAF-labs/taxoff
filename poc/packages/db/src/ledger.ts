@@ -288,6 +288,11 @@ export class Ledger {
     return this.db.prepare('SELECT state FROM irreversible_log WHERE run_id = ? ORDER BY armed_at, attempt, rowid').pluck().all(runId) as LedgerState[];
   }
 
+  /** 이 실행에서 발급이 확정된 줄의 승인번호. 없으면 null. */
+  committedRefOf(runId: string): string | null {
+    return portalApprovalNo((this.db.prepare(`SELECT verify_ref FROM irreversible_log WHERE run_id = ? AND state = 'committed' AND verify_ref IS NOT NULL LIMIT 1`).pluck().get(runId) as string | undefined) ?? null);
+  }
+
   observedManual(a: ArmRow): void {
     this.db.transaction(() => {
       const prev = this.get(a.intentId, a.stepId);

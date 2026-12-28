@@ -899,6 +899,18 @@ describe('submit(M2-3, D03 §3 R-G7·§5.3, D02 §4·§4.5): 게이트 토큰·�
     assert.deepEqual(clicks(h), ['click f.issue']);
   });
 
+  it('진입 전 확인을 기다리는 동안 누른 [중지]는 원장에 적지도 누르지도 않고 중지로 끝난다', async () => {
+    let stop = () => {};
+    const h = mk(GATE_FLOW, { readback: RB1, beforeCommit: async () => (stop(), { ok: true }) });
+    stop = () => h.c.abort();
+    const p = h.c.start();
+    await h.atGate();
+    h.approve();
+    assert.equal((await p).state, 'Aborted');
+    assert.deepEqual(h.rec.commit, []);
+    assert.deepEqual(clicks(h), []);
+  });
+
   it('음성: 진입 전 확인이 던져도 누르지 않는다(commit.precheck_failed, 핸드오프)', async () => {
     const h = mk(GATE_FLOW, { readback: RB1, beforeCommit: async () => Promise.reject(new Error('port')) });
     const p = h.c.start();
@@ -1207,6 +1219,18 @@ describe('submit(M2-3, D03 §3 R-G7·§5.3, D02 §4·§4.5): 게이트 토큰·�
         assert.ok(h.rec.journal.some(([t, p]) => t === 'sign.turn_closed' && p.why === how), how);
         assert.equal(h.c.finishSignTurn(), false, '닫힌 뒤에는 false');
       }
+    });
+    it('확인 버튼을 기다리는 동안 포털 창이 닫히면 서명 차례를 열지 않고 verify', async () => {
+      const h = mk([CP, GATE, SF('simple_auth'), SV, END], { verifyStep: async () => ({ result: 'unknown' }) });
+      const p = h.c.start();
+      await h.atGate();
+      const sleep = h.clock.sleep.bind(h.clock);
+      h.clock.sleep = async (ms) => (h.clock.t > 2_000 && h.c.pageGone(), sleep(ms));
+      h.approve();
+      assert.equal((await p).state, 'InDoubt');
+      assert.ok(h.clock.t < 5_000, `확인 버튼을 maxWaitMs(120초)까지 기다리지 않는다: ${h.clock.t}`);
+      assert.ok(!h.rec.journal.some(([t]) => t === 'sign.turn_opened'));
+      assert.deepEqual(h.rec.armedAtClick, [['f.issue', true]]);
     });
     it('보안카드(지원 안 함, 대표 결정 2026-11-19)·모르는 방식은 IR에 갈래가 있어도 치지 않고 확인 버튼도 누르지 않고 verify로', async () => {
       for (const m of ['security_card', 'mystery']) {

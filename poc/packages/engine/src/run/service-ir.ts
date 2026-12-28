@@ -508,6 +508,8 @@ export class IrRun {
   }
 
   private readonly pageGone = (): void => {
+    this.secretAbort.abort();
+    this.controller?.pageGone();
     if (this.stopRequested) return;
     this.halt('browser.closed');
     this.cmdWake?.('halted');
