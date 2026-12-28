@@ -584,7 +584,7 @@ describe('폰 대화: 도구와 카드', () => {
     assert.deepEqual(await run('금액 바꿔줘', '300원', 'invoice_draft'), [['처음 카드', 300]]);
   });
 
-  it('모델이 새 계산서를 부르면 앞 카드를 덮지 않고, 고치기를 부르면 그 카드를 고친다. 열린 카드의 거래처와 금액을 함께 불러 끊어 달라고 하면 모델이 고치기를 불러도 새 카드를 만든다', async () => {
+  it('모델이 새 계산서를 부르면 앞 카드를 덮지 않고, 고치기를 부르면 그 카드를 고친다. 열린 카드의 거래처와 금액만 대고 끊어 달라고 하면 모델이 고치기를 불러도 새 카드를 만든다', async () => {
     const run = async (line: string, tool: string) => {
       const t = rig({ script: (r, n) => {
         const amount = r.text.split('사용자: ').at(-1)!.match(/\[AMT_\d+\]/g)?.at(-1) ?? null;
@@ -598,8 +598,8 @@ describe('폰 대화: 도구와 카드', () => {
       return drafts.filter((d) => d.state === 'open').map((d) => d.amount);
     };
     const either = ['300원 끊어줘', '아니 300원 끊어줘', '아니 한빛전자 300원 끊어줘', '200원 말고 300원 끊어줘', '잘못 말했어 300원 끊어줘', '한빛전자 200원 아니고 300원 끊어줘'];
-    const named = ['한빛전자 300원 끊어줘', '한빛전자 300원 하나 더 끊어줘', '한빛전자 300원 발급해줘'];
-    const more = ['300원짜리도 하나 끊어줘'];
+    const named = ['한빛전자 300원 끊어줘', '한빛전자 300원 하나 더 끊어줘', '한빛전자 300원 발급해줘', '한빛전자 300원 계산서 끊어줘', '한빛전자 300원 부가세 포함으로 끊어줘'];
+    const more = ['300원짜리도 하나 끊어줘', '한빛전자 방금 거 300원으로 끊어줘'];
     for (const line of [...either, ...named, ...more, '죄송한데 한빛전자 300원 끊어주세요', '한빛전자 300원 부탁해요']) assert.deepEqual(await run(line, 'invoice_draft'), [200, 300], line);
     for (const line of either) assert.deepEqual(await run(line, 'draft_edit'), [300], line);
     for (const line of named) assert.deepEqual(await run(line, 'draft_edit'), [200, 300], line);
@@ -615,6 +615,7 @@ describe('폰 대화: 도구와 카드', () => {
     const total: Ask = (line, draft) => ['draft_edit', { ...blank, draft, amount: amount(line) }];
     const fresh = (at: number): Ask => (line) => ['invoice_draft', { ...blank, counterparty: line.match(/\[NAME_\d+\]/g)![at], amount: amount(line) }];
     const drop: Ask = (_line, draft) => ['draft_discard', { draft }];
+    const bare: Ask = (line) => ['invoice_draft', { ...blank, counterparty: line.match(/\[NAME_\d+\]/)![0], item: '볼펜', vat: 'included' }];
     const cardsAfter = async (names: readonly string[], line: string, ...asks: Ask[]) => {
       const t = rig();
       const drafts = () => (JSON.parse(t.saved()!) as { drafts: Array<{ ref: string; counterpartyId: string; amount: number; vat: string | null; item: string | null; state: string }> }).drafts;
@@ -637,6 +638,9 @@ describe('폰 대화: 도구와 카드', () => {
       [['A상사', '한빛전자'], '한빛전자 말고 A상사 300원 끊어줘', [drop, fresh(1)], [['c3', 200, null, '자문'], ['c3', 300, null, '자문']]],
       [['한빛전자'], '한빛전자 300원 끊어줘', [total, fresh(0)], [['c1', 200, null, '컨설팅'], ['c1', 300, null, '컨설팅']]],
       [['한빛전자'], '한빛전자 지워줘. 한빛전자 300원으로 끊어줘', [drop, fresh(1)], [['c1', 300, null, '컨설팅']]],
+      [['A상사', '한빛전자'], 'A상사 말고 한빛전자 300원 끊어줘', [total], [['c1', 200, null, '컨설팅'], ['c1', 300, null, '컨설팅'], ['c3', 200, null, '자문']]],
+      [['한빛전자'], '300원으로 하고 A상사 계산서도 끊어줘', [total], [['c1', 200, null, '컨설팅']]],
+      [['한빛전자'], '한빛전자 볼펜 부가세 포함 계산서 끊어줘', [bare], [['c1', 200, null, '컨설팅']]],
     ];
     for (const [open, line, asks, cards] of rows) for (const order of [asks, [...asks].reverse()]) assert.deepEqual(await cardsAfter(open, line, ...order), cards, line);
   });

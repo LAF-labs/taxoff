@@ -132,6 +132,21 @@ it('수정 카드가 열려 있어도 새 계산서의 금액에 답하거나 �
   }
 });
 
+it('이미 발급한 계산서의 금액을 "100원에서 250원으로 끊어줘"라고 하면, 모델이 무엇을 부르든 새 계산서를 만들지 않는다', async () => {
+  const to = (b: Item) => nowText(b).split('사용자: ').at(-1)!.match(/\[AMT_\d+\]/g)!.at(-1)!;
+  const models: Record<string, Step> = {
+    'invoice_amend': (b) => amend({ counterparty: nameOf(b), amount: to(b) }),
+    '없는 카드에 draft_edit': (b) => edit(b, { draft: 'd99', amount: to(b) }),
+    '어느 카드인지 되물음': lost,
+  };
+  for (const line of ['가람유통 100원에서 250원으로 끊어줘', '가람유통 100원에서 250원으로 발급해줘']) for (const [how, step] of Object.entries(models)) for (const open of [false, true]) {
+    const t = app();
+    if (open) await t.open();
+    await t.say(line, step, lost, lost);
+    assert.deepEqual(t.runs.list().filter((r) => !r.amend).map((r) => r.amount), [], `${line} | ${how} | ${open}`);
+  }
+});
+
 it('고를 카드가 없으면 골라 달라고 하지 않는다', async () => {
   for (const amending of [true, false]) {
     const t = app();

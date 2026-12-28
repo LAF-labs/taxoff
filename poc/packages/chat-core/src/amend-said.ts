@@ -406,6 +406,9 @@ export function ordersOwn(line: string, named: boolean): boolean {
   const after = last ? line.slice(line.lastIndexOf(last) + last.length) : '';
   return !FIX.test(after) && asksOrder(line);
 }
+const BILL = '(?:(?:(?:전자)?세금)?계산서(?:를)? ?)?';
+const PLAIN_ORDER = new RegExp(String.raw`^\[(?:NAME|BIZNO)_\d+\] ?(?:에|에게|한테|앞으로)? ?${BILL}(?:# ?)?(?:부가세 ?(?:포함|별도) )?\[AMT_\d+\]원?(?:짜리)?(?:으로|로)? ?(?:부가세 ?(?:포함|별도)(?:으로|로|해서)? ?)?${BILL}(?:(?:하나|한 ?장|좀) ?)*(?:끊어|발급해?|발행해?|만들어)(?: ?${GIVE}| ?부탁(?:해|해요|드려요|합니다)?)?$`, 'u');
+export const plainOrder = (line: string, item: string | null): boolean => PLAIN_ORDER.test((item ? plain(line).replace(item, '#') : plain(line)).replace(NAME_REFUSED, '').trim());
 /** 이 품목을 끊어 달라는 말인가("볼펜 300원 끊어줘"). "볼펜으로 해서 끊어줘"나 "아니 볼펜"은 품목을 고치는 말이다 */
 export const ordersItem = (line: string, item: string): boolean => asksOrder(line) && !refused(line) && new RegExp(`${item.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?! ?(?:으로|로)(?![가-힣]))`, 'u').test(line);
 const DONE = /고마|감사|됐어|됐습|수고|완료/u;
