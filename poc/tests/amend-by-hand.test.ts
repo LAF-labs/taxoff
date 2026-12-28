@@ -72,7 +72,6 @@ describe('수정세금계산서: 발급 직전에 홈택스 목록을 다시 읽
     assert.equal(o.end?.status, 'success', show(o));
     assert.deepEqual(o.fx.state.invoices.filter((i) => i.amendOf === AMEND_ORIGINAL.etan).map((i) => i.totaAmtStr), ['-3,630,000']);
     await assert.rejects(again(null), /amend\.not_amendable/);
-    // 홈택스 목록의 당초 승인번호는 처음 계산서가 아니라 바로 앞 계산서다(2026-12-28 실제 목록)
     const gone = await again('replace', parent.etan, [byHand(-3_630_000, 2)]);
     assert.deepEqual([gone.end?.code, commits(gone)], ['amend.already_cancelled', []], show(gone));
     blockedLink(await again('replace', '20261117-10000001-00000008'));
