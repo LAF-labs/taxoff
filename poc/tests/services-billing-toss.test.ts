@@ -715,18 +715,18 @@ describe('토스페이먼츠 어댑터(가짜 fetch)', () => {
     }
   });
 
-  it('환불 조회: 취소 이력에 그 금액이 있으면 돌려준 것이고, 이력이 남은 금액과 맞지 않거나 다른 결제면 모른다고 한다', async () => {
+  it('환불 조회: 취소 이력에 그 금액이 있으면 돌려준 것이고, 토스에 없는 결제면 아니고, 이력이 남은 금액과 맞지 않거나 다른 결제면 모른다고 한다', async () => {
     const ask = () => toss().billing.refunded({ paymentKey: 'pay_1', amountKrw: 9000 });
     const payment = (balanceAmount: number, ...back: number[]) => ({ paymentKey: 'pay_1', totalAmount: 19900, balanceAmount, cancels: back.length ? back.map((cancelAmount) => ({ cancelAmount, cancelStatus: 'DONE' })) : null });
     calls.length = 0;
     reply = () => Response.json(payment(900, 10000, 9000));
     assert.equal(await ask(), true);
     assert.deepEqual([calls[0]!.url, calls[0]!.init.method], ['https://api.tosspayments.com/v1/payments/pay_1', 'GET']);
-    for (const body of [payment(19900), payment(9900, 10000)]) {
-      reply = () => Response.json(body);
+    for (const [body, status] of [[payment(19900), 200], [payment(9900, 10000), 200], [{ code: 'NOT_FOUND_PAYMENT' }, 404]] as const) {
+      reply = () => Response.json(body, { status });
       assert.equal(await ask(), false, JSON.stringify(body));
     }
-    for (const [body, status] of [[{ code: 'NOT_FOUND_PAYMENT' }, 404], [{ code: 'FAILED_INTERNAL_SYSTEM_PROCESSING' }, 500], [{ ...payment(10900, 9000), paymentKey: 'pay_2' }, 200], [payment(10900), 200], [{ paymentKey: 'pay_1' }, 200]] as const) {
+    for (const [body, status] of [[{ code: 'NOT_FOUND' }, 404], [{ code: 'FAILED_INTERNAL_SYSTEM_PROCESSING' }, 500], [{ ...payment(10900, 9000), paymentKey: 'pay_2' }, 200], [payment(10900), 200], [{ paymentKey: 'pay_1' }, 200]] as const) {
       reply = () => Response.json(body, { status });
       assert.equal(await ask(), null, JSON.stringify(body));
     }
