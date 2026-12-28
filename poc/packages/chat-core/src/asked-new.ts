@@ -1,5 +1,5 @@
 import type { Redactor } from '@sax/redaction';
-import { addsInvoice, amountAsk, amountRole, asksNew, correctsIssued, fixesIssued, ordersItem, ordersOwn, wantedAmounts } from './amend-said.ts';
+import { addsInvoice, amountAsk, amountRole, asksNew, asksTwice, correctsIssued, fixesIssued, ordersItem, ordersOwn, plainOrder, wantedAmounts } from './amend-said.ts';
 import { namesCard, saidCounterparties, type AskedNew, type ChatRecord, type CounterpartyAsk } from './rules.ts';
 
 /** 이번 말이 이 카드의 거래처를 불렀는가. said는 모델이 넘긴 품목, card는 열린 카드에 사장님이 부른 품목이고 부르지 않았으면 null */
@@ -32,6 +32,14 @@ export function wantsAnother(red: Redactor, s: AskedNew, user: string, recs: rea
   const ask = amountAsk(user);
   const line = named(user) && !named(ask) ? user : ask;
   return asksAnother(s, line, counterpartyId, { ...on, named: named(line) });
+}
+
+export function namedOrder(s: AskedNew, user: string, amount: string, on: Omit<CardSaid, 'named'> & { mine: boolean }): string | null {
+  const names = user.match(/\[(?:NAME|BIZNO)_\d+\]/g) ?? [];
+  if (wantedAmounts(user).join() !== amount || (s.asked === 'amount' && !s.askedNew)) return null;
+  const item = on.said !== null && on.card !== null && sameItem(on.said, on.card) ? null : on.said;
+  const again = on.mine && new Set(names).size === 1 && addsInvoice(user) && !asksTwice(user) && !correctsIssued(user);
+  return plainOrder(user, item) || again ? (names.at(-1) ?? null) : null;
 }
 
 /** 앱이 새로 끊을 계산서의 금액을 물은 뒤 금액만 답한 말인가 */

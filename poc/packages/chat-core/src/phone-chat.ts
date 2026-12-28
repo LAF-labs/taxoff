@@ -35,7 +35,7 @@ import { certDocOf, certInputsFor, needsPersonalLogin, otherCertSaid, personalLo
 import { isSoleProprietor } from './bizno.ts';
 import { asksForAmount, newCardVatSaid, vatTold, vatSaid } from './turn-said.ts';
 import { leftOverText } from './orders-said.ts';
-import { newInvoiceAsked, ordersFresh, wantsAnother } from './asked-new.ts';
+import { namedOrder, newInvoiceAsked, ordersFresh, wantsAnother } from './asked-new.ts';
 import { asksNew, asksTwice, ordersOwn, wantedAmounts, fieldToAsk, unsaidAmount, amendAmountSaid, amountRole, amountToken, answersChange, asksOrder, correctsIssued, fillingOrder, fixesDay, fixesIssued, followsChange, plainFix, isDraftAmount, leavesOutAmount, newInvoiceFor, picksByDate, picksInvoice, onlyAmount, JUST_ISSUED, saidInvoiceDay, saidNew, summedItem, takesBack, type AmendAmountSaid, type CardAmount, changeAnswer, amendDay, asksFix, saysWhy } from './amend-said.ts';
 import { amendCardAgain, amendCardFits, amendCardNew, amendCardOriginal, amendSaidMoney, heardFor, type AmendCard, type AmendSaid, type AmendSource, amendable, settleDay } from './amend-card.ts';
 import { ACK_REPLY_HINT, REACTIONS, TurnRecorder, capStreak, isReaction, reactedLine, replayRounds, routeAck, type ReactionId, type RouteAck, type TurnEvent } from './turn.ts';
@@ -949,10 +949,10 @@ export class PhoneChat {
         if (d && a.amount !== null && unread) return out('needs_input', d, ['amount']);
         if (d && leftOut) return out('needs_input', d, ['amount']);
         const said = d ? amountToken(a.amount) : null;
-        const named = said ? turn.user.match(/\[(?:NAME|BIZNO)_\d+\]/)?.[0] : undefined;
-        if (d && said && named && !turn.created.includes(d) && wantedAmounts(turn.user).join() === said && cardAmount(d).valueOf(said) !== cardAmount(d).now && cardAmount(d).mine(turn.user) === true && ordersOwn(turn.user, true) && !correctsIssued(turn.user)) {
-          const made = this.parseCall(st, s, copy, turn, { ...c, name: 'invoice_draft', arguments: { counterparty: named, amount: a.amount, vat: a.vat ?? null, item: a.item ?? null } });
-          return !('status' in made) && made.tool === 'invoice_draft' && made.counterpartyId === st.drafts.find((x) => x.ref === d)?.counterpartyId ? made : out('needs_input', d, ['amount']);
+        const named = d && said && !turn.created.includes(d) ? namedOrder(s, turn.user, said, { ...itemsOn(d), mine: cardAmount(d).mine(turn.user) === true }) : null;
+        if (d && said && named) {
+          const made = this.parseCall(st, s, copy, turn, { ...c, name: 'invoice_draft', arguments: { counterparty: named, amount: a.amount, vat: vatTold(vat(a.vat), [turn.user], s.asked), item: a.item ?? null } });
+          if ('status' in made || (made.tool === 'invoice_draft' && (made.counterpartyId !== st.drafts.find((x) => x.ref === d)?.counterpartyId || cardAmount(d).valueOf(said) !== cardAmount(d).now))) return made;
         }
         if (d && said && !isDraftAmount(turn.said, said, s.asked, cardAmount(d))) return out('needs_input', d, ['amount']);
         if (!d) return out('no_such_draft');
@@ -1008,7 +1008,7 @@ export class PhoneChat {
       }
       if (fills) {
         const edit = { tool: 'draft_edit' as const, draft: open, amount: p.amount, vat: vatSaid(turn.said, s.asked) ? saidVat(a.vat) : null, item: ownItem(a.item) };
-        if (edit.amount || edit.vat || edit.item) return edit;
+        if (edit.amount || ((fieldToAsk(turn.user) !== 'amount' || takesBack(turn.user)) && (edit.vat || edit.item))) return edit;
       }
       if (said && this.issuedThisMonth(copy, p.counterpartyId) && !this.saysAnother(s, turn, recs, p.counterpartyId, said)) {
         const fixing = turn.amends.some((x) => x.originals.some((o) => o.counterpartyId === p.counterpartyId));

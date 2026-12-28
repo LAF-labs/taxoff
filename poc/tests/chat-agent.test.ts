@@ -1819,7 +1819,7 @@ describe('PR #296 r3 판정 반영', () => {
     for (const last of [draft, edit]) for (const step of [ask, edit]) assert.deepEqual(await run('금액 바꿔줘', step, '300원', last), fixed);
   });
 
-  it('카드가 열린 거래처와 금액을 함께 불러 끊어 달라고 하면 모델이 고치기를 불러도 새 카드를 만든다. 그 밖에는 모델이 고른 도구를 따르고, 새 계산서를 불러도 고치는 말이면 새 카드를 만들지 않는다. 알 수 없으면 묻는다', async () => {
+  it('카드가 열린 거래처와 금액만 대고 끊어 달라고 하면 모델이 고치기를 불러도 새 카드를 만든다. 다른 말이 끼면 모델이 고른 도구를 따르고, 새 계산서를 불러도 고치는 말이면 새 카드를 만들지 않는다. 알 수 없으면 묻는다', async () => {
     const run = async (lines: readonly string[], tool: 'draft_edit' | 'invoice_draft') => {
       const a = closing();
       const pc = new FakePc();
@@ -1842,8 +1842,9 @@ describe('PR #296 r3 판정 반영', () => {
       '300원 끊어줘', '300원 발급해줘', 'A상사 부가세 포함으로 바꿔서 끊어줘', '아니 300원 끊어줘', '아니 A상사 300원으로 끊어줘', '잘못 말했어 300원 끊어줘', '200원 말고 300원 끊어줘', 'A상사 200원 아니고 300원 끊어줘', 'A상사 거 300원으로 해줘'];
     const unsure = ['아니 300원짜리로 끊어줘', '아니 300원이야 끊어줘', '아 미안 300원 끊어줘', '300원인데 다시 끊어줘', 'A상사 계산서는 300원이라고'];
     const more = ['같은 곳에 30만원짜리 하나 더', '300원짜리도 하나 끊어줘', '볼펜 300원 끊어줘'];
-    const named = ['A상사 300원 끊어줘', 'A상사 300원 발급해줘', 'A상사 300원으로 끊어줘', 'A상사 300원 하나 더 끊어줘', 'A상사 300원 또 끊어줘', 'A상사에 300원 계산서 새로 만들어줘'];
+    const named = ['A상사 300원 끊어줘', 'A상사 300원 발급해줘', 'A상사 300원으로 끊어줘', 'A상사 300원 하나 더 끊어줘', 'A상사 300원 또 끊어줘', 'A상사에 300원 계산서 새로 만들어줘', 'A상사 300원 계산서 끊어줘', 'A상사 300원 부가세 포함으로 끊어줘', 'A상사 부가세 포함 300원 끊어줘', 'A상사 볼펜 300원 끊어줘'];
     const either = [['한 장 더', '300원'], ['A상사 한 장 더 끊어줘', '300원으로 해줘'], ['A상사 계산서 끊어줘', '300원']];
+    const bare = ['A상사 볼펜 계산서', '이번엔 볼펜 계산서 끊어줘', 'A상사 부가세 포함 계산서요'];
     for (const tool of ['draft_edit', 'invoice_draft'] as const) {
       for (const line of fixes) assert.deepEqual(await run([line], tool), ['draft_edit'], `${tool} ${line}`);
       for (const line of unsure) assert.deepEqual(await run([line], tool), [], `${tool} ${line}`);
@@ -1851,6 +1852,8 @@ describe('PR #296 r3 판정 반영', () => {
       for (const line of named) assert.deepEqual(await run([line], tool), ['invoice_draft'], `${tool} ${line}`);
       for (const lines of either) assert.deepEqual(await run(lines, tool), [tool], `${tool} ${lines.join(', ')}`);
     }
+    assert.deepEqual(await run(['A상사 방금 거 300원으로 끊어줘'], 'draft_edit'), []);
+    for (const line of bare) assert.deepEqual(await run([line], 'invoice_draft'), ['invoice_draft'], line);
   });
 
   it('열린 카드를 고치면서 새로 끊어 달라고 한 번에 말하면, 그 카드만 고치고 새 계산서는 따로 만든다. 한 금액으로 카드를 두 장 만들지 않는다', async () => {
@@ -1887,6 +1890,8 @@ describe('PR #296 r3 판정 반영', () => {
       [['A상사'], 'A상사 300원 끊어주고 A상사 품목은 볼펜으로 바꿔줘', [fresh(0), edit('d1', { item: '볼펜' })], [['A상사', 200, null, '볼펜'], ['A상사', 300, null, null]]],
       [['B상사', 'A상사'], 'A상사 말고 B상사 300원 끊어줘', [drop('d2'), fresh(1)], [['B상사', 200, null, '원두'], ['B상사', 300, null, null]]],
       [['A상사'], 'A상사 300원 끊어줘', [total('d1'), fresh(0)], [['A상사', 200, null, '원두'], ['A상사', 300, null, null]]],
+      [['B상사', 'A상사'], 'A상사 말고 B상사 300원 끊어줘', [total('d1')], [['A상사', 200, null, '원두'], ['B상사', 200, null, '원두'], ['B상사', 300, null, null]]],
+      [['A상사'], '300원으로 하고 B상사 계산서도 끊어줘', [total('d1')], [['A상사', 200, null, '원두']]],
       [['A상사'], '아니 A상사 300원 부가세 포함으로 끊어줘', [edit('d1', { vat: 'included' }), fresh(0)], [['A상사', 300, 'included', '원두']]],
       [['A상사'], '아니 A상사 300원으로 끊어줘', [total('d9'), fresh(0)], [['A상사', 300, null, '원두']]],
       [['A상사'], 'A상사 그거 말고 A상사 300원으로 끊어줘', [total('d1'), fresh(1)], [['A상사', 200, null, '원두']]],
