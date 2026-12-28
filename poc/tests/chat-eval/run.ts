@@ -31,6 +31,7 @@ function reportOf(L: Ledger, month: string, months: ReportWindow) {
   const cur = sum(from, to);
   const prev = sum(prevFrom, sameDays?.to ?? prevEnd);
   return {
+    from, to,
     change: { sales: { diff: cur - prev, pct: prev > 0 ? Math.round(((cur - prev) / prev) * 100) : null }, purchase: null, lastYearSales: null },
     prev: { sales: { amount: prev, partial: false }, purchase: { amount: null, partial: false }, comparable: { sales: true, purchase: false }, cardless: { sales: false, purchase: false }, sameDays },
   };
@@ -325,8 +326,9 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
       },
       receivables: async () => L.receivables.map(row),
       payables: async () => L.payables.map(row),
-      invoices: async (kind, month) => {
-        const rows = kind === 'sale' ? L.sales.filter((r) => r.date.startsWith(`${month}-`)).map(row) : [];
+      invoices: async (kind, month, months) => {
+        const { from, to } = reportOf(L, month, months);
+        const rows = kind === 'sale' ? L.sales.filter((r) => r.date >= from && r.date <= to).map(row) : [];
         const line = { amount: rows.reduce((t, r) => t + (r.total ?? 0), 0), partial: false };
         return { line, rows, book: { total: line, parts: [{ name: '세금계산서', line }] }, asOf: `${today()}T09:00:00+09:00` };
       },
