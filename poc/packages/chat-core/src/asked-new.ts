@@ -63,7 +63,7 @@ export function ordersAnother(red: Redactor, s: AskedNew, user: string, recs: re
   const named = new Set(saidCounterparties(red, said, recs).flat());
   const id = named.size === 1 ? [...named][0]! : null;
   if (on.of === undefined) {
-    if (takesBack(user) && !addsInvoice(user)) return null;
+    if ((takesBack(user) && !addsInvoice(user)) || new Set(user.match(/\[AMT_\d+\]/g)).size > 1) return null;
     const whole = named.size > 0 ? ordersFresh(s, user) : on.amending && ordersUnnamed(user);
     const fills = !on.amending && (asksNew(user) || (named.size > 0 && !correctsIssued(user) && amountRole([user], []).role === 'order'));
     return (whole && !(on.amending && picksInvoice(user))) || fills ? { counterpartyId: id, token } : null;
