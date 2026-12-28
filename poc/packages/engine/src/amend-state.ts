@@ -32,6 +32,47 @@ export function foldSheets(original: Sheet | null, sheets: readonly Sheet[], fro
   return out;
 }
 
+export type AmendLinks = ReadonlyMap<string, string | null>;
+type LinkRow = { approvalNo: string; amendOf?: string | null | undefined; total: number };
+const bare = (no: string) => no.replace(/[^0-9A-Za-z]/g, '');
+
+export function withLinks(known: AmendLinks, rows: readonly LinkRow[]): Map<string, string | null> {
+  const out = new Map(known);
+  for (const r of rows) if (r.amendOf || (r.amendOf === null && r.total > 0)) out.set(bare(r.approvalNo), r.amendOf && bare(r.amendOf));
+  return out;
+}
+
+export function amendLinks(db: Db): Map<string, string | null> {
+  const rows = db.prepare(`SELECT verify_ref AS approvalNo, NULL AS amendOf, 1 AS total FROM irreversible_log WHERE state = 'committed' AND verify_ref IS NOT NULL AND run_id NOT IN (SELECT run_id FROM invoice_amends)
+    UNION ALL SELECT original_approval_no, NULL, 1 FROM invoice_amends WHERE state <> 'failed'
+    UNION ALL SELECT approval_no, original_approval_no, 1 FROM invoice_amends WHERE approval_no IS NOT NULL
+    UNION ALL SELECT approval_no, amend_of, total FROM receivables WHERE kind = 'sale' AND approval_no IS NOT NULL`).all() as LinkRow[];
+  return withLinks(withLinks(new Map(), rows.filter((r) => !r.amendOf)), rows.filter((r) => r.amendOf));
+}
+
+export function amendChain(no: string, links: AmendLinks): { up: string[]; whole: boolean } {
+  const up = [bare(no)];
+  for (let of = links.get(up[0]!); of !== null; of = links.get(of)) {
+    if (of === undefined || up.includes(of)) return { up, whole: false };
+    up.push(of);
+  }
+  return { up, whole: true };
+}
+
+function cutsOf(db: Db): Map<string, string> {
+  const rows = db.prepare(`SELECT approval_no AS no, original_approval_no AS amendOf FROM invoice_amends WHERE state <> 'failed' AND approval_no IS NOT NULL AND supply < 0
+    UNION ALL SELECT approval_no, amend_of FROM receivables WHERE kind = 'sale' AND amend_of IS NOT NULL AND approval_no IS NOT NULL AND supply < 0`).all() as Array<{ no: string; amendOf: string }>;
+  return new Map(rows.map((r) => [portalApprovalNo(r.no), portalApprovalNo(r.amendOf)]));
+}
+
+function amendedOf(no: string, cuts: ReadonlyMap<string, string>): string {
+  const seen = new Set<string>();
+  for (let of = portalApprovalNo(no); ; of = cuts.get(of)!) {
+    if (!cuts.has(of) || seen.has(of)) return of;
+    seen.add(of);
+  }
+}
+
 /** 이 계산서가 수정분이면 그 당초 승인번호. reissued는 잘못 적음으로 새로 끊은 계산서다. 그것만 다시 고치거나 취소한다 */
 export function amendmentOf(db: Db, approvalNo: string): { of: string; reissued: boolean } | null {
   const no = portalApprovalNo(approvalNo);
@@ -40,9 +81,10 @@ export function amendmentOf(db: Db, approvalNo: string): { of: string; reissued:
   const rows = db.prepare(`SELECT approval_no AS no, amend_of AS amendOf, supply FROM receivables WHERE kind = 'sale' AND amend_of IS NOT NULL AND approval_no IS NOT NULL`).all() as Array<{ no: string; amendOf: string; supply: number | null }>;
   const amendOf = rows.find((r) => portalApprovalNo(r.no) === no)?.amendOf;
   if (!amendOf) return null;
-  const of = portalApprovalNo(amendOf);
-  const positive = rows.filter((r) => portalApprovalNo(r.amendOf) === of && (r.supply ?? 0) > 0).map((r) => portalApprovalNo(r.no));
-  return { of, reissued: amendStates(db).get(of)?.replaced === true && positive.length === 1 && positive[0] === no };
+  const cuts = cutsOf(db);
+  const of = amendedOf(amendOf, cuts);
+  const positive = rows.filter((r) => amendedOf(r.amendOf, cuts) === of && (r.supply ?? 0) > 0).map((r) => portalApprovalNo(r.no));
+  return { of: portalApprovalNo(amendOf), reissued: amendStates(db).get(of)?.replaced === true && positive.length === 1 && positive[0] === no };
 }
 
 /** 당초 승인번호별 수정 상태: 앱에서 낸 것과, 받은 홈택스 목록에 있는 앱 밖에서 낸 것 */
@@ -58,16 +100,16 @@ export function amendStates(db: Db): Map<string, RunHistoryAmend> {
     else m.adjusted = { supply: m.adjusted.supply + a.supply, tax: m.adjusted.tax + a.tax };
     out.set(a.originalApprovalNo, m);
   }
-  const rows = db.prepare(`SELECT r.approval_no AS no, r.amend_of AS amendOf, r.supply, r.tax,
-      o.supply - (SELECT coalesce(sum(a.supply), 0) FROM receivable_adjusts a WHERE a.receivable_id = o.id) AS oSupply,
-      o.tax - (SELECT coalesce(sum(a.tax), 0) FROM receivable_adjusts a WHERE a.receivable_id = o.id) AS oTax
-    FROM receivables r LEFT JOIN receivables o ON o.profile_id = r.profile_id AND o.kind = 'sale' AND o.approval_no = r.amend_of
-    WHERE r.kind = 'sale' AND r.amend_of IS NOT NULL AND r.run_id IS NULL`).all() as Array<Sheet & { no: string; amendOf: string; oSupply: number | null; oTax: number | null }>;
-  const outside = new Map<string, { original: Sheet; sheets: Sheet[] }>();
+  const rows = db.prepare(`SELECT profile_id AS pid, approval_no AS no, amend_of AS amendOf, supply, tax FROM receivables WHERE kind = 'sale' AND amend_of IS NOT NULL AND run_id IS NULL`).all() as Array<Sheet & { pid: string; no: string; amendOf: string }>;
+  const original = db.prepare(`SELECT o.supply - (SELECT coalesce(sum(a.supply), 0) FROM receivable_adjusts a WHERE a.receivable_id = o.id) AS supply,
+      o.tax - (SELECT coalesce(sum(a.tax), 0) FROM receivable_adjusts a WHERE a.receivable_id = o.id) AS tax
+    FROM receivables o WHERE o.profile_id = ? AND o.kind = 'sale' AND o.approval_no = ?`);
+  const cuts = cutsOf(db);
+  const outside = new Map<string, { original: Sheet | null; sheets: Sheet[] }>();
   for (const r of rows) {
     if (mine.has(portalApprovalNo(r.no))) continue;
-    const of = portalApprovalNo(r.amendOf);
-    const x = outside.get(of) ?? { original: { supply: r.oSupply, tax: r.oTax }, sheets: [] };
+    const of = amendedOf(r.amendOf, cuts);
+    const x = outside.get(of) ?? { original: (original.get(r.pid, bare(of)) as Sheet | undefined) ?? null, sheets: [] };
     x.sheets.push(r);
     outside.set(of, x);
   }

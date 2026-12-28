@@ -19,7 +19,7 @@ function simpleIdentity(v: unknown): SimpleAuthIdentity | null {
   const d = { provider: r.provider, name: typeof r.name === 'string' ? r.name.trim() : r.name, birth: r.birth, phone: r.phone, ...(r.carrier === undefined ? {} : { carrier: r.carrier }) } as SimpleAuthIdentity;
   return checkIdentity(d) === null ? d : null;
 }
-const RESUME_MAX_CHARS = 64 * 1024;
+const RESUME_MAX_CHARS = 1024 * 1024;
 const BULK_LIST_KEY = 'shell.bulk_list.';
 const DOC_REFRESH_KEY = 'docs.refresh';
 const NOTIFY_KEY = 'notify.prefs';

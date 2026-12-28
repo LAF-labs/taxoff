@@ -85,6 +85,8 @@ function app(issuedOn: [string, string] = ['2026-12-07', '2026-12-01'], today: I
     await say('12월 7일 발급한 계산서 수정해줘', () => fc('invoice_history', { counterparty: null }), (b) => amend({ invoice: (JSON.parse(String((b.replay as Item[]).at(-1)!.output)) as { ref: string }).ref }));
     const [card] = cards();
     assert.equal(card!.counterparty.name, '가람유통');
+    assert.equal(card!.amend!.view.stage, 'which', '한 장뿐이어도 사장님이 고른다');
+    runs.updateAmend(card!.id, { pick: 0 });
     runs.updateAmend(card!.id, { what: 'amount_changed' });
     return card!;
   };
@@ -224,6 +226,15 @@ it('거래처나 날짜로 다른 계산서를 부르면 열린 수정 카드의
   assert.equal(one.runs.get(only.id)!.amend!.values!.supply, 100);
 });
 
+it('거래가 취소됐다고 하면 계산서를 고른 뒤 그 사유가 골라져 있다', async () => {
+  const t = app();
+  await t.say('가람유통 거래가 취소됐어. 계산서 취소해줘', (b) => amend({ counterparty: /\[NAME_\d+\]/.exec(nowText(b).split('사용자: ')[1]!)![0] }));
+  const [card] = t.cards();
+  assert.deepEqual([card!.amend!.view.stage, card!.amend!.what], ['which', null]);
+  t.runs.updateAmend(card!.id, { pick: 0 });
+  assert.deepEqual([card!.amend!.view.stage, card!.amend!.what], ['values', 'deal_cancelled']);
+});
+
 it('열린 수정 카드를 닫아 달라면 그 카드만 버린다', async () => {
   const t = app();
   const card = await t.open();
@@ -283,7 +294,7 @@ const TODAY: Issued[] = [
   { cp: 0, at: '2026-12-23', no: '20261223-41000012-00000004', supply: 100, tax: 10 },
   { cp: 0, at: '2026-12-23', no: '20261223-41000012-00000003', supply: 100, tax: 10 },
 ];
-const seen = (t: ReturnType<typeof app>) => t.cards().map((c) => ({ stage: c.amend!.view.stage, no: c.amend!.originals.map((o) => o.approvalNo.at(-1)).join(''), said: c.amend!.said.supply ?? null, what: c.amend!.what }));
+const seen = (t: ReturnType<typeof app>) => t.cards().map((c) => ({ stage: c.amend!.view.stage, no: c.amend!.originals.filter((_, i) => i < (c.amend!.named ?? Infinity) && !c.amend!.view.which[i]?.off).map((o) => o.approvalNo.at(-1)).join(''), said: c.amend!.said.supply ?? null, what: c.amend!.what }));
 
 it('"방금 발급한"은 가장 나중에 발급한 계산서이고, 말한 금액은 이유를 고른 뒤 카드에 들어간다', async () => {
   const lines: Record<string, Step> = {
@@ -294,7 +305,8 @@ it('"방금 발급한"은 가장 나중에 발급한 계산서이고, 말한 금
   for (const [text, step] of Object.entries(lines)) {
     const t = app(undefined, TODAY);
     await t.say(text, step);
-    assert.deepEqual(seen(t), [{ stage: 'what', no: '4', said: 90, what: null }], text);
+    assert.deepEqual(seen(t), [{ stage: 'which', no: '4', said: 90, what: null }], text);
+    t.runs.updateAmend(t.cards()[0]!.id, { pick: 0 });
     const v = t.runs.updateAmend(t.cards()[0]!.id, { what: 'wrong_entry' }).amend!;
     assert.deepEqual([v.values!.supply, v.values!.tax, v.view.ready], [90, 9, true], text);
   }
@@ -303,13 +315,13 @@ it('"방금 발급한"은 가장 나중에 발급한 계산서이고, 말한 금
 it('말한 날의 계산서가 아닌 것 하나만 고칠 수 있으면 말한 금액을 그 계산서에 넣지 않는다', async () => {
   const said = async (text: string, today: Issued[] = []) => {
     const t = app(undefined, today);
-    await t.say(text, (b) => amend({ counterparty: name1(b), amount: amt(b) }));
+    await t.say(text, (b) => amend({ counterparty: name1(b), amount: amt(b) }), () => did('그날 끊은 계산서가 없어요.'));
     return seen(t).map((c) => [c.no, c.said]);
   };
   const fixed = { ...TODAY[0]!, amend: { adjusted: null, cancelled: false, replaced: true } };
-  assert.deepEqual(await said('방금 발급한 가람유통 계산서 90원으로 고쳐줘', [fixed]), [['1', null]]);
-  for (const when of ['방금 발급한 가람유통', '오늘 발급한 가람유통', '어제 끊은 가람유통', '지난달 가람유통', '가람유통 10월', '가람유통 11월 5일']) assert.deepEqual(await said(`${when} 계산서 90원으로 고쳐줘`), [['1', null]], when);
-  assert.deepEqual(await said('가람유통 5일 거 90원으로 고쳐줘'), [['1', null]]);
+  assert.deepEqual(await said('방금 발급한 가람유통 계산서 90원으로 고쳐줘', [fixed]), [['', null]], '이미 고친 것은 맨 위에 보이지만 누를 수 없다');
+  for (const when of ['방금 발급한 가람유통', '지난달 가람유통', '가람유통 10월']) assert.deepEqual(await said(`${when} 계산서 90원으로 고쳐줘`), [['1', null]], when);
+  for (const text of ['오늘 발급한 가람유통 계산서 90원으로 고쳐줘', '어제 끊은 가람유통 계산서 취소해줘', '가람유통 11월 5일 계산서 90원으로 고쳐줘', '가람유통 5일 거 90원으로 고쳐줘']) assert.deepEqual(await said(text), [], text);
   for (const text of ['가람유통 7일 거 90원으로 고쳐줘', '가람유통 12월 7일 계산서 90원으로 고쳐줘', '가람유통 계산서 90원으로 고쳐줘']) assert.deepEqual(await said(text), [['1', 90]], text);
 });
 
@@ -400,4 +412,21 @@ it('줄일 만큼에 합계나 공급가액을 붙였거나 둘 다 말했으면
   assert.deepEqual(read('공급가액을 잘못 적었어', '합계 [AMT_1]으로 고쳐줘'), ['unclear', null]);
   assert.deepEqual(read('합계를 잘못 적었어', '[AMT_1]으로 고쳐줘'), ['new', 'included']);
   assert.deepEqual(read('공급가액을 잘못 적었어. [AMT_1]으로 고쳐줘'), ['new', 'separate']);
+});
+
+it('여러 거래처의 발급 기록에서 어느 거래처인지 모르면 섞어 보이지 않고 거래처를 묻는다', async () => {
+  const t = app(undefined, TODAY);
+  const r = await t.say('발급한 거 보여줘. 하나만 취소해 줘', () => fc('invoice_history', { counterparty: null }), () => amend({ invoice: 'r1' }));
+  assert.ok(r.kind === 'agent');
+  assert.equal(r.ask?.kind, 'counterparty');
+  assert.equal(t.cards().length, 0);
+});
+
+it('열린 수정 카드가 있을 때 다시 취소해 달라고 하면 모델이 말로만 답해도 카드가 대화 끝에 다시 뜬다', async () => {
+  const t = app();
+  const card = await t.open();
+  const r = await t.say('가람유통 계산서 취소해 줘', () => did('카드가 이미 열려 있어요.'));
+  assert.ok(r.kind === 'agent');
+  assert.deepEqual(r.show.map((x) => [x.type, 'run' in x ? (x.run as { id: string }).id : 'runId' in x ? x.runId : null]), [['card', card.id]]);
+  assert.equal(t.runs.get(card.id)!.amend!.view.stage, 'which');
 });

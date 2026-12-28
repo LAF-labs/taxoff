@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { CounterpartyRepo, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
 import { CHAT_AGENT_CANNOT_TEXT, ChatAgent, gatewayChatAgentModel, periodEnd, type DomainCall, type DraftResultCard, type ReportWindow, type StepParams, type StepResult } from '@sax/engine';
-import { amendCardNew, amendCardOriginal, amendCardMoved, amendCardSay, amendCardUpdate, amendKey, BOARD_DONE_MAX, certDocOf, monthOf, nameCore, type AmendCard } from '@sax/chat-core';
+import { amendCardNew, amendCardOriginal, amendCardMoved, amendCardSay, amendCardUpdate, amendCardAgain, amendCardFits, BOARD_DONE_MAX, certDocOf, monthOf, nameCore, type AmendCard } from '@sax/chat-core';
 import { BundleCatalog, CHAT_AGENT, toolsetDigest, toolsetPrefix } from '@sax/model';
 import { Egress } from '@sax/net';
 import { openAIResponsesBody } from '../../services/gateway/src/providers.ts';
@@ -305,11 +305,10 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
           if (def.personalLogin) return { personalLogin: true as const };
           return { runId: `cert${++seq}` };
         },
-        amend: (originals, said) => {
-          const fresh = amendCardNew(originals, said, today());
-          const open = [...amendCards].find(([, x]) => amendKey(x) === amendKey(fresh));
+        amend: (originals, said, named) => {
+          const open = [...amendCards].find(([, x]) => amendCardFits(x, originals, named));
           const runId = open?.[0] ?? `amend${++seq}`;
-          putAmend(runId, open ? amendCardSay(open[1], said, today()) : fresh);
+          putAmend(runId, open ? amendCardAgain(open[1], originals, said, today(), named) : amendCardNew(originals, said, today(), named));
           return { runId, ...(open ? { open: true as const } : {}) };
         },
         openAmends: () => [...amendCards].map(([runId, x]) => ({ runId, counterpartyId: (amendCardOriginal(x) ?? x.originals[0]!).counterpartyId })),
@@ -393,7 +392,7 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
       for (const d of drafts) if (d.status === 'preparing') d.status = 'done';
     }
     if (t.restart) chat = boot();
-    if (t.pickReason) for (const [runId, x] of amendCards) amendCards.set(runId, amendCardUpdate(x, { what: t.pickReason }));
+    if (t.pickReason) for (const [runId, x] of amendCards) amendCards.set(runId, amendCardUpdate(amendCardUpdate(x, { pick: 0 }), { what: t.pickReason }));
     logs.push(await runTurn(t));
   }
   return logs;

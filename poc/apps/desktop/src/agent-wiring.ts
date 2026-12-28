@@ -37,9 +37,11 @@ export interface AgentRuns {
   discardDraft(id: string): RunView;
   /** 카드의 [중지]와 같다. 승인 전이면 홈택스에 아무것도 내지 않고 멈춘다. */
   stop?(id: string): Promise<RunView>;
-  createAmend?(originals: readonly AmendSource[], said: AmendSaid): RunView;
+  /** 묶음에서 차례를 기다리는 건인가 */
+  batchWaiting?(r: RunView): boolean;
+  createAmend?(originals: readonly AmendSource[], said: AmendSaid, named?: readonly string[]): RunView;
   vatDefault?(): Vat;
-  sayAmend?(originals: readonly AmendSource[], said: AmendSaid): RunView | null;
+  sayAmend?(originals: readonly AmendSource[], said: AmendSaid, named?: readonly string[]): RunView | null;
   sayAmendCard?(id: string, said: AmendSaid): RunView;
   createCertDraft?(code: CertCode, inputs: Record<string, string>): RunView;
   certOffered?(code: CertCode): boolean;
@@ -177,17 +179,23 @@ async function stopTasks(w: AgentWiring, ids: string[] | 'all'): Promise<ToolOut
     const r = list.find((x) => x.id === id);
     const way = r ? stopWay(r) : 'ended';
     if (!r || way === 'ended') got.add(r?.inDoubt && !r.cert ? 'unsure' : 'ended');
-    else if (way === 'after_check' || !w.runs.stop) got.add('finishing');
+    else if (!w.runs.stop) got.add('finishing');
     else {
       const filed = r.stopsNow === true;
       try {
         await w.runs.stop(r.id);
-        got.add(filed ? 'filed' : 'stopped');
+        got.add(way === 'after_check' ? 'finishing' : filed ? 'filed' : 'stopped');
       } catch (e) {
         if ((e as Error).message !== 'already_issuing') throw e;
         got.add('finishing');
       }
     }
+  }
+  const left = ids === 'all' && list.find((r) => w.runs.batchWaiting?.(r));
+  const mate = left && list.find((r) => r.batch?.id === left.batch!.id && r.status !== 'draft');
+  if (mate && w.runs.stop) {
+    await w.runs.stop(mate.id);
+    got.add('stopped').add('finishing');
   }
   if (got.has('stopped') || got.has('filed')) return got.has('finishing') ? 'task_partly' : got.has('filed') ? 'cert_stopped' : 'task_stopped';
   if (got.has('finishing')) return 'task_finishing';
@@ -315,13 +323,13 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
         await w.runs.stop(runId);
       },
       ...(w.runs.createAmend ? {
-        amend: (originals, said) => {
+        amend: (originals, said, named) => {
           if (w.setupMissing()) return { setup: true as const };
-          const open = w.runs.sayAmend?.(originals, said);
-          return open ? { runId: open.id, open: true as const } : { runId: w.runs.createAmend!(originals, said).id };
+          const open = w.runs.sayAmend?.(originals, said, named);
+          return open ? { runId: open.id, open: true as const } : { runId: w.runs.createAmend!(originals, said, named).id };
         },
         ...(w.runs.sayAmendCard ? {
-          openAmends: () => w.runs.list().filter((r) => r.amend && r.status === 'draft').map((r) => ({ runId: r.id, counterpartyId: r.counterparty.id })),
+          openAmends: () => w.runs.list().filter((r) => r.amend && r.status === 'draft' && !w.runs.batchWaiting?.(r)).map((r) => ({ runId: r.id, counterpartyId: r.counterparty.id })),
           amendSay: (runId: string, said: AmendSaid) => {
             const was = w.runs.list().find((r) => r.id === runId)!.amend!;
             return amendCardMoved(was, w.runs.sayAmendCard!(runId, said).amend!);

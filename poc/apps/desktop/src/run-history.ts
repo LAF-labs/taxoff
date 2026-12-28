@@ -1,4 +1,4 @@
-import { amendStateText } from '@sax/chat-core';
+import { amendCurrent, amendStateText } from '@sax/chat-core';
 import type { RunHistoryRow } from '@sax/engine';
 import type { LogFields } from '@sax/platform';
 import { NOTE, UNKNOWN_STOP_NOTE } from './shell-runs.ts';
@@ -24,6 +24,8 @@ export interface PastRun {
   /** 이 발급분에 나간 수정세금계산서 상태 한 마디(ADR-058 결정 7): 취소됨, 고침, "550,000원 줄임". 없으면 null. */
   amend?: string | null;
   /** 수정분이면 당초분 승인번호 */
+  /** 금액을 0원까지 줄여 더 고칠 것이 없다 */
+  nothingLeft?: true;
   amendOf?: string;
 }
 
@@ -77,6 +79,7 @@ export function pastRun(row: RunHistoryRow): PastRun {
     note,
     ...(row.ledger === 'not_committed' ? { closed: true as const } : {}),
     ...(amend ? { amend } : {}),
+    ...(row.amend && row.supply !== null && row.tax !== null && amendCurrent({ supply: row.supply, tax: row.tax, adjusted: row.amend.adjusted }).total <= 0 ? { nothingLeft: true as const } : {}),
     ...(row.amendOf ? { amendOf: row.amendOf } : {}),
   };
 }
