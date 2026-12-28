@@ -22,7 +22,6 @@ function delimiter(text: string): ',' | '\t' {
 }
 
 const QUOTE_ALONE = /" *(?=[\t\r\n]|$)/y;
-const tabsIn = (s: string) => s.split('\t').length - 1;
 
 function quotedCell(text: string, at: number): string | null {
   let end = text.indexOf('"', at + 1);
@@ -45,9 +44,9 @@ export function parseCsvText(text: string, d: ',' | '\t' = delimiter(text)): { r
     if (d === ',' || !QUOTE_ALONE.test(text)) return false;
     const cell = quotedCell(text, at);
     if (cell === null) return true;
-    if (cell.trim() !== '') return cell.includes('\t') && cell !== cell.trimEnd();
-    const lines = cell.split('\n');
-    return lines.length === 1 || (row.length + 1 + tabsIn(lines[0]!) === width && (text[at + cell.length + 2] === '\t' || tabsIn(lines.at(-1)!) + 1 === width));
+    if (cell.includes('\t')) return cell !== cell.trimEnd() || cell.trim().includes('\t');
+    if (cell.trim() !== '' || width < 2) return false;
+    return row.length + text.slice(at + cell.length + 2).split('\n', 1)[0]!.split('\t').length > width;
   };
   const pushField = () => {
     if (row.length < SHEET_LIMITS.maxCols) {

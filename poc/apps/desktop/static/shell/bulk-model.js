@@ -29,11 +29,9 @@ const STATUS_ISSUE = { '02': 'biz_suspended', '03': 'biz_closed', '': 'biz_unreg
 export const SOFT = new Set(['duplicate_in_file', 'party_filled_down', 'amount_mismatch', 'biz_suspended']);
 /** 그 칸을 고치면 파일에서 온 이유가 풀린다 */
 const CLEARS = {
-  name: ['party_missing', 'party_filled_down', 'duplicate_in_file'],
-  date: ['duplicate_in_file'],
-  item: ['duplicate_in_file'],
-  supply: ['amount_mismatch', 'duplicate_in_file'],
-  vat: ['amount_mismatch', 'duplicate_in_file'],
+  name: ['party_missing', 'party_filled_down'],
+  supply: ['amount_mismatch'],
+  vat: ['amount_mismatch'],
 };
 const ORDER = Object.keys(REASON);
 const FILE_KEEP = new Set(['bizno_invalid', 'bizno_not_business', 'duplicate_in_file', 'party_filled_down', 'amount_mismatch']);
@@ -53,6 +51,8 @@ export function partiesNamed(said, cps) {
 export const vatOf = (supply) => (supply == null ? null : Math.floor(supply / 10));
 /** 공급가액의 10%(원 아래 버림)이거나, 부가세 포함 금액(100,000원 = 90,909 + 9,091)을 나눈 값이다 */
 export const vatFits = (supply, vat) => vat === vatOf(supply) || (supply % 10 === 9 && vat === vatOf(supply) + 1);
+const sameName = (a, b) => nameKey(a) === nameKey(b) && (!formsOf(a) || !formsOf(b) || formsOf(a) === formsOf(b));
+const lineKey = (r) => `${r.date}|${r.supply}|${nameKey(r.item)}`;
 
 /** 거래처 목록과 맞춘다: 파일 번호(이름을 다른 거래처로 고치지 않았으면) → 같은 이름 한 곳 → 여럿이면 확인 */
 export function matchParty(row, cps) {
@@ -82,6 +82,8 @@ export function rowIssues(row, cps, today, status = {}) {
     row.itemOfCp = row.item ? row.cpId : null;
   }
   if (!/[가-힣A-Za-z]/.test(row.item ?? '')) out.add('item_missing');
+  row.fileKey ??= lineKey(row);
+  if ((row.fileBizNo ? party.bizNo !== row.fileBizNo : !sameName(row.name, row.fileName)) || lineKey(row) !== row.fileKey) out.delete('duplicate_in_file');
   if (row.supply == null) out.add('amount_missing');
   else if (row.supply === 0) out.add('amount_zero');
   else if (row.supply < 0) out.add('amount_negative');
@@ -113,8 +115,8 @@ export function editRow(batch, row, field, value, cps) {
   for (const c of CLEARS[field] ?? []) row.fileIssues = row.fileIssues.filter((x) => x !== c);
   if (field === 'name') {
     row.name = String(value).trim();
-    const to = matchParty({ name: row.name }, cps);
-    row.renamed = !!to.bizNo && to.cpId !== matchParty({ name: row.fileName }, cps).cpId;
+    const to = matchParty({ name: row.name }, cps).bizNo;
+    row.renamed = !sameName(row.name, row.fileName) && (to ? to !== row.fileBizNo : row.renamed);
   } else if (field === 'item') {
     row.item = String(value).trim();
     row.itemOfCp = null;
@@ -126,10 +128,11 @@ export function editRow(batch, row, field, value, cps) {
     row.vat = value;
     row.vatTouched = true;
   }
-  const had = row.issues.length > 0;
+  const had = row.issues;
   row.issues = rowIssues(row, cps, batch.today, batch.status);
-  if (row.issues.length === 0 && had) row.on = true;
-  if (isHard(row.issues)) row.on = false;
+  if (row.issues.length === 0 && had.length) row.on = true;
+  if (isHard(row.issues) || row.issues.some((c) => !had.includes(c))) row.on = false;
+  row.flagged = row.flagged || row.issues.length > 0;
   batch.rev++;
 }
 
