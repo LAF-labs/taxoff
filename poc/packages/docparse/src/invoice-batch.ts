@@ -280,6 +280,7 @@ const PLAIN_HEADER: Partial<Record<InvoiceRole, RegExp>> = {
 /** "입금액", "전월금액"이 아니라 판 금액이라고 적은 칸 */
 const SALE_AMOUNT = /^(?:(?:거래|매출|판매|품목)?금액|매출|amount)/i;
 const SALE_MONEY = /^(?:(?:거래명세서|(?:세금)?계산서|거래|매출|판매|품목|납품|공사|용역|서비스|견적|당월|최종|공급|순|합계|총|청구|발행|발급|결제|세전|금액)*금액계?|(?:공급가액?|매출액?|과세표준)합?계?|(?:총|금액)?합계액?계?|총[액계합]|계|청구액|결제액|공급대가|세전|(?:합계)?공급가액?\+(?:부가세|세액|vat)|소계|가액|(?:total|supply)?amount|total|supply)?$/;
+const FEE_HEAD = /^(?:월|매월|당월)?(?:(?:이용|사용|임대|대여|렌탈|수강|강의|자문|기장|광고)료|(?:관리|회|용역|공사|설치|수리|제작|광고|교육|청소|유지보수)비|(?:물품|공사|판매|납품)?대금|(?:판매|납품|거래|발행)액|요금|(?:판매)?가격)$|^월세$/;
 /** 읽어도 되는 머리글. 단위와 부가세 말은 빼고 본다. 이 밖의 머리글("계약금액", "반품수량", "매입거래처")로 읽은 줄은 묻는다 */
 const KNOWN_HEAD: Partial<Record<InvoiceRole, RegExp>> = {
   supply: SALE_MONEY,
@@ -526,8 +527,8 @@ function readThousands(row: Cell[], columns: Array<{ role: string; index: number
   if (!splits.length && size(row) <= width) return { cells: row, clear: true };
   const numbers = columns.filter((c) => NUMBER_ROLES.some((r) => r === c.role));
   /** 이은 숫자인데 뒤에 다른 말이 붙어 읽지 못하면 Infinity: 금액일 수 있으니 없는 셈 치지 않는다 */
-  const worth = (c: Cell | undefined) => parseAmountKo(c) ?? (/\d/.test(said(c)) ? Infinity : null);
-  const won = (cells: Cell[], ...roles: InvoiceRole[]) => roles.map((r) => worth(cells[columns.find((c) => c.role === r)?.index ?? -1])).find((v) => v !== null) ?? NaN;
+  const worth = (c: Cell | undefined, role: string) => parseAmountKo(c) ?? ((role === 'qty' ? /^\d[\d,.]* ?\p{L}+$/u : UNREAD_MONEY).test(said(c)) ? Infinity : null);
+  const won = (cells: Cell[], ...roles: InvoiceRole[]) => roles.map((r) => worth(cells[columns.find((c) => c.role === r)?.index ?? -1], r)).find((v) => v !== null) ?? NaN;
   const readable = (cells: Cell[]) => !Number.isNaN(columns.some((c) => c.role === 'qty') && Number.isNaN(won(cells, 'qty')) ? won(cells, ...MONEY_ROLES) : won(cells, ...MONEY_ROLES, 'unit_price'));
   /** 견줄 수 있는 셈(수량×단가, 부가세 10%, 합계)이 모두 맞는가. 견줄 것이 없으면 null */
   const agrees = (cells: Cell[]) => {
@@ -537,7 +538,7 @@ function readThousands(row: Cell[], columns: Array<{ role: string; index: number
     const checks = ([[qty * unit, money], [supply / 10, vat], [supply * 1.1, total]] as const).filter((x) => !x.some(Number.isNaN));
     return checks.length ? checks.every(([a, b]) => near(a, b)) : null;
   };
-  const sums = (cells: Cell[]) => numbers.map((c) => worth(cells[c.index])).join();
+  const sums = (cells: Cell[]) => numbers.map((c) => worth(cells[c.index], c.role)).join();
   const ways = splits.length > 8 ? [] : row.reduce<Cell[][]>((all, c, i) => all.flatMap((w) => [...(splits.includes(i) && said(c).startsWith('0') ? [] : [[...w, c]]), ...(splits.includes(i) ? [[...w.slice(0, -1), `${said(w.at(-1))},${said(c)}`]] : [])]), [[]]);
   const fit = ways.filter((w) => (w.length === width && size(w) > 0) || (readable(w) && (size(w) <= width || (splits.length > 0 && w.length === row.length))));
   /** 셈이 맞는 길이 하나이고 견줄 수 없는 다른 길이 없다. 숫자 열이 하나뿐이거나 수량과 단가만 있는 표는 견줄 것이 없으니 칸 수로 정한다 */
@@ -653,7 +654,8 @@ export function parseInvoiceBatch(out: SheetOutput, opts: InvoiceBatchOptions): 
       const role = headerRule(said(i))?.role;
       return role !== undefined && role !== 'own' && roles.includes(role) && knownHead({ role, index: 0, header: said(i) });
     };
-    const sold = (i: number) => SALE_MONEY.test(bareHead(said(i))) || known(i, ['vat', 'unit_price', 'qty']);
+    const fee = !row.some((c) => COUNT_HEAD.test(bareHead(cellText(c)))) && (!said(col('vat')) || known(col('vat'), ['vat']));
+    const sold = (i: number) => SALE_MONEY.test(bareHead(said(i))) || (fee && FEE_HEAD.test(bareHead(said(i)))) || known(i, ['vat', 'unit_price', 'qty']);
     const buyer = [col('name'), col('biz_no')].some((i) => said(i) && (BUYER_HEAD.test(compact(said(i))) || known(i, ['name', 'biz_no'])));
     return moneyCols.some((i) => said(i)) && !(buyer && moneyCols.every((i) => !said(i) || sold(i)));
   });
