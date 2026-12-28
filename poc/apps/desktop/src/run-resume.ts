@@ -56,11 +56,11 @@ export interface ResumeWork {
 
 interface ResumePort {
   save(value: string | null): Promise<unknown>;
-  take(): Promise<unknown>;
+  load(): Promise<unknown>;
 }
 
 const running = (r: RunView) => ['preparing', 'turn', 'waiting', 'issuing'].includes(r.status);
-const waitsMaintenance = (r: RunView) => r.status === 'attention' && !!r.maintenance?.until && !r.maintenance.restartedAs && !r.inDoubt && !r.batch;
+const waitsMaintenance = (r: RunView) => r.status === 'attention' && !!r.maintenance?.until && !r.restartedAs && !r.inDoubt && !r.batch;
 
 export function pendingWork(
   list: RunView[],
@@ -87,10 +87,10 @@ export function pendingWork(
   const items = mine.filter((r) => (running(r) && !maybeIssued(r)) || waitsMaintenance(r) || r.status === 'draft').map(itemOf);
   const approved = mine
     .filter((r) => (running(r) && maybeIssued(r)) || issueUnsure(r))
-    .map((r) => ({ from: r.id, name: r.counterparty.name, total: r.total, handed: r.handUnchecked === true, item: { ...itemOf(r), vat: r.vat }, writeDate: r.writeDate, ...(r.endedAt !== undefined ? { at: r.endedAt } : {}), ...(r.check ? { check: r.check } : {}) }));
+    .map((r) => ({ from: r.id, name: r.counterparty.name, total: r.total, handed: r.handUnchecked === true, item: { ...itemOf(r), vat: r.vat, item: r.item, email: r.email.value, remark: r.remark ?? '' }, writeDate: r.writeDate, ...(r.endedAt !== undefined ? { at: r.endedAt } : {}), ...(r.check ? { check: r.check } : {}) }));
   const certs = list
-    .filter((r) => r.cert && !r.rehearsal && r.checkOnly !== 'restart' && !followed(r))
-    .filter((r) => (running(r) ? maybeIssued(r) || r.stopsNow || r.checkOnly : r.certEnd?.kind === 'missing' && r.endCode !== 'cert.not_applied'))
+    .filter((r) => r.cert && !r.rehearsal && !followed(r))
+    .filter((r) => (running(r) || r.status === 'draft' ? maybeIssued(r) || r.stopsNow || r.checkOnly : r.checkOnly !== 'restart' && r.certEnd?.kind === 'missing' && r.endCode !== 'cert.not_applied'))
     .map((r) => ({ from: r.id, madeAt: r.madeAt, code: r.cert!.code, inputs: { ...r.cert!.inputs } }));
   return { items, approved, certs };
 }
@@ -154,7 +154,8 @@ const certOk = (x: unknown): x is ResumeCert => {
 
 export class RunResumeStore {
   private readonly port: ResumePort;
-  private last = '';
+  /** 저장된 글. 무엇이 남아 있는지 모르면 null이고, 다음에 꼭 다시 쓴다 */
+  private last: string | null = '';
   private chain: Promise<void> = Promise.resolve();
   constructor(port: ResumePort) {
     this.port = port;
@@ -170,17 +171,18 @@ export class RunResumeStore {
       .then(
         () => undefined,
         async () => {
-          this.last = '';
+          this.last = null;
           await this.port.save(null).catch(() => {});
         },
       );
     return this.chain;
   }
 
-  async take(now: number): Promise<ResumeWork> {
+  /** 읽은 기록은 되살린 카드를 다음에 저장할 때까지 그대로 둔다. 그 사이에 꺼져도 카드를 잃지 않는다 */
+  async load(now: number): Promise<ResumeWork> {
     await this.chain;
-    const raw = await this.port.take().catch(() => null);
-    this.last = '';
+    const raw = await this.port.load().catch(() => null);
+    this.last = typeof raw === 'string' ? null : '';
     const empty: ResumeWork = { items: [], approved: [], certs: [] };
     if (typeof raw !== 'string') return empty;
     let f: { v?: unknown; at?: unknown; items?: unknown; approved?: unknown; certs?: unknown; phone?: unknown };
@@ -196,7 +198,7 @@ export class RunResumeStore {
     return {
       items: (Array.isArray(f.items) ? f.items.filter(itemOk) : []).map(aged).filter((it) => now - it.madeAt <= KEEP_MS),
       approved: (Array.isArray(f.approved) ? f.approved.filter(approvedOk) : []).map((a) => ({ ...a, at: a.at ?? at, ...(a.item ? { item: aged(a.item) } : {}) })),
-      certs: (Array.isArray(f.certs) ? f.certs.filter(certOk) : []).map((c) => ({ ...c, madeAt: c.madeAt ?? at })),
+      certs: (Array.isArray(f.certs) ? f.certs.filter(certOk) : []).map((c) => ({ ...c, madeAt: c.madeAt ?? at })).filter((c) => now - c.madeAt <= KEEP_MS),
       ...(phone.length ? { phone } : {}),
     };
   }

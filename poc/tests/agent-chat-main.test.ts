@@ -1029,6 +1029,27 @@ describe('AgentChat 화면 결과', () => {
     assert.deepEqual(phases, []);
   });
 
+  it('묶음 카드는 화면에 적힌 줄 번호를 함께 보내고, 열린 묶음이 둘이면 어느 묶음인지 모르므로 보내지 않는다', async () => {
+    const a = chat();
+    const rows = async () => {
+      let got: Array<number | undefined> = [];
+      await say(a, '카드', (p) => ((got = frame(p).cards.map((c) => c.row)), reply({})));
+      return got;
+    };
+    for (const [batch, no] of [['b1', 1], ['b1', 2]] as const) {
+      drafts.create('cpA', 10_000, null, null);
+      drafts.cards.at(-1)!.row = { batch, no, of: 3 };
+    }
+    drafts.create('cpB', 10_000, null, '용역');
+    assert.deepEqual(await rows(), [1, 2, undefined]);
+    drafts.cards[0]!.status = 'done';
+    assert.deepEqual(await rows(), [2, undefined]);
+    const asked = agent(await say(a, '음', () => reply({ kind: 'ask', ask: 'which_card' }))).ask;
+    assert.deepEqual(asked?.chips.map((c) => c.text), ['2번째 카드(A상사 10,000원)', '4번째 카드(B상사 10,000원)'], '고르는 단추도 화면에 적힌 번호로 부르고, 묶음 밖 카드는 묶음에 없는 번호로 부른다');
+    drafts.cards[2]!.row = { batch: 'b2', no: 1, of: 2 };
+    assert.deepEqual(await rows(), [undefined, undefined]);
+  });
+
   it('한국 날짜가 바뀌거나 프로필이 바뀌면 앞 결과·카드 ref를 버리고 번호는 이어 가며, 같은 날은 쉬어도 잇는다', async () => {
     const a = chat();
     await say(a, '기록', () => tools({ tool: 'invoice_history', counterpartyId: 'cpA' }), () => reply({}));

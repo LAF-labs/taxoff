@@ -62,12 +62,15 @@ describe('발급 확정 즉시 완료: PDF·메일 확인을 기다리지 않는
 
   it('확정 뒤 뒷정리가 실패로 끝나도 완료는 그대로다', async () => {
     const { host, runs, id } = await approvedRun();
+    const docs: string[] = [];
+    runs.on('doc', (d: { id: string }) => docs.push(d.id));
     host.emit('run', { runId: id, type: 'issued', approvalNo: APPROVAL });
     host.emit('run', { runId: id, type: 'end', status: 'failed', code: 'engine.error' });
     const r = runs.get(id)!;
     assert.equal(r.status, 'done');
     assert.equal(r.result?.approvalNo, APPROVAL);
     assert.equal(runs.anyActive(), false);
+    assert.deepEqual(docs, [r.result?.docId], '발급된 건은 문서함에 들어가고 앱이 PDF와 메일을 만든다');
   });
 
   it('묶음의 앞 건이 발급된 뒤 목록에서 찾지 못하고 끝나면 묶음이 멈췄다고 알린다', async () => {

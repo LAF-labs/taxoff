@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { partiesNamed, splitOf } from '@sax/chat-core';
+import { parseKrw, partiesNamed, splitOf } from '@sax/chat-core';
 import { bulkRoute, issueRowsFrom, readBulkText, statusTargets, type BulkRow, type IssueRow } from '../apps/desktop/src/bulk-issue.ts';
-import { editRow, issuePayload, makeBatch, parseDateInput, partiesNamed as screenNamed, rowIssues, vatFits } from '../apps/desktop/static/shell/bulk-model.js';
+import { editRow, issuePayload, makeBatch, parseAmountInput, parseDateInput, partiesNamed as screenNamed, rowIssues, vatFits } from '../apps/desktop/static/shell/bulk-model.js';
 import { bulkPlan, type BulkStartRow } from '../packages/engine/src/bulk-run.ts';
 import { isBulkRows } from '../packages/engine/src/core/bulk.ts';
 import { businessKey } from '../packages/engine/src/h01/playbook.ts';
@@ -129,6 +129,14 @@ describe('여러 건 발급 경계값(ADR-059, ADR-063)', () => {
       editRow(b, b.rows[0], field, first, cps);
       assert.deepEqual([b.rows[0].issues, issuePayload(b)], [['duplicate_in_file'], []], field);
     }
+  });
+
+  it('금액 칸은 "30만원"처럼 억과 만으로 쓴 금액도 대화와 같은 값으로 읽고, 모르는 글은 읽지 않는다', () => {
+    const eok = ['', '1억', '1.5억', '12.25억'];
+    const man = ['', '30만', '3백만', '1.5천만', '2,000만', '1.5만', '150만5000', '150만 5천'];
+    for (const e of eok) for (const m of man) for (const won of ['', '원']) if (e || m) assert.equal(parseAmountInput(`${e} ${m}${won}`) ?? null, parseKrw(`${e}${m.replace(' ', '')}${won}`), `${e} ${m}${won}`);
+    assert.deepEqual(['', '300,000원', '-1,000'].map(parseAmountInput), [null, 300_000, -1000]);
+    for (const t of ['12abc', '30만 5', '1억 2천', '삼십만원', '만', '1.234만', '20260만원', '30만원 40만원', '1,5만', '1,5만원', '3 0 만원', '3만,500']) assert.equal(parseAmountInput(t), undefined, t);
   });
 
   it('목록 화면: 값을 바꾸지 않고 나온 칸은 아무것도 바꾸지 않는다', () => {

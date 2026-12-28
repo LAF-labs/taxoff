@@ -492,7 +492,7 @@ export const titleWithIcon = (name, text, tone = '') => h('div', { class: name ?
 
 const cardTitle = (run, prefix = '', suffix = '') => {
   const st = run.status;
-  const failed = (st === 'stopped' || st === 'attention') && !run.inDoubt;
+  const failed = ['stopped', 'attention', 'failed', 'refused'].includes(st) && !run.inDoubt;
   const doubt = run.inDoubt && st === 'attention' && !settling(run);
   const name = st === 'done' ? 'doneCircle' : failed ? 'failCircle' : doubt ? 'warn' : run.amend ? (run.amend.view.icon === 'cancel' ? 'cancel' : 'amend') : 'doc';
   const tone = name === 'cancel' ? 'cancel' : st === 'waiting' || st === 'turn' ? 'wait' : doubt ? 'attn' : '';
@@ -617,13 +617,14 @@ function moreBtn(id, act, open, cls, name) {
   return b;
 }
 /** 다시 켠 뒤 대화 기록의 끝난 카드 한 줄(ADR-075 결정 2): 아이콘과 제목, 시각, 세금계산서는 [자세히], 증명서는 [열기]. */
+const HISTORY_END = { stopped: '중지함', failed: '발급 안 됨' };
 export function historyCard(card, at, act) {
   const total = card.cert || card.status !== 'done' ? '' : won(card.total);
   return h(
     'section',
     { class: 'sx-card is-history', 'data-history-card': card.id, 'data-status': card.status },
     cardTitle(card, '', total ? `, ${total}` : ''),
-    h('span', { class: 'sx-meta' }, card.status === 'done' ? clockText(at) : `중지함, ${clockText(at)}`),
+    h('span', { class: 'sx-meta' }, card.status === 'done' ? clockText(at) : `${HISTORY_END[card.status] ?? `${PORTAL_NAME[card.cert?.portal] ?? '홈택스'}에서 발급할 수 없대요`}, ${clockText(at)}`),
     card.status !== 'done' ? null : card.cert ? btn('열기', () => act.openRunDoc(card), 'sx-btn-quiet', { 'data-act': 'history-open' }) : moreBtn(card.id, act, () => act.openRunDetail(card), 'sx-btn-quiet', 'history-more'),
   );
 }
@@ -805,8 +806,8 @@ export function taskCard(run, act) {
           : [moreBtn(run.id, act, () => act.open(run.id), '', 'done-more')]),
       ),
     );
-  } else if (st === 'stopped' && run.replaced) {
-    card.replaceChildren(h('div', { class: 'sx-replaced-line', 'data-replaced': '' }, h('span', {}, runTitle(run)), h('span', {}, run.cert ? '새로 다시 시작했어요' : joinShown(won(run.total), '고친 값으로 바꿨어요'))));
+  } else if ((st === 'stopped' && run.replaced) || ((st === 'stopped' || st === 'attention') && run.restartedAs)) {
+    card.replaceChildren(h('div', { class: 'sx-replaced-line', 'data-replaced': '' }, h('span', {}, runTitle(run)), h('span', {}, run.cert || run.restartedAs ? '새로 다시 시작했어요' : joinShown(won(run.total), '고친 값으로 바꿨어요'))));
     card.classList.add('is-folded', 'is-replaced');
     return card;
   } else if (st === 'stopped') {
@@ -847,11 +848,9 @@ export function taskCard(run, act) {
       run.endCode === 'cert.already_issued_today'
         ? h('div', { class: 'sx-actions' }, btn('문서함 보기', () => act.go('docs'), 'sx-btn-primary', { 'data-act': 'go-docs' }))
         : run.maintenance
-        ? run.maintenance.restartedAs
-          ? line('같은 내용으로 다시 시작했어요. 아래 새 카드에서 이어져요.', true)
-          : run.maintenance.until
-            ? h('div', { class: 'sx-meta', 'data-maintenance': 'auto' }, `${run.maintenance.until} 지나면 자동으로 다시 시작해요`)
-            : h('div', { class: 'sx-actions', 'data-maintenance': 'manual' }, btn('다시 시작', () => act.restart(run.id), 'sx-btn-primary', { 'data-act': 'maintenance-restart' }))
+        ? run.maintenance.until
+          ? h('div', { class: 'sx-meta', 'data-maintenance': 'auto' }, `${run.maintenance.until} 지나면 자동으로 다시 시작해요`)
+          : h('div', { class: 'sx-actions', 'data-maintenance': 'manual' }, btn('다시 시작', () => act.restart(run.id), 'sx-btn-primary', { 'data-act': 'maintenance-restart' }))
         : run.handoffEnd
         ? h('div', { class: 'sx-actions' }, btn('다시 준비', () => act.redraft(run.id), 'sx-btn-primary', { 'data-act': 'handoff-again' }), btn(`${portalOf(run)}에서 직접 발급`, () => act.open(run.id), '', { 'data-act': 'handoff-manual' }))
         : run.redo && !run.retry

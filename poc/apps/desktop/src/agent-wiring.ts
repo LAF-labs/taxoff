@@ -253,7 +253,7 @@ function inboxOf(inbox: NonNullable<MainBoardFacts['inbox']>, known: ReadonlySet
 }
 
 export function draftCard(r: RunView): DraftCard {
-  return { runId: r.id, counterpartyId: r.counterparty.id, amount: r.amount, vat: r.vatGuessed ? null : r.vat, item: r.item.trim() ? r.item : null, status: r.status };
+  return { runId: r.id, counterpartyId: r.counterparty.id, amount: r.amount, vat: r.vatGuessed ? null : r.vat, item: r.item.trim() ? r.item : null, status: r.status, ...(r.batch ? { row: { batch: r.batch.id, no: r.batch.index + 1, of: r.batch.count } } : {}) };
 }
 
 export function agentPorts(w: AgentWiring): AgentChatPorts {
