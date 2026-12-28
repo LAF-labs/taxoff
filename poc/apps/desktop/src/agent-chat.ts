@@ -7,7 +7,7 @@ import { CHAT_ERROR_TEXT } from './chat-reply.ts';
 import { g24DocOf, type BizState, type G24Doc } from './shell-model.ts';
 import type { AgainDraft } from './board.ts';
 import { dayRange } from './report-pdf.ts';
-import { amendSaidMoney, heardFor, amendStateText, type AmendSaid, type AmendSource, type WebBank } from '@sax/chat-core';
+import { amendSaidMoney, heardFor, saysMany, amendStateText, type AmendSaid, type AmendSource, type WebBank } from '@sax/chat-core';
 
 export type BankStart = { bank: WebBank | null } & ({ state: 'fetching'; accountId: string } | { state: 'connect'; banks: WebBank[] } | { state: 'unsupported' });
 export type OpenScreen = Extract<DomainCall, { tool: 'open_screen' }>['screen'];
@@ -99,7 +99,7 @@ export interface AgentDrafts {
   /** 발급 전 카드를 취소한다. 승인 카드가 떠 있어도 승인 전이면 멈춘다. */
   discard(runId: string): void | Promise<void>;
   /** 수정세금계산서 카드(ADR-058). 사유 없이 당초분 후보와 말에서 읽은 값만 넘긴다. open이면 새 카드가 아니라 이미 열린 같은 계산서 카드에 더했다. */
-  amend?(originals: AmendSource[], said: AmendSaid): { runId: string; open?: true } | { setup: true };
+  amend?(originals: AmendSource[], said: AmendSaid, named?: readonly string[]): { runId: string; open?: true } | { setup: true };
   /** 아직 [발급하기]를 누르지 않은 수정 카드들 */
   openAmends?(): AmendDraft[];
   /** 아직 [발급하기]를 누르지 않은 증명서 카드들. doc는 CERT_DOCS의 code */
@@ -1023,7 +1023,9 @@ export class AgentChat {
     if (!rows.length) return out('empty');
     const issued = new Map(history.filter((x) => x.approvalNo).map((x) => [x.approvalNo!, x]));
     const all = cp && rows.some((x) => x.amendOf) ? await this.ports.issued() : history;
-    const sources = rows.flatMap((r): AmendSource[] => {
+    const who = cp ?? (new Set(rows.map((x) => x.counterpartyId)).size === 1 ? book.find((c) => c.id === rows[0]!.counterpartyId) : undefined);
+    const rest = who ? newestFirst(who === cp ? history : await this.ports.issued(who.id)).filter((x) => x.counterpartyId === who.id && x.approvalNo && !rows.some((r) => r.approvalNo === x.approvalNo)) : [];
+    const sources = [...rows, ...rest].flatMap((r): AmendSource[] => {
       const x = r.approvalNo ? (issued.get(r.approvalNo) ?? r) : null;
       const c = x?.counterpartyId ? book.find((b) => b.id === x.counterpartyId) : undefined;
       if (!x || !c || typeof x.supply !== 'number' || typeof x.tax !== 'number' || !amendable(x, all)) return [];
@@ -1038,8 +1040,8 @@ export class AgentChat {
     const open = sources.filter((x) => !x.cancelled && !x.replaced);
     if (!open.length) return out('not_amendable');
     if (open.length === 1 && amendCurrent(open[0]!).total <= 0) return out('nothing_left');
-    const last = open.filter((x) => x.approvalNo === just?.approvalNo);
-    const r = this.ports.drafts.amend(last.length ? last : open, settleDay(rows, this.amendSaid(s, call, open, just?.approvalNo ?? null)));
+    const named = just ? [just.approvalNo!] : res || !cp ? rows.map((x) => x.approvalNo ?? '') : [];
+    const r = this.ports.drafts.amend(sources, settleDay(rows, this.amendSaid(s, call, open, just?.approvalNo ?? null)), named);
     if ('setup' in r) return out('setup_missing');
     if (!r.open) created.push(r.runId);
     return out('amend_card_shown', this.cardRef(s, r.runId));
@@ -1061,6 +1063,8 @@ export class AgentChat {
     const item = call.item === null ? null : cleanItem(call.item);
     if (item) said.item = item;
     if (call.issued && call.issued !== JUST_ISSUED) said.issued = call.issued;
+    const many = saysMany(s.said ?? '');
+    if (many !== undefined) said.many = many;
     return said;
   }
 

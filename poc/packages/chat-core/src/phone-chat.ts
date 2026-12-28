@@ -284,7 +284,7 @@ interface Turn {
   done: Map<string, ToolOutput>;
   made: string[];
   created: string[];
-  amends: Array<{ originals: AmendSource[]; said: AmendSaid }>;
+  amends: Array<{ originals: AmendSource[]; said: AmendSaid; named?: readonly string[] }>;
   certs: PhoneCertDraft[];
   personal: string[];
   /** 사장님이 쓴 말 그대로(가리기 전). 깎아 줌, 반품 같은 말을 읽는 데만 쓴다. */
@@ -1176,13 +1176,15 @@ export class PhoneChat {
     const rows = cp || res ? ofCp(pool) : just ? [just] : pool.filter((x) => [x.date, x.issueDate].some((d) => d?.endsWith(call.issued!)));
     if (!res && !cp && rows.length !== 1) return out('needs_input', null, ['counterparty']);
     if (!rows.length) return out(copy.issuedFrom ? 'partial' : 'empty');
-    const sources = amendSourcesOf(copy, rows);
+    const who = cp?.id ?? (new Set(rows.map((x) => x.counterpartyId)).size === 1 ? rows[0]!.counterpartyId : null);
+    const rest = who ? newestFirst(copy.issued).filter((x) => x.counterpartyId === who && x.approvalNo && !rows.some((r) => r.approvalNo === x.approvalNo)) : [];
+    const sources = amendSourcesOf(copy, [...rows, ...rest]);
     if (!sources.length && rows.every((r) => !copy.counterparties.some((c) => c.id === r.counterpartyId))) return out('unknown_counterparty');
     const open = sources.filter((x) => !x.cancelled && !x.replaced);
     if (!open.length) return out('not_amendable');
     if (open.length === 1 && amendCurrent(open[0]!).total <= 0) return out('nothing_left');
-    const last = open.filter((x) => x.approvalNo === just?.approvalNo);
-    turn.amends.push({ originals: last.length ? last : open, said: settleDay(rows, this.amendSaid(copy, now, call, open, just?.approvalNo ?? null)) });
+    const named = just ? [just.approvalNo!] : res || !cp ? rows.map((x) => x.approvalNo ?? '') : [];
+    turn.amends.push({ originals: sources, named, said: settleDay(rows, this.amendSaid(copy, now, call, open, just?.approvalNo ?? null)) });
     return out('amend_card_shown');
   }
 
@@ -1336,10 +1338,10 @@ export class PhoneChat {
     if (!turn.amends.length) return [];
     const open = new Map((await this.ports.openAmends()).map((x) => [amendKey(x.card), x]));
     const made = new Map<string, PhoneAmend>();
-    for (const { originals, said } of turn.amends) {
-      const card = amendCardNew(originals, said, today);
+    for (const { originals, said, named } of turn.amends) {
+      const card = amendCardNew(originals, said, today, named);
       const up = made.get(amendKey(card)) ?? open.get(amendKey(card));
-      made.set(amendKey(card), up ? { id: up.id, card: amendCardSay(up.card, said, today) } : { id: this.ports.newId(), card });
+      made.set(amendKey(card), up ? { id: up.id, card: amendCardSay(up.card, said, today, named) } : { id: this.ports.newId(), card });
     }
     return [...made.values()];
   }

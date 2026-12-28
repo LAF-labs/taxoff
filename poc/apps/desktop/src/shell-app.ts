@@ -24,7 +24,7 @@ import { osOcrText } from './paper-ocr.ts';
 import { readKeypadImage } from './keypad-ocr.ts';
 import { prepareExistingExports, writeOpenCopy } from './private-exports.ts';
 import { batchAllowed, issueLocalApproval, kstToday, verifyLocalApproval, verifyLocalAttestation, type LocalApproval } from './approval-gate.ts';
-import { amendable, CERT_DOCS_SHOWN, CHAT_TEXT_MAX, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, isSoleProprietor, parseKrw, splitOf, won, type CertCode, type CertDocDef, type CertPickKey } from '@sax/chat-core';
+import { amendable, mdText, type AmendSource, CERT_DOCS_SHOWN, CHAT_TEXT_MAX, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, isSoleProprietor, parseKrw, splitOf, won, type CertCode, type CertDocDef, type CertPickKey } from '@sax/chat-core';
 import { normalizeForRedaction, numericSpans } from '@sax/redaction';
 import { certRows, keepIssuedOn, nextToRun, refreshEndKey, refreshEndOf, settleRefresh, type DocRefresh, type RefreshEnd } from './doc-refresh.ts';
 import { ACTIVE_RUN, addMonths, againCps, againDraft, againFor, boardIds, buildBoard, dismissSeen, groupAgain, issuedFromSales, lastMonthIssued, readSeen, stampSeen, type Board, type BoardItem, type BoardKind, type BoardSeen, type BoardSetup, type PartnerSale } from './board.ts';
@@ -1301,8 +1301,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       })
       .catch((e: Error) => log.event('main.phone_gate_offer_failed', { error: e.message.slice(0, 80) }));
     const offer = runs.batchOffer(runId);
-    const manyShown = !!offer && batchAllowed(req);
-    if (gr) runNotify('gate', runId, '승인이 필요해요', manyShown ? `세금계산서 ${offer.count}건, ${gr.counterparty.name} 외 ${offer.count - 1}건` : `세금계산서 ${gr.counterparty.name} ${won(gr.total)}`);
+    const manyShown = !!offer && batchAllowed(req, offer.lines);
+    if (gr) runNotify('gate', runId, '승인이 필요해요', manyShown ? (gr.amend ? `${gr.amend.view.title} ${offer.count}건` : `세금계산서 ${offer.count}건, ${gr.counterparty.name} 외 ${offer.count - 1}건`) : `세금계산서 ${gr.counterparty.name} ${won(gr.total)}`);
     void (async () => {
       const auth = gr?.cert?.portal === 'gov24' || (gr?.auth === SIGN_LABEL.cert && (await certMemory.has())) ? undefined : gr?.auth;
       if (runs.get(runId)?.status !== 'waiting') return;
@@ -1454,7 +1454,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       const all = runs.batchRuns(r.batch.id);
       if (runs.batchOpen(r.batch.id)) return;
       const done = all.filter((x) => x.status === 'done').length;
-      return runNotify('end', all[0]!.id, done === all.length ? `${all.length}건 모두 발급했어요` : `${all.length}건 중 ${done}건 발급했어요`, all.map((x) => `${x.counterparty.name} ${x.status === 'done' ? '발급' : x.status === 'draft' ? '남음' : '멈춤'}`).join(', '));
+      const did = r.amend ? '취소' : '발급';
+      return runNotify('end', all[0]!.id, done === all.length ? `${all.length}건 모두 ${did}했어요` : `${all.length}건 중 ${done}건 ${did}했어요`, all.map((x) => `${x.amend?.view.original ? mdText(x.amend.view.original.date) : x.counterparty.name} ${x.status === 'done' ? did : x.status === 'draft' ? '남음' : '멈춤'}`).join(', '));
     }
     if (r.rehearsal) return runNotify('end', r.id, '예행을 마쳤어요', '승인 직전까지 갔고 발급하지 않았어요');
     if (r.status === 'done') return runNotify('end', r.id, '발급했어요', `${what}${r.result?.approvalNo ? `, 승인번호 ${r.result.approvalNo}` : ''}`);
@@ -2175,16 +2176,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       createCert: (code, inputs) => runs.createCertDraft(code, inputs),
       certOffered: (code) => runs.certOffered(code),
       createAmend: async (req) => {
-        const issued = await agentReads.issued();
-        const row = issued.find((x) => x.approvalNo === req.original && amendable(x, issued));
-        const cp = row?.counterpartyId ? cps.find((c) => c.id === row.counterpartyId) : undefined;
-        if (!row || !cp || typeof row.supply !== 'number' || typeof row.tax !== 'number') return null;
-        const a = row.amend ?? null;
-        const src = {
-          approvalNo: req.original, issueDate: row.issueDate ?? row.date, issuedOn: row.date, counterpartyId: cp.id, counterpartName: cp.name, counterpartBizNo: cp.bizNo,
-          item: row.item ?? cp.item ?? '', supply: row.supply, tax: row.tax, adjusted: a?.adjusted ?? null, cancelled: a?.cancelled ?? false, replaced: a?.replaced ?? false, unconfirmed: a?.unconfirmed ?? false,
-        };
-        return runs.createAmendFrom(src, req.what, req.values);
+        const src = await amendSource(req.original);
+        return src && runs.createAmendFrom(src, req.what, req.values);
       },
       prepare: (id) => prepareNow(id),
       anyActive: () => runs.anyActive(),
@@ -2202,6 +2195,18 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       wake: (pairId, kind) => void phoneWaker.wake(pairId, kind),
     });
     return phoneIssue;
+  };
+  /** 승인번호로 고칠 계산서를 찾는다. 고칠 수 없는 장이면 null. */
+  const amendSource = async (approvalNo: string): Promise<AmendSource | null> => {
+    const issued = await agentReads.issued();
+    const row = issued.find((x) => x.approvalNo === approvalNo && amendable(x, issued));
+    const cp = row?.counterpartyId ? cps.find((c) => c.id === row.counterpartyId) : undefined;
+    if (!row || !cp || typeof row.supply !== 'number' || typeof row.tax !== 'number') return null;
+    const a = row.amend ?? null;
+    return {
+      approvalNo, issueDate: row.issueDate ?? row.date, issuedOn: row.date, counterpartyId: cp.id, counterpartName: cp.name, counterpartBizNo: cp.bizNo,
+      item: row.item ?? cp.item ?? '', supply: row.supply, tax: row.tax, adjusted: a?.adjusted ?? null, cancelled: a?.cancelled ?? false, replaced: a?.replaced ?? false, unconfirmed: a?.unconfirmed ?? false,
+    };
   };
   const wakeClient = opts.remote?.keys ? (opts.remote.cloud?.account ?? null) : null;
   const phoneWaker = new PhoneWaker({
@@ -3072,9 +3077,19 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       if (v === null || !Number.isSafeInteger(v)) return null;
       return runs.previewAmend(String(p.id), { field: p.field as 'supply' | 'tax' | 'total', value: v });
     },
+    'amend.open': async (p) => {
+      if (!amendReady()) throw new Error('amend_not_ready');
+      const src = await amendSource(String(p.approvalNo));
+      if (!src || src.cancelled || src.replaced) throw new Error('amend.not_amendable');
+      return runs.openAmend(src);
+    },
     'amend.update': (p) => {
       const id = String(p.id);
       if (typeof p.pick === 'number') return runs.updateAmend(id, { pick: p.pick });
+      if (typeof p.tick === 'number') return runs.updateAmend(id, { tick: p.tick });
+      if (typeof p.many === 'boolean') return runs.updateAmend(id, { many: p.many });
+      if (p.set === true) return runs.updateAmend(id, { set: true });
+      if (p.reopen === true) return runs.updateAmend(id, { reopen: true });
       if (typeof p.what === 'string') return runs.updateAmend(id, { what: p.what });
       if (p.repick === true) return runs.updateAmend(id, { repick: true });
       if (typeof p.field !== 'string') throw new Error('bad_params');

@@ -459,3 +459,13 @@ const understood = (line: string): boolean => {
 
 /** 말 전체를 알아들었는가("10원 줄여 줘", "금액 고쳐줘"). 목록에 없는 거래처나 다른 계산서를 부른 말은 아니다 */
 export const plainFix = (line: string): boolean => understood(line) && !(onlyAmount(line) && /번째|\d ?월|지난|이번 ?달/u.test(line));
+
+const MANY = /(?<![\d가-힣])(\d{1,2}|두|세|네|다섯|여섯|일곱|여덟|아홉|열) ?(?:개(?!월)|장|건)/u;
+const MANY_WORD = ['두', '세', '네', '다섯', '여섯', '일곱', '여덟', '아홉', '열'];
+/** 여러 장을 취소해 달라는 말이면 그 장 수, "모두"처럼 수가 없으면 0. 아니면 undefined. */
+export function saysMany(line: string): number | undefined {
+  if (!/취소/u.test(line)) return undefined;
+  const n = MANY.exec(line)?.[1];
+  if (n !== undefined) return /\d/.test(n) ? (Number(n) > 1 ? Number(n) : undefined) : MANY_WORD.indexOf(n) + 2;
+  return /(?:계산서|거|것)(?:들|를|을)? ?(?:모두|전부|싹|다(?= ?취소))/u.test(line) && !/(?:^|\s)(?:이|그|저|방금) ?(?:세금)?(?:계산서|거|것)/u.test(line) ? 0 : undefined;
+}

@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { domainToASCII } from 'node:url';
 import { APPROVAL_NO_RE } from '@sax/db';
-import { AMEND_LABEL, isAmendWhat, type AmendWhat } from '@sax/chat-core';
+import { AMEND_FULL_CANCEL, AMEND_LABEL, isAmendWhat, type AmendWhat } from '@sax/chat-core';
 import { cbor, LOCAL_APPROVAL_TTL_MS, LOCAL_ATTEST_CONTEXT, LOCAL_ATTEST_TTL_MS, type AttestRequest, type GateRequest, type LocalApproval, type LocalAttestation, type Presence } from '@sax/engine/gate';
 
 
@@ -74,9 +74,15 @@ export interface BatchLine {
   supply: number;
   tax: number;
   total: number;
+  /** 취소할 당초분의 승인번호. 새 발급이면 없다 */
+  cancels?: string;
 }
 
-export const batchAllowed = (req: Pick<GateRequest, 'fields'>): boolean => !amendOf(req) && !req.fields.some((x) => x.fieldKey.startsWith('$dup.'));
+/** 이 승인 요청과 나머지 줄을 한 번에 승인할 수 있는가. 취소는 취소끼리만이다(ADR-059). */
+export const batchAllowed = (req: Pick<GateRequest, 'fields'>, rest: readonly BatchLine[]): boolean => {
+  const amend = amendOf(req);
+  return (!amend || AMEND_FULL_CANCEL.has(amend.what)) && rest.every((x) => !!x.cancels === !!amend) && !req.fields.some((x) => x.fieldKey.startsWith('$dup.'));
+};
 
 export function batchSummary(first: SummaryLine[], req: Pick<GateRequest, 'fields'>, rest: readonly BatchLine[]): SummaryLine[] {
   const f = new Map<string, string>(req.fields.map((x) => [x.fieldKey, x.value]));
@@ -85,11 +91,13 @@ export function batchSummary(first: SummaryLine[], req: Pick<GateRequest, 'field
     ...first.map((l) =>
       l.amount
         ? { ...l, pieces: amounts(sum('totalAmount', 'total'), sum('supplyAmount', 'supply'), sum('taxAmount', 'tax')) }
-        : l.label === '거래처'
+        : l.label === '원래 계산서'
+          ? { ...l, label: '1번째', pieces: [...l.pieces, { text: `, ${won(f.get('totalAmount')!)}` }] }
+        : l.label === '거래처' && !f.has('$amend.what')
           ? { ...l, label: '1번째', pieces: [...l.pieces, { text: `, ${won(f.get('totalAmount')!)}` }] }
           : l,
     ),
-    ...rest.map((x, i) => ({ label: `${i + 2}번째`, pieces: [{ text: x.name, shrink: true }, { text: `, ${won(String(x.total))}` }] })),
+    ...rest.map((x, i) => ({ label: `${i + 2}번째`, pieces: [x.cancels ? { text: x.cancels } : { text: x.name, shrink: true }, { text: `, ${won(String(x.total))}` }] })),
   ];
 }
 
@@ -268,7 +276,7 @@ export const BAR_MESSAGES = {
   cursor: '마우스 커서가 보이게 한 뒤 눌러 주세요',
 } as const;
 export const ACTION_TEXT = '승인하고 발급';
-export const batchActionText = (n: number) => `${n}건 차례로 승인하고 발급`;
+export const batchActionText = (n: number, cancel = false) => `${n}건 차례로 승인하고 ${cancel ? '취소' : '발급'}`;
 export const ACTION_TEXT_DUP = '같은 건 기록을 확인했고 발급';
 export const IRREVERSIBLE_TEXT = '승인하면 바로 발급되고 메일로 가요. 되돌릴 수 없어요.';
 export const IRREVERSIBLE_TEXT_NO_MAIL = '승인하면 바로 발급돼요. 메일은 보내지 않아요. 되돌릴 수 없어요.';

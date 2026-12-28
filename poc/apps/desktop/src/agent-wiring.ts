@@ -37,9 +37,9 @@ export interface AgentRuns {
   discardDraft(id: string): RunView;
   /** 카드의 [중지]와 같다. 승인 전이면 홈택스에 아무것도 내지 않고 멈춘다. */
   stop?(id: string): Promise<RunView>;
-  createAmend?(originals: readonly AmendSource[], said: AmendSaid): RunView;
+  createAmend?(originals: readonly AmendSource[], said: AmendSaid, named?: readonly string[]): RunView;
   vatDefault?(): Vat;
-  sayAmend?(originals: readonly AmendSource[], said: AmendSaid): RunView | null;
+  sayAmend?(originals: readonly AmendSource[], said: AmendSaid, named?: readonly string[]): RunView | null;
   sayAmendCard?(id: string, said: AmendSaid): RunView;
   createCertDraft?(code: CertCode, inputs: Record<string, string>): RunView;
   certOffered?(code: CertCode): boolean;
@@ -306,10 +306,10 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
         await w.runs.stop(runId);
       },
       ...(w.runs.createAmend ? {
-        amend: (originals, said) => {
+        amend: (originals, said, named) => {
           if (w.setupMissing()) return { setup: true as const };
-          const open = w.runs.sayAmend?.(originals, said);
-          return open ? { runId: open.id, open: true as const } : { runId: w.runs.createAmend!(originals, said).id };
+          const open = w.runs.sayAmend?.(originals, said, named);
+          return open ? { runId: open.id, open: true as const } : { runId: w.runs.createAmend!(originals, said, named).id };
         },
         ...(w.runs.sayAmendCard ? {
           openAmends: () => w.runs.list().filter((r) => r.amend && r.status === 'draft').map((r) => ({ runId: r.id, counterpartyId: r.counterparty.id })),

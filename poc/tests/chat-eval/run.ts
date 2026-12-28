@@ -391,7 +391,7 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
       for (const d of drafts) if (d.status === 'preparing') d.status = 'done';
     }
     if (t.restart) chat = boot();
-    if (t.pickReason) for (const [runId, x] of amendCards) amendCards.set(runId, amendCardUpdate(x, { what: t.pickReason }));
+    if (t.pickReason) for (const [runId, x] of amendCards) amendCards.set(runId, amendCardUpdate(amendCardUpdate(x, { pick: 0 }), { what: t.pickReason }));
     logs.push(await runTurn(t));
   }
   return logs;

@@ -12,7 +12,7 @@ import { cleanRemark } from '@sax/db';
 import type { IssueCheckState } from './issue-check.ts';
 import type { ResumeCert, ResumeItem, UnsureRun } from './run-resume.ts';
 import type { DraftExtraValues } from './agent-chat.ts';
-import { amendCardNew, amendCardPlan, amendCardSay, amendCardToday, amendCardUpdate, amendCardWith, type AmendCard, type AmendValues, type AmendView, type AmendWhat, amendCardOriginal as amendOriginal, amendKey, type AmendPatch, type AmendSaid, type AmendSource } from '@sax/chat-core';
+import { AMEND_FULL_CANCEL, amendCardMany, amendCardNew, amendCardOf, amendStart, amendCardPlan, amendCardSay, amendCardToday, amendCardUpdate, amendCardWith, type AmendCard, type AmendValues, type AmendView, type AmendWhat, amendCardOriginal as amendOriginal, amendKey, type AmendPatch, type AmendSaid, type AmendSource } from '@sax/chat-core';
 import type { CrashSink } from './crash-host.ts';
 
 
@@ -470,8 +470,10 @@ const TRANSIENT_END = /^(step\.(timeout|selector_miss|target_not_found|port_erro
 export const AUTO_RETRY_NOTE = '화면이 늦어 한 번 더 하고 있어요';
 const WAKE_RESUMED_NOTE = 'PC가 잠들었다 깨어나 다시 시작했어요';
 const WAKE_RESUME_MS = 5 * 60_000;
-const draftKey = (r: RunView) => JSON.stringify([r.counterparty.bizNo, String(r.supply), String(r.tax), String(r.total), r.item, r.email.value, r.writeDate]);
-const gateKey = (f: Map<string, string>) => JSON.stringify([f.get('counterpartBizNo'), f.get('supplyAmount'), f.get('taxAmount'), f.get('totalAmount'), f.get('itemName'), f.get('counterpartEmail') ?? '', f.get('issueDate')]);
+/** 한 묶음으로 승인할 수 있는 종류. 취소는 거래처와 사유가 같은 전부 취소끼리만이고, 새 발급과 섞지 않는다(ADR-059). 금액을 고치는 수정은 묶지 않는다. */
+const batchKind = (r: RunView): string | null => (!r.amend ? 'issue' : r.amend.pick !== null && r.amend.what && AMEND_FULL_CANCEL.has(r.amend.what) ? `${r.amend.what} ${r.counterparty.bizNo}` : null);
+const draftKey = (r: RunView) => JSON.stringify([r.amend ? [r.amend.what, amendOriginal(r.amend)?.approvalNo] : null, r.counterparty.bizNo, String(r.supply), String(r.tax), String(r.total), r.item, r.email.value, r.writeDate]);
+const gateKey = (f: Map<string, string>) => JSON.stringify([f.has('$amend.what') || f.has('$amend.original') ? [f.get('$amend.what'), f.get('$amend.original')] : null, f.get('counterpartBizNo'), f.get('supplyAmount'), f.get('taxAmount'), f.get('totalAmount'), f.get('itemName'), f.get('counterpartEmail') ?? '', f.get('issueDate')]);
 
 export class ShellRuns extends EventEmitter implements Drafts {
   private readonly runs = new Map<string, RunView>();
@@ -629,8 +631,11 @@ export class ShellRuns extends EventEmitter implements Drafts {
   }
 
   /** 수정세금계산서 카드를 만든다(ADR-058). 사유는 사장님이 카드에서 고른다. 고르기 전에는 금액이 0이다. */
-  createAmend(originals: readonly AmendSource[], said: AmendSaid): RunView {
-    const card = amendCardNew(originals, said, dayOffset(0));
+  createAmend(originals: readonly AmendSource[], said: AmendSaid, named?: readonly string[]): RunView {
+    return this.amendDraft(amendCardNew(originals, said, dayOffset(0), named));
+  }
+
+  private amendDraft(card: AmendCard): RunView {
     const first = card.originals[0]!;
     const cp = this.src.counterparties().find((c) => c.id === first.counterpartyId);
     const run: RunView = {
@@ -667,23 +672,35 @@ export class ShellRuns extends EventEmitter implements Drafts {
 
   /** 폰이 고른 수정(ADR-058 결정 8): 당초분 하나와 사유, 고친 뒤 값으로 카드를 만든다. */
   createAmendFrom(src: AmendSource, what: AmendWhat, values: AmendValues): RunView {
-    const r = this.createAmend([src], {});
-    r.amend = amendCardWith(r.amend!, what, values, dayOffset(0));
+    return this.amendDraft(amendCardWith(amendCardOf(src, dayOffset(0)), what, values));
+  }
+
+  /** 문서함의 [고치기]: 그 계산서로 정해진 카드. 같은 계산서로 정한 카드가 열려 있으면 그 카드다. */
+  openAmend(src: AmendSource): RunView {
+    const open = [...this.runs.values()].find((x) => x.status === 'draft' && x.amend && amendOriginal(x.amend)?.approvalNo === src.approvalNo);
+    return open ?? this.amendDraft(amendCardOf(src, dayOffset(0)));
+  }
+
+  /** 여러 장으로 정한 취소 카드를 장마다 한 건으로 나눠 묶는다. 이 카드가 첫 건이 된다. */
+  private splitAmend(r: RunView): void {
+    const c = r.amend!;
+    const cards = amendCardMany(c).map((o) => amendCardWith(amendCardOf(o, c.today), c.what!, amendStart(o, c.what!, c.today, { issueDate: c.values!.issueDate })));
+    r.amend = cards[0]!;
     this.syncAmend(r);
-    return r;
+    this.makeBatch([r.id, ...cards.slice(1).map((x) => this.amendDraft(x).id)]);
   }
 
   /** 같은 계산서를 고칠 카드가 이미 열려 있으면 새로 말한 값만 더해 그 카드를 돌려준다. 없으면 null. */
-  sayAmend(originals: readonly AmendSource[], said: AmendSaid): RunView | null {
+  sayAmend(originals: readonly AmendSource[], said: AmendSaid, named?: readonly string[]): RunView | null {
     const want = amendKey(amendCardNew(originals, said, dayOffset(0)));
     const r = [...this.runs.values()].find((x) => x.status === 'draft' && x.amend && amendKey(x.amend) === want);
-    return r ? this.sayAmendCard(r.id, said) : null;
+    return r ? this.sayAmendCard(r.id, said, named) : null;
   }
 
-  sayAmendCard(id: string, said: AmendSaid): RunView {
+  sayAmendCard(id: string, said: AmendSaid, named?: readonly string[]): RunView {
     const r = this.mustDraft(id);
     if (!r.amend) throw new Error('not_draft');
-    r.amend = amendCardSay(r.amend, said, dayOffset(0));
+    r.amend = amendCardSay(r.amend, said, dayOffset(0), named);
     this.syncAmend(r);
     this.emit('update', r);
     return r;
@@ -983,7 +1000,8 @@ export class ShellRuns extends EventEmitter implements Drafts {
   makeBatch(ids: string[]): string | null {
     const rs = ids
       .map((id) => this.runs.get(id))
-      .filter((r): r is RunView => !!r && r.status === 'draft' && !r.batch && !r.rehearsal && !r.cert && !r.amend)
+      .filter((r): r is RunView => !!r && r.status === 'draft' && !r.batch && !r.rehearsal && !r.cert)
+      .filter((r, _, [first]) => batchKind(r) !== null && batchKind(r) === batchKind(first!))
       .slice(0, BATCH_MAX);
     if (rs.length < 2) return null;
     const id = `batch-${randomUUID().slice(0, 8)}`;
@@ -1035,8 +1053,9 @@ export class ShellRuns extends EventEmitter implements Drafts {
     const b = this.batchFor(runId);
     if (!b || b.approval || b.halted) return null;
     const rest = this.batchQueued(b, runId);
-    if (!rest.length) return null;
-    return { batchId: b.id, count: rest.length + 1, lines: rest.map((x) => ({ name: x.counterparty.name, supply: x.supply, tax: x.tax, total: x.total })), keys: new Map(rest.map((x) => [x.id, draftKey(x)])) };
+    const kind = batchKind(this.runs.get(runId)!);
+    if (!rest.length || kind === null || rest.some((x) => batchKind(x) !== kind)) return null;
+    return { batchId: b.id, count: rest.length + 1, lines: rest.map((x) => ({ name: x.counterparty.name, supply: x.supply, tax: x.tax, total: x.total, ...(x.amend ? { cancels: amendOriginal(x.amend)!.approvalNo } : {}) })), keys: new Map(rest.map((x) => [x.id, draftKey(x)])) };
   }
 
   batchApproved(runId: string, offer: BatchOffer): boolean {
@@ -1226,7 +1245,8 @@ export class ShellRuns extends EventEmitter implements Drafts {
   startable(id: string): RunView {
     const r = this.mustDraft(id);
     if (!r.cert) this.dateToday(r);
-    if (r.amend && !amendCardPlan(r.amend)?.ready) throw new Error('amend.not_ready');
+    if (r.amend && !r.amend.view.ready) throw new Error('amend.not_ready');
+    if (r.amend?.set) this.splitAmend(r);
     if (!r.cert && !r.amend) {
       const error = invoiceDraftError(r);
       if (error) throw new Error(error);
@@ -1391,10 +1411,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
   }
 
   private amendAgain(card: AmendCard): RunView {
-    const d = this.createAmend(card.originals, card.said);
-    d.amend = amendCardToday({ ...card }, dayOffset(0));
-    this.syncAmend(d);
-    return d;
+    return this.amendDraft(amendCardToday(card, dayOffset(0)));
   }
 
   private latest(id: string): RunView | undefined {

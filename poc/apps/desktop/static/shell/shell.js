@@ -31,6 +31,7 @@ const state = {
   webOn: false,
   runTabClosed: null,
   dockOpen: false,
+  amendAll: new Set(),
   stepsOpen: new Set(),
   boot: null,
   today: kstToday(),
@@ -236,6 +237,9 @@ const AMEND_ERR = {
   bad_bizno: '거래처 번호 10자리를 확인해 주세요.',
   item_required: '품목을 적어 주세요.',
   not_draft: '이미 진행 중인 카드예요.',
+  too_many: '한 번에 10건까지 취소할 수 있어요.',
+  'amend.not_amendable': '이 계산서는 고칠 수 없어요.',
+  amend_not_ready: '아직 고칠 수 없어요. 앱이 홈택스 작업 정보를 받으면 바로 쓸 수 있어요.',
 };
 let amendPreviewSeq = 0;
 /** 금액 칸을 치는 동안: 저장하지 않고 계산만 받아 다른 금액 칸의 글자만 바꾼다(카드를 다시 그리지 않아 입력 칸이 그대로다). */
@@ -336,6 +340,14 @@ const act = {
     }
   },
   amendPick: (id, pick) => amendCall({ id, pick }),
+  amendTick: (id, tick) => amendCall({ id, tick }),
+  amendMany: (id, many) => amendCall({ id, many }),
+  amendSet: (id) => amendCall({ id, set: true }),
+  amendReopen: (id) => amendCall({ id, reopen: true }),
+  amendMore: (id) => {
+    state.amendAll.add(id);
+    renderRun(state.runs.get(id));
+  },
   amendPreview: (id, field, value) => void amendPreview(id, field, value),
   amendWhat: (id, what) => amendCall({ id, what }),
   amendRepick: (id) => amendCall({ id, repick: true }),
@@ -1696,7 +1708,7 @@ function putCard(old, el, run, wasNear) {
 
 function renderRun(run) {
   const wasNear = nearEnd();
-  const cardAct = { ...act, amendEdit: state.amendEdit, editing: state.editing, editingFields: state.editingFields, editingFocus: state.editingFocus, draftErr: state.draftErr, editingCp: state.editingCp, counterparties: state.cps, stepsOpen: state.stepsOpen, toggleSteps: (id, open) => (open ? state.stepsOpen.add(id) : state.stepsOpen.delete(id)) };
+  const cardAct = { ...act, amendAll: state.amendAll, amendEdit: state.amendEdit, editing: state.editing, editingFields: state.editingFields, editingFocus: state.editingFocus, draftErr: state.draftErr, editingCp: state.editingCp, counterparties: state.cps, stepsOpen: state.stepsOpen, toggleSteps: (id, open) => (open ? state.stepsOpen.add(id) : state.stepsOpen.delete(id)) };
   if (run.batch) {
     const mates = [...state.runs.values()].filter((x) => x.batch?.id === run.batch.id && x.id !== run.id);
     const all = [...mates, run].sort((a, b) => a.batch.index - b.batch.index);
@@ -2304,6 +2316,18 @@ function docPreview(d) {
   return h('div', { class: 'doc-pv-wait', 'data-doc-preview-wait': d.id });
 }
 
+/** 고칠 수 있는 장인가(chat-core amendable과 같은 뜻): 취소분, 금액만 바꾼 장, 이미 취소하거나 고친 장은 아니다. */
+const fixable = (x) => !!x?.approvalNo && x.total > 0 && x.amend !== '취소됨' && x.amend !== '고침' && (!x.amendOf || (state.issued ?? []).some((o) => o.approvalNo === x.amendOf && o.amend === '고침'));
+async function amendOpen(approvalNo) {
+  try {
+    const run = await call('amend.open', { approvalNo });
+    if (state.view !== 'chat') go('chat');
+    putRun(run);
+  } catch (e) {
+    toast(human(e, AMEND_ERR));
+  }
+}
+
 function docDetail(e) {
   const d = e.doc;
   const x = e.issued;
@@ -2328,7 +2352,7 @@ function docDetail(e) {
         ];
   let acts;
   if (e.kind === 'tax' && x?.kind === 'unsure') acts = [btn(state.docChecking ? '확인하는 중' : '지금 확인', () => void checkUnsure(x), 'sx-btn-primary', { 'data-act': 'doc-check', disabled: state.docChecking ? true : null })];
-  else if (e.kind === 'tax') acts = [...files, x ? btn('고치기', () => sendPrompt(`${x.who ?? ''} 세금계산서 고쳐 줘`), '', { 'data-act': 'doc-amend' }) : null];
+  else if (e.kind === 'tax') acts = [...files, fixable(x) ? btn('고치기', () => void amendOpen(x.approvalNo), '', { 'data-act': 'doc-amend' }) : null];
   else if (e.kind === 'cert' && (longAgo(e) || refreshLate(rf) || !canOpen(d))) acts = [btn('다시 발급', again, 'sx-btn-primary', { 'data-act': 'doc-again' }), ...files.map((b) => (b.classList.remove('sx-btn-primary'), b))];
   else if (e.kind === 'cert') acts = [...files, btn('다시 발급', again, '', { 'data-act': 'doc-again' })];
   else acts = files;

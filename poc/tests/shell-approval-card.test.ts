@@ -18,6 +18,7 @@ import {
   STOP_KEYS,
   summarize,
   type SummaryLine,
+  overflowLine,
 } from '../apps/desktop/src/approval-gate.ts';
 import { SHELL_METHODS, USER_ACTION_METHODS } from '../apps/desktop/src/ipc.ts';
 import { barBounds, browserPanelWidth, SHELL, WINDOW_MIN, windowMinimum } from '../apps/desktop/src/shell-layout.ts';
@@ -164,12 +165,27 @@ describe('음성 ②: 렌더러는 승인 카드를 흉내 내거나 겹쳐 승�
 
   it('여러 건을 한 번에 승인하는 카드의 합계는 모든 건을 더한 금액이고, 첫 건의 금액은 제 줄에 보인다', () => {
     const req = { fields: Object.entries({ counterpartName: 'A상사', counterpartBizNo: '2148651233', totalAmount: '110000', supplyAmount: '100000', taxAmount: '10000', itemName: '용역', issueDate: '2026-11-06' }).map(([fieldKey, value]) => ({ fieldKey, value })) as GateField[] };
-    const lines = batchSummary(summarize(req, '2026-11-06') as SummaryLine[], req, [{ name: 'B상사', supply: 200_000, tax: 20_000, total: 220_000 }, { name: 'C상사', supply: 5_000, tax: 500, total: 5_500 }]);
+    const rest = [{ name: 'B상사', supply: 200_000, tax: 20_000, total: 220_000 }, { name: 'C상사', supply: 5_000, tax: 500, total: 5_500 }];
+    const lines = batchSummary(summarize(req, '2026-11-06') as SummaryLine[], req, rest);
     const shown = lines.map((l) => `${l.label} ${l.pieces.map((p) => p.text).join(' ')}`);
     assert.equal(shown[0], '합계 335,500원 공급가액 305,000원 + 부가세 30,500원');
     assert.deepEqual(shown.filter((l) => l.includes('번째')), ['1번째 A상사 , 214-86-51233 , 110,000원', '2번째 B상사 , 220,000원', '3번째 C상사 , 5,500원']);
-    assert.equal(batchAllowed(req), true);
-    assert.equal(batchAllowed({ fields: [...req.fields, { fieldKey: '$dup.businessKey', value: 'committed' } as GateField] }), false, '이미 발급한 건이 섞이면 한 건씩 승인한다');
+    assert.equal(batchAllowed(req, rest), true);
+    assert.equal(batchAllowed({ fields: [...req.fields, { fieldKey: '$dup.businessKey', value: 'committed' } as GateField] }, rest), false, '이미 발급한 건이 섞이면 한 건씩 승인한다');
+  });
+
+  it('여러 장 취소를 한 번에 승인하는 카드는 줄마다 당초 승인번호와 음수 금액을 보인다. 새 발급이나 금액 고치기와는 묶지 않는다', () => {
+    const no = (n: number) => `20261228-10261228-8009600${n}`;
+    const req = (what: string) => ({ fields: Object.entries({ counterpartName: 'A상사', counterpartBizNo: '2148651233', totalAmount: '-110', supplyAmount: '-100', taxAmount: '-10', itemName: '용역', issueDate: '2026-12-28', '$amend.what': what, '$amend.original': no(1) }).map(([fieldKey, value]) => ({ fieldKey, value })) as GateField[] });
+    const rest = [{ name: 'A상사', supply: -90, tax: -9, total: -99, cancels: no(2) }];
+    const lines = batchSummary(summarize(req('deal_cancelled'), '2026-12-28') as SummaryLine[], req('deal_cancelled'), rest);
+    const shown = lines.map((l) => `${l.label} ${l.pieces.map((p) => p.text).join('')}`);
+    assert.equal(shown[0], '합계 −209원공급가액 −190원 + 부가세 −19원');
+    assert.deepEqual(shown.filter((l) => l.includes('번째')), [`1번째 ${no(1)}, −110원`, `2번째 ${no(2)}, −99원`]);
+    assert.equal(overflowLine(lines, 600), null);
+    assert.equal(batchAllowed(req('deal_cancelled'), rest), true);
+    assert.equal(batchAllowed(req('deal_cancelled'), [{ ...rest[0]!, cancels: undefined }]), false);
+    for (const what of ['wrong_entry', 'amount_changed', 'returned']) assert.equal(batchAllowed(req(what), rest), false, what);
   });
 
   it('렌더러의 대화 카드는 승인 대기 중 제목 한 줄(서류·거래처·합계): 되읽은 값 전체·승인 버튼을 그리지 않는다', () => {
