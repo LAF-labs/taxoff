@@ -13,9 +13,9 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 15
     env:
-      INSTALLER_RUN: '52204767618'
+      INSTALLER_RUN: '52216984892'
       INSTALLER_NAME: windows-installer-0.1.58
-      WANT_COMMIT: 7005e743632105defbecbf4e079ed1f70bf535ac
+      WANT_COMMIT: 6ed94d77ff37af39d1d60dc1f8fc3d788b66d748
       WANT_VERSION: 0.1.58
     defaults:
       run:
@@ -123,4 +123,4 @@ jobs:
         with:
           name: tmp-win-open-shots
           path: shots/*.png
-          retention-days: 1
+          retention-days: 3
