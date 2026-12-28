@@ -127,19 +127,28 @@ describe('앞 건이 도는 동안 부탁한 건', () => {
     assert.deepEqual([seen(b), host.started(), log.filter((x) => /failed/.test(x))], [[['preparing', null]], [a, again.id, b], []]);
   });
 
-  it('기다리는 건을 고쳐 다시 부탁하면 고친 값이 그 자리에 서고, 고치기 전 건은 스스로 시작하지 않는다', async () => {
+  it('기다리는 건과 같은 거래처에 다른 계산서를 더 부탁하면 둘 다 부탁한 순서대로 시작한다', async () => {
+    const { host, ask, end, seen } = wired();
+    const a = await ask('A상사에 10만원 세금계산서');
+    const b = await ask('B상사에 20만원 세금계산서');
+    const b2 = await ask('B상사에 50만원 세금계산서');
+    assert.deepEqual(seen(b, b2), [['draft', QUEUED_NOTE], ['draft', QUEUED_NOTE]]);
+    await end(a, { status: 'success', approvalNo: APPROVAL });
+    await end(b, { status: 'success', approvalNo: APPROVAL });
+    assert.deepEqual([seen(b2), host.started()], [[['preparing', null]], [a, b, b2]]);
+  });
+
+  it('기다리는 건과 금액까지 같은 계산서를 비고만 달리 또 부탁하면 기다리던 건만 시작하고, 새 카드는 같은 건이라고 알린다', async () => {
     const { host, runs, queue, ask, end, seen } = wired();
     const a = await ask('A상사에 10만원 세금계산서');
     const b = await ask('B상사에 20만원 세금계산서');
-    const c = await ask('C상사에 30만원 세금계산서');
     const b2 = runs.createDraft(CPS[1]!, 200_000, null, null).id;
     runs.get(b2)!.remark = '12월분';
     assert.equal(queue.queueIfBusy(b2), true);
-    assert.deepEqual(seen(b, b2, c), [['draft', null], ['draft', QUEUED_NOTE], ['draft', QUEUED_NOTE]]);
+    assert.deepEqual(seen(b, b2), [['draft', QUEUED_NOTE], ['draft', SAME_NOTE]]);
     await end(a, { status: 'success', approvalNo: APPROVAL });
-    assert.deepEqual(seen(b, b2, c), [['draft', null], ['preparing', null], ['draft', QUEUED_NOTE]]);
-    await end(b2, { status: 'success', approvalNo: APPROVAL });
-    assert.deepEqual([seen(b, c), host.started()], [[['draft', null], ['preparing', null]], [a, b2, c]]);
+    await end(b, { status: 'success', approvalNo: APPROVAL });
+    assert.deepEqual([seen(b2), host.started()], [[['draft', null]], [a, b]]);
   });
 
   it('기다리던 건을 지우거나 취소하면 건너뛰고 다음 건을 시작한다', async () => {
