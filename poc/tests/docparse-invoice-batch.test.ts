@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { invoiceRoleOfHeader, parseAmountKo, parseInvoiceBatch, parseInvoiceDate, parseInvoiceText } from '@sax/docparse';
+import { invoiceRoleOfHeader, parseAmountKo, parseInvoiceBatch, parseInvoiceDate, parseInvoiceText, type InvoiceBatchOptions } from '@sax/docparse';
 import { encodeEucKr, writeXlsx, type FixtureCell } from '@sax/docparse/fixtures';
 import { readSheetBytes } from '@sax/docparse/sandbox';
 
@@ -299,12 +299,24 @@ describe('여러 건 발급 표 읽기(ADR-059)', () => {
     assert.equal(parseInvoiceText('가온\t6204\t5,320\n나래\t6205\t\n다온\t컵\t', { today: TODAY }).rows.length, 0, '품목 번호를 금액으로 읽지 않는다');
   });
 
+  it('칸에 적은 원 표시, 두 줄 머리글의 윗줄, 부가세 칸의 "별도"를 읽고, 거래처가 있는 줄은 비고가 "합계"여도 빼지 않는다', () => {
+    const read = (s: string, o: Partial<InvoiceBatchOptions> = {}) => parseInvoiceText(s, { today: TODAY, ...o }).rows.map((r) => `${r.name}/${r.lines[0]?.item ?? ''} ${r.supply}+${r.vat} ${r.issues.join()}`.trim()).join(' | ');
+    assert.equal(read('단위: 천원\n거래처\t공급가액\n가온\t₩1,000,000\n나래\tKRW 20,000\n다온\t30'), '가온/ 1000000+100000 | 나래/ 20000+2000 | 다온/ 30000+3000');
+    assert.equal(read('거래처\t품목\t금액(천원)\t\t\n\t\t공급가액\t세액\t합계\n가온\t컵\t1,000\t100\t1,100'), '가온/컵 1000000+100000');
+    assert.equal(read('거래처\t품목\t금액(VAT포함)\t\n\t\t금액\t비고\n가온\t컵\t110,000\t'), '가온/컵 100000+10000');
+    assert.equal(read('거래처\t품목\t금액\t부가세\n가온\t컵\t110,000\t별도\n나래\t컵\t110,000\t포함', { looseAmount: 'total' }), '가온/컵 110000+11000 | 나래/컵 100000+10000');
+    assert.equal(read('거래처\t품목\t금액\t비고\n가온\t\t100,000\t합계\n나래\t컵\t200,000\t\n\t\t300,000\t합계'), '가온/ 100000+10000 item_missing | 나래/컵 200000+20000');
+    assert.equal(read('거래처\t거래명세서 금액(VAT포함)\n가온\t110,000'), '가온/ 100000+10000');
+    assert.equal(read('가온\t컵\t김대리\t50,000\t70,000\n나래\t컵\t박대리\t20,000\t90,000', { mapping: { sheet: 'text', headerRow: -1, columns: { name: 0, supply: 4 } } }), '가온/ 70000+7000 item_missing | 나래/ 90000+9000 item_missing');
+  });
+
   it('제목 줄이 있는 탭 파일과 줄 끝이 \\r인 파일도 읽는다', async () => {
     const read = async (s: string) => parseInvoiceBatch(await readSheetBytes(new TextEncoder().encode(s)), { today: TODAY }).rows.map((r) => [r.name, r.supply]);
     const want = [['가람', 1_000_000], ['나래', 200_000]];
     assert.deepEqual(await read('11월, 발행분\n거래처\t공급가액\n가람\t1,000,000\n나래\t200,000'), want);
     assert.deepEqual(await read('거래처,공급가액\r가람,"1,000,000"\r나래,200000'), want);
     assert.deepEqual(await read('거래처,품목,공급가액\n가람,"a\tb\tc\td\te\tf",1000000\n나래,컵,200000'), want);
+    assert.deepEqual(await read('거래처,공급가액\n\t가람,\t1000000\n\t나래,\t200000'), want, '값 앞에 탭을 붙인 쉼표 파일');
   });
 
   it('경계값: 0원, 음수, 빈 칸, 공백만 있는 줄, 없는 날짜, 5000줄 상한', () => {

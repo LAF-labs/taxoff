@@ -30,14 +30,15 @@ export type BizStatusCode = '01' | '02' | '03' | '';
 
 export type BulkRead =
   | { kind: 'rows'; source: 'file' | 'text' | 'again'; rows: BulkRow[]; assumed: 'supply' | 'total' | null; status?: Record<string, BizStatusCode> }
-  /** 거래처나 금액 칸을 못 찾았다(결정 2). 앞 몇 줄을 보여 사람이 칸을 고른다. name은 이미 찾은 거래처 칸이다. */
-  | { kind: 'pick'; sheet: string; name: number | null; headers: string[]; sample: string[][] }
+  /** 거래처나 금액 칸을 못 찾았다(결정 2). 앞 몇 줄을 보여 사람이 칸을 고른다. party는 이미 찾은 거래처나 사업자번호 칸이다. */
+  | { kind: 'pick'; sheet: string; party: { role: 'name' | 'biz_no'; index: number } | null; headers: string[]; sample: string[][] }
   | { kind: 'none'; reason: 'header_not_found' | 'no_rows' | 'not_sheet' | 'too_big' };
 
 export function bulkRows(p: InvoiceBatchParse, source: 'file' | 'text', ask: boolean): BulkRead {
   if (p.warnings.includes('header_not_found')) {
-    const name = p.columns.find((c) => c.role === 'name')?.index ?? null;
-    if (ask && p.sheet && (source === 'file' || name !== null) && p.sample.some((r) => r.length >= 2)) return { kind: 'pick', sheet: p.sheet, name, headers: p.headers.slice(0, 40), sample: p.sample.map((r) => r.slice(0, 40)) };
+    const known = p.columns.find((c) => c.role === 'name') ?? p.columns.find((c) => c.role === 'biz_no');
+    const party = known ? { role: known.role as 'name' | 'biz_no', index: known.index } : null;
+    if (ask && p.sheet && (source === 'file' || party) && p.sample.some((r) => r.length >= 2)) return { kind: 'pick', sheet: p.sheet, party, headers: p.headers.slice(0, 40), sample: p.sample.map((r) => r.slice(0, 40)) };
     return { kind: 'none', reason: 'header_not_found' };
   }
   if (!p.rows.length) return { kind: 'none', reason: 'no_rows' };
