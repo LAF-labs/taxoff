@@ -112,6 +112,7 @@ export function makeBatch(rows, cps, today, id = `bulk-${Date.now()}`, status = 
 
 /** 칸 하나를 고친다. 이름을 거래처 목록에 하나뿐인 이름으로 고치면 그 거래처로 바꾸고, 아니면 파일의 번호를 그대로 둔다. 공급가액을 고치면 부가세가 따라 바뀐다(따로 고친 뒤에는 그대로). 확인할 것이 다 풀리면 체크가 저절로 켜진다. */
 export function editRow(batch, row, field, value, cps) {
+  if ((typeof value === 'string' ? value.trim() : value) === row[field]) return;
   for (const c of CLEARS[field] ?? []) row.fileIssues = row.fileIssues.filter((x) => x !== c);
   if (field === 'name') {
     row.name = String(value).trim();

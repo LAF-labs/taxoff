@@ -197,9 +197,10 @@ export function amendStart(o: AmendOriginal, what: AmendWhat, today: string, sai
 /**
  * 금액 세 칸은 서로 따라 바뀐다(캔버스 승인 2026-11-24): 공급가액을 고치면 부가세(10%, 원 미만 버림)와 합계가,
  * 부가세만 고치면 공급가액은 그대로 두고 합계만, 합계를 고치면 합계에 맞는 공급가액과 부가세가 바뀐다.
+ * 값이 그대로면 고친 것이 아니라 세 칸을 그대로 둔다(칸을 열었다가 나와도 저장이 온다).
  */
 export function amendEditAmount(v: AmendValues, field: 'supply' | 'tax' | 'total', value: number): AmendValues {
-  if (!intOk(value, 0)) return v;
+  if (!intOk(value, 0) || value === (field === 'total' ? v.supply + v.tax : v[field])) return v;
   if (field === 'supply') return { ...v, supply: value, tax: Math.floor(value / 10) };
   if (field === 'tax') return { ...v, tax: value };
   if (value === 0) return { ...v, supply: 0, tax: 0 };

@@ -45,6 +45,8 @@ describe('수정세금계산서 계산(ADR-058)', () => {
     const s = amendEditAmount(v, 'total', 3_300_000);
     assert.deepEqual([s.supply, s.tax], [3_000_000, 300_000]);
     assert.equal(amendEditAmount(v, 'total', -5), v, '음수는 받지 않는다');
+    const typed = amendEditAmount(amendEditAmount(v, 'supply', 99), 'tax', 10);
+    for (const [field, same] of [['supply', 99], ['tax', 10], ['total', 109]] as const) assert.deepEqual(amendEditAmount(typed, field, same), typed, `${field}: 그대로 두고 나온 칸은 다른 칸도 바꾸지 않는다`);
   });
 
   it('금액 바뀜: 고친 뒤 금액으로 차액 1장(음수), 바뀐 날은 오늘', () => {

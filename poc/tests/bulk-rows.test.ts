@@ -131,6 +131,16 @@ describe('여러 건 발급 경계값(ADR-059, ADR-063)', () => {
     }
   });
 
+  it('목록 화면: 값을 바꾸지 않고 나온 칸은 아무것도 바꾸지 않는다', () => {
+    const cps = [{ id: 'cp1', name: '거래처1', bizNo: BUYER, item: '용역' }];
+    const b = makeBatch([{ key: 'r1', line: 2, name: '거래처1', bizNo: BUYER, date: TODAY, item: '', supply: 90_909, vat: 9_091, taxable: true, fileIssues: ['amount_mismatch'] }], cps, TODAY, 'b1');
+    const before = structuredClone(b);
+    for (const f of ['supply', 'vat', 'name', 'item', 'date'] as const) editRow(b, b.rows[0], f, b.rows[0][f], cps);
+    assert.deepEqual(b, before);
+    editRow(b, b.rows[0], 'supply', 1_000, cps);
+    assert.deepEqual([b.rows[0].vat, b.rows[0].issues], [100, []]);
+  });
+
   it('목록 화면의 이름과 부가세 규칙은 대화와 같다', () => {
     const names = ['가나', '(주)가나', '㈜가나', '주식회사 가나', '가나 주식회사', '（주） 가나', '유한회사 가나', '(유)가나', '가나테크', '유한회사 가나테크', 'ABC', 'abc', '한빛 상사', '한빛상사', '(주)', ''];
     const cps = names.map((name) => ({ name }));

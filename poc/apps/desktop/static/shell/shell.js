@@ -415,7 +415,8 @@ const act = {
   },
   saveFields: async (id, item, email, remark) => {
     try {
-      putRun(await call('draft.update', { id, item: String(item), email: String(email), remark: String(remark ?? '') }));
+      const kept = String(item).trim() === state.runs.get(id)?.item;
+      putRun(await call('draft.update', { id, ...(kept ? {} : { item: String(item) }), email: String(email), remark: String(remark ?? '') }));
       state.editingFields = null;
       state.draftErr = null;
       renderRun(state.runs.get(id));
