@@ -469,6 +469,21 @@ describe('청약철회 환불·유료 기능 권리(체험 1달)', () => {
     assert.equal((await st(e, ref)).status, 'canceled');
   });
 
+  it('다시 청한 환불이 거절돼도 이미 돌려준 것이면 끝내고, 그것도 모르면 확인 중으로 둔다', async () => {
+    const { ref } = await subscribe(e, await login(e, 'crossed@example.com'));
+    const press = async () => (await e.svc.refundSubscription(await session(ref))).state;
+    const refused = { ok: false, uncertain: false, code: 'NOT_CANCELABLE_AMOUNT' } as const;
+    e.pg.nextRefund.push({ ok: false, uncertain: true, code: 'network' }, refused, refused);
+    assert.equal(await press(), 'refunding');
+    e.clock.advance(BILLING.refundLeaseMs);
+    e.pg.nextRefunded.push(false, null);
+    assert.equal(await press(), 'refunding');
+    e.clock.advance(BILLING.refundLeaseMs);
+    e.pg.nextRefunded.push(false, true);
+    assert.equal(await press(), 'refunded');
+    assert.equal(e.pg.refunds.length, 3);
+  });
+
   it('거절된 환불은 알려 주고, 처음 7일이 지나도 한 주 더 다시 청할 수 있다', async () => {
     const { ref } = await subscribe(e, await login(e, 'refused@example.com'));
     const press = async () => e.svc.refundSubscription(await session(ref));
@@ -484,7 +499,7 @@ describe('청약철회 환불·유료 기능 권리(체험 1달)', () => {
     await assert.rejects(press(), /account.refund_unavailable/);
   });
 
-  it('지난달 결제의 환불을 확인하는 동안에는 갱신을 청구하지 않는다. 먼저 나간 갱신이 됐으면 그 달은 쓸 수 있다', async () => {
+  it('마지막 결제의 환불을 확인하는 동안에만 갱신을 청구하지 않는다. 먼저 나간 갱신이 됐으면 그 달은 쓸 수 있다', async () => {
     const setup = async (email: string) => {
       const { ref } = await subscribe(e, await login(e, email));
       e.clock.t = (await st(e, ref)).renewAt! + 1;
@@ -510,6 +525,15 @@ describe('청약철회 환불·유료 기능 권리(체험 1달)', () => {
     e.pg.nextLookup.push({ state: 'paid', paymentKey: 'pay_next' });
     await e.svc.runCharges(Infinity);
     assert.deepEqual(await st(e, b.ref), { status: 'canceled', renewAt: addMonthKst(due) });
+
+    const c = await setup('older@example.com');
+    await e.svc.runCharges(Infinity);
+    e.pg.nextRefund.push({ ok: false, uncertain: true, code: 'network' });
+    await e.svc.refundPayment(c.orderId, { reason: '운영자 환불' });
+    const next = (await st(e, c.ref)).renewAt!;
+    e.clock.t = next + 1;
+    await e.svc.runCharges(Infinity);
+    assert.deepEqual(await st(e, c.ref), { status: 'active', renewAt: addMonthKst(next) });
   });
 
   it('체험 중 첫 구독: 오늘은 결제 없음, 체험 끝나는 날 첫 결제, 체험 중 해지하면 결제 없음', async () => {
@@ -661,6 +685,17 @@ describe('토스페이먼츠 어댑터(가짜 fetch)', () => {
       throw new Error('timeout');
     };
     assert.deepEqual(await toss().billing.charge(o), { ok: false, uncertain: true, code: 'network' });
+  });
+
+  it('까닭을 읽을 수 없는 답(끊긴 본문, HTML)은 청구도 환불도 거절이 아니라 결과 모름이다', async () => {
+    const charge = () => toss().billing.charge({ billingKey: 'bk_1', customerKey: 'cus_x', orderId: 'order-1', idempotencyKey: 'order-1-try', amountKrw: 19900, orderName: '구독' });
+    const refund = () => toss().billing.refund({ paymentKey: 'pay_1', amountKrw: 19900, reason: '시험', idempotencyKey: 'refund-1' });
+    for (const answer of [() => new Response(new ReadableStream({ start: (c) => c.error(new Error('cut')) })), () => new Response('<html></html>', { status: 403 })]) {
+      reply = answer;
+      for (const ask of [charge, refund]) assert.deepEqual(await ask(), { ok: false, uncertain: true, code: 'unknown' });
+    }
+    reply = () => Response.json({ code: 'NOT_CANCELABLE_AMOUNT' }, { status: 403 });
+    assert.deepEqual(await refund(), { ok: false, uncertain: false, code: 'NOT_CANCELABLE_AMOUNT' });
   });
 
   it('주문 조회: 된 결제, 거절되거나 취소된 결제, 없는 주문만 확실한 답이고, 나머지는 모른다고 한다', async () => {

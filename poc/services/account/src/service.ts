@@ -657,9 +657,9 @@ export class AccountService {
         [ref, now + BILLING.chargeLeaseMs, now],
       );
       if (lease !== 1) return null;
-      const s = (await q.one<{ account_id: string; status: string; renew_at: number; charge_attempts: number; billing_key_sealed: Buffer }>('SELECT account_id, status, renew_at, charge_attempts, billing_key_sealed FROM subscriptions WHERE pg_customer_ref = $1', [ref]))!;
+      const s = (await q.one<{ account_id: string; status: string; renew_at: number; charge_attempts: number; billing_key_sealed: Buffer; last_payment_key: string | null }>('SELECT account_id, status, renew_at, charge_attempts, billing_key_sealed, last_payment_key FROM subscriptions WHERE pg_customer_ref = $1', [ref]))!;
       if (await this.chargeOpen(q, s.account_id)) return null;
-      if (s.status !== 'pending' && (await q.one("SELECT 1 FROM payments WHERE account_id = $1 AND status = 'refunding' AND mode = $2", [s.account_id, b.mode]))) return null;
+      if (s.status !== 'pending' && (await q.one("SELECT 1 FROM payments WHERE payment_key = $1 AND status = 'refunding' AND mode = $2", [s.last_payment_key, b.mode]))) return null;
       const bk = openAead(this.d.billingKeySealKey!, bkAad(ref), Buffer.from(s.billing_key_sealed));
       const orderId = bk && `${ref.slice(4)}-${Number(s.renew_at).toString(36)}-${Number(s.charge_attempts)}-${createHash('sha256').update(bk).digest('base64url').slice(0, 8)}`;
       if (orderId) await this.recordPayment(q, orderId, s.account_id, b.mode, null, 'charging', now);
@@ -856,7 +856,7 @@ export class AccountService {
 
   /**
    * 결제 한 건을 한 번만 환불한다(ADR-102). 금액은 처음 청할 때 줄에 적고, 결과를 모르면 'refunding'으로 둔다. 그 뒤로는 이미 돌려줬는지 먼저 묻고,
-   * 아니면 앞에 청한 지 refundLeaseMs가 지났을 때만 다시 청한다. PG가 분명히 거절했을 때만 'paid'로 되돌린다. 마지막 결제면 구독도 끝낸다.
+   * 아니면 앞에 청한 지 refundLeaseMs가 지났을 때만 다시 청한다. PG가 분명히 거절했고 이미 돌려준 것도 아닐 때만 'paid'로 되돌린다. 마지막 결제면 구독도 끝낸다.
    */
   async refundPayment(orderId: string, o: { amountKrw?: number; reason: string; within?: (q: Sql, amountKrw: number) => Promise<void> }): Promise<{ amountKrw: number; state: 'refunded' | 'refunding' }> {
     const b = this.d.payments.billing;
@@ -889,9 +889,12 @@ export class AccountService {
     const r = done ? ({ ok: true } as const) : await b!.refund({ paymentKey: key, amountKrw, reason: o.reason, idempotencyKey: `refund-${key}`.slice(0, 280) + `-${at.toString(36)}` });
     if (!r.ok) {
       this.d.onEvent?.(`account.billing_refund_failed.${r.code}`);
-      if (r.uncertain) return { amountKrw, state: 'refunding' };
-      await this.db.run("UPDATE payments SET status = 'paid', refund_amount = NULL, refund_at = NULL, refund_tries = refund_tries + 1 WHERE order_id = $1 AND status = 'refunding' AND refund_at = $2", [orderId, at]);
-      return fail('account.refund_failed');
+      const back = r.uncertain ? null : await b!.refunded({ paymentKey: key, amountKrw });
+      if (back === null) return { amountKrw, state: 'refunding' };
+      if (!back) {
+        await this.db.run("UPDATE payments SET status = 'paid', refund_amount = NULL, refund_at = NULL, refund_tries = refund_tries + 1 WHERE order_id = $1 AND status = 'refunding' AND refund_at = $2", [orderId, at]);
+        return fail('account.refund_failed');
+      }
     }
     const now = this.now();
     await this.db.tx(async (q) => {
