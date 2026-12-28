@@ -91,10 +91,10 @@ export function createDevices(ctx) {
       try {
         s.list = (await ctx.call('devices.unlink', { deviceId: d.deviceId })).devices;
         s.confirm = null;
-        s.msg = { text: `${d.name || kindName(d)} 연결을 끊었어요.`, bad: false };
+        ctx.toast(`${d.name || kindName(d)} 연결을 끊었어요`, 'done');
       } catch (e) {
         s.confirm = null;
-        s.msg = { text: devicesErrText(code(e)), bad: true };
+        s.msg = devicesErrText(code(e));
       }
     });
 
@@ -104,10 +104,10 @@ export function createDevices(ctx) {
       try {
         s.list = (await ctx.call('devices.px', { deviceId: d.deviceId, on })).devices;
         s.pxConfirm = null;
-        s.msg = { text: on ? `${name}에서 발급을 승인할 수 있어요.` : `${name}의 발급 승인을 껐어요.`, bad: false };
+        ctx.toast(on ? `${name}에서 발급을 승인할 수 있어요` : `${name}의 발급 승인을 껐어요`, 'done');
       } catch (e) {
         s.pxConfirm = null;
-        s.msg = { text: devicesErrText(code(e)), bad: true };
+        s.msg = devicesErrText(code(e));
       }
     });
 
@@ -119,7 +119,7 @@ export function createDevices(ctx) {
         s.confirm = null;
       } catch (e) {
         s.confirm = null;
-        s.msg = { text: devicesErrText(code(e)), bad: true };
+        s.msg = devicesErrText(code(e));
       }
     });
 
@@ -198,7 +198,7 @@ export function createDevices(ctx) {
   function view() {
     if (!ctx.signedIn()) return [];
     if (Object.hasOwn(RELOGIN, s.err ?? '')) return [goneCard(RELOGIN[s.err])];
-    const msg = s.msg ? h('p', { class: s.msg.bad ? 'sx-note is-attention' : 'sx-body-sm', role: s.msg.bad ? 'alert' : 'status', 'data-device-msg': '' }, s.msg.text) : null;
+    const msg = s.msg ? h('p', { class: 'sx-note is-attention', role: 'alert', 'data-device-msg': '' }, s.msg) : null;
     if (!s.list)
       return [
         h(

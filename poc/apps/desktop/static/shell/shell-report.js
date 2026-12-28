@@ -155,7 +155,7 @@ const amountText = (l) => (l.amount === null ? '확인 못 함' : won(l.amount))
 const monthOf = (d) => (d.month > d.today.slice(0, 7) ? d.today.slice(0, 7) : d.month);
 
 export function createReportScreen({ call, toast, rerender, errText, goBank, connectBank, goChat, fixSetup, setupTodo }) {
-  const s = { month: null, months: 1, data: null, busy: false, failed: false, side: { partners: 'sale', items: 'sale' }, compare: false, saved: null, saving: false, syncing: false, sync: null, cert: null, certCancelled: false, needPassword: false, simpleAuth: false, modal: null, seq: 0, auth: { draft: simpleDraft(), form: false, busy: false, cancelled: false, key: '', node: null, timer: 0 } };
+  const s = { month: null, months: 1, data: null, busy: false, failed: false, side: { partners: 'sale', items: 'sale' }, compare: false, saving: false, syncing: false, sync: null, cert: null, certCancelled: false, needPassword: false, simpleAuth: false, modal: null, seq: 0, auth: { draft: simpleDraft(), form: false, busy: false, cancelled: false, key: '', node: null, timer: 0 } };
 
   async function loadSync() {
     const r = await call('bank.reportSyncState', {}).catch(() => null);
@@ -202,7 +202,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
   }
 
   const pick = (patch) => {
-    Object.assign(s, patch, { saved: null });
+    Object.assign(s, patch);
     void load();
   };
 
@@ -211,7 +211,8 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
     s.saving = true;
     rerender();
     try {
-      s.saved = await call('bank.reportPdf', { month: monthOf(s.data), months: s.data.months });
+      const { again } = await call('bank.reportPdf', { month: monthOf(s.data), months: s.data.months });
+      toast(again ? '이미 저장한 PDF예요' : 'PDF로 저장했어요', 'done', [btn('열기', () => fileAct('open'), '', { 'data-act': 'report-open' }), btn('폴더에서 보기', () => fileAct('reveal'), 'sx-btn-quiet', { 'data-act': 'report-reveal' })]);
     } catch (e) {
       toast(ERR[errText(e)] ?? 'PDF로 저장하지 못했어요. 다시 눌러 주세요.');
     } finally {
@@ -490,7 +491,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
         'div',
         { class: 'rp-head-r' },
         h('div', { class: 'sx-seg', role: 'group', 'aria-label': '기간' }, ...WINDOWS.map(([n, label]) => h('button', { type: 'button', class: s.months === n ? 'is-on' : null, 'aria-pressed': String(s.months === n), 'data-months': String(n), onclick: () => s.months !== n && pick({ months: n }) }, label))),
-        d?.hometaxAt ? h('button', { type: 'button', class: 'sx-btn sx-btn-quiet bank-refresh', 'data-report-updated': '', 'aria-label': '지금 다시 받기', 'data-act': 'report-refresh', disabled: s.syncing || s.sync ? true : null, onclick: syncNow }, atText(d.hometaxAt), icon('refresh')) : null,
+        h('div', { class: 'rp-fetch' }, ...fetchSlot(d)),
         btn(s.saving ? '저장하는 중' : 'PDF로 저장', savePdf, '', { 'data-act': 'report-pdf', disabled: s.saving || !d ? true : null }),
       ),
     );
@@ -502,48 +503,22 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
 
   const notArrived = (d, kinds) => kinds.every((k) => d.arrivals?.find((x) => x.kind === k)?.expectedOn);
 
-  function syncNote(p) {
-    return h(
-      'div',
-      { class: 'sx-note rp-sync', role: 'status', 'data-note': 'report-sync' },
-      icon('refresh'),
-      h('div', { class: 'rp-sync-body' }, h('span', {}, SYNC_KIND[p.next?.kind] ? `${syncItem(p.next)} 받는 중` : '홈택스 자료 받는 중'), syncBar(p)),
-      btn('멈추기', stopSync, '', { 'data-act': 'report-stop' }),
-    );
-  }
-
   const PURCHASE_KINDS = ['purchase_invoice', 'cash_receipt_out', 'business_card'];
   const SALE_KINDS = ['sale_invoice', 'cash_receipt_in', 'card_sales'];
-  const andJoin = (xs) => xs.map((x, i) => (i < xs.length - 1 ? josa(x, '과') : x)).join(' ');
 
-  function notes(d) {
-    const missing = [
-      !known(d.sales.total) && !notArrived(d, SALE_KINDS) ? '매출' : null,
-      !hasPurchase(d) && !notArrived(d, PURCHASE_KINDS) ? '매입' : null,
-      known(d.sales.total) && !known(d.sales.cardSales) && !notArrived(d, ['card_sales']) ? '카드 매출' : null,
-    ].filter((x) => x && !s.sync);
-    const stale = s.sync ? null : d.notes.find((n) => n.kind === 'hometax_stale');
-    const gap = d.notes.find((n) => n.kind === 'account_gap');
-    const text = missing.length
-      ? `${josa(andJoin(missing), '은')} 홈택스에서 받으면 보여요`
-      : stale
-        ? stale.lastAt ? `홈택스 자료를 받은 지 ${stale.days}일 됐어요` : '홈택스 자료를 아직 받지 않았어요'
-        : null;
-    const out = s.sync ? [syncNote(s.sync)] : [];
-    if (text)
-      out.push(h('div', { class: 'sx-note is-attention', 'data-note': 'report-missing' }, icon('warn'), h('div', {}, text), btn('홈택스 자료 받기', syncNow, '', { 'data-act': 'report-sync', disabled: s.syncing ? true : null })));
-    if (!d.bank.hasAccounts) out.push(h('div', { class: 'sx-note is-attention', 'data-note': 'report-bank' }, icon('warn'), h('div', {}, '통장을 연결하면 들어오고 나간 돈이 보여요'), btn('계좌 연결', connectBank, '', { 'data-act': 'report-bank' })));
-    else if (gap) out.push(h('div', { class: 'sx-note is-attention', 'data-note': 'report-gap' }, icon('warn'), h('div', {}, `${gap.bank} ${gap.last4} 거래내역이 ${gap.until ? `${md(gap.until)}까지만 있어요` : gap.since ? `${md(gap.since)}부터 있어요` : '아직 없어요'}`), btn('계좌 보기', goBank, '', { 'data-act': 'report-bank' })));
-    if (s.saved)
-      out.push(
-        h(
-          'div',
-          { class: 'sx-note is-done', role: 'status', 'data-note': 'report-saved' },
-          h('span', { class: 'rp-done' }, icon('check'), 'PDF로 저장했어요'),
-          h('span', { class: 'rp-head-r' }, btn('폴더에서 보기', () => fileAct('reveal'), '', { 'data-act': 'report-reveal' }), btn('열기', () => fileAct('open'), '', { 'data-act': 'report-open' })),
-        ),
-      );
-    return out;
+  const needsFetch = (d) =>
+    (!known(d.sales.total) && !notArrived(d, SALE_KINDS)) ||
+    (!hasPurchase(d) && !notArrived(d, PURCHASE_KINDS)) ||
+    (known(d.sales.total) && !known(d.sales.cardSales) && !notArrived(d, ['card_sales'])) ||
+    d.notes.some((n) => n.kind === 'hometax_stale');
+
+  function fetchSlot(d) {
+    if (s.sync)
+      return [h('span', { class: 'rp-syncing', role: 'status' }, h('i', { class: 'pair-spin', 'aria-hidden': 'true' }), `받는 중 ${Math.round((s.sync.done / s.sync.total) * 100)}%`), btn('멈추기', stopSync, 'sx-btn-quiet', { 'data-act': 'report-stop' })];
+    if (!d) return [];
+    const disabled = s.syncing ? true : null;
+    if (needsFetch(d)) return [btn('홈택스 자료 받기', syncNow, '', { 'data-act': 'report-sync', disabled })];
+    return [h('button', { type: 'button', class: 'sx-btn sx-btn-quiet bank-refresh', 'data-report-updated': '', 'aria-label': '지금 다시 받기', 'data-act': 'report-refresh', disabled, onclick: syncNow }, atText(d.hometaxAt), icon('refresh'))];
   }
 
   const card = (title, ...body) => h('section', { class: 'sx-card rp-card' }, h('div', { class: 'sx-card-hd' }, h('h2', { class: 'sx-card-title' }, title)), ...body);
@@ -572,7 +547,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
 
   // 제목 옆 꺾은선은 없다(2026-11-28 대표: 아래 달마다 차트와 겹쳐 의미가 없다)
   const waitText = (d, kinds) => (notArrived(d, kinds) ? '내일부터 들어와요' : s.sync ? '홈택스에서 받는 중' : '홈택스에서 받으면 보여요');
-  const prevRow = (d, prev, comparable, cardless) => (prev.amount === null ? null : comparable === false && !prevWhole(prev) ? [prevName(d), '일부만 받았어요', { state: 'unknown' }] : [`${prevName(d)}${cardless ? ', 카드\u00a0빼고' : ''}`, amountText(prev), {}]);
+  const prevRow = (d, prev, comparable, cardless) => (prev.amount === null ? null : comparable === false && !prevWhole(prev) ? [prevNames(d).bare, '비교할 자료가 없어요', {}] : [`${prevName(d)}${cardless ? ', 카드\u00a0빼고' : ''}`, amountText(prev), {}]);
   const totalCard = (d, title, key, kinds) => {
     const { [key]: { total }, prev: { [key]: prev, comparable, cardless }, change } = d;
     return known(total)
@@ -643,7 +618,6 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
     const zero = Math.round((-low / (top - low)) * H);
     const px = (v) => (v ? Math.max(2, Math.round((Math.abs(v) / (top - low)) * H)) : 0);
     const at = (v) => (v < 0 ? zero - px(v) : zero + px(v));
-    const rise = (v) => (v > 0 ? px(v) : 0);
     const ticks = Array.from({ length: Math.round((top - low) / step) + 1 }, (_, i) => low + i * step);
     const half = d.series.length / 2;
     const tipRows = (m) => {
@@ -717,7 +691,6 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
           ...d.series.map((m, i) => {
             const sale = amt(m, m.sales.total);
             const buy = amt(m, m.purchase.total);
-            const tall = zero + Math.max(rise(sale), rise(buy));
             const busy = m.month === onM && (partial(m.sales.total) || partial(m.purchase.total));
             return hover(
               h(
@@ -726,7 +699,6 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
                 h(
                   'div',
                   { class: 'rp-bars' },
-                  sale ? sized(h('span', { class: 'rp-amt' }, shortWon(sale)), 'bottom', `${tall + (busy ? 20 : 6)}px`) : null,
                   bar('is-sale', sale, busy && partial(m.sales.total)),
                   bar('is-buy', buy, busy && partial(m.purchase.total)),
                 ),
@@ -888,15 +860,23 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
     );
   }
 
+  function gapMark(gaps, accounts) {
+    const [g] = [...gaps].sort((a, b) => ((a.until ?? '9') < (b.until ?? '9') ? -1 : 1));
+    if (!g) return null;
+    const day = g.until ? `${md(g.until)}까지` : g.since ? `${md(g.since)}부터` : '아직 없어요';
+    return h('span', { class: 'rp-gap' }, `${accounts > 1 ? `${g.bank} ${g.last4} ` : ''}${day}${gaps.length > 1 ? ` 외 ${gaps.length - 1}곳` : ''}`);
+  }
+
   function bankCard(d) {
     if (!d.bank.hasAccounts)
       return card('통장', h('p', {}, '계좌를 연결하면 들어온 돈과 나간 돈이 보여요'), h('div', { class: 'sx-actions' }, btn('계좌 연결', connectBank, 'sx-btn-quiet', { 'data-act': 'report-bank' })));
     const acc = d.balance.accounts;
     const balanceKnown = d.balance.total !== null && !d.balance.partial;
-    const balance = [`지금 잔액 ${num(acc.length)}곳`, balanceKnown ? won(d.balance.total) : '확인 못 함', balanceKnown ? {} : { state: 'unknown' }];
+    const heldOn = new Set(acc.map((a) => a.day));
+    const balance = [heldOn.size === 1 && acc[0].day ? `${md(acc[0].day)} 잔액` : `지금 잔액 ${num(acc.length)}곳`, balanceKnown ? won(d.balance.total) : '확인 못 함', balanceKnown ? {} : { state: 'unknown' }];
     const gaps = d.notes.filter((n) => n.kind === 'account_gap');
     if (gaps.length && gaps.length >= acc.length && gaps.every((g) => !g.known))
-      return card('통장', kv([['들어온 돈', '-'], ['나간 돈', '-'], ['늘어난 돈', '-', { total: true }], ...(balanceKnown ? [balance] : [])]));
+      return cardWith('통장', gapMark(gaps, acc.length), kv([['들어온 돈', '-'], ['나간 돈', '-'], ['늘어난 돈', '-', { total: true }], ...(balanceKnown ? [balance] : [])]));
     const most = Math.max(1, d.bank.in, d.bank.out);
     const bar = (side, list, total, tone) => {
       const shown = list.filter(([k]) => d.bankLines[side][k]?.amount);
@@ -909,8 +889,9 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
       });
       return h('div', { class: 'rp-bank-row' }, h('span', {}, side === 'in' ? '들어온 돈' : '나간 돈'), h('div', { class: 'rp-bank-bar' }, wrap), h('span', { class: 'v' }, won(total)));
     };
-    return card(
+    return cardWith(
       '통장',
+      gapMark(gaps, acc.length),
       h('div', { class: 'rp-bank' }, bar('in', IN, d.bank.in, 'sale'), bar('out', OUT, d.bank.out, 'buy')),
       kv([
         [d.bank.net < 0 ? '줄어든 돈' : '늘어난 돈', won(Math.abs(d.bank.net)), { total: true }],
@@ -1033,7 +1014,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
       ? [h('div', { class: 'sx-note is-attention', role: 'alert' }, icon('warn'), h('div', {}, fix ? '내 사업장을 먼저 등록해 주세요' : '리포트를 불러오지 못했어요'), fix ? btn(fix.label, fix.run, '', { 'data-act': 'report-setup' }) : btn('다시 시도', load, '', { 'data-act': 'report-retry' }))]
       : !d
         ? [skeleton()]
-        : [...notes(d), summary(d), chart(d), whyCard(d), mix(d), ranks(d), h('div', { class: 'rp-grid2' }, receivableCard(d), bankCard(d)), sourceCard(d)];
+        : [summary(d), chart(d), whyCard(d), mix(d), ranks(d), h('div', { class: 'rp-grid2' }, receivableCard(d), bankCard(d)), sourceCard(d)];
     return h('section', { class: 'rail-screen report-screen', 'data-view': 'report', 'data-screen': 'ADR-068', 'data-month': d?.month ?? '', 'data-months': String(s.months) }, h('div', { class: 'rs-col rp-col-main' }, head(d), ...body));
   }
 
@@ -1109,7 +1090,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
     onSync,
     sync: () => s.sync,
     reset: () => pick({ month: null }),
-    at: (month) => Object.assign(s, { month, months: 1, saved: null }),
+    at: (month) => Object.assign(s, { month, months: 1 }),
     onSecret,
     asking: (reqId) => !!reqId && s.cert?.reqId === reqId,
     modalOpen: () => !!s.modal || !!authStep() || !!s.cert,

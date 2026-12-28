@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fixJosa } from '@sax/chat-core';
@@ -65,7 +65,7 @@ const whole = (prev: Amount) => prev.amount !== null && !prev.partial;
 export function trendText(months: number, cur: Amount, prev: Amount, change: ReportChange | null, sameDays: ReportResult['prev']['sameDays']): string | null {
   if (cur.amount === null) return null;
   const names = prevNames(months, sameDays);
-  if (!change) return whole(prev) ? null : `비교할 ${names.bare} 자료가 없어요`;
+  if (!change) return null;
   const label = `${names.than}보다`;
   if (!change.diff) return sameAs(names.than);
   const sign = change.diff > 0 ? '+' : '−';
@@ -106,13 +106,13 @@ function whyOf(r: ReportResult): ReportDoc['why'] {
 function summaryRows(r: ReportResult, key: 'sales' | 'purchase'): ReportDocLine[] {
   const { total } = r[key];
   const prev = r.prev[key];
-  const prevName = prevNames(r.months, r.prev.sameDays).row;
+  const names = prevNames(r.months, r.prev.sameDays);
   const end = r.to < r.today ? r.to : r.today;
   const days = Math.round((Date.parse(end) - Date.parse(r.from)) / 86_400_000) + 1;
   const received = r.series.filter((m) => m.inWindow && m.month <= r.today.slice(0, 7) && m[key].total.amount !== null).length;
   const avg = total.amount === null ? null : r.months === 1 ? total.amount / days : received ? total.amount / received : null;
   return [
-    ...(prev.amount === null ? [] : [r.prev.comparable[key] || whole(prev) ? { label: `${prevName}${r.prev.cardless[key] ? ', 카드\u00a0빼고' : ''}`, amount: prev.amount } : { label: prevName, amount: null, note: '일부만 받았어요' }]),
+    ...(prev.amount === null ? [] : [r.prev.comparable[key] || whole(prev) ? { label: `${names.row}${r.prev.cardless[key] ? ', 카드\u00a0빼고' : ''}`, amount: prev.amount } : { label: names.bare, amount: null, note: '비교할 자료가 없어요' }]),
     { label: total.amount === null ? '평균' : r.months === 1 ? '하루 평균' : '한 달 평균', amount: avg },
   ];
 }
@@ -134,6 +134,16 @@ function sources(r: ReportResult): NonNullable<ReportDoc['sources']> {
     at('사업용 카드', ['business_card']),
     r.bank.hasAccounts && r.through.bank ? { state: 'ok', text: `통장 ${md(r.through.bank)}까지` } : { state: 'none', text: '통장 아직 못 받았어요' },
   ];
+}
+
+type AccountGap = Extract<ReportResult['notes'][number], { kind: 'account_gap' }>;
+
+/** 화면(shell-report.js gapMark)과 같은 글 */
+function gapMark(gaps: AccountGap[], accounts: number): string | null {
+  const [g] = [...gaps].sort((a, b) => ((a.until ?? '9') < (b.until ?? '9') ? -1 : 1));
+  if (!g) return null;
+  const day = g.until ? `${md(g.until)}까지` : g.since ? `${md(g.since)}부터` : '아직 없어요';
+  return `${accounts > 1 ? `${g.bank} ${g.last4} ` : ''}${day}${gaps.length > 1 ? ` 외 ${gaps.length - 1}곳` : ''}`;
 }
 
 export function reportDoc(r: ReportResult, biz: { name: string; bizNo: string | null; bankTo: string | null; hometaxTo: string | null }, nowMs: number): ReportDoc {
@@ -169,9 +179,9 @@ export function reportDoc(r: ReportResult, biz: { name: string; bizNo: string | 
   });
   const order = (side: 'in' | 'out') =>
     (side === 'out' ? OUT_ORDER : IN_ORDER).filter((k) => r.bankLines[side][k]?.amount).map((k) => ({ label: (side === 'out' ? OUT_LABEL : IN_LABEL)[k]!, amount: r.bankLines[side][k]!.amount }));
-  const gapNotes = r.notes.filter((n): n is Extract<typeof n, { kind: 'account_gap' }> => n.kind === 'account_gap');
-  const gapTexts = gapNotes.map((g) => `${g.bank} ${g.last4} 거래내역이 ${g.until ? `${md(g.until)}까지만 있어요` : g.since ? `${md(g.since)}부터 있어요` : '아직 없어요'}`);
-  const days = r.balance.accounts.map((a) => a.day).filter((d): d is string => !!d).sort();
+  const gapNotes = r.notes.filter((n): n is AccountGap => n.kind === 'account_gap');
+  const heldOn = new Set(r.balance.accounts.map((a) => a.day));
+  const [heldDay] = heldOn;
   const lastMonth = r.month > r.today.slice(0, 7) ? r.today.slice(0, 7) : r.month;
   const stillComing = (l: Amount) => l.partial || l.amount === null;
   return {
@@ -184,7 +194,7 @@ export function reportDoc(r: ReportResult, biz: { name: string; bizNo: string | 
     itemsSale: r.sales.invoices.amount === null ? null : r.items.sale.top.map((x) => ({ name: x.name ?? '품목 없음', count: x.count, amount: x.amount, share: x.share })),
     bankOut: order('out'), bankIn: order('in'),
     balances: r.balance.accounts.map((a) => ({ label: `${a.bank} ${a.last4}`, amount: a.balance })),
-    balanceDay: days.length ? md(days.at(-1)!) : null,
+    balanceDay: heldOn.size === 1 && heldDay ? md(heldDay) : null,
     salesRows: summaryRows(r, 'sales'),
     purchaseRows: summaryRows(r, 'purchase'),
     salesTrend: trendText(r.months, r.sales.total, r.prev.sales, r.change.sales, r.prev.sameDays),
@@ -194,16 +204,16 @@ export function reportDoc(r: ReportResult, biz: { name: string; bizNo: string | 
     why: whyOf(r),
     receivable: r.sales.invoices.amount === null ? null : { waiting: r.receivable.left - r.receivable.late.amount, late: r.receivable.late.amount, lateCount: r.receivable.late.count, unconfirmed: r.receivable.unconfirmed },
     bankLinked: r.bank.hasAccounts,
-    bankGaps: gapTexts,
+    bankGap: gapMark(gapNotes, r.balance.accounts.length),
     bankKnown: !(gapNotes.length > 0 && gapNotes.length >= r.balance.accounts.length && gapNotes.every((g) => !g.known)),
     sources: sources(r),
   };
 }
 
 /** 다운로드 폴더에 같은 이름이 있으면 (2), (3)을 붙인다. 쓰기는 .part를 거쳐 이름 잡기와 함께 한 번에 건다 */
-export async function saveReportPdf(dir: string, name: string, html: string, render: HtmlToPdf): Promise<string> {
+async function saveReportPdf(dir: string, name: string, pdf: Uint8Array): Promise<string> {
   const tmp = path.join(dir, `${randomUUID()}.part`);
-  await writePrivateExport(tmp, await render(html));
+  await writePrivateExport(tmp, pdf);
   try {
     const stem = name.replace(/\.pdf$/, '');
     for (let i = 1; i < 100; i++) {
@@ -214,6 +224,30 @@ export async function saveReportPdf(dir: string, name: string, html: string, ren
   } finally {
     await fs.rm(tmp, { force: true }).catch(() => {});
   }
+}
+
+const sha256 = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex');
+
+/** 내용(만든 시각 빼고)이 같은 PDF가 저장한 그대로 남아 있으면 그 파일을 다시 쓴다 */
+export function reportPdfSaver(staticDir: string, render: HtmlToPdf): (dir: string, name: string, doc: ReportDoc) => Promise<{ file: string; again: boolean }> {
+  const saved = new Map<string, { file: string; hash: string }>();
+  const intact = async ({ file, hash }: { file: string; hash: string }) => {
+    try {
+      return sha256(await fs.readFile(file)) === hash;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      throw e;
+    }
+  };
+  return async (dir, name, doc) => {
+    const key = sha256(JSON.stringify([dir, name, { ...doc, made: '' }]));
+    const last = saved.get(key);
+    if (last && (await intact(last))) return { file: last.file, again: true };
+    const pdf = await render(await reportPdfHtml(doc, staticDir));
+    const file = await saveReportPdf(dir, name, pdf);
+    saved.set(key, { file, hash: sha256(pdf) });
+    return { file, again: false };
+  };
 }
 
 export async function reportPdfHtml(doc: ReportDoc, staticDir: string): Promise<string> {

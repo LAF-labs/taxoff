@@ -100,13 +100,18 @@ const state = {
 
 let toastTimer;
 /** 잠깐 알리는 글. 마친 일은 kind 'done'으로 체크를, 나머지(실패·안내)는 안내 표를 앞에 둔다 */
-function toast(text, kind = 'note') {
+function toast(text, kind = 'note', acts = []) {
   const t = $('#toast');
-  t.className = kind === 'done' ? 'is-done' : '';
-  t.replaceChildren(icon(kind === 'done' ? 'check' : 'info'), h('span', {}, text));
+  const hideLater = () => {
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => (t.hidden = true), acts.length ? 10_000 : 6000);
+  };
+  t.className = [kind === 'done' ? 'is-done' : '', acts.length ? 'has-acts' : ''].filter(Boolean).join(' ');
+  t.replaceChildren(icon(kind === 'done' ? 'check' : 'info'), h('span', {}, text), ...(acts.length ? [h('div', { class: 'toast-acts' }, ...acts)] : []));
+  t.onmouseenter = () => clearTimeout(toastTimer);
+  t.onmouseleave = hideLater;
   t.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (t.hidden = true), 6000);
+  hideLater();
 }
 const errText = (e) => String(e?.message || e).replace(/^Error invoking remote method 'sax': (\w*Error: )?/, '');
 const COMMON_ERR = {
@@ -2852,6 +2857,7 @@ const feedback = createFeedback({ call, toast, rerender: () => renderModal() });
 const billing = createBilling({ call, rerender: () => render(), errText: (e) => errText(e), relogin });
 const devices = createDevices({
   call,
+  toast,
   rerender: () => state.view === 'settings' && (state.setTab === 'devices' || state.setTab === 'account') && render(),
   errText: (e) => errText(e),
   signedIn: () => state.account?.step === 'signed_in',
