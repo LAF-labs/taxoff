@@ -46,7 +46,10 @@ export class FakeEl extends FakeNode {
   removeAttribute(k: string): void {
     delete this.attrs[k];
   }
-  addEventListener(): void {}
+  readonly on: Record<string, () => void> = {};
+  addEventListener(name: string, fn: () => void): void {
+    this.on[name] = fn;
+  }
   append(...kids: unknown[]): void {
     for (const c of kids) this.children.push(c instanceof FakeNode ? c : new FakeText(String(c)));
   }

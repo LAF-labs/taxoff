@@ -10,11 +10,13 @@ const APPROVAL = '20261228-41000012-00000125';
 
 class FakeHost extends EventEmitter {
   readonly calls: Array<[string, string]> = [];
+  stopFails = 0;
   async control(): Promise<unknown> {
     return {};
   }
   async rpc(method: string, params: { runId?: string } = {}): Promise<unknown> {
     this.calls.push([method, params.runId ?? '']);
+    if (method === 'run.stop' && this.stopFails-- > 0) throw new Error('rpc.timeout');
     return method === 'run.stop' ? { stopped: true } : {};
   }
   started(): string[] {
@@ -117,6 +119,20 @@ describe('앞 건이 도는 동안 부탁한 건', () => {
     assert.deepEqual([runs.get(a)!.replaced, seen(a2, b)], [true, [['preparing', null], ['draft', QUEUED_NOTE]]]);
     await end(a2, { status: 'success', approvalNo: APPROVAL });
     assert.deepEqual([seen(b), host.started()], [[['preparing', null]], [a, a2, b]]);
+  });
+
+  it('앞 준비를 멈추라는 말이 한 번 실패해도, 고친 카드가 차례에 설 때 다시 멈춘다', async () => {
+    const { host, runs, queue, ask, end, seen } = wired();
+    const a = await ask('A상사에 10만원 세금계산서');
+    const a2 = runs.createDraft(CPS[0]!, 150_000, null, null).id;
+    host.stopFails = 1;
+    queue.stopReplaced(a, a2);
+    await tick();
+    assert.equal(queue.queueIfBusy(a2), true);
+    await tick();
+    assert.deepEqual([seen(a2), host.calls.filter(([m]) => m === 'run.stop')], [[['draft', REPLACING_NOTE]], [['run.stop', a], ['run.stop', a]]]);
+    await end(a, { status: 'stopped', code: 'run.stopped' });
+    assert.deepEqual([runs.get(a)!.replaced, seen(a2)], [true, [['preparing', null]]]);
   });
 
   it('준비 중인 건과 같은 거래처에 새로 부탁한 계산서는 앞 건을 멈추지 않고 뒤에서 기다린다. 품목이 같아도 그렇다', async () => {

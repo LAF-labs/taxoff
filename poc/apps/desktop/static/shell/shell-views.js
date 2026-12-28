@@ -1022,7 +1022,7 @@ export function batchCard(runs, act) {
       ? h('li', { class: 'is-card', 'data-batch-row': r.id, 'data-status': shownStatus(r) }, taskCard(r, act))
       : h(
           'li',
-          { 'data-batch-row': r.id, 'data-status': r.discarded ? 'discarded' : shownStatus(r), onclick: () => act.open(r.id) },
+          { 'data-batch-row': r.id, 'data-status': r.discarded ? 'discarded' : shownStatus(r), onclick: r.discarded ? null : () => act.open(r.id) },
           h('span', { class: 'sx-batch-name' }, `${(r.batch?.index ?? 0) + 1}. ${r.counterparty.name}`),
           h('span', { class: 'sx-batch-amt' }, `${num(r.total)}원`),
           r.discarded ? chip('discarded') : chip(shownStatus(r)),

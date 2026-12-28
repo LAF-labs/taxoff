@@ -95,6 +95,7 @@ export function prepareQueue(runs: QueueRuns, log: (name: string, data: Record<s
     }
     if (corrects) {
       log('main.prepare_replace', {});
+      stopReplaced(corrects.id, id);
       if (replacer && replacer !== id) {
         const old = replacer;
         leave(old);

@@ -154,4 +154,16 @@ describe('묶음 카드', () => {
     assert.match(text, /세금계산서 3건.*3건 중 0건 발급했어요.*2\. C테크.*취소함.*3\. C테크.*취소함/);
     assert.notEqual(mark(card), mark(V.batchCard([{ ...rows[0]!, status: 'done' }, rows[1]!, rows[2]!], act) as FakeEl));
   });
+
+  it('취소한 줄은 눌러도 열리지 않는다. 열 카드가 없기 때문이다', async () => {
+    const runs = new ShellRuns(new FakeHost(), { counterparties: () => CPS, auth: () => '공동인증서' });
+    const drafts = [100_000, 200_000, 300_000].map((n) => runs.createDraft(CPS[0]!, n, 'separate'));
+    runs.makeBatch(drafts.map((d) => d.id));
+    await runs.stop(drafts[0]!.id);
+    const opened: string[] = [];
+    const card = V.batchCard([runs.get(drafts[0]!.id)!, runs.discardDraft(drafts[1]!.id), runs.get(drafts[2]!.id)!], { ...act, open: (id: string) => opened.push(id) }) as FakeEl;
+    const rows = (n: FakeNode): FakeEl[] => (n instanceof FakeEl ? [...(n.attrs['data-batch-row'] ? [n] : []), ...n.children.flatMap(rows)] : []);
+    for (const row of rows(card)) row.on.click?.();
+    assert.deepEqual(opened, [drafts[0]!.id, drafts[2]!.id]);
+  });
 });
