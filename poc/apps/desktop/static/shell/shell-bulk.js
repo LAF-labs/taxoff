@@ -414,12 +414,16 @@ export function createBulk(ctx) {
   const numBox = (label, value, attr) => h('div', { class: 'bk-num' }, h('span', {}, label), h('b', attr ?? {}, value));
   function tools(m, segs, onChange) {
     const seg = h('div', { class: 'sx-seg bk-seg', role: 'group', 'aria-label': '거르기' });
-    const paintSeg = () =>
-      seg.replaceChildren(
-        ...segs().map(([id, label]) =>
-          h('button', { type: 'button', class: m.filter === id ? 'is-on' : null, 'aria-pressed': String(m.filter === id), 'data-filter': id, onclick: () => ((m.filter = id), paintSeg(), onChange()) }, label),
-        ),
-      );
+    seg.append(...segs().map(([id]) => h('button', { type: 'button', 'data-filter': id, onclick: () => ((m.filter = id), paintSeg(), onChange()) })));
+    /** 칸을 고치고 바로 누른 단추가 바뀌어 사라지지 않게 단추는 그대로 두고 글만 고친다 */
+    const paintSeg = () => {
+      for (const [i, [id, label]] of segs().entries()) {
+        const b = seg.children[i];
+        b.classList.toggle('is-on', m.filter === id);
+        b.setAttribute('aria-pressed', String(m.filter === id));
+        b.textContent = label;
+      }
+    };
     paintSeg();
     const find = h('input', { type: 'search', class: 'bk-find-in', placeholder: '거래처 찾기', 'aria-label': '거래처 찾기', spellcheck: 'false' });
     find.addEventListener('input', () => ((m.q = find.value.trim()), onChange()));
@@ -430,7 +434,6 @@ export function createBulk(ctx) {
   // 목록 모달(결정 4): 모든 칸이 언제나 테두리 없는 입력 칸
   function editModal(m) {
     const b = m.b;
-    const flagged = b.rows.filter((r) => r.flagged).length;
     const nums = h('div', { class: 'bk-nums' });
     const issue = btn('', () => {
       closeModal();
@@ -449,10 +452,11 @@ export function createBulk(ctx) {
       excluded.textContent = why;
       if (why) excluded.dataset.bulkExcluded = String(s.excluded);
       else delete excluded.dataset.bulkExcluded;
+      t.paintSeg();
     };
-    const t = tools(m, () => [['all', `전체 ${num(b.rows.length)}`], ['check', `확인할 ${num(flagged)}`]], () => paintBody());
+    const t = tools(m, () => [['all', `전체 ${num(b.rows.length)}`], ['check', `확인할 ${num(summary(b).attention)}`]], () => paintBody());
     const paintBody = () => {
-      const list = find(m, b.rows.filter((r) => m.filter !== 'check' || r.flagged));
+      const list = find(m, b.rows.filter((r) => m.filter !== 'check' || (r.issues.length && !r.on)));
       body.replaceChildren(...(list.length ? list.map((r) => editRowEl(b, r, paintTop)) : [h('p', { class: 'bk-empty' }, m.q ? '찾는 거래처가 없어요' : '확인할 건이 없어요')]));
     };
     paintTop();
