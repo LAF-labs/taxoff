@@ -558,8 +558,7 @@ function tokenRows(lines: string[], today: string): Cell[][] {
       if (!tok) continue;
       const own = /^\d{3}-?\d{2}-?\d{5}$/.test(tok) || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(tok) || (/\d/.test(tok) && parseInvoiceDate(tok, today) !== null && /[-./월]/.test(tok)) || (AMOUNT_TOKEN.test(tok) && parseAmountKo(tok) !== null);
       const last = cells[cells.length - 1];
-      const continues = typeof last === 'string' && /[억만천]$/.test(last) && AMOUNT_TOKEN.test(tok) && parseAmountKo(last + tok) !== null && parseAmountKo(tok)! < parseAmountKo(last)!;
-      if (own && !run.length && continues) cells[cells.length - 1] = last + tok;
+      if (own && !run.length && typeof last === 'string' && /[억만천]$/.test(last) && AMOUNT_TOKEN.test(tok) && parseAmountKo(last + tok) !== null) cells[cells.length - 1] = last + tok;
       else if (own) {
         flush();
         cells.push(tok);

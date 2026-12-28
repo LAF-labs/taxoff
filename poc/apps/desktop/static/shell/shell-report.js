@@ -189,7 +189,10 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
     } catch (e) {
       if (seq !== s.seq) return;
       s.failed = errText(e) || true;
-      if (s.data && (s.data.months !== s.months || monthOf(s.data) !== s.month)) s.data = null;
+      if (s.data && (s.data.months !== s.months || monthOf(s.data) !== s.month)) {
+        Object.assign(s, { month: monthOf(s.data), months: s.data.months });
+        toast('리포트를 불러오지 못했어요. 다시 눌러 주세요.');
+      }
     } finally {
       if (seq === s.seq) s.busy = false;
       rerender();
