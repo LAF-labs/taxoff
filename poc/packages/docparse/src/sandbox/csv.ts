@@ -48,7 +48,12 @@ export function parseCsvText(text: string, d: ',' | '\t' = delimiter(text)): { r
     const cell = quotedCell(text, at);
     if (cell === null) return true;
     QUOTE_ALONE.lastIndex = at;
-    if (!QUOTE_ALONE.test(text)) return cell.includes('\t') && cell.includes('\n');
+    if (!QUOTE_ALONE.test(text)) {
+      if (!cell.includes('\t') || !cell.includes('\n') || !width) return false;
+      const inside = cell.split('\n').map((line) => line.split('\t').length);
+      const after = text.slice(at + cell.length + 2).split('\n', 1)[0]!.split('\t').length - 1;
+      return row.length + 1 + after !== width || inside.every((n, i) => n + (i === 0 ? row.length : 0) + (i === inside.length - 1 ? after : 0) === width);
+    }
     if (cell.includes('\t')) return cell !== cell.trimEnd() || cell.trim().includes('\t');
     if (cell.trim() !== '' || width < 2) return false;
     return row.length + text.slice(at + cell.length + 2).split('\n', 1)[0]!.split('\t').length > width;
