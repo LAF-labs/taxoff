@@ -1152,7 +1152,7 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
     origin, teetOrigin, knobs, state, supplier,
     login: () => void (state.loggedIn = true),
     cert: (a) => {
-      if (state.stage === 'cert') certAction = a;
+      if (state.stage === 'cert' && state.certActedAt < state.certAt) certAction = a;
     },
     requests: () => reqs.map((r) => ({ ...r })),
     bulkUploads: () => [...bulkUploads],
