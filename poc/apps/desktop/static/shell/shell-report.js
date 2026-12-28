@@ -476,7 +476,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
     const unit = s.months === 1 ? '달' : s.months === 3 ? '분기' : s.months === 6 ? '반기' : '해';
     const step = (dir) => {
       const to = month ? [shift(month, dir * s.months), today?.slice(0, 7) ?? month].sort()[0] : null;
-      const off = !to || (dir > 0 && last) || (dir < 0 && (!d?.since || periodEnd(to, s.months) < d.since));
+      const off = !to || (dir > 0 && last) || (dir < 0 && (!d?.since || shift(periodEnd(to, s.months), 1 - s.months) < d.since));
       return h(
         'button',
         { type: 'button', class: 'sx-btn', 'data-act': dir < 0 ? 'report-prev' : 'report-next', 'aria-label': off ? (dir < 0 ? `이전 ${unit} 없음` : `다음 ${unit} 없음`) : `${spanTitle(periodEnd(to, s.months), s.months)} 보기`, disabled: off ? true : null, onclick: () => pick({ month: to }) },
@@ -540,22 +540,22 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
   const dayCount = (from, to) => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1;
   function average(d, total, key) {
     if (total.amount === null) return ['평균', '확인 못 함', { state: 'unknown' }];
-    if (d.months === 1) return ['하루 평균', won(total.amount / dayCount(d.from, d.to < d.today ? d.to : d.today)), {}];
     const received = d.series.filter((m) => m.inWindow && m.month <= d.today.slice(0, 7) && m[key].total.amount !== null).length;
-    return received ? ['한 달 평균', won(total.amount / received), {}] : ['한 달 평균', '확인 못 함', { state: 'unknown' }];
+    const label = d.months === 1 ? '하루 평균' : '한 달 평균';
+    return received ? [label, won(total.amount / (d.months === 1 ? dayCount(d.from, d.to < d.today ? d.to : d.today) : received)), {}] : [label, '확인 못 함', { state: 'unknown' }];
   }
 
   // 제목 옆 꺾은선은 없다(2026-11-28 대표: 아래 달마다 차트와 겹쳐 의미가 없다)
   const waitText = (d, kinds) => (notArrived(d, kinds) ? '내일부터 들어와요' : s.sync ? '홈택스에서 받는 중' : '홈택스에서 받으면 보여요');
   const prevRow = (d, prev, comparable, cardless) => (prev.amount === null ? null : comparable === false && !prevWhole(prev) ? [prevNames(d).bare, '비교할 자료가 없어요', {}] : [`${prevName(d)}${cardless ? ', 카드\u00a0빼고' : ''}`, amountText(prev), {}]);
   const totalCard = (d, title, key, kinds) => {
-    const { [key]: { total }, prev: { [key]: prev, comparable, cardless }, change } = d;
+    const { [key]: { total }, prev: { [key]: prev, comparable, cardless }, change, without } = d;
     return known(total)
       ? cardWith(
           title,
           null,
-          h('div', { class: 'rp-total-l' }, h('span', { class: 'rp-strong rp-figure' }, amountText(total)), h('span', { class: 'rp-trend' }, trendText(d, total, prev, change[key]))),
-          kv([prevRow(d, prev, comparable?.[key], cardless?.[key]), average(d, total, key)].filter(Boolean)),
+          h('div', { class: 'rp-total-l' }, h('span', { class: 'rp-strong rp-figure' }, amountText(total)), h('span', { class: 'rp-trend' }, without[key] ? `${without[key].name}\u00a0빼고` : trendText(d, total, prev, change[key]))),
+          kv([without[key] ? null : prevRow(d, prev, comparable?.[key], cardless?.[key]), average(d, total, key)].filter(Boolean)),
         )
       : cardWith(title, null, h('div', { class: 'rp-total-l' }, h('span', { class: 'rp-strong' }, waitText(d, kinds))), prev.amount === null ? null : kv([[prevName(d), amountText(prev)]]));
   };
@@ -944,6 +944,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
       sales: { total: line(sales[5]), invoices: line(25_200_000), cardSales: line(6_300_000), cashReceipts: line(0), cashSales: line(0) },
       purchase: { total: line(purchase[5]), invoices: line(11_900_000), card: line(2_300_000), cashReceipts: line(0), receipts: line(0), payroll: line(0) },
       prev: { sales: line(sales[4]), purchase: line(purchase[4]), comparable: { sales: true, purchase: true }, cardless: { sales: false, purchase: false }, sameDays: null },
+      without: { sales: null, purchase: null },
       change: { sales: { diff: 3_600_000, pct: 13 }, purchase: { diff: -400_000, pct: -3 }, lastYearSales: null },
       vat: { half: monthNo(month) <= 6 ? 1 : 2, regime: 'general', from: `${month}-01`, periodTo: today, deadline: shift(month, 1) + '-25', due: 1_570_000, saleAll: 2_860_000, purchaseAll: 1_290_000, saleComplete: true, purchaseComplete: true, waiting: [], nextArrival: null },
       series: sales.map((v, i) => ({ month: shift(month, i - 5), inWindow: i === 5, sales: { total: line(v) }, purchase: { total: line(purchase[i]) }, lastYear: null })),
