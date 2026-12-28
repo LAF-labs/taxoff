@@ -41,6 +41,9 @@ const RULES: RoleRule<RuleRole>[] = [
   { role: 'tax_type', any: ['과세구분', '과세유형', '세금구분', '종류', '구분'] },
 ];
 
+/** "계"만 쓴 머리글은 합계다 */
+const headerRule = (header: string) => roleOf(compact(header) === '계' ? '합계' : header, RULES);
+
 /** 홈택스 일괄 양식의 품목 줄: 품목1~4, 규격1~4 … */
 const LINE_COL = /^(일자|품목|품명|규격|수량|단가|공급가액|세액|품목비고|비고)([1-9])$/;
 type LineField = 'day' | 'item' | 'spec' | 'qty' | 'unit_price' | 'supply' | 'vat' | 'memo';
@@ -184,7 +187,7 @@ const text = (v: Cell | undefined, max = 120): string | null => {
   return t ? t.slice(0, max) : null;
 };
 
-const digits = (v: Cell | undefined): string => (typeof v === 'number' && Number.isInteger(v) ? String(v) : cellText(v ?? null).replace(/[\s-]/g, ''));
+const digits = (v: Cell | undefined): string => (typeof v === 'number' && Number.isInteger(v) ? String(v) : normText(cellText(v ?? null)).replace(/[\s-]/g, ''));
 
 const looksBizNo = (v: Cell | undefined): boolean => /^\d{10}$/.test(digits(v)) && (typeof v === 'number' || /^\d{3}-?\d{2}-?\d{5}$/.test(normText(cellText(v ?? null)).replace(/\s/g, '')));
 
@@ -216,7 +219,7 @@ function readHeader(row: Cell[]): Pick<Found, 'columns' | 'lineCols'> & { clash:
       lineCols.push({ n: Number(lm[2]), field: LINE_FIELD[lm[1]!]!, index: i });
       return;
     }
-    const rule = roleOf(c, RULES);
+    const rule = headerRule(c);
     if (rule && rule.role !== 'own') hits.push({ role: rule.role, index: i, header: c.slice(0, 80), exact: rule.any.includes(compact(c).toLowerCase().replace(/원$/, '')) });
   });
   const best = (role: InvoiceRole) => hits.filter((h) => h.role === role && h.exact === hits.some((x) => x.role === role && x.exact));
@@ -250,7 +253,7 @@ function detectHeader(out: SheetOutput): { best: Found | null; others: number } 
   return { best, others: Math.max(0, matched - 1) };
 }
 
-const hasFigure = (c: Cell | undefined): boolean => /\d/.test(cellText(c)) && parseAmountKo(c) !== null;
+const hasFigure = (c: Cell | undefined): boolean => /\d/.test(normText(cellText(c))) && parseAmountKo(c) !== null;
 const near = (a: number, b: number, tol = 1) => Math.abs(a - b) <= tol;
 
 /** 머리글 줄이 없는 표: 칸의 내용으로 열을 짐작한다(사업자번호 꼴, 날짜 꼴, 숫자, 글자). */
@@ -267,7 +270,7 @@ function inferColumns(out: SheetOutput, today: string): Found | null {
       else if (share(i, (c) => (typeof c === 'string' || (typeof c === 'number' && c >= 20000101 && c <= 20991231)) && parseInvoiceDate(c, today) !== null) >= 0.6) kind.push('date');
       else if (share(i, hasFigure) >= 0.6) kind.push('num');
       else if (share(i, (c) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cellText(c ?? null).trim())) >= 0.6) kind.push('email');
-      else if (share(i, (c) => typeof c === 'string' && c.trim() !== '') >= 0.6) kind.push('text');
+      else if (share(i, (c) => typeof c === 'string' && /\p{L}/u.test(c)) >= 0.6) kind.push('text');
       else kind.push(null);
     }
     const idx = (k: (typeof kind)[number]) => kind.flatMap((x, i) => (x === k ? [i] : []));
@@ -557,7 +560,8 @@ const UNREAD = '?';
 
 type TokenKind = 'biz' | 'email' | 'date' | 'num' | 'text';
 
-function tokenKind(tok: string, today: string): TokenKind {
+function tokenKind(raw: string, today: string): TokenKind {
+  const tok = normText(raw);
   if (/^\d{3}-?\d{2}-?\d{5}$/.test(tok)) return 'biz';
   if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(tok)) return 'email';
   if (/\d/.test(tok) && /[-./월]/.test(tok) && parseInvoiceDate(tok, today) !== null) return 'date';
@@ -608,7 +612,7 @@ function placeCells(cells: TokenKind[], cols: TokenKind[], vat: number): number[
 
 /** 머리글 한 칸이 빈칸으로 나뉜 것을 다시 잇는다: "공급 가액", "거래처 이름" */
 function headCells(toks: string[]): string[] {
-  const role = (s: string | undefined) => (s === undefined ? undefined : roleOf(s, RULES)?.role);
+  const role = (s: string | undefined) => (s === undefined ? undefined : headerRule(s)?.role);
   const out: string[] = [];
   for (let i = 0; i < toks.length; i++) {
     const [last, tok, next] = [out[out.length - 1], toks[i]!, toks[i + 1]];
@@ -638,7 +642,7 @@ function spacedTable(lines: string[], wide: boolean, today: string): { rows: Cel
   for (let h = 0; h < Math.min(lines.length, 40); h++) {
     if (lines[h]!.includes(',')) continue;
     const head = headCells(lines[h]!.trim().split(wide ? WIDE_GAP : /\s+(?![^(]*\))/));
-    const roles = head.map((x) => roleOf(x, RULES)?.role);
+    const roles = head.map((x) => headerRule(x)?.role);
     const { columns } = readHeader(head);
     if (roles.includes(undefined) || !hasParty(columns) || !hasAmount(columns)) continue;
     return { rows: [...lines.slice(0, h).map((l) => [l]), head, ...fit(roles.map((r) => KIND_OF_ROLE[r!] ?? 'text'), h + 1, roles.indexOf('vat'))], headed: true };
@@ -679,6 +683,6 @@ export function parseInvoiceText(input: string, opts: InvoiceBatchOptions): Invo
 
 /** 머리글 칸 하나의 역할 후보(열 고르기 기본값) */
 export const invoiceRoleOfHeader = (h: string): InvoiceRole | null => {
-  const r = roleOf(h, RULES)?.role;
+  const r = headerRule(h)?.role;
   return !r || r === 'own' ? null : r;
 };

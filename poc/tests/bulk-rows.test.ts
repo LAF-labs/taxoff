@@ -96,6 +96,7 @@ describe('여러 건 발급 경계값(ADR-059, ADR-063)', () => {
     assert.deepEqual(rowIssues({ ...base, supply: 0, vat: 0 }, cps, TODAY), ['amount_zero']);
     assert.deepEqual(rowIssues({ ...base, supply: -1, vat: 0 }, cps, TODAY), ['amount_negative']);
     assert.deepEqual(rowIssues({ ...base, supply: null, vat: null }, cps, TODAY), ['amount_missing']);
+    assert.deepEqual(rowIssues({ ...base, supply: 1000, vat: 100, item: '6204' }, cps, TODAY), ['item_missing'], '글자가 없는 품목은 카드에서 평소 품목으로 바뀐다');
     const b = makeBatch([{ key: 'r1', line: 2, name: '거래처1', bizNo: BUYER, date: TODAY, item: '용역', supply: 0, vat: 100, taxable: true, fileIssues: [] }], cps, TODAY, 'b1');
     assert.equal(b.rows[0].on, false, '체크가 꺼진 채로 시작한다');
   });
