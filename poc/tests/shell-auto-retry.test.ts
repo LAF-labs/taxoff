@@ -104,6 +104,19 @@ describe('스스로 다시 한 뒤의 앞 카드', () => {
   });
 });
 
+describe('[다시 준비]로 만든 새 카드를 지우면', () => {
+  it('앞 카드가 다시 펴지고 [다시 준비]가 돌아온다', async () => {
+    const { host, runs, id } = await started();
+    host.emit('run', { runId: id, type: 'end', status: 'failed', code: 'counterpart.bizno_rejected' });
+    await tick();
+    const next = runs.redraft(id);
+    assert.deepEqual(card(runs.get(id)!).buttons, []);
+    runs.discardDraft(next.id);
+    assert.deepEqual([runs.get(id)!.restartedAs, card(runs.get(id)!).buttons], [undefined, ['다시 준비']]);
+    assert.notEqual(runs.redraft(id).id, next.id);
+  });
+});
+
 describe('승인한 뒤 보낸 것 없이 끝난 건', () => {
   it('엔진이 보내지 않았다고 끝내면 [다시 준비]가 있다. 스스로 다시 하지는 않는다', async () => {
     const { host, runs, id } = await started();
@@ -115,6 +128,18 @@ describe('승인한 뒤 보낸 것 없이 끝난 건', () => {
     assert.deepEqual([r.status, r.inDoubt, r.redo, runs.list().length], ['attention', false, true, 1]);
     assert.deepEqual(card(r).buttons, ['다시 준비']);
     assert.match(card(r).text, /아무것도 발급하지 않았어요/);
+  });
+
+  it('홈택스 점검으로 끝나도 점검 뒤에 스스로 다시 하지 않고 [다시 시작]을 둔다', async () => {
+    const { host, runs, id } = await started();
+    host.emit('gate', buildGateRequest({ runId: id, gateStepId: 's20', readback: READBACK, reserved: [], packageDigest: '0'.repeat(64), authorizes: ['s21'], intentId: 'i-1', waitMs: 1000 }));
+    runs.approved(id);
+    host.emit('run', { runId: id, type: 'end', status: 'failed', code: 'portal.maintenance', maintenanceUntil: new Date(Date.now() + 3_600_000).toISOString() });
+    await tick();
+    const r = runs.get(id)!;
+    assert.deepEqual([r.status, r.maintenance, r.redo], ['attention', { until: null }, true]);
+    assert.deepEqual(card(r).buttons, ['다시 시작']);
+    assert.doesNotMatch(card(r).text, /자동으로/);
   });
 
   it('발급됐는지 모르고 끝나면 예전처럼 다시 만들 수 없다', async () => {

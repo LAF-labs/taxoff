@@ -1,4 +1,4 @@
-import { sameDetail, sameInvoice } from './shell-model.ts';
+import { sameDetail, sameInvoice, type RunView } from './shell-model.ts';
 import { QUEUED_NOTE, REPLACED_NOTE, REPLACING_NOTE, SAME_NOTE, type ShellRuns } from './shell-runs.ts';
 
 type QueueRuns = Pick<ShellRuns, 'get' | 'list' | 'activeRun' | 'anyActive' | 'replaceable' | 'say' | 'unsay' | 'markStarting' | 'stop' | 'on'>;
@@ -76,12 +76,14 @@ export function prepareQueue(runs: QueueRuns, log: (name: string, data: Record<s
     const active = runs.activeRun();
     const ahead = runs.list().filter((x) => x.id !== id && (x.id === active?.id || x.settling === true || preparing.has(x.id) || (x.status === 'draft' && nextUp.includes(x.id))));
     if (!ahead.length) return false;
-    if (ahead.some((x) => sameInvoice(x, d) && (!runs.replaceable(x.id) || sameDetail(x, d)))) {
+    const waits = (x: RunView) => x.status === 'draft' && nextUp.includes(x.id);
+    if (ahead.some((x) => sameInvoice(x, d) && (sameDetail(x, d) || !(runs.replaceable(x.id) || waits(x))))) {
       log('main.prepare_same', {});
       sameAs.add(id);
       runs.say(id, SAME_NOTE);
       return true;
     }
+    const older = d.cert ? undefined : ahead.find((x) => waits(x) && !x.cert && x.counterparty.id === d.counterparty.id);
     if (active && runs.replaceable(active.id) && active.counterparty.id === d.counterparty.id) {
       log('main.prepare_replace', {});
       if (replacer && replacer !== id) {
@@ -95,6 +97,14 @@ export function prepareQueue(runs: QueueRuns, log: (name: string, data: Record<s
       runs.markStarting(id, true);
       runs.say(id, REPLACING_NOTE);
       stopReplaced(active.id);
+    } else if (older && !nextUp.includes(id)) {
+      log('main.prepare_replace', {});
+      const at = nextUp.indexOf(older.id);
+      leave(older.id);
+      runs.markStarting(older.id, false);
+      nextUp.splice(at, 0, id);
+      runs.markStarting(id, true);
+      runs.say(id, QUEUED_NOTE);
     } else {
       log('main.prepare_queued', {});
       if (!nextUp.includes(id)) nextUp.push(id);

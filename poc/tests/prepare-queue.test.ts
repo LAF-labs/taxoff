@@ -45,7 +45,7 @@ function wired(before: (id: string) => Promise<void> = async () => {}) {
     await tick();
   };
   const seen = (...ids: string[]) => ids.map((id) => [runs.get(id)!.status, runs.get(id)!.info ?? null]);
-  return { host, runs, log, ask, end, seen };
+  return { host, runs, queue, log, ask, end, seen };
 }
 
 describe('앞 건이 도는 동안 부탁한 건', () => {
@@ -125,6 +125,21 @@ describe('앞 건이 도는 동안 부탁한 건', () => {
     assert.deepEqual([again.status, seen(b)], ['preparing', [['draft', QUEUED_NOTE]]]);
     await end(again.id, { status: 'success', approvalNo: APPROVAL });
     assert.deepEqual([seen(b), host.started(), log.filter((x) => /failed/.test(x))], [[['preparing', null]], [a, again.id, b], []]);
+  });
+
+  it('기다리는 건을 고쳐 다시 부탁하면 고친 값이 그 자리에 서고, 고치기 전 건은 스스로 시작하지 않는다', async () => {
+    const { host, runs, queue, ask, end, seen } = wired();
+    const a = await ask('A상사에 10만원 세금계산서');
+    const b = await ask('B상사에 20만원 세금계산서');
+    const c = await ask('C상사에 30만원 세금계산서');
+    const b2 = runs.createDraft(CPS[1]!, 200_000, null, null).id;
+    runs.get(b2)!.remark = '12월분';
+    assert.equal(queue.queueIfBusy(b2), true);
+    assert.deepEqual(seen(b, b2, c), [['draft', null], ['draft', QUEUED_NOTE], ['draft', QUEUED_NOTE]]);
+    await end(a, { status: 'success', approvalNo: APPROVAL });
+    assert.deepEqual(seen(b, b2, c), [['draft', null], ['preparing', null], ['draft', QUEUED_NOTE]]);
+    await end(b2, { status: 'success', approvalNo: APPROVAL });
+    assert.deepEqual([seen(b, c), host.started()], [[['draft', null], ['preparing', null]], [a, b2, c]]);
   });
 
   it('기다리던 건을 지우거나 취소하면 건너뛰고 다음 건을 시작한다', async () => {

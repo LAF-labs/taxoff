@@ -875,6 +875,16 @@ export class ShellRuns extends EventEmitter implements Drafts {
     this.runs.delete(id);
     const shown = { ...r, discarded: true };
     this.emit('update', shown);
+    const prev = [...this.runs.values()].find((x) => x.restartedAs === id);
+    if (prev) {
+      prev.restartedAs = undefined;
+      this.nextOf.delete(prev.id);
+      if (prev.maintenance?.until) {
+        prev.maintenance = { until: null };
+        prev.stoppedNote = MAINTENANCE_UNKNOWN_NOTE;
+      }
+      this.emit('update', prev);
+    }
     return shown;
   }
 
@@ -1879,7 +1889,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       r.inDoubt = e.status === 'in_doubt';
       r.check = undefined;
       r.redo = !r.inDoubt && (!past || !!r.cert) && !settled;
-      if (code === MAINTENANCE_CODE && !r.inDoubt && !past) this.maintenanceEnd(r, e.maintenanceUntil ?? e.until);
+      if (code === MAINTENANCE_CODE && !r.inDoubt && !past) this.maintenanceEnd(r, approved ? undefined : (e.maintenanceUntil ?? e.until));
       else if (e.status === 'handoff' && !past) {
         r.handoffEnd = true;
         const base = code && NOTE[code] ? NOTE[code]! : HANDOFF_END_NOTE;
