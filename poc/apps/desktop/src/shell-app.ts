@@ -2385,7 +2385,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   if (process.platform === 'darwin') nativeUpdater.on('before-quit-for-update', onBeforeQuit);
   win.on('close', (e) => {
     const act = closeAction({ phones: pairedPhones(), quitting, platform: process.platform });
-    if (act === 'quit') return;
+    // 창과 함께 홈택스 탭이 닫히면 엔진이 브라우저가 닫힌 것으로 적는다. 엔진을 먼저 끈다
+    if (act === 'quit') return void host.shutdown();
     e.preventDefault();
     if (act === 'hide') win.hide();
     else win.minimize();

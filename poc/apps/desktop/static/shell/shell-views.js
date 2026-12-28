@@ -914,24 +914,32 @@ export function amendCard(run, act) {
     return card;
   }
   const editing = act.amendEdit?.id === run.id ? act.amendEdit.field : null;
+  const fields = [...v.rows.filter((r) => r.edit), ...(v.amounts ?? [])].map((x) => x.field);
   const editor = (field, value, kind) => {
     const input = kind === 'date' ? dateInput({ name: field, value, compact: true }) : kind === 'biz' ? bizNoInput({ name: field, value, compact: true }) : kind === 'amount' ? amountInput({ name: field, value, required: false, compact: true }) : textInput({ name: field, value, max: LIMITS.item, compact: true });
     let done = false;
-    const save = () => {
+    const save = (next) => {
       if (done) return;
       done = true;
-      act.amendSave(run.id, field, input.value);
+      act.amendSave(run.id, field, input.value, next);
     };
     const cancel = () => {
       if (done) return;
       done = true;
       act.amendEditOff(run.id);
     };
-    input.addEventListener('keydown', keys(save, cancel));
-    input.addEventListener('blur', save);
+    input.addEventListener('keydown', keys(() => save(), cancel));
+    input.addEventListener('keydown', (e) => {
+      const next = e.key === 'Tab' && !e.isComposing ? fields[fields.indexOf(field) + (e.shiftKey ? -1 : 1)] : undefined;
+      if (!next) return;
+      e.preventDefault();
+      save(next);
+    });
+    input.addEventListener('blur', () => save());
     // 금액은 치는 동안 나머지 두 칸이 그 자리에서 따라 바뀐다(저장은 칸을 벗어날 때 한 번)
     if (kind === 'amount') input.addEventListener('input', () => act.amendPreview(run.id, field, input.value));
     input.classList.add('sx-amend-input');
+    input.dataset.field = field;
     setTimeout(() => (input.focus(), input.select?.()), 0);
     return input;
   };
@@ -964,7 +972,7 @@ export function amendCard(run, act) {
         ),
       )
     : null;
-  const first = v.amounts?.[0]?.field ?? v.rows.find((r) => r.edit)?.field ?? null;
+  const first = v.amounts?.[0]?.field ?? fields[0] ?? null;
   card.append(
     hd,
     h(

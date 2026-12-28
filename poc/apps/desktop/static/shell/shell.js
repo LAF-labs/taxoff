@@ -368,8 +368,8 @@ const act = {
     const r = state.runs.get(id);
     if (r) renderRun(r);
   },
-  amendSave: async (id, field, value) => {
-    state.amendEdit = null;
+  amendSave: async (id, field, value, next) => {
+    state.amendEdit = next ? { id, field: next } : null;
     await amendCall({ id, field, value: String(value) });
   },
   vat: async (id, vat) => {
@@ -1686,7 +1686,7 @@ function putRun(run) {
 function putCard(old, el, run, wasNear) {
   if (old) {
     if (old.dataset.at) el.dataset.at = old.dataset.at;
-    if (old !== el) old.replaceWith(el);
+    if (old !== el) keepFocus(old, el, () => old.replaceWith(el));
     if (chat.thread.lastElementChild === el || run.status === 'waiting') followEnd(wasNear);
   } else if (run.madeAt < history.shownAt) {
     placeByTime(el, run.madeAt);
@@ -1694,7 +1694,18 @@ function putCard(old, el, run, wasNear) {
   } else appendThread(el);
 }
 
+const pressed = new Map();
+const redrawPressed = () =>
+  setTimeout(() => {
+    const runs = [...pressed.values()];
+    pressed.clear();
+    runs.forEach(renderRun);
+  });
+for (const t of ['pointerup', 'pointercancel', 'keyup', 'blur']) window.addEventListener(t, redrawPressed);
+
 function renderRun(run) {
+  if (chat.thread.querySelector(`:is([data-run="${run.id}"], [data-batch="${run.batch?.id}"]):active`)) return void pressed.set(run.id, run);
+  pressed.delete(run.id);
   const wasNear = nearEnd();
   const cardAct = { ...act, amendEdit: state.amendEdit, editing: state.editing, editingFields: state.editingFields, editingFocus: state.editingFocus, draftErr: state.draftErr, editingCp: state.editingCp, counterparties: state.cps, stepsOpen: state.stepsOpen, toggleSteps: (id, open) => (open ? state.stepsOpen.add(id) : state.stepsOpen.delete(id)) };
   if (run.batch) {
@@ -2809,6 +2820,9 @@ function activityView() {
   );
 }
 
+/** 멈춘 까닭에서 카드의 단추나 카드 아래를 가리키는 문장은 뺀다. 활동 기록에는 그 단추가 없다 */
+const factsOf = (note) => note?.split(/(?<=\.)\s+/).filter((s) => !/\[|아래|다시 준비/.test(s)).join(' ');
+
 function activityDetail(row) {
   const r = row.run;
   const when = [row.day ? mdKo(row.day) : null, actClock(row)].filter(Boolean).join(' ');
@@ -2837,7 +2851,7 @@ function activityDetail(row) {
         ...where,
       ].filter((x) => x && x[1]),
     ),
-    noteGroup([r?.stoppedNote, row.past?.note], r?.status === 'attention' || row.past?.kind === 'unsure'),
+    noteGroup([r?.stoppedNote, row.past?.note].map(factsOf), r?.status === 'attention' || row.past?.kind === 'unsure'),
     r && !['done', 'stopped', 'discarded'].includes(r.status) ? steps(runSteps(r)) : null,
   );
 }
@@ -3534,18 +3548,17 @@ function render() {
   } else {
     const prev = center.firstElementChild;
     const same = prev && prev.dataset?.view === state.view;
-    const keep = same ? prev.scrollTop : 0;
-    const keepList = same ? (prev.querySelector('.pg-rows')?.scrollTop ?? 0) : 0;
+    const scrolls = same ? scrolled(prev) : [];
     const el = VIEWS[state.view]();
-    if (!same || !keepTyping(prev, el)) {
-      center.replaceChildren(el);
-      if (keep) el.scrollTop = keep;
-      if (keepList) el.querySelector('.pg-rows')?.scrollTo(0, keepList);
-    }
+    if (!same || !keepTyping(prev, el)) center.replaceChildren(el);
+    for (const [key, top] of scrolls) scrollers(center.firstElementChild).get(key)?.scrollTo(0, top);
   }
   renderPanel();
   renderModal();
 }
+
+const scrollers = (view) => new Map([['view', view], ...[...view.querySelectorAll('.pg-rows, .pg-detail')].map((e) => [e.matches('.pg-rows') ? 'rows' : JSON.stringify([e.dataset, e.firstElementChild?.dataset, e.querySelector('h2')?.textContent]), e])]);
+const scrolled = (view) => [...scrollers(view)].map(([key, e]) => [key, e.scrollTop]).filter(([, top]) => top);
 
 function keepTyping(cur, next) {
   const at = document.activeElement;
@@ -3559,6 +3572,15 @@ function graftable(cur, next, keep) {
   if (cur.tagName !== next.tagName || cur.children.length !== next.children.length) return false;
   const i = [...cur.children].findIndex((c) => c.contains(keep));
   return i >= 0 && graftable(cur.children[i], next.children[i], keep);
+}
+function keepFocus(cur, next, swap) {
+  const at = document.activeElement;
+  const key = cur.contains(at) && FIELD_KEYS.find((k) => at.hasAttribute(k));
+  const sel = key && `[${key}="${CSS.escape(at.getAttribute(key))}"]`;
+  const shown = at.matches(':focus-visible');
+  const i = sel ? [...cur.querySelectorAll(sel)].indexOf(at) : -1;
+  swap();
+  if (i >= 0) next.querySelectorAll(sel)[i]?.focus({ preventScroll: true, focusVisible: shown });
 }
 const pairedWith = (c, keep) => !!keep.id && c.id?.startsWith(`${keep.id}-`);
 function graft(cur, next, keep) {

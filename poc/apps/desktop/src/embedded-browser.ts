@@ -255,7 +255,7 @@ export class EmbeddedBrowser {
   }
 
   private async openTab(url: string, adopt?: WebContents, openerId?: string): Promise<Tab> {
-    const view = new WebContentsView({ ...(adopt ? { webContents: adopt } : {}), webPreferences: { partition: EMBEDDED_PARTITION, sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false, spellcheck: false } });
+    const view = new WebContentsView({ ...(adopt ? { webContents: adopt } : {}), webPreferences: { partition: EMBEDDED_PARTITION, sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false, spellcheck: false, focusOnNavigation: false } });
     const wc = view.webContents;
     try {
       assertWebPrefs(wc);
