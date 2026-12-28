@@ -82,7 +82,8 @@ export function handoffTurn(phase: Phase, code: string | undefined, auth?: strin
   const byCode = code ? HANDOFF_BY_CODE[code] : undefined;
   if (byCode && RESUME_ONLY.has(code!)) return { kind: 'login', ...byCode };
   if (phase === 'sign') return { kind: 'sign', ...(code === 'human.ttl_expired' ? HANDOFF_SIGN_TTL : HANDOFF_SIGN), ...(signFor(auth) ? { text: signFor(auth)!.text } : {}) };
-  if (byCode) return { kind: phase === 'login' ? 'login' : 'other', ...byCode };
+  if (byCode && phase === 'login') return { kind: 'login', ...byCode, ...(byCode.note.includes('[다 했어요]') ? { note: HANDOFF_LOGIN.note } : {}) };
+  if (byCode) return { kind: 'other', ...byCode };
   if (phase === 'login') return { kind: 'login', ...HANDOFF_LOGIN };
   return { kind: 'other', text: `'${labels[PHASES.indexOf(phase)] ?? ''}'는 홈택스 창에서 직접 해 주세요`, note: code && NOTE[code] && !/아무것도 발급하지 않았어요/.test(NOTE[code]!) ? NOTE[code]! : HANDOFF_HINT };
 }

@@ -407,6 +407,7 @@ describe('셸 목업', () => {
     assert.deepEqual(handoffTurn('login', 'step.timeout'), { kind: 'login', ...HANDOFF_LOGIN });
     assert.deepEqual(handoffTurn('login', undefined), { kind: 'login', ...HANDOFF_LOGIN });
     assert.equal(handoffTurn('login', 'portal.captcha').kind, 'login');
+    for (const code of ['step.assert_failed', 'portal.unexpected_page']) assert.deepEqual([handoffTurn('login', code).kind, handoffTurn('login', code).note, handoffTurn('form', code).note.includes('[다 했어요]')], ['login', HANDOFF_LOGIN.note, true], code);
     assert.match(handoffTurn('login', 'portal.captcha').text, /자동입력방지/);
     assert.equal(handoffTurn('login', 'cert.pick_needed').kind, 'login');
     assert.match(handoffTurn('login', 'cert.pick_needed').text, /인증서 목록에서 쓸 인증서를 한 번/);
