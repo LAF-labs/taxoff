@@ -27,11 +27,11 @@ describe('수정세금계산서: 발급 직전에 홈택스 목록을 다시 읽
     it(`${name} 발급하지 않는다`, async () => blocked(await realDryRun({ loggedIn: true, listed: [...listed], amend: { what: 'deal_cancelled' } }), code));
   }
 
-  it('금액을 줄인 계산서를 거래 취소로 고르면 남은 금액만큼 공급가액 변동으로 0원을 만든다', async () => {
+  it('금액을 줄인 계산서는 공급가액 변동으로 0원까지 줄인다', async () => {
     const less = byHand(-330_000);
     const o = await realDryRun({
       loggedIn: true, listed: [less],
-      amend: { what: 'deal_cancelled', prior: (db) => {
+      amend: { what: 'amount_changed', values: { supply: 0, tax: 0 }, prior: (db) => {
         const repo = new AmendRepo(db);
         repo.open({ runId: 'r0', intentId: 'i0', originalApprovalNo: AMEND_ORIGINAL.etan, what: 'amount_changed', blockKey: null, issueDate: kstToday(), supply: -300_000, tax: -30_000, item: '유지보수', cpBizNo: '2148651233' });
         repo.finish('r0', 'committed', less.etan);
@@ -60,8 +60,8 @@ describe('수정세금계산서: 발급 직전에 홈택스 목록을 다시 읽
 
   it('잘못 적어 새로 끊은 계산서는 다시 취소한다. 금액만 바꾼 장은 시작하지 않는다', async () => {
     const parent: FakeInvoice = { ...AMEND_ORIGINAL, etan: '20261117-10000001-00000009', totaAmtStr: '1,100,000', sumSplCftStr: '1,000,000', sumTxamtStr: '100,000' };
-    const again = (blockKey: 'replace' | null, listedOf = parent.etan) => realDryRun({
-      loggedIn: true, listed: [parent, { ...byHand(-1_100_000), amendOf: parent.etan }],
+    const again = (blockKey: 'replace' | null, listedOf = parent.etan, extra: FakeInvoice[] = []) => realDryRun({
+      loggedIn: true, listed: [parent, { ...byHand(-1_100_000), amendOf: parent.etan }, ...extra],
       amend: { what: 'deal_cancelled', original: { amendOf: listedOf }, prior: (db) => {
         const repo = new AmendRepo(db);
         repo.open({ runId: 'r0', intentId: 'i0', originalApprovalNo: parent.etan, what: blockKey ? 'wrong_entry' : 'amount_changed', blockKey, issueDate: kstToday(), supply: 3_300_000, tax: 330_000, item: '유지보수', cpBizNo: '2148651233' });
@@ -72,6 +72,9 @@ describe('수정세금계산서: 발급 직전에 홈택스 목록을 다시 읽
     assert.equal(o.end?.status, 'success', show(o));
     assert.deepEqual(o.fx.state.invoices.filter((i) => i.amendOf === AMEND_ORIGINAL.etan).map((i) => i.totaAmtStr), ['-3,630,000']);
     await assert.rejects(again(null), /amend\.not_amendable/);
+    // 홈택스 목록의 당초 승인번호는 처음 계산서가 아니라 바로 앞 계산서다(2026-12-28 실제 목록)
+    const gone = await again('replace', parent.etan, [byHand(-3_630_000, 2)]);
+    assert.deepEqual([gone.end?.code, commits(gone)], ['amend.already_cancelled', []], show(gone));
     blockedLink(await again('replace', '20261117-10000001-00000008'));
   });
   it('잘못 적은 것을 고쳐 새로 나가는 계산서가 이미 발급한 다른 계산서와 같으면 전처럼 이미 발급됐다고 알린다', async () => {

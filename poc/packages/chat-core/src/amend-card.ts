@@ -172,7 +172,10 @@ export function amendCardPlan(card: AmendCard): AmendPlan | null {
 }
 
 const closed = (o: AmendSource): boolean => o.cancelled === true || o.replaced === true || amendCurrent(o).total <= 0;
-const manyOk = (os: readonly AmendSource[]): boolean => new Set(os.map((o) => o.counterpartyId)).size === 1 && os.filter((o) => !closed(o)).length > 1;
+const reduced = (o: AmendSource): boolean => !!o.adjusted && (o.adjusted.supply !== 0 || o.adjusted.tax !== 0);
+/** 여러 장 고르기에 넣을 수 있는가. 금액을 이미 고친 것은 전부 취소로 낼 수 없어 한 장씩 한다 */
+const tickable = (o: AmendSource): boolean => !closed(o) && !reduced(o);
+const manyOk = (os: readonly AmendSource[]): boolean => new Set(os.map((o) => o.counterpartyId)).size === 1 && os.filter(tickable).length > 1;
 const sum = (ns: readonly number[]): number => ns.reduce((a, b) => a + b, 0);
 const line = (o: AmendSource) => ({ date: o.issueDate, item: o.item });
 
@@ -191,7 +194,7 @@ function viewOf(card: Omit<AmendCard, 'view'>): AmendView {
     title: titleOf(one ? one.counterpartName : nameOf(card.originals), what),
     icon: what && AMEND_FULL_CANCEL.has(what) ? 'cancel' : 'pencil',
     stage: !one ? 'which' : !what ? 'what' : 'values',
-    which: one ? [] : card.originals.map((x, i) => ({ ...line(x), total: x.supply + x.tax, tag: amendStateText({ cancelled: x.cancelled === true, replaced: x.replaced === true, adjusted: x.adjusted ?? { supply: 0, tax: 0 } }), off: closed(x), on: card.ticks?.includes(i) === true })),
+    which: one ? [] : card.originals.map((x, i) => ({ ...line(x), total: x.supply + x.tax, tag: amendStateText({ cancelled: x.cancelled === true, replaced: x.replaced === true, adjusted: x.adjusted ?? { supply: 0, tax: 0 } }), off: card.ticks ? !tickable(x) : closed(x), on: card.ticks?.includes(i) === true })),
     named: card.named ?? 0,
     original: o ? { ...line(o), total: o.supply + o.tax } : null,
     repick: card.originals.length > 1,
@@ -232,7 +235,7 @@ const onDay = (os: readonly AmendSource[], issued: string | undefined): string[]
 /** 장 수를 말했으면 여러 장 고르기로 연다. 고를 수 있는 것이 꼭 그만큼일 때만 미리 체크한다. */
 function ticksFor(c: Pick<AmendCard, 'originals' | 'named'>, many: number | undefined): Pick<AmendCard, 'ticks'> {
   if (many === undefined || !manyOk(c.originals)) return {};
-  const at = c.originals.flatMap((o, i) => (!closed(o) && i < (c.named || c.originals.length) ? [i] : []));
+  const at = c.originals.flatMap((o, i) => (tickable(o) && i < (c.named || c.originals.length) ? [i] : []));
   return { ticks: at.length === many && many <= AMEND_MANY_MAX ? at : [] };
 }
 
@@ -279,7 +282,7 @@ const AMOUNT_WHATS: ReadonlySet<AmendWhat> = new Set(['wrong_entry', 'amount_cha
  * 사유를 (다시) 고른다. 새 사유의 기본값을 채우되, 앞 사유에서 사장님이 고친 날짜와 금액은 새 사유에도 그 칸이 있으면 그대로 둔다
  * (대표 2026-11-24: 사유를 잘못 골랐을 수 있으니 고른 뒤에도 바꿀 수 있어야 한다).
  */
-function rewhat(o: AmendSource, card: Pick<AmendCard, 'what' | 'values' | 'said'>, what: AmendWhat, today: string): AmendValues {
+function valuesFor(o: AmendSource, card: Pick<AmendCard, 'what' | 'values' | 'said'>, what: AmendWhat, today: string): AmendValues {
   const fresh = amendStart(o, what, today, saidFor(o, what, card.said));
   const prevWhat = card.what;
   const prev = card.values;
@@ -294,10 +297,20 @@ function rewhat(o: AmendSource, card: Pick<AmendCard, 'what' | 'values' | 'said'
   return out;
 }
 
+/**
+ * 사유를 고른 카드의 사유와 값. 금액을 이미 고친 계산서는 홈택스의 계약의 해제(당초 금액 전액의 음수)로 남은 금액을 맞출 수 없어,
+ * 거래 취소를 고르면 실제로 나갈 "금액이 바뀌었어요" 0원으로 둔다.
+ */
+function rewhat(o: AmendSource, card: Pick<AmendCard, 'what' | 'values' | 'said'>, what: AmendWhat, today: string): Pick<AmendCard, 'what' | 'values'> {
+  const zero = what === 'deal_cancelled' && reduced(o);
+  const as = zero ? 'amount_changed' : what;
+  return { what: as, values: { ...valuesFor(o, card, as, today), ...(zero ? { supply: 0, tax: 0 } : {}) } };
+}
+
 /** 계산서를 골랐고 사유를 분명히 말했으면 그 사유를 골라 둔다. 카드에서 바꿀 수 있다. */
 function sayWhy(card: AmendCard, what: AmendWhat | undefined): AmendCard {
   const o = amendCardOriginal(card) ?? amendCardMany(card)[0];
-  return !o || !what || what === card.what || (card.set && !AMEND_FULL_CANCEL.has(what)) ? card : withView({ ...card, what, values: rewhat(o, card, what, card.today) });
+  return !o || !what || what === card.what || (card.set && !AMEND_FULL_CANCEL.has(what)) ? card : withView({ ...card, ...rewhat(o, card, what, card.today) });
 }
 
 /** 날이 바뀌었을 수 있을 때(준비 직전) 오늘만 새로 정해 다시 계산한다. 고친 값은 그대로다. */
@@ -373,22 +386,22 @@ export function amendCardUpdate(card: AmendCard, p: AmendPatch, today: string = 
   const { set, ticks, ...rest } = card;
   const base = { ...card, today };
   const open = { ...rest, today, pick: null, what: null, values: null };
-  const pickable = (i: number) => !!card.originals[i] && !closed(card.originals[i]);
+  const ok = (i: number, can: (o: AmendSource) => boolean) => !!card.originals[i] && can(card.originals[i]);
   if ('pick' in p) {
-    if (!pickable(p.pick)) throw new Error('bad_pick');
+    if (!ok(p.pick, (o) => !closed(o))) throw new Error('bad_pick');
     return sayWhy(withView({ ...open, pick: p.pick }), card.said.what);
   }
   if ('reopen' in p) return withView({ ...open, ...(ticks ? { ticks } : {}) });
   if ('many' in p && p.many && !manyOk(card.originals)) throw new Error('bad_pick');
   if ('many' in p) return withView({ ...open, ...(p.many ? { ticks: [] } : {}) });
   if ('tick' in p) {
-    if (!ticks || set || !pickable(p.tick)) throw new Error('bad_pick');
+    if (!ticks || set || !ok(p.tick, tickable)) throw new Error('bad_pick');
     const on = ticks.includes(p.tick) ? ticks.filter((i) => i !== p.tick) : [...ticks, p.tick].sort((a, b) => a - b);
     if (on.length > AMEND_MANY_MAX) throw new Error('too_many');
     return withView({ ...open, ticks: on });
   }
   if ('set' in p) {
-    if (!ticks?.length || !ticks.every(pickable)) throw new Error('bad_pick');
+    if (!ticks?.length || !ticks.every((i) => ok(i, tickable))) throw new Error('bad_pick');
     return sayWhy(withView(ticks.length === 1 ? { ...open, pick: ticks[0]! } : { ...open, ticks, set: true }), card.said.what);
   }
   if ('repick' in p) return withView({ ...base, what: null, values: null });
@@ -396,7 +409,7 @@ export function amendCardUpdate(card: AmendCard, p: AmendPatch, today: string = 
   if (!o) throw new Error('bad_pick');
   if ('what' in p) {
     if (!isAmendWhat(p.what) || (set && !AMEND_FULL_CANCEL.has(p.what))) throw new Error('bad_what');
-    return withView({ ...base, what: p.what, values: rewhat(o, card, p.what, today) });
+    return withView({ ...base, ...rewhat(o, card, p.what, today) });
   }
   if (!card.what || !card.values) throw new Error('bad_what');
   const v = card.values;

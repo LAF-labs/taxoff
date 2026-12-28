@@ -127,6 +127,17 @@ describe('말로 고치고 취소하기', () => {
     assert.equal(back.amend!.what, null, '여러 장은 전부 취소만 된다');
   });
 
+  it('금액을 이미 줄인 계산서는 여러 장에 넣지 않고, 거래 취소를 고르면 실제로 나갈 사유와 0원을 보인다', () => {
+    const { runs } = make();
+    const less = src(1, 100, { adjusted: { supply: -50, tax: -5 } });
+    const card = runs.createAmend([less, src(2), src(3)], { many: 3, what: 'deal_cancelled' });
+    assert.deepEqual([card.amend!.ticks, card.amend!.view.which.map((x) => x.off)], [[], [true, false, false]]);
+    assert.throws(() => runs.updateAmend(card.id, { tick: 0 }), /bad_pick/);
+    runs.updateAmend(card.id, { many: false });
+    runs.updateAmend(card.id, { pick: 0 });
+    assert.deepEqual([card.amend!.what, card.amend!.view.label, card.amend!.view.amounts!.map((a) => [a.before, a.after]), card.amend!.view.ready, card.total], ['amount_changed', '금액이 바뀌었어요', [[50, 0], [5, 0], [55, 0]], true, -55]);
+  });
+
   it('분명한 말만 사유로 읽는다', () => {
     for (const [line, what] of [
       ['A상사 거래가 취소됐어', 'deal_cancelled'], ['계약 해지됐으니까 취소해줘', 'deal_cancelled'], ['두 번 발급했어 하나 취소해줘', 'duplicate'], ['물건 반품됐어', 'returned'],

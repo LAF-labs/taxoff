@@ -445,8 +445,6 @@ export class RunService extends EventEmitter {
       throw new RunEnd('failed', `amend.${plan.blocks[0]}`);
     }
     const main = plan.main;
-    // 계약의 해제 화면은 당초 금액 전액을 채워 둔다. 이미 금액을 고친 계산서는 남은 금액만큼 공급가액의 변동으로 0원을 만든다.
-    const form: AmendWhat = what === 'deal_cancelled' && (main.supply !== -o.supply || main.tax !== -o.tax) ? 'amount_changed' : what;
     const inputs: RunInputs = {
       counterpart: { id: cp.id, bizNo: what === 'wrong_entry' ? values.counterpartBizNo : cp.bizNo, name: cp.name },
       amounts: { supply: String(main.supply), tax: String(main.tax), total: String(main.total) },
@@ -455,8 +453,8 @@ export class RunService extends EventEmitter {
       email: cp.email ?? null,
     };
     const extra: Record<string, string> = {
-      originalApprovalNo: o.approvalNo, what: form, reasonName: AMEND_PREVIEW_REASON[form] ?? '', direction: main.total > 0 ? 'increase' : 'decrease',
-      originalBizNo: cp.bizNo, remark: amendRemark(form, o.approvalNo, o.issueDate),
+      originalApprovalNo: o.approvalNo, what, reasonName: AMEND_PREVIEW_REASON[what] ?? '', direction: main.total > 0 ? 'increase' : 'decrease',
+      originalBizNo: cp.bizNo, remark: amendRemark(what, o.approvalNo, o.issueDate),
       cancelTotal: String(plan.sheets.find((x) => x.kind === 'cancel' && what === 'wrong_entry')?.total ?? 0),
     };
     const rehearsal = p.rehearsal === true;
