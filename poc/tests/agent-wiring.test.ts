@@ -277,6 +277,10 @@ describe('agentPorts redraft(준비 중 카드 고치기)', () => {
     );
     assert.equal(runs.get(old.id)!.status, 'preparing');
     assert.deepEqual(created.map((x) => x.id), [r.runId]);
+    const near = runs.createDraft(CP, 100_010, 'included', '사무용품');
+    runs.get(near.id)!.status = 'preparing';
+    const won = ports.drafts.redraft(near.id, { amount: 100_011 });
+    assert.deepEqual([won.runId !== near.id, runs.get(won.runId)!.supply + runs.get(won.runId)!.tax], [true, 100_011], '공급가액이 같아도 세액이 다르면 다른 계산서다');
     runs.get(old.id)!.approvedPending = true;
     assert.throws(() => ports.drafts.redraft(old.id, { vat: 'separate' }), /not_draft/);
   });

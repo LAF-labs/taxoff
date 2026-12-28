@@ -2141,6 +2141,13 @@ describe('PR #296 r3 판정 반영', () => {
     assert.deepEqual(await asked('A상사 10만원 깎아줘'), [[[cpId['A상사'], 100_000, 'less', null]], null]);
     assert.deepEqual(await asked('A상사 5일거 290만원으로 고쳐줘'), [[[cpId['A상사'], 2_900_000, 'new', '-05']], null]);
     for (const text of ['A상사 지워줘', '290만원으로 바꿔 줘', 'A상사 10만원 더', 'A상사랑 B상사 290만원으로 바꿔 줘']) assert.deepEqual(await asked(text), [[], 'which_card'], text);
+    const made = async (text: string) => {
+      const pc = new FakePc();
+      script(() => reply({ kind: 'ask', text: '어느 건 말씀이세요?', ask: 'which_card' }));
+      await say(closing(), pc, text);
+      return pc.calls.filter((c) => c.tool === 'invoice_draft').length;
+    };
+    assert.deepEqual([await made('A상사 15만원 끊어줘'), await made('아니 A상사 15만원 끊어줘'), await made('잘못 말했어 A상사 15만원 끊어줘')], [1, 0, 0], '고칠 카드가 없는데 앞의 말을 물리는 말은 새 계산서로 만들지 않는다');
     const none = Object.assign(new FakePc(), { exec: () => ({ ref: null, status: 'empty', fields: null, needs: null }) as ToolOutput });
     script(() => fc('reply', { kind: 'ask', text: '어느 계산서예요?', ask: 'which_card', reason: null }), (b) => (assert.equal(lastOutput(b)!.status, 'empty'), reply({ kind: 'ask', text: '끊은 계산서를 못 찾았어요. 어느 계산서예요?', ask: 'which_card' })));
     assert.equal((await say(closing(), none, 'A상사 290만원으로 바꿔 줘')).reply.ask, 'which_card');

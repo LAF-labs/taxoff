@@ -375,10 +375,12 @@ const ALSO = /(?:^| )추가로?(?= )|(?:\]원?(?:짜리|어치)?|계산서|거|�
 /** 끊어 달라면서 한 장 더라고 한 말인가("하나 더", "또", "추가로", "300원짜리도", "두 장", 금액이 둘 이상). 줄이거나 늘릴 만큼 부른 금액은 세지 않는다 */
 export const addsInvoice = (line: string): boolean => saidNew(line) || (asksOrder(line) && (ALSO.test(spokenLine(line)) || (wantedAmounts(line).length > 1 && !amountRole([line], []).diff)));
 const TAKES_BACK = /잘못|실수|미안|죄송|(?:고쳐|바꿔|수정해|변경해|정정해)(?:서| ?줘)/u;
+/** 앞의 말을 물리거나 고치는 말인가("아니", "말고", "잘못 말했어", "300원으로 바꿔서") */
+export const takesBack = (line: string): boolean => refused(line) || TAKES_BACK.test(line);
 /** 열린 카드를 두지 않고 새로 끊어 달라는 말인가. 거래처를 불렀으면(named) 끊어 달라고만 해도, "200원 계산서"라고만 해도 그렇고, 앞의 말을 물리거나 고치는 말("아니", "말고", "잘못 말했어", "300원으로 바꿔서")이면 아니다 */
 export function ordersOwn(line: string, named: boolean): boolean {
   if (addsInvoice(line)) return true;
-  if (!named || refused(line) || TAKES_BACK.test(line)) return false;
+  if (!named || takesBack(line)) return false;
   const last = wantedAmounts(line).at(-1);
   const [before, after] = last ? [line.slice(0, line.lastIndexOf(last)), line.slice(line.lastIndexOf(last) + last.length)] : ['', ''];
   return !FIX.test(after) && (asksOrder(line) || (last !== undefined && line.includes('계산서') && !TO.test(after) && !SUM_NAME.test(before) && !correctsIssued(line)));

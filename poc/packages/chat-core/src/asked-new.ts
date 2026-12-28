@@ -1,5 +1,5 @@
 import type { Redactor } from '@sax/redaction';
-import { addsInvoice, amountRole, asksNew, correctsIssued, fixesIssued, ordersItem, ordersOwn, ordersUnnamed, picksInvoice, wantedAmounts } from './amend-said.ts';
+import { addsInvoice, amountRole, asksNew, correctsIssued, fixesIssued, ordersItem, ordersOwn, ordersUnnamed, picksInvoice, takesBack, wantedAmounts } from './amend-said.ts';
 import type { AgentAsk } from './tables.ts';
 import { saidCounterparties, type AskedNew, type ChatRecord, type CounterpartyAsk } from './rules.ts';
 
@@ -54,6 +54,7 @@ export function ordersAnother(red: Redactor, s: AskedNew, user: string, recs: re
   const named = new Set(saidCounterparties(red, user, recs).flat());
   const id = named.size === 1 ? [...named][0]! : null;
   if (on.of === undefined) {
+    if (takesBack(user) && !addsInvoice(user)) return null;
     const whole = named.size > 0 ? ordersFresh(s, user) : on.amending && ordersUnnamed(user);
     const fills = !on.amending && (asksNew(user) || (named.size > 0 && !correctsIssued(user) && amountRole([user], []).role === 'order'));
     return (whole && !(on.amending && picksInvoice(user))) || fills ? { counterpartyId: id, token } : null;

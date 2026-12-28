@@ -566,7 +566,7 @@ function listedSheets(said: string, token: string): number | null {
     if (!part || !n || n > INVOICE_COPIES_MAX || (part[2] === '개' && n !== 1)) return null;
     const tail = rest.slice(part[0].length);
     if (all[i + 1] ? !SHEET_JOIN.test(tail) : !orderOnly(tail)) return null;
-    const whose = said.slice(0, m.index).match(/\[NAME_\d+\]/g)?.at(-1) ?? '';
+    const whose = said.slice(0, m.index).match(/\[(?:NAME|BIZNO)_\d+\]/g)?.at(-1) ?? '';
     if (m[0] === token) mine.set(whose, (mine.get(whose) ?? 0) + n);
   }
   const [sheets, ...others] = new Set(mine.values());
