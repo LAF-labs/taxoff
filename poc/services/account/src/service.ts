@@ -441,14 +441,17 @@ export class AccountService {
 
   async requestAccountDelete(accountId: string): Promise<{ deleteAfter: number }> {
     const after = this.now() + ACCOUNT.deleteGraceDays * MS.D;
-    const n = await this.db.run('UPDATE accounts SET delete_after = $1 WHERE id = $2 AND delete_after IS NULL', [after, accountId]);
+    const sub = await this.db.one<{ pg_customer_ref: string; status: string }>('SELECT pg_customer_ref, status FROM subscriptions WHERE account_id = $1', [accountId]);
+    if (sub && sub.status !== 'canceled') await this.d.payments.cancel(sub.pg_customer_ref);
+    const n = await this.db.tx(async (q) => {
+      const first = await q.run('UPDATE accounts SET delete_after = $1 WHERE id = $2 AND delete_after IS NULL', [after, accountId]);
+      await q.run("UPDATE subscriptions SET status = 'canceled', billing_key_sealed = NULL, next_charge_at = NULL WHERE account_id = $1", [accountId]);
+      return first;
+    });
     if (!n) {
       const a = await this.account(accountId);
       return { deleteAfter: Number(a.delete_after) };
     }
-    const sub = await this.db.one<{ pg_customer_ref: string; status: string }>('SELECT pg_customer_ref, status FROM subscriptions WHERE account_id = $1', [accountId]);
-    if (sub && sub.status !== 'canceled') await this.d.payments.cancel(sub.pg_customer_ref);
-    if (sub) await this.db.run("UPDATE subscriptions SET status = 'canceled', billing_key_sealed = NULL, next_charge_at = NULL WHERE account_id = $1", [accountId]);
     await this.notify(accountId, 'account_delete_pending');
     return { deleteAfter: after };
   }
@@ -654,8 +657,9 @@ export class AccountService {
         [ref, now + BILLING.chargeLeaseMs, now],
       );
       if (lease !== 1) return null;
-      const s = (await q.one<{ account_id: string; renew_at: number; charge_attempts: number; billing_key_sealed: Buffer }>('SELECT account_id, renew_at, charge_attempts, billing_key_sealed FROM subscriptions WHERE pg_customer_ref = $1', [ref]))!;
+      const s = (await q.one<{ account_id: string; status: string; renew_at: number; charge_attempts: number; billing_key_sealed: Buffer }>('SELECT account_id, status, renew_at, charge_attempts, billing_key_sealed FROM subscriptions WHERE pg_customer_ref = $1', [ref]))!;
       if (await this.chargeOpen(q, s.account_id)) return null;
+      if (s.status !== 'pending' && (await q.one("SELECT 1 FROM payments WHERE account_id = $1 AND status = 'refunding' AND mode = $2", [s.account_id, b.mode]))) return null;
       const bk = openAead(this.d.billingKeySealKey!, bkAad(ref), Buffer.from(s.billing_key_sealed));
       const orderId = bk && `${ref.slice(4)}-${Number(s.renew_at).toString(36)}-${Number(s.charge_attempts)}-${createHash('sha256').update(bk).digest('base64url').slice(0, 8)}`;
       if (orderId) await this.recordPayment(q, orderId, s.account_id, b.mode, null, 'charging', now);
@@ -821,14 +825,15 @@ export class AccountService {
   private async refundQuote(accountId: string, sub: { last_payment_key: string | null; last_paid_at: number | null; last_paid_amount: number | null; renew_at: number | null }): Promise<{ refundableUntil: number; amountKrw: number; state?: 'refunding' | 'refused' } | null> {
     if (!sub.last_payment_key || sub.last_paid_at === null || sub.last_paid_amount === null || sub.renew_at === null) return null;
     const paidAt = Number(sub.last_paid_at);
-    const until = paidAt + BILLING.refundWindowMs;
     const pay = await this.db.one<{ status: string; refund_amount: number | null; refund_tries: number }>('SELECT status, refund_amount, refund_tries FROM payments WHERE payment_key = $1', [sub.last_payment_key]);
+    const refused = Number(pay?.refund_tries ?? 0) > 0;
+    const until = paidAt + BILLING.refundWindowMs * (refused ? 2 : 1);
     if (pay?.status === 'refunding') return { refundableUntil: until, amountKrw: Number(pay.refund_amount), state: 'refunding' };
     if (this.now() >= until) return null;
     const paid = Number(sub.last_paid_amount);
     const periodDays = Math.max(1, Math.round((Math.min(Number(sub.renew_at), addMonthKst(paidAt)) - paidAt) / MS.D));
     const usedDays = (await this.d.usedDays?.(accountId, paidAt)) ?? 0;
-    return { refundableUntil: until, amountKrw: Math.max(0, paid - Math.ceil((paid * usedDays) / periodDays)), ...(Number(pay?.refund_tries ?? 0) ? { state: 'refused' as const } : {}) };
+    return { refundableUntil: until, amountKrw: Math.max(0, paid - Math.ceil((paid * usedDays) / periodDays)), ...(refused ? { state: 'refused' as const } : {}) };
   }
 
   async refundSubscription(s: BillingCaller): Promise<{ amountKrw: number; state: 'refunded' | 'refunding' }> {
@@ -850,8 +855,8 @@ export class AccountService {
   }
 
   /**
-   * 결제 한 건을 한 번만 환불한다(ADR-102). 금액은 처음 청할 때 줄에 적고, 결과를 모르면 'refunding'으로 두었다가 같은 멱등키로 다시 묻는다.
-   * PG가 분명히 거절했을 때만 'paid'로 되돌리고 멱등키를 바꾼다. 마지막 결제면 구독도 끝낸다.
+   * 결제 한 건을 한 번만 환불한다(ADR-102). 금액은 처음 청할 때 줄에 적고, 결과를 모르면 'refunding'으로 둔다. 그 뒤로는 이미 돌려줬는지 먼저 묻고,
+   * 아니면 앞에 청한 지 refundLeaseMs가 지났을 때만 다시 청한다. PG가 분명히 거절했을 때만 'paid'로 되돌린다. 마지막 결제면 구독도 끝낸다.
    */
   async refundPayment(orderId: string, o: { amountKrw?: number; reason: string; within?: (q: Sql, amountKrw: number) => Promise<void> }): Promise<{ amountKrw: number; state: 'refunded' | 'refunding' }> {
     const b = this.d.payments.billing;
@@ -859,28 +864,39 @@ export class AccountService {
     const pay = await this.db.tx(async (q) => {
       const row = await q.one<{ account_id: string; mode: string; payment_key: string | null; amount: number; status: string; refund_amount: number | null; refund_at: number | null; refund_tries: number }>(`SELECT account_id, mode, payment_key, amount, status, refund_amount, refund_at, refund_tries FROM payments WHERE order_id = $1${q.forUpdate}`, [orderId]);
       if (!row || !row.payment_key || row.mode !== b!.mode) return fail('account.refund_unavailable');
-      if (row.status === 'refunding' && Number(row.refund_amount) < Number(row.amount) && Number(row.refund_at) <= this.now() - BILLING.refundSettleForMs) return fail('account.refund_unavailable');
       if (row.status !== 'paid') return row;
-      const amount = o.amountKrw ?? Number(row.amount);
-      await q.run("UPDATE payments SET status = 'refunding', refund_amount = $2, refund_at = $3 WHERE order_id = $1", [orderId, amount, this.now()]);
-      await o.within?.(q, amount);
-      return { ...row, status: 'refunding', refund_amount: amount };
+      const first = { refund_amount: o.amountKrw ?? Number(row.amount), refund_at: this.now() };
+      await q.run("UPDATE payments SET status = 'refunding', refund_amount = $2, refund_at = $3 WHERE order_id = $1", [orderId, first.refund_amount, first.refund_at]);
+      await o.within?.(q, first.refund_amount);
+      return { ...row, ...first };
     });
     const amountKrw = Number(pay.refund_amount);
     if (pay.status === 'refunded') return { amountKrw, state: 'refunded' };
-    const tries = Number(pay.refund_tries);
     const key = pay.payment_key!;
-    const r = amountKrw > 0 ? await b!.refund({ paymentKey: key, amountKrw, reason: o.reason, idempotencyKey: `refund-${key}`.slice(0, 290) + (tries ? `-${tries}` : '') }) : ({ ok: true } as const);
+    let at = Number(pay.refund_at);
+    let done = amountKrw === 0;
+    if (pay.status === 'refunding' && !done) {
+      const back = await b!.refunded({ paymentKey: key, amountKrw });
+      if (back === null) return { amountKrw, state: 'refunding' };
+      if (!back) {
+        const again = this.now();
+        const mine = at <= again - BILLING.refundLeaseMs && (await this.db.run("UPDATE payments SET refund_at = $3 WHERE order_id = $1 AND status = 'refunding' AND refund_at = $2", [orderId, at, again])) > 0;
+        if (!mine) return { amountKrw, state: 'refunding' };
+        at = again;
+      }
+      done = back;
+    }
+    const r = done ? ({ ok: true } as const) : await b!.refund({ paymentKey: key, amountKrw, reason: o.reason, idempotencyKey: `refund-${key}`.slice(0, 280) + `-${at.toString(36)}` });
     if (!r.ok) {
       this.d.onEvent?.(`account.billing_refund_failed.${r.code}`);
       if (r.uncertain) return { amountKrw, state: 'refunding' };
-      await this.db.run("UPDATE payments SET status = 'paid', refund_amount = NULL, refund_at = NULL, refund_tries = refund_tries + 1 WHERE order_id = $1 AND status = 'refunding' AND refund_tries = $2", [orderId, tries]);
+      await this.db.run("UPDATE payments SET status = 'paid', refund_amount = NULL, refund_at = NULL, refund_tries = refund_tries + 1 WHERE order_id = $1 AND status = 'refunding' AND refund_at = $2", [orderId, at]);
       return fail('account.refund_failed');
     }
     const now = this.now();
     await this.db.tx(async (q) => {
       if (!(await q.run("UPDATE payments SET status = 'refunded', refund_at = $2 WHERE order_id = $1 AND status = 'refunding'", [orderId, now]))) return;
-      const ended = await q.run("UPDATE subscriptions SET status = 'canceled', billing_key_sealed = NULL, next_charge_at = NULL, renew_at = $3, last_payment_key = NULL WHERE account_id = $1 AND last_payment_key = $2", [pay.account_id, key, now]);
+      const ended = await q.run("UPDATE subscriptions SET status = 'canceled', billing_key_sealed = NULL, next_charge_at = NULL, renew_at = CASE WHEN EXISTS (SELECT 1 FROM payments WHERE account_id = $1 AND status = 'charging') THEN renew_at ELSE $3 END, last_payment_key = NULL WHERE account_id = $1 AND last_payment_key = $2", [pay.account_id, key, now]);
       if (ended) await this.enqueueNotice(q, pay.account_id, 'subscription_refunded', now);
       this.d.onEvent?.(`account.billing_refunded.${b!.mode}`);
     });
@@ -888,12 +904,11 @@ export class AccountService {
     return { amountKrw, state: 'refunded' };
   }
 
-  /** 결과를 모르던 환불을 다시 묻는다. 토스 멱등키는 15일 동안 같은 답을 준다. */
+  /** 결과를 모르던 환불을 끝낸다. */
   private async settleRefunds(): Promise<void> {
     const b = this.d.payments.billing;
     if (!b) return;
-    const now = this.now();
-    const open = await this.db.all<{ order_id: string }>("SELECT order_id FROM payments WHERE status = 'refunding' AND mode = $1 AND refund_at <= $2 AND refund_at > $3", [b.mode, now - BILLING.refundSettleAfterMs, now - BILLING.refundSettleForMs]);
+    const open = await this.db.all<{ order_id: string }>("SELECT order_id FROM payments WHERE status = 'refunding' AND mode = $1 AND refund_at <= $2", [b.mode, this.now() - BILLING.refundLeaseMs]);
     for (const p of open)
       await this.refundPayment(p.order_id, { reason: '환불 확인' }).catch((e: unknown) => {
         if ((e as { code?: unknown } | null)?.code !== 'account.refund_failed') throw e;

@@ -382,6 +382,17 @@ describe('청약철회 환불·유료 기능 권리(체험 1달)', () => {
     assert.equal(e.pg.charges.length, n);
   });
 
+  it('탈퇴 요청이 중간에 끊기면 아무것도 바뀌지 않고, 다시 누르면 구독까지 끝난다', async () => {
+    const { ref } = await subscribe(e, await login(e, 'cut@example.com'));
+    const { accountId } = await session(ref);
+    await e.db.run("CREATE TRIGGER cut BEFORE UPDATE ON subscriptions BEGIN SELECT RAISE(ABORT, 'cut'); END");
+    await assert.rejects(e.svc.requestAccountDelete(accountId));
+    assert.equal((await e.svc.accountDeletion(accountId)).deleteAfter, null);
+    await e.db.run('DROP TRIGGER cut');
+    await e.svc.requestAccountDelete(accountId);
+    assert.equal((await st(e, ref)).status, 'canceled');
+  });
+
   it('결제 당일 철회는 전액, 구독은 바로 끝나고 접수 메일. 같은 결제를 두 번 환불하지 않는다', async () => {
     const s = await login(e, 'refund@example.com');
     const { ref } = await subscribe(e, s);
@@ -422,7 +433,7 @@ describe('청약철회 환불·유료 기능 권리(체험 1달)', () => {
     await assert.rejects(e.svc.refundSubscription(await session(ref3)), /account.refund_unavailable/);
   });
 
-  it('PG 답을 못 받은 환불은 refunding이고, 다시 불러도 그사이 더 써도 처음 정한 금액과 같은 멱등키다. 거절이면 실패로 알린다', async () => {
+  it('답을 못 받은 환불은 돌려줬는지 먼저 묻고, 아니면 5분이 지난 뒤 새 멱등키로 다시 청한다. 그사이 더 써도 금액은 처음 정한 그대로다', async () => {
     const s = await login(e, 'unsure@example.com');
     const paidAt = e.clock.now();
     const { ref } = await subscribe(e, s);
@@ -433,14 +444,70 @@ describe('청약철회 환불·유료 기능 권리(체험 1달)', () => {
     assert.equal((await st(e, ref)).status, 'active');
     usedDays = async () => 1;
     assert.deepEqual((await e.svc.subscription(await session(ref)))!.refund, { refundableUntil: paidAt + 7 * D, amountKrw: 19900, state: 'refunding' });
-    assert.deepEqual(await e.svc.refundSubscription(await session(ref)), { amountKrw: 19900, state: 'refunded' });
-    assert.deepEqual(e.pg.refunds[0], e.pg.refunds[1]);
+    const press = async () => (await e.svc.refundSubscription(await session(ref))).state;
+    assert.equal(await press(), 'refunding');
+    e.clock.advance(BILLING.refundLeaseMs);
+    e.pg.nextRefunded.push(null);
+    assert.equal(await press(), 'refunding');
+    assert.equal(e.pg.refunds.length, 1);
+    assert.equal(await press(), 'refunded');
+    const [first, second] = e.pg.refunds;
+    assert.equal(second!.amountKrw, 19900);
+    assert.notEqual(second!.idempotencyKey, first!.idempotencyKey);
+  });
 
-    const { ref: ref2 } = await subscribe(e, await login(e, 'refused@example.com'));
+  it('토스가 오류로 답하고도 돌려준 환불은 다시 보내지 않고 끝낸다', async () => {
+    const { ref } = await subscribe(e, await login(e, 'done@example.com'));
+    e.pg.nextRefund.push({ ok: false, uncertain: true, code: 'FAILED_INTERNAL_SYSTEM_PROCESSING' });
+    assert.equal((await e.svc.refundSubscription(await session(ref))).state, 'refunding');
+    e.clock.advance(20 * D);
+    e.pg.nextRefunded.push(true);
+    await e.svc.sweep();
+    assert.equal(e.pg.refunds.length, 1);
+    assert.equal((await st(e, ref)).status, 'canceled');
+  });
+
+  it('거절된 환불은 알려 주고, 처음 7일이 지나도 한 주 더 다시 청할 수 있다', async () => {
+    const { ref } = await subscribe(e, await login(e, 'refused@example.com'));
+    const press = async () => e.svc.refundSubscription(await session(ref));
+    e.clock.advance(6 * D);
     e.pg.nextRefund.push({ ok: false, uncertain: false, code: 'NOT_CANCELABLE_PAYMENT' });
-    await assert.rejects(e.svc.refundSubscription(await session(ref2)), /account.refund_failed/);
-    assert.equal((await st(e, ref2)).status, 'active');
-    assert.equal(((await e.svc.subscription(await session(ref2)))!.refund as { state: string }).state, 'refused');
+    await assert.rejects(press(), /account.refund_failed/);
+    assert.equal((await st(e, ref)).status, 'active');
+    e.clock.advance(7 * D);
+    assert.equal(((await e.svc.subscription(await session(ref)))!.refund as { state: string }).state, 'refused');
+    e.pg.nextRefund.push({ ok: false, uncertain: false, code: 'NOT_CANCELABLE_PAYMENT' });
+    await assert.rejects(press(), /account.refund_failed/);
+    e.clock.advance(D);
+    await assert.rejects(press(), /account.refund_unavailable/);
+  });
+
+  it('지난달 결제의 환불을 확인하는 동안에는 갱신을 청구하지 않는다. 먼저 나간 갱신이 됐으면 그 달은 쓸 수 있다', async () => {
+    const setup = async (email: string) => {
+      const { ref } = await subscribe(e, await login(e, email));
+      e.clock.t = (await st(e, ref)).renewAt! + 1;
+      return { ref, orderId: e.pg.charges.at(-1)!.orderId };
+    };
+    const a = await setup('operator@example.com');
+    e.pg.nextRefund.push({ ok: false, uncertain: true, code: 'network' });
+    await e.svc.refundPayment(a.orderId, { reason: '운영자 환불' });
+    await e.svc.runCharges(Infinity);
+    assert.equal(e.pg.charges.length, 1);
+    e.clock.advance(BILLING.refundLeaseMs);
+    await e.svc.sweep();
+    e.clock.advance(D);
+    await e.svc.runCharges(Infinity);
+    assert.deepEqual([(await st(e, a.ref)).status, e.pg.charges.length], ['canceled', 1]);
+
+    const b = await setup('crossing@example.com');
+    const due = e.clock.now() - 1;
+    e.pg.next.push({ ok: false, uncertain: true, code: 'network' });
+    await e.svc.runCharges(Infinity);
+    await e.svc.refundPayment(b.orderId, { reason: '운영자 환불' });
+    e.clock.advance(BILLING.chargeLeaseMs);
+    e.pg.nextLookup.push({ state: 'paid', paymentKey: 'pay_next' });
+    await e.svc.runCharges(Infinity);
+    assert.deepEqual(await st(e, b.ref), { status: 'canceled', renewAt: addMonthKst(due) });
   });
 
   it('체험 중 첫 구독: 오늘은 결제 없음, 체험 끝나는 날 첫 결제, 체험 중 해지하면 결제 없음', async () => {
@@ -544,10 +611,12 @@ describe('토스페이먼츠 어댑터(가짜 fetch)', () => {
     assert.equal(toss().mode, 'test');
   });
 
-  it('허용 목록: 토스 API의 빌링 두 경로만', () => {
+  it('허용 목록: 토스 API의 빌링과 결제 취소, 조회만. 조회 주소에는 보내지 않는다', () => {
     assert.ok(tossEndpointAllowed('https://api.tosspayments.com/v1/billing/authorizations/issue'));
     assert.ok(tossEndpointAllowed('https://api.tosspayments.com/v1/billing/abc_DEF-123='));
     assert.ok(!tossEndpointAllowed('https://api.tosspayments.com/v1/payments/confirm'));
+    assert.deepEqual((['GET', 'POST'] as const).map((m) => tossEndpointAllowed('https://api.tosspayments.com/v1/payments/pay_1', m)), [true, false]);
+    assert.deepEqual((['GET', 'POST'] as const).map((m) => tossEndpointAllowed('https://api.tosspayments.com/v1/payments/pay_1/cancel', m)), [false, true]);
     assert.ok(!tossEndpointAllowed('https://evil.example/v1/billing/x'));
     assert.ok(!tossEndpointAllowed('https://api.tosspayments.com/v1/billing/x?y=1'));
   });
@@ -606,6 +675,21 @@ describe('토스페이먼츠 어댑터(가짜 fetch)', () => {
     for (const [body, status] of [[{ code: 'NOT_FOUND' }, 404], [{ code: 'UNAUTHORIZED_KEY' }, 401], [{ status: 'IN_PROGRESS', orderId: 'order-1' }, 200], [{ status: 'DONE', orderId: 'order-1', totalAmount: 1, paymentKey: 'pk_1' }, 200]] as const) {
       reply = () => Response.json(body, { status });
       assert.equal((await ask()).state, 'uncertain', JSON.stringify(body));
+    }
+  });
+
+  it('환불 조회: 남은 금액으로 그만큼 돌려줬는지 답하고, 값이 없거나 다른 결제면 모른다고 한다', async () => {
+    const ask = () => toss().billing.refunded({ paymentKey: 'pay_1', amountKrw: 15000 });
+    const left = (balanceAmount: number) => ({ paymentKey: 'pay_1', status: 'PARTIAL_CANCELED', totalAmount: 19900, balanceAmount });
+    calls.length = 0;
+    reply = () => Response.json(left(4900));
+    assert.equal(await ask(), true);
+    assert.deepEqual([calls[0]!.url, calls[0]!.init.method], ['https://api.tosspayments.com/v1/payments/pay_1', 'GET']);
+    reply = () => Response.json(left(19900));
+    assert.equal(await ask(), false);
+    for (const [body, status] of [[{ code: 'NOT_FOUND_PAYMENT' }, 404], [{ code: 'FAILED_INTERNAL_SYSTEM_PROCESSING' }, 500], [{ ...left(0), paymentKey: 'pay_2' }, 200], [{ ...left(0), balanceAmount: undefined }, 200]] as const) {
+      reply = () => Response.json(body, { status });
+      assert.equal(await ask(), null, JSON.stringify(body));
     }
   });
 

@@ -26,6 +26,8 @@ export interface BillingKeyGateway {
   /** 주문번호로 그 청구가 됐는지 묻는다. 돈은 움직이지 않는다. */
   lookup(o: { orderId: string; amountKrw: number }): Promise<LookupResult>;
   refund(o: { paymentKey: string; amountKrw: number; reason: string; idempotencyKey: string }): Promise<{ ok: true } | { ok: false; uncertain: boolean; code: string }>;
+  /** 그 결제에서 이미 그 금액을 돌려줬는지 묻는다. 모르면 null. 돈은 움직이지 않는다. */
+  refunded(o: { paymentKey: string; amountKrw: number }): Promise<boolean | null>;
 }
 
 export interface PaymentGateway {
@@ -73,6 +75,7 @@ export class MockBillingGateway implements PaymentGateway {
   readonly charges: Array<{ billingKey: string; customerKey: string; orderId: string; idempotencyKey: string; amountKrw: number }> = [];
   readonly refunds: Array<{ paymentKey: string; amountKrw: number; idempotencyKey: string }> = [];
   readonly nextRefund: Array<{ ok: true } | { ok: false; uncertain: boolean; code: string }> = [];
+  readonly nextRefunded: Array<boolean | null> = [];
   readonly issued: string[] = [];
   readonly next: ChargeResult[] = [];
   readonly nextLookup: LookupResult[] = [];
@@ -102,6 +105,10 @@ export class MockBillingGateway implements PaymentGateway {
       refund: async (o) => {
         this.refunds.push({ paymentKey: o.paymentKey, amountKrw: o.amountKrw, idempotencyKey: o.idempotencyKey });
         return this.nextRefund.shift() ?? { ok: true };
+      },
+      refunded: async () => {
+        const next = this.nextRefunded.shift();
+        return next === undefined ? false : next;
       },
     };
   }
