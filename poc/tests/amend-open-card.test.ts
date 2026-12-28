@@ -113,6 +113,91 @@ it('열린 수정 카드가 있을 때 "10원 줄여 줘"는 거래처를 묻지
   }
 });
 
+const draftOf = (o: object): Item[] => fc('invoice_draft', { counterparty: null, amount: null, vat: null, item: null, date_month_offset: null, date_day: null, quantity: null, unit_price: null, copies: null, ...o });
+const lost = (): Item[] => [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: JSON.stringify({ kind: 'ask', text: '그 카드를 찾지 못했어요. 어느 카드인지 골라 주세요.', show: [], ask: 'which_card', reason: null }) }] }];
+const nameOf = (b: Item) => (nowText(b).split('사용자: ')[1]!.match(/\[NAME_\d+\]/) ?? userText(b).match(/\[NAME_\d+\]/))![0];
+
+it('수정 카드가 열려 있어도 새 계산서의 금액에 답하거나 거래처와 금액을 다 부르면 새 계산서 카드를 만들고 수정 카드는 그대로 둔다', async () => {
+  for (const lines of [['가람유통에 세금계산서 끊어줘', '200원'], ['가람유통 200원 계산서 끊어줘']]) for (const state of ['열린 카드 없음', '수정 카드 열림', '수정 카드 열림, 새 카드는 취소함']) {
+    const t = app();
+    const card = state === '열린 카드 없음' ? null : await t.open();
+    if (state.includes('취소')) {
+      await t.say('가람유통 330원 계산서 끊어줘', (b) => draftOf({ counterparty: nameOf(b), amount: amt(b) }));
+      await t.say('방금 카드 취소해줘', (b) => fc('draft_discard', { draft: /카드 (d\d+)\(세금계산서/.exec(nowText(b))![1] }));
+    }
+    for (const line of lines.slice(0, -1)) await t.say(line, () => ask('amount'));
+    await t.say(lines.at(-1)!, (b) => draftOf({ counterparty: nameOf(b), amount: amt(b) }));
+    const made = t.runs.list().filter((r) => !r.amend);
+    const label = `${lines.join(', ')} | ${state}`;
+    assert.deepEqual(made.map((r) => [r.counterparty.name, r.amount]), [['가람유통', 200]], label);
+    if (card) assert.deepEqual([t.cards().length, t.runs.get(card.id)!.amend!.values!.supply], [1, 100], label);
+  }
+});
+
+it('고를 카드가 없으면 골라 달라고 하지 않는다', async () => {
+  for (const amending of [true, false]) {
+    const t = app();
+    if (amending) await t.open();
+    const r = await t.say('가람유통 계산서 그거 어떻게 됐지', lost, lost);
+    assert.ok(r.kind === 'agent');
+    assert.deepEqual([r.text, r.ask?.chips], ['그 카드를 찾지 못했어요.', []]);
+  }
+});
+
+it('열린 카드를 고치는 말은 부른 칸만 바꾼다. 모델이 그 칸을 빠뜨리거나 되물어도 앱이 말에서 읽는다', async () => {
+  const stories: Array<[string[], number, string]> = [
+    [['날짜를 12월 21일로 바꿔 줘'], 200, '2026-12-21'],
+    [['12월 21일'], 200, '2026-12-21'],
+    [['작성일 오늘로 바꿔 줘'], 200, '2026-12-23'],
+    [['200원 그대로'], 200, '2026-12-22'],
+    [['300원으로 바꿔 줘'], 300, '2026-12-22'],
+    [['날짜를 12월 21일로 하고 300원으로'], 300, '2026-12-21'],
+    [['날짜를 12월 21일로 바꿔 줘', '12월 21일', '작성일 오늘로 바꿔 줘', '200원 그대로'], 200, '2026-12-23'],
+  ];
+  const models: Record<string, Step> = {
+    '들은 대로 넘김': (b) => edit(b, { draft: 'd1', amount: amt(b), ...(nowText(b).split('사용자: ')[1]!.includes('21일') ? { date_month_offset: 0, date_day: '21' } : {}) }),
+    '빈 값만 넘김': (b) => edit(b, { draft: 'd1' }),
+    '되물음': (b) => ask(/날짜|작성일|\d일/.test(nowText(b).split('사용자: ')[1]!) ? 'date' : 'amount'),
+  };
+  for (const line of ['지난달처럼 300원으로 끊어줘', '똑같이 300원으로 바꿔줘', '아니 300원이야']) {
+    const t = app();
+    await t.say('가람유통 200원 계산서 12월 22일로 끊어줘', (b) => draftOf({ counterparty: nameOf(b), amount: amt(b), date_month_offset: 0, date_day: '22' }));
+    await t.say(line, (b) => fc('invoice_again', { counterparty: nameOf(b) }));
+    assert.deepEqual(t.runs.list().filter((r) => !r.replaced).map((r) => [r.amount, r.writeDate, r.item]), [[300, '2026-12-22', '용역']], line);
+  }
+  for (const [lines, amount, writeDate] of stories) for (const [how, step] of Object.entries(models)) {
+    const t = app();
+    await t.say('가람유통 200원 계산서 12월 22일로 끊어줘', (b) => draftOf({ counterparty: nameOf(b), amount: amt(b), date_month_offset: 0, date_day: '22' }));
+    for (const line of lines) await t.say(line, step);
+    assert.deepEqual(t.runs.list().filter((r) => !r.replaced).map((r) => [r.amount, r.writeDate, r.item]), [[amount, writeDate, '용역']], `${lines.join(', ')} | ${how}`);
+  }
+});
+
+it('앱이 금액을 되물은 뒤의 답은 처음 한 말대로 읽는다. "하나 더"는 새 계산서이고 "금액이 틀렸어"는 열린 카드다', async () => {
+  const card = (b: Item) => /카드 (d\d+)\(세금계산서/.exec(nowText(b))![1];
+  const models = {
+    invoice_draft: (b) => draftOf({ counterparty: nameOf(b), amount: amt(b) }),
+    draft_edit: (b) => edit(b, { draft: card(b), amount: amt(b) }),
+  } satisfies Record<string, Step>;
+  for (const [first, answer, want, how] of [
+    ['하나 더 끊어줘', '300원', [200, 300], 'invoice_draft'],
+    ['가람유통 하나 더', '300원이야', [200, 300], 'invoice_draft'],
+    ['금액이 틀렸어', '300원이야', [300], 'invoice_draft'],
+    ['금액이 틀렸어', '300원이야', [300], 'draft_edit'],
+    ['금액이 안 맞아', '300원', [300], 'invoice_draft'],
+    ['금액이 안 맞아', '300원', [300], 'draft_edit'],
+  ] as const) {
+    const step = models[how];
+    const t = app();
+    await t.say('가람유통 200원 계산서 끊어줘', (b) => draftOf({ counterparty: nameOf(b), amount: amt(b) }));
+    const r = await t.say(first, step);
+    assert.ok(r.kind === 'agent');
+    assert.equal(r.ask?.kind, 'amount', `${first} | ${how}`);
+    await t.say(answer, step, lost);
+    assert.deepEqual(t.runs.list().filter((x) => !x.replaced).map((x) => x.amount).sort((a, b) => a - b), want, `${first}, ${answer} | ${how}`);
+  }
+});
+
 it('거래처나 날짜로 다른 계산서를 부르면 열린 수정 카드의 금액을 건드리지 않는다', async () => {
   const t = app();
   const card = await t.open();

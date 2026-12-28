@@ -1,6 +1,6 @@
 // 여러 건 발급 화면(ADR-059, 캔버스 "대량 발급 화면" PC 1~6): 입력창 파일 칩, 묶음 카드, 목록 모달, 승인 카드, 자세히 보기 모달.
 // [승인하고 발급]은 main bulk.issue로 홈택스 발급을 시작한다. 홈택스가 읽은 값의 승인은 언제나 앱 승인 카드(별도 창)에서 한 번 더 받는다.
-import { applyStatus, batchDigest, dateLabel, editRow, issuePayload, isHard, makeBatch, parseAmountInput, parseDateInput, periodLabel, REASON, setOn, summary, totalOf } from './bulk-model.js';
+import { applyStatus, batchDigest, dateLabel, editRow, issuePayload, isHard, makeBatch, parseAmountInput, parseDateInput, periodLabel, REASON, reviveBatch, setOn, summary, totalOf } from './bulk-model.js';
 import { btn, GESTURE_TEXT, h, icon, num, replyOptions, titleWithIcon } from './shell-views.js';
 import { findIn } from './shell-lists.js';
 import { actions, listModal } from './shell-ui.js';
@@ -168,12 +168,11 @@ export function createBulk(ctx) {
       withdraw(b);
       b.cardEl.remove();
       st.batches.delete(id);
+      save(id);
     }
     if (!r.rows.length) return null;
     showRows(r);
-    const batch = [...st.batches.values()].at(-1);
-    batch.again = true;
-    return batch;
+    return [...st.batches.values()].at(-1);
   }
   const templateBtn = () => h('div', { class: 'sx-actions' }, btn('양식 받기', () => void saveTemplate(), '', { 'data-act': 'bulk-template' }));
 
@@ -183,12 +182,26 @@ export function createBulk(ctx) {
       return;
     }
     const batch = makeBatch(r.rows, ctx.cps(), ctx.today(), undefined, r.status ?? {});
-    batch.source = r.source;
-    st.batches.set(batch.id, batch);
+    batch.again = r.source === 'again';
+    batch.at = Date.now();
     if (r.assumed) ctx.appendThread(h('div', { class: 'sx-app' }, h('p', {}, r.assumed === 'total' ? '금액 칸은 부가세 포함으로 봤어요. 다르면 목록에서 고쳐 주세요.' : '금액 칸은 부가세를 뺀 값으로 봤어요. 다르면 목록에서 고쳐 주세요.')));
-    batch.cardEl = h('div', { class: 'sx-app bk-wrap', 'data-bulk': batch.id });
-    paintCard(batch);
-    ctx.appendThread(batch.cardEl);
+    ctx.appendThread(cardFor(batch));
+    keep(batch);
+  }
+  function cardFor(b) {
+    st.batches.set(b.id, b);
+    b.cardEl = h('div', { class: 'sx-app bk-wrap', 'data-bulk': b.id });
+    paintCard(b);
+    return b.cardEl;
+  }
+
+  const save = (id, list) => void ctx.call('bulk.keep', { id, ...(list ? { list } : {}) }).catch((e) => ctx.toast(ctx.human(e)));
+  const keep = (b) => save(b.id, JSON.stringify({ id: b.id, at: b.at, rows: b.rows, status: b.status, again: b.again }));
+  function restore(lists) {
+    for (const list of lists) {
+      const b = reviveBatch(JSON.parse(list), ctx.cps(), ctx.today());
+      ctx.placeAt(cardFor(b), b.at);
+    }
   }
 
   /**
@@ -347,7 +360,7 @@ export function createBulk(ctx) {
     for (const el of cards) el.inert = true;
     let r;
     try {
-      r = await ctx.call('bulk.issue', { rows: JSON.stringify(issuePayload(b)), ...(b.again ? { again: true } : {}) });
+      r = await ctx.call('bulk.issue', { list: b.id, rows: JSON.stringify(issuePayload(b)), ...(b.again ? { again: true } : {}) });
     } catch (e) {
       withdraw(b);
       if (ctx.errText(e) === 'bulk.again_changed') {
@@ -368,6 +381,7 @@ export function createBulk(ctx) {
       const out = [...new Map(sent.filter((x) => !x.on).map((x) => [x.bizNo, x.name])).values()];
       withdraw(b);
       paintCard(b);
+      keep(b);
       ctx.appendThread(h('div', { class: 'sx-app', 'data-bulk-status': String(n) }, h('p', {}, `폐업했거나 없는 번호라 뺐어요: ${out[0]}${out.length > 1 ? ` 외 ${out.length - 1}곳` : ''}.${summary(b).ready ? ' 나머지를 다시 발급해 주세요.' : ''}`)));
       return;
     }
@@ -414,12 +428,16 @@ export function createBulk(ctx) {
   const numBox = (label, value, attr) => h('div', { class: 'bk-num' }, h('span', {}, label), h('b', attr ?? {}, value));
   function tools(m, segs, onChange) {
     const seg = h('div', { class: 'sx-seg bk-seg', role: 'group', 'aria-label': '거르기' });
-    const paintSeg = () =>
-      seg.replaceChildren(
-        ...segs().map(([id, label]) =>
-          h('button', { type: 'button', class: m.filter === id ? 'is-on' : null, 'aria-pressed': String(m.filter === id), 'data-filter': id, onclick: () => ((m.filter = id), paintSeg(), onChange()) }, label),
-        ),
-      );
+    seg.append(...segs().map(([id]) => h('button', { type: 'button', 'data-filter': id, onclick: () => ((m.filter = id), paintSeg(), onChange()) })));
+    /** 칸을 고치고 바로 누른 단추가 바뀌어 사라지지 않게 단추는 그대로 두고 글만 고친다 */
+    const paintSeg = () => {
+      for (const [i, [id, label]] of segs().entries()) {
+        const b = seg.children[i];
+        b.classList.toggle('is-on', m.filter === id);
+        b.setAttribute('aria-pressed', String(m.filter === id));
+        b.textContent = label;
+      }
+    };
     paintSeg();
     const find = h('input', { type: 'search', class: 'bk-find-in', placeholder: '거래처 찾기', 'aria-label': '거래처 찾기', spellcheck: 'false' });
     find.addEventListener('input', () => ((m.q = find.value.trim()), onChange()));
@@ -430,7 +448,6 @@ export function createBulk(ctx) {
   // 목록 모달(결정 4): 모든 칸이 언제나 테두리 없는 입력 칸
   function editModal(m) {
     const b = m.b;
-    const flagged = b.rows.filter((r) => r.flagged).length;
     const nums = h('div', { class: 'bk-nums' });
     const issue = btn('', () => {
       closeModal();
@@ -449,10 +466,11 @@ export function createBulk(ctx) {
       excluded.textContent = why;
       if (why) excluded.dataset.bulkExcluded = String(s.excluded);
       else delete excluded.dataset.bulkExcluded;
+      t.paintSeg();
     };
-    const t = tools(m, () => [['all', `전체 ${num(b.rows.length)}`], ['check', `확인할 ${num(flagged)}`]], () => paintBody());
+    const t = tools(m, () => [['all', `전체 ${num(b.rows.length)}`], ['check', `확인할 ${num(summary(b).attention)}`]], () => paintBody());
     const paintBody = () => {
-      const list = find(m, b.rows.filter((r) => m.filter !== 'check' || r.flagged));
+      const list = find(m, b.rows.filter((r) => m.filter !== 'check' || (r.issues.length && !r.on)));
       body.replaceChildren(...(list.length ? list.map((r) => editRowEl(b, r, paintTop)) : [h('p', { class: 'bk-empty' }, m.q ? '찾는 거래처가 없어요' : '확인할 건이 없어요')]));
     };
     paintTop();
@@ -493,12 +511,14 @@ export function createBulk(ctx) {
         }
       }
       editRow(b, r, field, v, ctx.cps());
+      keep(b);
       paint();
       paintTop();
     };
     const chk = h('button', { type: 'button', class: 'bk-chk', role: 'checkbox', 'data-act': 'bulk-toggle' });
     chk.addEventListener('click', () => {
       if (!setOn(b, r, !r.on)) return ctx.toast(`${REASON[r.issues.find((c) => isHard([c]))]}. 고치면 넣을 수 있어요`);
+      keep(b);
       paint();
       paintTop();
     });
@@ -551,6 +571,7 @@ export function createBulk(ctx) {
 
   return {
     again,
+    restore,
     onPaste,
     wireDrop,
     pending,

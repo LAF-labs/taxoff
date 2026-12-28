@@ -112,6 +112,8 @@ export function dayFromNumber(text: string, date: string): boolean {
   return !saidDays(text).length && !DAY_WORDS.test(text) && bare.some(([x]) => forms.includes(x));
 }
 
+/** 금액이나 품목을 두고 한 "지난번처럼". 함께 말한 날짜는 이번 작성일이다 */
+const LIKE_LAST = /(?:지난|저|전)번 ?처럼 ?|(?:지난|저번) ?달 ?처럼 ?/gu;
 /** 이 말이 있으면 말한 날짜는 돈이 오가거나 물건이 간 날, 다른 계산서의 날일 수 있다 */
 const OTHER_DAY = /입금|취소|납품|배송|받[았은을]|보냈|들어[왔온오]|줬|결제|계약|견적|주문|명세|처럼|같은|똑같/u;
 const ORDER = '(?:(?:전자 ?)?(?:세금 ?)?계산서(?:를|로|도)? ?)?(?:(?:끊어|발급해|발행해|작성해|만들어) ?(?:줘요?|주세요|주십시오)|발급|발행)?[.!~ ]*$';
@@ -120,14 +122,19 @@ const ORDERS_ON_DAY = /^(?:일?자로|으?로| ?날짜로) ?(?:\[AMT_\d+\](?:으
 const DAY_SLOT = '\uE000';
 /** 말 전체가 거래처, 금액, 날짜, 작성일이라는 말, 발급하라는 말뿐이다 */
 const ONLY_ORDER = new RegExp(`^(?:\\[(?:NAME|AMT)_\\d+\\](?:에게?|한테|께|으?로|[은는이가을를])? ?|작성일(?:자)?[은는을를]? ?:? ?|날짜[은는을를]? ?:? ?|\\(?${DAY_SLOT}\\)?(?:일?자로?|에|으?로| ?날짜로?)? ?)+${ORDER}`, 'u');
+const DAY_LABEL = '(?:작성일(?:자)?|날짜)(?:은|는|을|를)? ?:? ?';
+const LABELLED = new RegExp(`${DAY_LABEL}$`, 'u');
+/** "12월 27일 날짜로", "27일자로" 다음에 그날 끊은 것을 가리키는 말이 오지 않는다 */
+const BY_DAY = /^(?:일?자로| ?날짜로|로(?=[.!~ ]*$))(?! ?(?:된|되|돼|적힌|적혀|쓴|끊은|끊었|끊긴|발급[한했된됐]|발행[한했된됐]|나간|찍))/u;
 /** "7.5", "10-12"처럼 규격일 수도 있는 글 */
 const MAYBE_SIZE = /^\d{1,2} ?[-.] ?\d{1,2}$/;
 
 /**
- * 사장님 말(가린 글)에서 앱이 확실히 읽은 작성일. 거래처와 날짜를 하나씩만 말했고, 말 전체가 발급하라는 말뿐이거나 날짜가 발급하라는 말에 바로 붙었고, 지금 발급할 수 있는 날일 때만 낸다.
+ * 사장님 말(가린 글)에서 앱이 확실히 읽은 작성일. 거래처와 날짜를 하나씩만 말했고, 말 전체가 발급하라는 말뿐이거나 날짜가 발급하라는 말에 바로 붙었거나 그 날짜로 하라고 말했고("12월 27일 날짜로", "작성일 12월 27일"), 지금 발급할 수 있는 날일 때만 낸다.
  * 연도가 없으면 오늘이나 지난 날 가운데 가장 가까운 날이다. 조금이라도 다르게 읽히면 null이다.
  */
-export function saidWriteDate(masked: string, today: string): string | null {
+export function saidWriteDate(line: string, today: string): string | null {
+  const masked = line.replace(LIKE_LAST, '');
   const days = saidDays(masked);
   const [day] = days;
   if (days.length !== 1 || !day || day.m === null || day.d === null || DAY_WORDS.test(masked) || TODAY_WORD.test(masked)) return null;
@@ -135,11 +142,42 @@ export function saidWriteDate(masked: string, today: string): string | null {
   const before = masked.slice(0, day.start);
   const after = masked.slice(day.end);
   if (OTHER_DAY.test(masked) || MAYBE_SIZE.test(masked.slice(day.start, day.end))) return null;
-  if (!ORDERS_ON_DAY.test(after) && !ONLY_ORDER.test(`${before}${DAY_SLOT}${after}`)) return null;
+  if (!ORDERS_ON_DAY.test(after) && !ONLY_ORDER.test(`${before}${DAY_SLOT}${after}`) && !LABELLED.test(before) && !BY_DAY.test(after)) return null;
+  return issuableDay(day, today);
+}
+
+/** 달과 날을 말한 날짜. 연도가 없으면 오늘이나 지난 날 가운데 가장 가까운 날이다. 지금 발급할 수 없는 날이면 null */
+function issuableDay({ y, m, d }: SaidDay, today: string): string | null {
+  if (m === null || d === null) return null;
   const ty = Number(today.slice(0, 4));
-  const inYear = (y: number) => `${y}-${pad(day.m!)}-${pad(day.d!)}`;
-  const date = inYear(day.y ?? (inYear(ty) > today ? ty - 1 : ty));
+  const inYear = (year: number) => `${year}-${pad(m)}-${pad(d)}`;
+  const date = inYear(y ?? (inYear(ty) > today ? ty - 1 : ty));
   return isIsoDay(date) && ['ok', 'late'].includes(issueDateRule(date, today)) ? date : null;
+}
+
+const TO_TODAY = new RegExp(`${DAY_LABEL}오늘|${TODAY_WORD.source}`, 'u');
+const ONLY_TODAY = /^(?:네|예|응|음|아니|그냥|그럼)?[ ,]*오늘(?:이요|요|이야|이에요)?[.!~ ]*$/u;
+const ON_DAY = /^(?:일?자로?|으?로| ?날짜로?)[ ,]*(?=$|[.!~]|\[AMT_|(?:금액|품목|비고|다시|좀|해|하[고자]|할게|바꿔|바꾸|고쳐|고치|수정|정정|변경|맞춰|끊어|발급 ?(?:해|부탁)|발행 ?(?:해|부탁)|작성해|작성일|날짜|만들어|적어|부탁))/u;
+/** 다른 일의 날짜("회의를 12월 26일로")가 아니라 카드의 날짜다 */
+const OF_OTHER = /(?<!(?:이거|그거|이건|그건|계산서|카드|발[행급]일자?|일자|\]|거|건))(?:은|는|을|를|이|가) $/u;
+/** 날짜 앞뒤에 다른 말이 없다("12월 27일", "아니 12월 27일이요") */
+const JUST_DAY = [/^(?:네|예|응|음|아니|그냥|그럼)?[ ,]*$/u, /^(?:이요|요|이야|이에요)?[.!~ ]*$/u] as const;
+
+/**
+ * 열린 카드의 작성일을 바꾸라는 말에서 앱이 읽은 날("작성일 오늘로 바꿔줘", "날짜를 12월 26일로 하고 400원으로"). 오늘은 모델이 따로 넘길 길이 없어 늘 여기서 읽는다.
+ * asked는 앱이 막 작성일을 물었는가다. 날을 둘 말했거나 마다했거나 돈이 오간 날일 수 있으면 null이다.
+ */
+export function saidEditDay(line: string, today: string, asked: boolean): string | null {
+  const masked = line.replace(LIKE_LAST, '');
+  const days = saidDays(masked);
+  if (OTHER_DAY.test(masked) || DAY_WORDS.test(masked) || days.length > 1 || /말고|아니[라고]|빼고/u.test(masked)) return null;
+  if (TO_TODAY.test(masked) || (asked && ONLY_TODAY.test(masked))) return days.length ? null : today;
+  const [day] = days;
+  if (!day) return null;
+  const [before, after] = [masked.slice(0, day.start), masked.slice(day.end)];
+  const sized = MAYBE_SIZE.test(masked.slice(day.start, day.end));
+  const target = LABELLED.test(before) || (!sized && ((ON_DAY.test(after) && !OF_OTHER.test(before)) || (JUST_DAY[0].test(before) && JUST_DAY[1].test(after))));
+  return target || asked ? issuableDay(day, today) : null;
 }
 
 /**

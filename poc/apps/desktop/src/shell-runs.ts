@@ -432,7 +432,7 @@ const kstHm = (at: number) => new Date(at + KST_MS).toISOString().slice(11, 16);
 const doneAtOf = (r: RunView): string => r.result?.doneAt ?? hm(r.endedAt === undefined ? undefined : new Date(r.endedAt));
 const issuedDoc = (r: RunView): Doc => r.cert
   ? { id: `d-${r.id}`, name: r.cert.name, kind: '증명서', docName: r.cert.name, profile: 'business', issuedOn: dayOffset(0), issuedAt: doneAtOf(r), source: '앱이 발급', noFile: true, purpose: r.cert.inputs.purpose, code: r.cert.code, portal: PORTAL_NAME[r.cert.portal] }
-  : { id: `d-${r.id}`, name: `세금계산서 ${r.counterparty.name}`, kind: '세금계산서', docName: '전자세금계산서', profile: 'business', issuedOn: kstToday(r.endedAt ?? Date.now()), issuedAt: doneAtOf(r), source: '앱이 발급', noFile: true };
+  : { id: `d-${r.id}`, name: `세금계산서 ${r.counterparty.name}`, counterpartyId: r.counterparty.id, kind: '세금계산서', docName: '전자세금계산서', profile: 'business', issuedOn: kstToday(r.endedAt ?? Date.now()), issuedAt: doneAtOf(r), source: '앱이 발급', noFile: true };
 
 const BATCH_APPROVAL_MAX_MS = 30 * 60_000;
 const RUN_HALT = /^(portal\.blocked|portal\.maintenance|policy\.|vault\.|engine\.|package\.|ir\.|ledger\.|token\.invalid|verify\.unknown|in_doubt|profile_missing|tax_kind\.|busy$)/;
@@ -483,7 +483,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
   private readonly endCodes = new Map<string, string>();
   private readonly starting = new Set<string>();
   private readonly certRetry = new Set<string>();
-  private readonly stopEarly = new Set<string>();
+  private readonly stopEarly = new Map<string, Array<(e?: Error) => void>>();
   private readonly liveInDoubt = new Set<string>();
   private readonly paused = new Set<string>();
   private readonly attests = new Map<string, AttestRequest>();
@@ -1285,12 +1285,21 @@ export class ShellRuns extends EventEmitter implements Drafts {
       if (r.amend) await this.startAmend(r, rehearsal);
       else if (r.cert) await this.host.rpc('run.startCert', { runId: r.id, playbookId: r.cert.playbookId, inputs: r.cert.inputs, ...(r.checkOnly ? { checkOnly: true } : {}), ...rehearsal });
       else await this.host.rpc('run.start', { runId: r.id, counterpartyId: r.counterparty.id, supply: r.supply, tax: r.tax, itemName: r.item, email: r.email.value || null, remark: r.remark || null, ...(r.writeDateSet ? { issueDate: r.writeDate } : {}), ...rehearsal });
-      if (this.stopEarly.has(r.id)) await this.host.rpc('run.stop', { runId: r.id }).catch(() => {});
+      if (this.stopEarly.has(r.id)) {
+        await this.host.rpc('run.stop', { runId: r.id }).then(
+          () => this.earlyStopDone(r.id),
+          (e: Error) => {
+            r.stopAsked = undefined;
+            this.emit('update', r);
+            this.earlyStopDone(r.id, e);
+          },
+        );
+      }
     } catch (e) {
       this.end(r, { status: 'failed', code: (e as Error).message === 'engine_exit' ? 'engine.exit_before_approval' : (e as Error).message });
     } finally {
       this.starting.delete(r.id);
-      this.stopEarly.delete(r.id);
+      this.earlyStopDone(r.id);
     }
     return r;
   }
@@ -1540,17 +1549,32 @@ export class ShellRuns extends EventEmitter implements Drafts {
       if (r.status === 'issuing' && !r.stopsNow) throw new Error('already_issuing');
       if (r.status !== 'issuing') return r;
     }
-    if (this.starting.has(id)) {
-      this.stopEarly.add(id);
-      return r;
+    if (!r.browserClosed && !this.certRetry.has(id)) {
+      r.stopAsked = true;
+      this.emit('update', r);
     }
-    const res = (await this.host.rpc('run.stop', { runId: id })) as { stopped?: unknown } | null;
+    if (this.starting.has(id)) {
+      return new Promise<RunView>((ok, no) => {
+        this.stopEarly.set(id, [...(this.stopEarly.get(id) ?? []), (e) => (e ? no(e) : ok(r))]);
+      });
+    }
+    const res = (await this.host.rpc('run.stop', { runId: id }).catch((e: unknown) => {
+      r.stopAsked = undefined;
+      this.emit('update', r);
+      throw e;
+    })) as { stopped?: unknown } | null;
     if (r.status === 'turn' && r.handoff?.kind === 'sign' && res?.stopped === false) {
       r.notices = [...(r.notices ?? []), STOP_AFTER_SIGN_NOTE];
       this.checkIssued(r);
       this.emit('update', r);
     }
     return r;
+  }
+
+  private earlyStopDone(id: string, e?: Error): void {
+    const waiting = this.stopEarly.get(id) ?? [];
+    this.stopEarly.delete(id);
+    for (const told of waiting) told(e);
   }
 
   private checkIssued(r: RunView): void {

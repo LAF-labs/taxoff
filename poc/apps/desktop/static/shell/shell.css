@@ -937,6 +937,7 @@ body:not(:has(#modal > *, #onb)):has(.bank-bulk) #toast { bottom: calc(anchor(--
 .sx-batch-no { font-size: var(--text-sub); line-height: var(--line-sub); color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .sx-batch > .sx-card { margin-top: var(--space-2); box-shadow: none; background: var(--canvas); }
 .sx-batch-list li.is-card { display: block; padding: 0; background: none; cursor: default; }
+.sx-batch-list li[data-status='discarded'] { cursor: default; }
 .sx-batch-list .sx-card { padding: var(--space-2) var(--space-3); gap: var(--space-2); border-radius: var(--radius-md); background: var(--canvas); }
 .sx-batch-list .sx-card .sx-btn:not(.sx-btn-primary):not(.sx-btn-quiet) { background: var(--surface-tint); }
 .sx-batch-list .sx-card .sx-btn:not(.sx-btn-primary):not(.sx-btn-quiet):hover { background: var(--surface-sunken); }

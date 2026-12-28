@@ -78,6 +78,8 @@ export interface Doc {
   id: string;
   name: string;
   kind: '세금계산서' | '증명서' | '직접 추가';
+  /** 세금계산서를 받은 거래처. 이름이 같은 곳이 있어 이름으로 찾지 않는다. */
+  counterpartyId?: string;
   docName: string;
   profile: 'business' | 'personal';
   issuedOn: string | null;
@@ -373,6 +375,8 @@ export interface RunViewBase {
   redo?: boolean;
   endCode?: string;
   browserClosed?: boolean;
+  /** 사장님이 멈추라고 했고 엔진이 아직 멈추는 중이다. 그사이 앱이 꺼져도 다시 켜서 이어 하지 않는다. */
+  stopAsked?: boolean;
   endedAt?: number;
   discarded?: boolean;
   handoffEnd?: boolean;
@@ -470,8 +474,9 @@ export function chatCardOf(r: RunView): { text: string; card: ChatCard } | null 
   };
 }
 
+export const originalOf = (r: RunView) => r.amend && amendCardOriginal(r.amend)?.approvalNo;
 export const sameInvoice = (a: RunView, b: RunView): boolean =>
-  !a.cert && !b.cert && a.counterparty.id === b.counterparty.id && a.supply === b.supply && a.item === b.item && a.vat === b.vat && a.email.value === b.email.value;
+  !a.cert && !b.cert && a.counterparty.id === b.counterparty.id && a.supply === b.supply && a.tax === b.tax && a.item === b.item && a.vat === b.vat && a.email.value === b.email.value && originalOf(a) === originalOf(b);
 
 export const sameDetail = (a: RunView, b: RunView): boolean => {
   if (a.amend || b.amend) {
@@ -488,3 +493,7 @@ export interface DocStore {
 export function emptyDocStore(): DocStore {
   return { docs: [] };
 }
+
+/** 이 거래처에 마지막으로 발급한 날. 지금 켜진 앱이 발급한 것만 본다 */
+export const lastDocDay = (docs: readonly Doc[], counterpartyId: string): string | null =>
+  docs.reduce<string | null>((day, d) => (d.counterpartyId === counterpartyId && d.issuedOn && (!day || d.issuedOn > day) ? d.issuedOn : day), null);

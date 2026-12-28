@@ -935,21 +935,26 @@ export function amendCard(run, act) {
   const editor = (field, value, kind) => {
     const input = kind === 'date' ? dateInput({ name: field, value, compact: true }) : kind === 'biz' ? bizNoInput({ name: field, value, compact: true }) : kind === 'amount' ? amountInput({ name: field, value, required: false, compact: true }) : textInput({ name: field, value, max: LIMITS.item, compact: true });
     let done = false;
-    const save = () => {
+    const save = (next) => {
       if (done) return;
       done = true;
-      act.amendSave(run.id, field, input.value);
+      act.amendSave(run.id, field, input.value, next);
     };
     const cancel = () => {
       if (done) return;
       done = true;
       act.amendEditOff(run.id);
     };
-    input.addEventListener('keydown', keys(save, cancel));
-    input.addEventListener('blur', save);
+    input.addEventListener('keydown', keys(() => save(), cancel));
+    input.addEventListener('blur', (e) => {
+      const next = e.relatedTarget?.closest?.(`[data-run="${run.id}"] [data-act=amend-edit]`)?.dataset.field;
+      const removedByRedraw = () => !input.isConnected;
+      queueMicrotask(() => removedByRedraw() || save(next));
+    });
     // 금액은 치는 동안 나머지 두 칸이 그 자리에서 따라 바뀐다(저장은 칸을 벗어날 때 한 번)
     if (kind === 'amount') input.addEventListener('input', () => act.amendPreview(run.id, field, input.value));
     input.classList.add('sx-amend-input');
+    input.dataset.field = field;
     setTimeout(() => (input.focus(), input.select?.()), 0);
     return input;
   };
@@ -1030,9 +1035,9 @@ export const serverRow = (sent) => {
 export function batchCard(runs, act) {
   const live = (r) => ['preparing', 'turn', 'waiting', 'issuing'].includes(r.status);
   const done = runs.filter((r) => r.status === 'done').length;
-  const total = runs.reduce((n, r) => n + (r.discarded ? 0 : Number(r.total) || 0), 0);
+  const total = runs.reduce((n, r) => n + (r.discarded || ['stopped', 'attention'].includes(r.status) ? 0 : Number(r.total) || 0), 0);
   const focus = runs.find(live) ?? runs.find((r) => r.status === 'draft' && !r.discarded) ?? null;
-  const approved = runs.some((r) => r.batch?.approved);
+  const approved = runs.some((r) => r.batch?.approved && !r.discarded);
   const halted = runs.some((r) => r.batch?.halted) || (focus?.status === 'draft' && runs.every((r) => r.status !== 'draft' || r.discarded || r.batch?.skipped));
   const ended = !focus;
   const extra = runs.filter((r) => r !== focus && !r.discarded && (r.status === 'attention' || (r.status === 'stopped' && (r.redo || r.browserClosed))));
@@ -1045,7 +1050,7 @@ export function batchCard(runs, act) {
       ? h('li', { class: 'is-card', 'data-batch-row': r.id, 'data-status': shownStatus(r) }, taskCard(r, act))
       : h(
           'li',
-          { 'data-batch-row': r.id, 'data-status': r.discarded ? 'discarded' : shownStatus(r), onclick: () => act.open(r.id) },
+          { 'data-batch-row': r.id, 'data-status': r.discarded ? 'discarded' : shownStatus(r), onclick: r.discarded ? null : () => act.open(r.id) },
           h('span', { class: 'sx-batch-name' }, `${(r.batch?.index ?? 0) + 1}. ${nameOf(r)}`),
           h('span', { class: 'sx-batch-amt' }, `${num(r.total)}원`),
           r.discarded ? chip('discarded') : chip(shownStatus(r)),
@@ -1062,7 +1067,7 @@ export function batchCard(runs, act) {
   return h(
     'article',
     { class: 'sx-card sx-batch', 'data-batch': runs[0].batch.id, 'data-done': done },
-    h('div', { class: 'sx-card-hd' }, titleWithIcon(ended ? 'doneCircle' : 'doc', `세금계산서 ${runs.length}건, 차례로 ${did}`), h('span', { class: `sx-chip${ended ? ' is-done' : ''}` }, `${done}/${runs.length} ${did}`)),
+    h('div', { class: 'sx-card-hd' }, titleWithIcon(ended && done ? 'doneCircle' : 'doc', `세금계산서 ${runs.length}건, 차례로 ${did}`), h('span', { class: `sx-chip${ended && done ? ' is-done' : ''}` }, `${done}/${runs.length} ${did}`)),
     h('p', { class: 'sx-meta' }, lead),
     h('ol', { class: 'sx-batch-list' }, rows),
     focus && !inRow.has(focus) ? taskCard(focus, act) : null,

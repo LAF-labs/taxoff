@@ -1,4 +1,4 @@
-import { AMOUNT_MAX, PHONE_NUMBER_TEXT, choiceLabel, OFFICIAL_CONTACTS, type ContactField, amendable, amendCurrent, settleDay, cleanItem, fillWithJosa, finalOf, fixJosa, koDate, monthOf, newestFirst, justIssued, JUST_ISSUED, periodLabel, periodMonths, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOfRow, tally, VAT_DATE_FIELDS, won, type CashField, type InfoField, type SummaryPeriod, type VatField } from '@sax/chat-core';
+import { AMOUNT_MAX, askWithoutPick, CHAT_AGENT_ASK_TEXT, PHONE_NUMBER_TEXT, type AskChip, counterpartyChips, OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, finalOf, fixJosa, koDate, monthOf, newestFirst, justIssued, JUST_ISSUED, periodLabel, periodMonths, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOfRow, tally, VAT_DATE_FIELDS, won, type CashField, type InfoField, type SummaryPeriod, type VatField, amendable, settleDay } from '@sax/chat-core';
 import { calcAnywhere, calcParts, certDocOf, type CpInfoAbout, draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, TurnRecorder, INBOX_KINDS, type BackgroundJob, type BoardDone, type BoardLinks, type BoardRedo, type BoardRun, type BoardTabs, type CertCode, type ChatBoard, type InboxKind, type OpenSite, type SettingKey, type SettingValue } from '@sax/chat-core';
 import { vatNet } from '@sax/engine/report';
 import type { AgentReply, DomainCall, DraftExtra, DraftResultCard, FrameCardState, LeftOut, ReactionId, ReportResult, ReportWindow, RouteStep, ScreenFrame, ShownReply, ChatStartParams, StepParams, StepResult, ToolOutput, TurnEvent, Vat, VatDue } from '@sax/engine';
@@ -50,7 +50,6 @@ const TOKEN_RE = /\[[A-Z]+_\d+\]/;
 const SLOT_RE = new RegExp(`\\{(r[1-9]\\d{0,5})\\.(${SLOT_PATHS.map((x) => x.replace('.', '\\.')).join('|')})\\}`, 'g');
 const FRAME_MAX = 12;
 export const AGENT_STEP_MAX = 6;
-const CHIP_CP_MAX = 8;
 
 export const AGENT_SETUP_TEXT = '대화로 일을 맡기려면 내 사업장 정보가 먼저 있어야 해요. 설정 > 내 사업장에서 등록해 주세요.';
 export const AGENT_CASH_MISSING_TEXT = '계좌 거래내역을 더 가져오면 그 값을 알려 드릴게요.';
@@ -293,7 +292,7 @@ type ChatCardShow =
   | { type: 'feedback'; note: string };
 type AgentShow = { type: 'card'; runId: string } | ChatCardShow | { type: 'g24'; doc: G24Doc } | ({ type: 'screen' } & ScreenGo) | ({ type: 'bank' } & Exclude<BankStart, { state: 'unsupported' }>) | { type: 'table'; table: ResultKind; title: string; rows: TableRow[]; sources?: TableSource[]; month?: string; asOf?: string | null };
 export type AgentTurnResult =
-  | { kind: 'agent'; text: string; show: AgentShow[]; ask: null | { kind: AgentAsk; chips: Array<{ label: string; text: string }> }; filtered: AgentReply['filtered']; setup?: true; unknown?: { name: string } }
+  | { kind: 'agent'; text: string; show: AgentShow[]; ask: null | { kind: AgentAsk; chips: AskChip[] }; filtered: AgentReply['filtered']; setup?: true; unknown?: { name: string } }
   | { kind: 'unavailable'; code: string; text: string; retry: boolean; relogin?: true; cause?: string }
   | { kind: 'reaction'; reaction: ReactionId };
 
@@ -417,7 +416,7 @@ export class AgentChat {
     return this.ports.now?.() ?? Date.now();
   }
 
-  async turn(text: string): Promise<AgentTurnResult> {
+  async turn(text: string, counterpartyId: string | null = null): Promise<AgentTurnResult> {
     const profileId = this.ports.profileId();
     if (!profileId) return { kind: 'agent', text: AGENT_SETUP_TEXT, show: [], ask: null, filtered: null, setup: true };
     const s = this.open(profileId);
@@ -463,7 +462,7 @@ export class AgentChat {
       }
     }
     rec.emit({ type: 'path', path: 'tools', tools: [] });
-    return end(await this.loop(s, text, profileId, created, rec, board));
+    return end(await this.loop(s, { text, ...(counterpartyId ? { counterpartyId } : {}) }, profileId, created, rec, board));
   }
 
   private async board(s: Session): Promise<ChatBoard | undefined> {
@@ -479,7 +478,7 @@ export class AgentChat {
     return { payroll: facts.payroll, running: facts.running, runningMore: facts.runningMore, background: facts.background, redo: facts.redo, inbox, links: facts.links, done: facts.done, doneMore: facts.doneMore, tabs: facts.tabs };
   }
 
-  private async loop(s: Session, text: string, profileId: string, created: string[], rec: TurnRecorder, board: ChatBoard | undefined): Promise<AgentTurnResult> {
+  private async loop(s: Session, said: { text: string; counterpartyId?: string }, profileId: string, created: string[], rec: TurnRecorder, board: ChatBoard | undefined): Promise<AgentTurnResult> {
     let phase: AgentPhase = 'thinking';
     let setup = false;
     try {
@@ -491,7 +490,7 @@ export class AgentChat {
         s.lastAt = this.now();
         return r;
       };
-      let r = await step({ start: { text, frame: this.frame(s), profileId, ...(board ? { board } : {}) } });
+      let r = await step({ start: { ...said, frame: this.frame(s), profileId, ...(board ? { board } : {}) } });
       while (r.kind === 'tools') {
         const outputs: Extract<StepParams, { continue: unknown }>['continue']['outputs'] = [];
         for (const { callId, ...call } of r.calls) {
@@ -737,7 +736,10 @@ export class AgentChat {
         if (open) return out('card_open', this.cardRef(s, open.runId));
         const last = await this.ports.again(cp.id);
         if (last === 'none' || last === 'this_month') return out(last === 'none' ? 'no_last_month' : 'issued_this_month');
-        const r = this.ports.drafts.create(cp.id, last.amount, last.vat, last.item);
+        const { date } = this.extra(s, { tool: 'invoice_draft', counterpartyId: cp.id, amount: null, vat: null, item: null, sameMonthOk: false, ...(call.date ? { date: call.date } : {}) });
+        if (date === 'none' || date === 'future' || date === 'closed') return out(date === 'none' ? 'date_invalid' : date === 'future' ? 'date_future' : 'date_closed');
+        if (date === 'bad') return out('needs_input', null, ['date']);
+        const r = this.ports.drafts.create(cp.id, last.amount, last.vat, last.item, date && date !== this.ports.today() ? { writeDate: date } : {});
         if ('setup' in r) return out('setup_missing');
         if ('busy' in r) return out(r.busy === 'running' ? 'already_running' : 'already_unsure');
         created.push(r.runId);
@@ -969,8 +971,10 @@ export class AgentChat {
         if (card.status !== 'draft') {
           if (this.ports.drafts.setupMissing()) return out('setup_missing', ref);
           const r = this.ports.drafts.redraft(card.runId, patch);
-          created.push(r.runId);
-          if (r.replaced) s.replacing.add(r.runId);
+          if (r.replaced) {
+            created.push(r.runId);
+            s.replacing.add(r.runId);
+          }
           return { ...out('card_shown', this.cardRef(s, r.runId)), card: r.card };
         }
         try {
@@ -1175,20 +1179,21 @@ export class AgentChat {
     const name = reply.unknownName?.trim();
     const unknown = name && !this.ports.counterparties().some((c) => c.name === name) ? { name } : null;
     const askName = unknown && reply.ask === 'counterparty' && !show.length ? unknown.name : null;
+    const chips = reply.ask ? this.chips(reply.ask, reply.choices) : [];
+    const said = askName ? `${askName}${finalOf(askName) ? fixJosa(askName, '은 거래처 목록에 없어요.') : '은(는) 거래처 목록에 없어요.'} 사업자번호를 넣으면 바로 만들게요.` : bare.length && !show.length && reply.text === PHONE_NUMBER_TEXT ? bare.join(' ') : slotted ? this.fill(s, reply) : reply.text;
     return {
       kind: 'agent',
-      text: askName ? `${askName}${finalOf(askName) ? fixJosa(askName, '은 거래처 목록에 없어요.') : '은(는) 거래처 목록에 없어요.'} 사업자번호를 넣으면 바로 만들게요.` : bare.length && !show.length && reply.text === PHONE_NUMBER_TEXT ? bare.join(' ') : slotted ? this.fill(s, reply) : reply.text,
+      text: reply.ask && !chips.length ? askWithoutPick(said, reply.ask, CHAT_AGENT_ASK_TEXT) : said,
       show,
-      ask: reply.ask && !(reply.ask === 'vat' && created.length > 0) ? { kind: reply.ask, chips: this.chips(reply.ask, reply.choices) } : null,
+      ask: reply.ask && !(reply.ask === 'vat' && created.length > 0) ? { kind: reply.ask, chips } : null,
       filtered: reply.filtered,
       ...(unknown ? { unknown } : {}),
     };
   }
 
-  private chips(ask: AgentAsk, choices?: readonly string[]): Array<{ label: string; text: string }> {
+  private chips(ask: AgentAsk, choices?: readonly string[]): AskChip[] {
     const book = this.ports.counterparties();
-    if (ask === 'counterparty' && choices) return book.filter((c) => choices.includes(c.id)).map(choiceLabel).map((label) => ({ label, text: label }));
-    if (ask === 'counterparty') return book.slice(0, CHIP_CP_MAX).map((c) => ({ label: c.name, text: c.name }));
+    if (ask === 'counterparty') return counterpartyChips(book, choices);
     if (ask === 'vat') return [{ label: '별도', text: '부가세 별도로' }, { label: '포함', text: '부가세 포함으로' }];
     if (ask === 'which_card') {
       const cards = this.openCards(book);

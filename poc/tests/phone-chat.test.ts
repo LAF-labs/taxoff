@@ -212,6 +212,23 @@ describe('폰 대화: 수정세금계산서 카드는 같은 계산서에 하나
     }
   });
 
+  it('수정 카드가 열려 있어도 모델이 새 계산서를 부르면 새 카드를 만들고, 고를 카드가 없으면 골라 달라고 하지 않는다', async () => {
+    const lost = (n: number) => say(n, 'ask', '그 카드를 찾지 못했어요. 어느 카드인지 골라 주세요.', [], 'which_card');
+    const draft: Script = (r, n) => call(n, 'invoice_draft', { counterparty: r.text.match(/\[NAME_\d+\]/)![0], amount: r.text.split('사용자: ').at(-1)!.match(/\[AMT_\d+\]/)![0], vat: null, item: null });
+    for (const lines of [['한빛전자에 세금계산서 끊어줘', '200원'], ['한빛전자 200원 계산서 끊어줘']]) for (const amend of [true, false]) {
+      const t = rig({ copy: { ...COPY, issued }, script: amending });
+      if (amend) t.amends.push({ id: 'x1', card: amendCardUpdate(amendCardUpdate((await amended(t, '한빛전자 계산서 고쳐줘'))[0]!.card, { pick: 0 }), { what: 'amount_changed' }) });
+      t.setScript((_r, n) => say(n, 'ask', '얼마로 할까요?', [], 'amount'));
+      for (const line of lines.slice(0, -1)) await t.chat.send(line);
+      t.setScript((r, n) => (r.replay.length ? lost(n) : draft(r, n)));
+      const r = reply(await t.chat.send(lines.at(-1)!));
+      assert.deepEqual(r.show.map((x) => (x.type === 'card' ? [x.counterparty, x.draft.amount] : x.type)), [['한빛전자', 200]], `${lines.join(', ')} | ${amend}`);
+    }
+    const t = rig({ script: (_r, n) => lost(n) });
+    const r = reply(await t.chat.send('한빛전자 그거 어떻게 됐지'));
+    assert.deepEqual([r.text, r.ask], ['그 카드를 찾지 못했어요.', { kind: 'which_card', chips: [] }]);
+  });
+
   it('"방금 발급한"은 가장 나중에 발급한 계산서이고 말한 공급가액이 카드에 남는다. 오늘 발급한 것이 없으면 고르지 않는다', async () => {
     const today = new Date(T0 + 9 * 3600_000).toISOString().slice(0, 10);
     const more = [2, 1].map((n) => ({ counterpartyId: 'c1', counterparty: '한빛전자', date: today, supply: 100, tax: 10, total: 110, approvalNo: `${today.replaceAll('-', '')}-41000000-0000000${n}` }));
@@ -546,6 +563,83 @@ describe('폰 대화: 도구와 카드', () => {
     assert.deepEqual(open.show, [{ type: 'screen', screen: 'issue' }]);
   });
 
+  it('한 장 더 끊으려고 물은 금액에 답한 말로 모델이 새 계산서를 부르면 새 카드를 만들고, 열린 카드를 고르면 그 카드를 고친다. 고쳐 달라고 해서 물은 금액이면 어느 쪽이든 그 카드를 고친다', async () => {
+    const run = async (second: string, third: string, tool = 'draft_edit') => {
+      const t = rig({ copy: COPY, script: (r, n) => {
+        const amount = r.text.split('사용자: ').at(-1)!.match(/\[AMT_\d+\]/)?.[0];
+        const open = /카드 (d\d+)/.exec(r.text)?.[1];
+        if (r.replay.length) return say(n, 'did', '했어요.', open ? [open] : []);
+        if (!amount) return say(n, 'ask', '얼마로 할까요?', [], 'amount');
+        return open && tool === 'draft_edit' ? call(n, tool, { draft: open, amount, vat: null, item: null }) : call(n, 'invoice_draft', { counterparty: '[NAME_1]', amount, vat: null, item: '배너' });
+      } });
+      const cards = async (text: string) => reply(await t.chat.send(text)).show.flatMap((x) => (x.type === 'card' ? [x.draft] : []));
+      const [first] = await cards('한빛전자 200원 끊어줘');
+      await cards(second);
+      return (await cards(third)).map((x) => [x.ref === first!.ref ? '처음 카드' : '새 카드', x.amount]);
+    };
+    assert.deepEqual(await run('하나 더 끊어줘', '300원'), [['처음 카드', 300]]);
+    assert.deepEqual(await run('하나 더 끊어줘', '아니 그 카드를 300원으로 바꿔줘'), [['처음 카드', 300]]);
+    assert.deepEqual(await run('금액 바꿔줘', '300원'), [['처음 카드', 300]]);
+    assert.deepEqual(await run('하나 더 끊어줘', '300원', 'invoice_draft'), [['처음 카드', 200], ['새 카드', 300]]);
+    assert.deepEqual(await run('한빛전자 300원짜리 하나', '300원', 'invoice_draft'), [['처음 카드', 200], ['새 카드', 300]]);
+    assert.deepEqual(await run('금액 바꿔줘', '300원', 'invoice_draft'), [['처음 카드', 300]]);
+  });
+
+  it('모델이 새 계산서를 부르면 앞 카드를 덮지 않고, 고치기를 부르면 그 카드를 고친다. 한 장 더 끊어 달라는 말로는 앞 카드를 고치지 않는다', async () => {
+    const run = async (line: string, tool: string) => {
+      const t = rig({ script: (r, n) => {
+        const amount = r.text.split('사용자: ').at(-1)!.match(/\[AMT_\d+\]/g)?.at(-1) ?? null;
+        const open = /카드 (d\d+)/.exec(r.text)?.[1];
+        if (r.replay.length) return say(n, 'did', '했어요.');
+        return open && tool === 'draft_edit' ? call(n, tool, { draft: open, amount, vat: null, item: null }) : call(n, 'invoice_draft', { counterparty: r.text.match(/\[NAME_\d+\]/)![0], amount, vat: null, item: null });
+      } });
+      await t.chat.send('한빛전자 200원 끊어줘');
+      await t.chat.send(line);
+      const { drafts } = JSON.parse(t.saved()!) as { drafts: Array<{ amount: number; state: string }> };
+      return drafts.filter((d) => d.state === 'open').map((d) => d.amount);
+    };
+    const either = ['300원 끊어줘', '아니 300원 끊어줘', '아니 한빛전자 300원 끊어줘', '200원 말고 300원 끊어줘', '잘못 말했어 300원 끊어줘', '한빛전자 200원 아니고 300원 끊어줘', '한빛전자 300원 끊어줘'];
+    const more = ['한빛전자 300원 하나 더 끊어줘', '300원짜리도 하나 끊어줘'];
+    for (const line of [...either, ...more, '죄송한데 한빛전자 300원 끊어주세요', '한빛전자 300원 부탁해요']) assert.deepEqual(await run(line, 'invoice_draft'), [200, 300], line);
+    for (const line of either) assert.deepEqual(await run(line, 'draft_edit'), [300], line);
+    for (const line of more) assert.deepEqual(await run(line, 'draft_edit'), [200], line);
+  });
+
+  it('열린 카드를 고치면서 새로 끊어 달라고 한 번에 말하면, 그 카드만 고치고 새 계산서는 따로 만든다. 한 금액으로 카드를 두 장 만들지 않는다', async () => {
+    type Ask = (line: string, open: string) => [tool: string, args: object];
+    type Card = [counterpartyId: string, amount: number, vat: string | null, item: string | null];
+    const blank = { amount: null, vat: null, item: null };
+    const amount = (line: string) => line.match(/\[AMT_\d+\]/)![0];
+    const edit = (args: object): Ask => (_line, draft) => ['draft_edit', { ...blank, draft, ...args }];
+    const total: Ask = (line, draft) => ['draft_edit', { ...blank, draft, amount: amount(line) }];
+    const fresh = (at: number): Ask => (line) => ['invoice_draft', { ...blank, counterparty: line.match(/\[NAME_\d+\]/g)![at], amount: amount(line) }];
+    const drop: Ask = (_line, draft) => ['draft_discard', { draft }];
+    const cardsAfter = async (names: readonly string[], line: string, ...asks: Ask[]) => {
+      const t = rig();
+      const drafts = () => (JSON.parse(t.saved()!) as { drafts: Array<{ ref: string; counterpartyId: string; amount: number; vat: string | null; item: string | null; state: string }> }).drafts;
+      const send = (text: string, ...now: Ask[]) => {
+        t.setScript((r, n) => {
+          if (r.replay.length) return say(n, 'did', '했어요.');
+          const calls = now.map((x, i) => call(n * 10 + i, ...x(r.text.split('사용자: ').at(-1)!, t.saved() ? (drafts().at(-1)?.ref ?? '') : '')));
+          return { ...calls[0]!, toolCalls: calls.flatMap((c) => c.toolCalls), replay: calls.flatMap((c) => c.replay) };
+        });
+        return t.chat.send(text);
+      };
+      for (const name of names) await send(`${name} 200원 끊어줘`, fresh(0));
+      await send(line, ...asks);
+      return drafts().filter((d) => d.state === 'open').map((d): Card => [d.counterpartyId, d.amount, d.vat, d.item]).sort((x, y) => x[0].localeCompare(y[0]) || x[1] - y[1]);
+    };
+    const rows: Array<[open: string[], line: string, asks: Ask[], cards: Card[]]> = [
+      [['한빛전자'], '한빛전자는 부가세 포함으로 고쳐주고 A상사 300원 끊어줘', [edit({ vat: 'included' }), fresh(1)], [['c1', 200, 'included', '컨설팅'], ['c3', 300, null, '자문']]],
+      [['한빛전자'], '한빛전자 부가세 포함으로 고쳐줘. 한빛전자 앞으로 300원 끊어줘', [edit({ vat: 'included' }), fresh(0)], [['c1', 200, 'included', '컨설팅'], ['c1', 300, null, '컨설팅']]],
+      [['한빛전자'], '한빛전자 300원 끊어주고 한빛전자 품목은 볼펜으로 바꿔줘', [fresh(0), edit({ item: '볼펜' })], [['c1', 200, null, '볼펜'], ['c1', 300, null, '컨설팅']]],
+      [['A상사', '한빛전자'], '한빛전자 말고 A상사 300원 끊어줘', [drop, fresh(1)], [['c3', 200, null, '자문'], ['c3', 300, null, '자문']]],
+      [['한빛전자'], '한빛전자 300원 끊어줘', [total, fresh(0)], [['c1', 200, null, '컨설팅'], ['c1', 300, null, '컨설팅']]],
+      [['한빛전자'], '한빛전자 지워줘. 한빛전자 300원으로 끊어줘', [drop, fresh(1)], [['c1', 300, null, '컨설팅']]],
+    ];
+    for (const [open, line, asks, cards] of rows) for (const order of [asks, [...asks].reverse()]) assert.deepEqual(await cardsAfter(open, line, ...order), cards, line);
+  });
+
   it('이번 달에 이미 발급한 거래처에는 마지막 카드 뒤로 그 금액을 말했을 때만 한 장 더 만든다. 앞 카드의 금액이면 얼마인지 묻는다', async () => {
     const last = (r: PhoneRespondRequest) => r.text.split('사용자: ').at(-1)!;
     const draft = (n: number, amount: string) => call(n, 'invoice_draft', { counterparty: '[NAME_1]', amount, vat: null, item: '배너' });
@@ -560,7 +654,7 @@ describe('폰 대화: 도구와 카드', () => {
     };
     const old: Script = (r, n) => (r.replay.length ? say(n, 'did', '만들었어요.') : /고마워/.test(last(r)) ? say(n, 'answer', '네.') : draft(n, '[AMT_1]'));
     const order = ['한빛전자 40만원 끊어줘', '고마워', '한빛전자 배너 수정 20만원'];
-    assert.deepEqual(await run(order, old), [['400000'], [], ['amount']]);
+    assert.deepEqual(await run(order, old), [['400000'], [], ['400000', 'amount']]);
     assert.deepEqual(await run([...order.slice(0, 2), '한빛전자 또 끊어줘'], old), [['400000'], [], ['400000']]);
     const latest: Script = (r, n) => (r.replay.length ? say(n, 'did', '만들었어요.') : draft(n, last(r).match(/\[AMT_\d+\]/g)?.at(-1) ?? '[AMT_1]'));
     assert.deepEqual(await run(['한빛전자 40만원 끊어줘', '한빛전자 간판 20만원 끊어줘', '한빛전자 간판도 끊어줘', '30만원'], latest), [['400000'], ['200000'], ['amount'], ['300000']]);

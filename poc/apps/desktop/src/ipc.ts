@@ -3,7 +3,7 @@ import { NOTIFY_KEYS, type NotifyPrefs } from '@sax/engine/notify-prefs';
 import type { WebFrameMain } from 'electron';
 import { PACK_SHELL_METHODS } from './accountant-pack.ts';
 import { BANK_SHELL_METHODS } from './bank-ipc.ts';
-import { BULK_DATA_MAX, BULK_ROWS_MAX, BULK_TEXT_MAX } from './bulk-issue.ts';
+import { BULK_DATA_MAX, BULK_LIST_MAX, BULK_ROWS_MAX, BULK_TEXT_MAX } from './bulk-issue.ts';
 import { BIZ_FIELD_KEYS, BIZ_FIELD_MAX, ONB_ALL_CHOICES, ONB_STEPS, ONB_TASKS } from './onboarding.ts';
 import { PANEL_KINDS, TOP_LAYERS } from './native-surfaces.ts';
 import { THEMES } from './theme-pref.ts';
@@ -72,7 +72,7 @@ export const SHELL_METHODS = {
   'vatDefault.set': { vat: { t: 'enum', of: ['separate', 'included'], required: true } },
   'theme.set': { theme: { t: 'enum', of: THEMES, required: true } },
   'notify.set': { key: { t: 'enum', of: NOTIFY_KEYS, required: true }, on: { t: 'boolean', required: true } },
-  'request.send': { text: { t: 'string', max: CHAT_TEXT_MAX, required: true }, vat: { t: 'enum', of: ['separate', 'included'], nullable: true }, retry: { t: 'boolean' } },
+  'request.send': { text: { t: 'string', max: CHAT_TEXT_MAX, required: true }, vat: { t: 'enum', of: ['separate', 'included'], nullable: true }, retry: { t: 'boolean' }, counterpartyId: { ...ID, required: false } },
   'doc.request': { doc: { t: 'string', max: 64, required: true } },
   'board.again': { counterpartyId: { t: 'string', max: 128, required: true } },
   'board.againAll': {},
@@ -139,7 +139,8 @@ export const SHELL_METHODS = {
   'incident.close': { id: ID },
   'bulk.read': { data: { t: 'string', max: BULK_DATA_MAX }, text: { t: 'string', max: BULK_TEXT_MAX }, mapping: { t: 'string', max: 4_000 } },
   'bulk.template': {},
-  'bulk.issue': { rows: { t: 'string', max: BULK_ROWS_MAX, required: true }, again: { t: 'boolean' } },
+  'bulk.keep': { id: { t: 'string', max: 40, required: true }, list: { t: 'string', max: BULK_LIST_MAX } },
+  'bulk.issue': { list: { t: 'string', max: 40, required: true }, rows: { t: 'string', max: BULK_ROWS_MAX, required: true }, again: { t: 'boolean' } },
   'docs.list': {},
   'docs.refresh': {},
   'docs.refreshSet': { code: { t: 'string', max: 8, required: true }, on: { t: 'boolean', required: true } },

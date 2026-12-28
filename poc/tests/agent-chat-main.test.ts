@@ -63,8 +63,8 @@ class FakeDrafts {
   list() {
     return this.cards.map((c) => ({ ...c }));
   }
-  create(counterpartyId: string, amount: number, vat: DraftCard['vat'], item: string | null) {
-    this.creates.push([counterpartyId, amount, vat, item]);
+  create(counterpartyId: string, amount: number, vat: DraftCard['vat'], item: string | null, extra?: { writeDate?: string | null }) {
+    this.creates.push([counterpartyId, amount, vat, item, ...(extra?.writeDate ? [extra.writeDate] : [])]);
     if (this.setupGap) return { setup: true as const };
     const runId = `run-${this.cards.length + 1}`;
     this.cards.push({ runId, counterpartyId, amount, vat, item: item ?? BOOK.find((c) => c.id === counterpartyId)!.item, status: 'draft' });
@@ -233,9 +233,10 @@ beforeEach(() => {
   bizOf = {};
 });
 
-async function say(a: AgentChat, text: string, ...steps: Handler[]) {
+async function say(a: AgentChat, said: string | [text: string, counterpartyId: string], ...steps: Handler[]) {
   plan = steps;
-  const r = await a.turn(text);
+  const [text, counterpartyId] = typeof said === 'string' ? [said, null] : said;
+  const r = await a.turn(text, counterpartyId);
   assert.equal(plan.length, 0, `${text}: 각본을 다 썼다`);
   return r;
 }
@@ -310,8 +311,8 @@ describe('AgentChat 11턴', () => {
 
     await say(
       a,
-      'A상쓰에 50만 세계 ㄱㄱ',
-      () => tools({ tool: 'invoice_draft', counterpartyId: 'cpA', amount: null, vat: null, item: null, sameMonthOk: true }),
+      ['A상쓰에 50만 세계 ㄱㄱ', 'cpA'],
+      (p) => (assert.equal(p.start?.counterpartyId, 'cpA', '단추로 고른 거래처를 엔진에 넘긴다'), tools({ tool: 'invoice_draft', counterpartyId: 'cpA', amount: null, vat: null, item: null, sameMonthOk: true })),
       (p) => {
         assert.deepEqual(outputs(p), [{ ref: null, status: 'needs_input', fields: null, needs: ['amount'] }]);
         return reply({ kind: 'ask', text: '금액을 알려 주세요.', ask: 'amount' });
@@ -694,6 +695,19 @@ describe('지난달처럼(invoice_again)', () => {
     assert.deepEqual(strays, []);
   });
 
+  it('지난달처럼 끊으면서 말한 작성일은 카드에 들어가고, 없는 날이나 오지 않은 날이면 만들지 않는다', async () => {
+    const a = chat();
+    againOf = { cpA: { amount: 1_000_000, vat: 'separate', item: '컨설팅' } };
+    const run = async (date: { monthOffset: number | null; day: string | null }) => {
+      let o: ToolOutput | undefined;
+      await say(a, '지난달처럼 끊어 줘', () => tools({ tool: 'invoice_again', counterpartyId: 'cpA', date }), (p) => ((o = outputs(p)[0]), reply({ kind: 'did' })));
+      return o!.status;
+    };
+    assert.deepEqual([await run({ monthOffset: 0, day: '32' }), await run({ monthOffset: 1, day: '1' }), drafts.creates], ['needs_input', 'needs_input', []]);
+    assert.equal(await run({ monthOffset: 0, day: '1' }), 'card_shown');
+    assert.match(String(drafts.creates[0]![4]), /-01$/);
+  });
+
   it('이번 달에 이미 발급한 곳은 사장님이 금액을 말하거나 "또"라고 하지 않은 invoice_draft로도 만들지 않는다', async () => {
     const a = chat();
     againOf = { cpA: { amount: 1_000_000, vat: 'separate', item: '컨설팅' }, cpC: 'this_month' };
@@ -1036,7 +1050,7 @@ describe('AgentChat 화면 결과', () => {
   it('되묻기 칩: 거래처는 장부 이름, 부가세는 별도·포함, 카드 고르기는 열린 카드마다', async () => {
     const a = chat();
     const ask = async (k: NonNullable<ShownReply['ask']>) => agent(await say(a, '음', () => reply({ kind: 'ask', ask: k }))).ask;
-    assert.deepEqual(await ask('counterparty'), { kind: 'counterparty', chips: BOOK.map((c) => ({ label: c.name, text: c.name })) });
+    assert.deepEqual(await ask('counterparty'), { kind: 'counterparty', chips: BOOK.map((c) => ({ label: c.name, text: c.name, counterpartyId: c.id })) });
     assert.deepEqual(await ask('vat'), { kind: 'vat', chips: [{ label: '별도', text: '부가세 별도로' }, { label: '포함', text: '부가세 포함으로' }] });
     drafts.create('cpA', 1_100_000, null, null);
     drafts.create('cpC', 50_000, null, null);
