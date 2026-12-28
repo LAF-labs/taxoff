@@ -24,7 +24,7 @@ import { osOcrText } from './paper-ocr.ts';
 import { readKeypadImage } from './keypad-ocr.ts';
 import { prepareExistingExports, writeOpenCopy } from './private-exports.ts';
 import { batchAllowed, issueLocalApproval, kstToday, verifyLocalApproval, verifyLocalAttestation, type LocalApproval } from './approval-gate.ts';
-import { CERT_DOCS_SHOWN, CHAT_TEXT_MAX, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, isSoleProprietor, won, type CertCode, type CertDocDef, type CertPickKey } from '@sax/chat-core';
+import { CERT_DOCS_SHOWN, CHAT_TEXT_MAX, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, isSoleProprietor, parseKrw, won, type CertCode, type CertDocDef, type CertPickKey } from '@sax/chat-core';
 import { normalizeForRedaction, numericSpans } from '@sax/redaction';
 import { certRows, keepIssuedOn, nextToRun, refreshEndKey, refreshEndOf, settleRefresh, type DocRefresh, type RefreshEnd } from './doc-refresh.ts';
 import { ACTIVE_RUN, addMonths, againCps, againDraft, againFor, boardIds, buildBoard, dismissSeen, groupAgain, issuedFromSales, lastMonthIssued, readSeen, stampSeen, type Board, type BoardItem, type BoardKind, type BoardSeen, type BoardSetup, type PartnerSale } from './board.ts';
@@ -60,7 +60,7 @@ import { WebBrowser, type WebNav } from './web-browser.ts';
 import { boardTabs, siteUrl } from './web-sites.ts';
 import { engineIntentResolver, INTENT_UNAVAILABLE_TEXT, MODEL_CONSENT_FIRST_TEXT, routed, type IntentResolver } from './intent-route.ts';
 import { CHAT_ERROR_TEXT, engineChatResponder, suggestChips, type ChatErrorCode, type ChatResponder } from './chat-reply.ts';
-import { answersPending, parseAmount, emptyDocStore, NO_AUTH, SETUP_LABEL, setupMissing, setupText, type SetupItem, SIGN_LABEL, interpret, parseRegex, QUICK, sameDetail, sameInvoice, sentFromGateway, type Counterparty, type DocStore, g24DocOf, type Parsed, type Profile, type RunView, type SentTo, EMPTY_REQUEST_TEXT } from './shell-model.ts';
+import { answersPending, emptyDocStore, NO_AUTH, SETUP_LABEL, setupMissing, setupText, type SetupItem, SIGN_LABEL, interpret, parseRegex, QUICK, sameDetail, sameInvoice, sentFromGateway, type Counterparty, type DocStore, g24DocOf, type Parsed, type Profile, type RunView, type SentTo, EMPTY_REQUEST_TEXT } from './shell-model.ts';
 import { engineDocsProvider, type DocsProvider } from './shell-docs.ts';
 import { AMEND_PLAYBOOK, readPastRuns, type PastRun } from './run-history.ts';
 import { IssueCheck, issueUnsure } from './issue-check.ts';
@@ -1428,6 +1428,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     }
     prepareNow(first.id).catch((e: Error) => log.event('main.restore_prepare_failed', { code: e.message.slice(0, 60) }));
   };
+  const thenRestoreRuns = <T>(firstScreen: T): T => (setTimeout(() => void restoreRuns(), 1_000).unref(), firstScreen);
   /**
    * 앱이 들고 있던 홈택스 로그인이 연장 중에 풀렸으면 같은 인증서로 다른 곳(사장님 브라우저 등)이 로그인한 것이다.
    * 그때는 미리 로그인으로 되찾지 않고 다음 발급이 시작될 때까지 기다린다. 되찾으면 그쪽이 이중 로그인으로 끊긴다(11-25).
@@ -2947,7 +2948,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     },
     'bankWeb.connect': bankWebConnect,
     'bankWeb.register': bankWebRegister,
-    'shell.bootstrap': async () => (await booted, setTimeout(() => void restoreRuns(), 1_000).unref(), {
+    'shell.bootstrap': async () => (await booted, thenRestoreRuns({
       board: await bootBoard(),
       layout: SHELL,
       profiles: profiles(),
@@ -2970,7 +2971,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       notify,
       theme,
       chatTextMax: CHAT_TEXT_MAX,
-    }),
+    })),
     'chat.history': (p) => chatPage(p.before),
     'profile.set': (p) => {
       if (p.kind !== 'business' && p.kind !== 'personal') throw new Error('bad_profile');
@@ -3126,7 +3127,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'cert.update': (p) => runs.updateCert(String(p.id), p.key as CertPickKey, String(p.value)),
     'amend.preview': (p) => {
       const raw = String(p.value ?? '').trim();
-      const v = /^[\d,]+$/.test(raw) ? Number(raw.replace(/,/g, '')) : parseAmount(raw);
+      const v = /^[\d,]+$/.test(raw) ? Number(raw.replace(/,/g, '')) : parseKrw(raw);
       if (v === null || !Number.isSafeInteger(v)) return null;
       return runs.previewAmend(String(p.id), { field: p.field as 'supply' | 'tax' | 'total', value: v });
     },
@@ -3138,7 +3139,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       if (typeof p.field !== 'string') throw new Error('bad_params');
       const raw = String(p.value ?? '').trim();
       if (p.field === 'supply' || p.field === 'tax' || p.field === 'total') {
-        const v = /^[\d,]+$/.test(raw) ? Number(raw.replace(/,/g, '')) : parseAmount(raw);
+        const v = /^[\d,]+$/.test(raw) ? Number(raw.replace(/,/g, '')) : parseKrw(raw);
         if (v === null || !Number.isSafeInteger(v)) throw new Error('bad_amount');
         return runs.updateAmend(id, { field: p.field, value: v });
       }

@@ -12,7 +12,7 @@ export interface ReportPlanItem {
   from: string;
   to: string;
 }
-/** 한 번의 받기 구간 상한. 처음 받기(지난 12개월)는 세금계산서 4+4, 현금영수증 13+13, 사업용 카드 13, 카드 매출 5, 거래처 목록 1로 53개다. */
+/** 한 번의 받기 구간 상한. 처음 받기(지난 12개월)는 세금계산서 5+5, 현금영수증 13+13, 사업용 카드 13, 카드 매출 5, 거래처 목록 1로 55개다. */
 export const REPORT_PLAN_MAX = 80;
 
 export interface ReportPort {

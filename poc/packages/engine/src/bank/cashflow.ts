@@ -157,10 +157,11 @@ export interface CashFlowMonth {
     card: number | null;
     receipts: number;
     payroll: number | null;
-    /** 홈택스 현금영수증 매출, 매입, 신용카드 매출자료. 그 달을 덮어 받지 못했으면 null(확인 못 함) */
+    /** 홈택스 현금영수증 매출, 매입, 신용카드 매출자료. 받은 줄의 합이고, 덮어 받지 못한 달에 받은 줄도 없으면 null(확인 못 함) */
     cashReceiptsIn: number | null;
     cashReceiptsOut: number | null;
     cardSales: number | null;
+    cashReceiptsKnown: { in: boolean; out: boolean };
     /** 그 달 카드 매출자료가 다 들어왔나. 카드사 자료가 먼저 오고 판매대행 자료는 분기 다음 달에 오니, 줄이 있어도 아니면 리포트는 "일부" */
     cardSalesKnown: boolean;
   };
@@ -529,10 +530,12 @@ function cashFlowMonth(input: Omit<CfInput, 'month'>, ym: string, rules: Map<str
   };
   const cardKnown = knownBy(input.cardRanges, 'business_card');
   const crs = (input.cashReceipts ?? []).filter((c) => inMonth(c.day));
-  const crOut = crs.filter((c) => c.side === 'out');
+  const crIn = crs.filter((c) => c.side === 'in');
+  const crOut = crs.filter((c) => c.side === 'out' && !c.onInvoice);
   const receipts = uncounted.filter((r) => inMonth(r.day)).reduce((s, r) => s + r.amount, 0);
   const htKnown = (kind: HometaxKind) => knownBy((input.hometax ?? []).filter((h) => h.kind === kind), kind);
   const sum = (xs: Array<{ amount: number }>) => xs.reduce((a, x) => a + x.amount, 0);
+  const cashReceiptsKnown = { in: htKnown('cash_receipt_in'), out: htKnown('cash_receipt_out') };
   const cardSalesRows = (input.cardSales ?? []).filter((c) => c.month === ym);
   const pay = input.payroll.filter((p) => p.month === ym);
 
@@ -549,8 +552,9 @@ function cashFlowMonth(input: Omit<CfInput, 'month'>, ym: string, rules: Map<str
       salesInvoices, cashSales: cs.length ? cs.reduce((s, c) => s + c.amount, 0) : null, purchaseInvoices,
       invoicesKnown: { sale: htKnown('sale_invoice'), purchase: htKnown('purchase_invoice') },
       card: cardKnown || htKnown('business_card') ? cardTotal : null, receipts, payroll: pay.length ? pay.reduce((s, p) => s + p.gross, 0) : null,
-      cashReceiptsIn: htKnown('cash_receipt_in') ? sum(crs.filter((c) => c.side === 'in')) : null,
-      cashReceiptsOut: htKnown('cash_receipt_out') ? sum(crOut.filter((c) => !c.onInvoice)) : null,
+      cashReceiptsIn: cashReceiptsKnown.in || crIn.length ? sum(crIn) : null,
+      cashReceiptsOut: cashReceiptsKnown.out || crOut.length ? sum(crOut) : null,
+      cashReceiptsKnown,
       cardSales: htKnown('card_sales') || cardSalesRows.length ? sum(cardSalesRows) : null,
       cardSalesKnown: htKnown('card_sales'),
     },

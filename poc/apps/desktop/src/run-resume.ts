@@ -82,12 +82,12 @@ export function pendingWork(
     ...draftExtraOf(r),
     ...(r.email.value !== (book(r.counterparty.id)?.email ?? '') ? { email: r.email.value } : {}),
     ...((r.remark ?? '') !== (book(r.counterparty.id)?.remark ?? '') ? { remark: r.remark ?? '' } : {}),
-    ...(r.batch ? { batch: r.batch.id, index: r.batch.index } : {}),
+    ...(r.batch && !r.batch.skipped && !r.batch.halted ? { batch: r.batch.id, index: r.batch.index } : {}),
   });
-  const items = mine.filter((r) => (running(r) && !maybeIssued(r)) || waitsMaintenance(r) || (r.status === 'draft' && !r.batch?.skipped && !r.batch?.halted)).map(itemOf);
+  const items = mine.filter((r) => (running(r) && !maybeIssued(r)) || waitsMaintenance(r) || r.status === 'draft').map(itemOf);
   const approved = mine
     .filter((r) => (running(r) && maybeIssued(r)) || issueUnsure(r))
-    .map((r) => ({ from: r.id, name: r.counterparty.name, total: r.total, handed: r.handUnchecked === true, item: itemOf(r), writeDate: r.writeDate, ...(r.endedAt !== undefined ? { at: r.endedAt } : {}), ...(r.check ? { check: r.check } : {}) }));
+    .map((r) => ({ from: r.id, name: r.counterparty.name, total: r.total, handed: r.handUnchecked === true, item: { ...itemOf(r), vat: r.vat }, writeDate: r.writeDate, ...(r.endedAt !== undefined ? { at: r.endedAt } : {}), ...(r.check ? { check: r.check } : {}) }));
   const certs = list
     .filter((r) => r.cert && !r.rehearsal && r.checkOnly !== 'restart' && !followed(r))
     .filter((r) => (running(r) ? maybeIssued(r) || r.stopsNow || r.checkOnly : r.certEnd?.kind === 'missing' && r.endCode !== 'cert.not_applied'))
@@ -190,8 +190,8 @@ export class RunResumeStore {
       return empty;
     }
     const at = f?.at;
-    if (f?.v !== 2 || typeof at !== 'number' || now - at > KEEP_MS || now < at) return empty;
-    const aged = (it: ResumeItem): ResumeItem => ({ ...it, madeAt: it.madeAt ?? at, ...(now - at > CONTINUE_MS ? { draft: true } : {}) });
+    if (f?.v !== 2 || typeof at !== 'number' || now - at > KEEP_MS) return empty;
+    const aged = (it: ResumeItem): ResumeItem => ({ ...it, madeAt: it.madeAt ?? at, ...(now < at || now - at > CONTINUE_MS ? { draft: true } : {}) });
     const phone = Array.isArray(f.phone) ? f.phone.filter(phoneOk).filter((x) => !x.end || now - x.end.at <= KEEP_MS) : [];
     return {
       items: (Array.isArray(f.items) ? f.items.filter(itemOk) : []).map(aged).filter((it) => now - it.madeAt <= KEEP_MS),

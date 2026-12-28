@@ -121,7 +121,7 @@ export const partnerStep = (today: string): SyncStep => ({ kind: 'partner_list',
 
 export function syncPlan(records: readonly SyncRecord[], today: string): SyncStep[] {
   const out: SyncStep[] = [partnerStep(today)];
-  const earliest = addDays(addMonths(today, -FIRST_MONTHS), 1);
+  const earliest = monthStart(addDays(addMonths(today, -FIRST_MONTHS), 1));
   for (const kind of SYNC_KINDS) {
     const covered = records
       .filter((r) => r.kind === kind && r.code === null)

@@ -291,12 +291,13 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
         if (emailOk(old.email.value)) copy.email = { value: old.email.value };
         copy.remark = old.remark;
         const run = w.runs.updateDraft(copy.id, patch);
-        if (!sameInvoice(old, run) || !sameDetail(old, run)) {
+        const replaced = !sameInvoice(old, run) || !sameDetail(old, run);
+        if (replaced) {
           w.runs.takeBatchPlace?.(old.id, run.id);
           w.onReplaced?.(old.id);
         }
         w.onCreated(run);
-        return { runId: run.id, card: summary(run) };
+        return { runId: run.id, card: summary(run), replaced };
       },
       discard: async (runId) => {
         const r = w.runs.list().find((x) => x.id === runId);

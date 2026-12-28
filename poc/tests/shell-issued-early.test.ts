@@ -18,11 +18,12 @@ class FakeHost extends EventEmitter {
   }
 }
 
-async function approvedRun() {
+async function approvedRun(next?: number) {
   const host = new FakeHost();
   const runs = new ShellRuns(host, { counterparties: () => CPS, auth: () => '공동인증서' });
   const d = interpret('C테크에 40만원 세금계산서', null, 'business', runs);
   assert.ok(d.kind === 'draft');
+  if (next) runs.makeBatch([d.run.id, runs.createDraft(CPS[0]!, next, 'separate').id]);
   await runs.prepare(d.run.id);
   const readback = {
     supplierBizNo: '1234567891', supplierName: '가나다컴퍼니', counterpartBizNo: '4182577343', counterpartName: 'C테크', counterpartEmail: 'billing@ctech.example',
@@ -67,6 +68,13 @@ describe('발급 확정 즉시 완료: PDF·메일 확인을 기다리지 않는
     assert.equal(r.status, 'done');
     assert.equal(r.result?.approvalNo, APPROVAL);
     assert.equal(runs.anyActive(), false);
+  });
+
+  it('묶음의 앞 건이 발급된 뒤 목록에서 찾지 못하고 끝나면 묶음이 멈췄다고 알린다', async () => {
+    const { host, runs, id } = await approvedRun(500_000);
+    host.emit('run', { runId: id, type: 'issued', approvalNo: APPROVAL });
+    host.emit('run', { runId: id, type: 'end', status: 'failed', code: 'verify.unknown' });
+    assert.deepEqual(runs.batchRuns(runs.get(id)!.batch!.id).map((r) => [r.status, r.batch!.halted]), [['done', true], ['draft', true]]);
   });
 
   it('issued 없이 끝나면 예전과 같다', async () => {
