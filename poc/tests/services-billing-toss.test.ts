@@ -128,20 +128,37 @@ describe('카드 정기결제(빌링키 PG)', () => {
     assert.equal(r!.billing_key_sealed, null);
   });
 
-  it('결과를 모르면(네트워크·5xx) 같은 주문번호로 다시 묻는다: 임대 안에는 다시 청구하지 않음', async () => {
+  it('결과를 모르면(네트워크·5xx) 주문번호로 물어 끝낸다: 답을 알기 전에는 다시 청구하지 않고, 됐으면 그대로, 안 됐으면 새 주문번호로 한 번', async () => {
     const s = await login(e, 'uncertain@example.com');
-    e.pg.next.push({ ok: false, uncertain: true, code: 'network' });
+    e.pg.next.push({ ok: false, uncertain: true, code: 'FAILED_INTERNAL_SYSTEM_PROCESSING' });
     const { ref, done } = await subscribe(e, s);
     assert.equal(done.status, 202);
     assert.equal((await st(e, ref)).status, 'pending');
     assert.equal((await sub(e, s)).checking, true);
-    const first = e.pg.charges.at(-1)!.orderId;
-    assert.deepEqual(await e.svc.chargeDue(), { paid: 0, declined: 0, uncertain: 0 });
-    e.clock.advance(BILLING.chargeLeaseMs + 1);
-    assert.deepEqual(await e.svc.chargeDue(), { paid: 1, declined: 0, uncertain: 0 });
-    assert.equal(e.pg.charges.at(-1)!.orderId, first);
+    const sent = () => e.pg.charges.map((c) => c.orderId);
+    const run = async () => {
+      await e.svc.runCharges(Infinity);
+      e.clock.advance(BILLING.chargeLeaseMs + 1);
+    };
+    await run();
+    e.pg.nextLookup.push({ state: 'uncertain', code: 'network' });
+    await run();
+    assert.equal(sent().length, 1);
+    e.pg.nextLookup.push({ state: 'none' });
+    await run();
+    assert.equal(new Set(sent()).size, 2);
     assert.equal((await st(e, ref)).status, 'active');
     assert.ok(!('checking' in (await sub(e, s))));
+
+    const due = (await st(e, ref)).renewAt as number;
+    e.clock.t = due + 1;
+    e.pg.next.push({ ok: false, uncertain: true, code: 'FAILED_INTERNAL_SYSTEM_PROCESSING' });
+    await run();
+    e.pg.nextLookup.push({ state: 'paid', paymentKey: 'pay_despite_500' });
+    await run();
+    await run();
+    assert.equal(sent().length, 3);
+    assert.deepEqual(await st(e, ref), { status: 'active', renewAt: addMonthKst(due) });
   });
 
   it('답을 못 받은 결제는 해지한 뒤에도 주문번호로 물어 기록에 남기고 환불할 수 있다', async () => {
@@ -195,11 +212,11 @@ describe('카드 정기결제(빌링키 PG)', () => {
     };
     const again = () => e.req('GET', `/v1/billing/card/success?customerKey=${ref}&authKey=auth_2`);
     assert.equal((await again()).status, 202);
-    assert.equal(new Set(e.pg.charges.map((c) => c.orderId)).size, 1);
+    assert.equal(e.pg.charges.length, 2);
     e.pg.billing.issueBillingKey = issue;
     e.clock.advance(20 * 60_000);
     assert.ok((await again()).text.includes('구독을 시작했어요'));
-    assert.deepEqual((await e.db.all<{ status: string }>('SELECT status FROM payments ORDER BY status')).map((p) => p.status), ['failed', 'paid']);
+    assert.deepEqual((await e.db.all<{ status: string }>('SELECT status FROM payments ORDER BY status')).map((p) => p.status), ['failed', 'failed', 'paid']);
   });
 
   it('시험 키 때 답을 못 받은 청구는 실결제로 바꾼 뒤의 구독과 프로모션을 막지 않는다', async () => {
@@ -490,7 +507,7 @@ describe('토스페이먼츠 어댑터(가짜 fetch)', () => {
     assert.equal(await toss().billing.issueBillingKey({ authKey: 'ak', customerKey: 'cus_aaaaaaaaaaaaaaaaaaaaaaaa' }), null);
   });
 
-  it('청구: 멱등 키 = 주문번호, DONE·금액 일치만 성공, 5xx·처리 중·네트워크는 결과 모름, 카드 사유는 거절', async () => {
+  it('청구: 멱등 키 = 주문번호, DONE·금액 일치만 성공, 5xx·처리 중·중복 주문번호·네트워크는 결과 모름, 카드 사유는 거절', async () => {
     const o = { billingKey: 'bk_1', customerKey: 'cus_x', orderId: 'order-1', amountKrw: 19900, orderName: '구독' };
     calls.length = 0;
     reply = () => Response.json({ status: 'DONE', orderId: 'order-1', totalAmount: 19900 });
@@ -503,6 +520,8 @@ describe('토스페이먼츠 어댑터(가짜 fetch)', () => {
     reply = () => Response.json({ code: 'FAILED_INTERNAL_SYSTEM_PROCESSING' }, { status: 500 });
     assert.deepEqual(await toss().billing.charge(o), { ok: false, uncertain: true, code: 'FAILED_INTERNAL_SYSTEM_PROCESSING' });
     reply = () => Response.json({ code: 'IDEMPOTENT_REQUEST_PROCESSING' }, { status: 409 });
+    assert.equal((await toss().billing.charge(o) as { uncertain: boolean }).uncertain, true);
+    reply = () => Response.json({ code: 'DUPLICATED_ORDER_ID' }, { status: 400 });
     assert.equal((await toss().billing.charge(o) as { uncertain: boolean }).uncertain, true);
     reply = () => Response.json({ code: 'REJECT_CARD_COMPANY', message: '카드사 거절' }, { status: 400 });
     assert.deepEqual(await toss().billing.charge(o), { ok: false, uncertain: false, code: 'REJECT_CARD_COMPANY' });

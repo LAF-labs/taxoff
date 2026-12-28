@@ -619,11 +619,10 @@ export class AccountService {
     return { status: 200, html: this.resultPage(canceled ? '카드 등록을 취소했어요' : '카드를 등록하지 못했어요', '앱에서 구독하기를 다시 눌러 주세요.', nonce) };
   }
 
-  /** 갱신일이 된 구독을 청구하고 답을 못 받은 청구를 끝낸다. `until`이 지나면 새로 시작하지 않고 다음 실행에 남긴다. */
+  /** 답을 못 받은 청구를 끝내고 갱신일이 된 구독을 청구한다. `until`이 지나면 새로 시작하지 않고 다음 실행에 남긴다. */
   async runCharges(until: number): Promise<{ paid: number; declined: number; uncertain: number }> {
-    const out = await this.chargeDue(until);
     await this.settleCharges(undefined, until);
-    return out;
+    return this.chargeDue(until);
   }
 
   async chargeDue(until = Infinity): Promise<{ paid: number; declined: number; uncertain: number }> {
@@ -652,9 +651,11 @@ export class AccountService {
       );
       if (lease !== 1) return null;
       const s = (await q.one<{ account_id: string; status: string; renew_at: number; charge_attempts: number; billing_key_sealed: Buffer }>('SELECT account_id, status, renew_at, charge_attempts, billing_key_sealed FROM subscriptions WHERE pg_customer_ref = $1', [ref]))!;
+      if (await this.chargeOpen(q, s.account_id)) return null;
+      const failed = (await q.one<{ n: number }>("SELECT COUNT(*) AS n FROM payments WHERE account_id = $1 AND status = 'failed'", [s.account_id]))!;
       const bk = openAead(this.d.billingKeySealKey!, bkAad(ref), Buffer.from(s.billing_key_sealed));
       const attempts = Number(s.charge_attempts);
-      const orderId = bk && `${ref.slice(4)}-${Number(s.renew_at).toString(36)}-${attempts}-${createHash('sha256').update(bk).digest('base64url').slice(0, 8)}`;
+      const orderId = bk && `${ref.slice(4)}-${Number(s.renew_at).toString(36)}-${Number(failed.n)}-${createHash('sha256').update(bk).digest('base64url').slice(0, 8)}`;
       if (orderId) await this.recordPayment(q, orderId, s.account_id, b.mode, null, 'charging', now);
       return { account_id: s.account_id, status: s.status, bk, attempts, orderId };
     });

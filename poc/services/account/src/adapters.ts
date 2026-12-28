@@ -10,7 +10,7 @@ export type PaymentEvent =
   | { type: 'payment.failed'; pgCustomerRef: string; at: number }
   | { type: 'subscription.canceled'; pgCustomerRef: string; at: number };
 
-/** 청구 결과. uncertain = 결제됐는지 모름(네트워크·5xx·처리 중·우리 설정 문제): 같은 주문번호로 다시 물어야 하고 카드 실패로 세지 않는다 */
+/** 청구 결과. uncertain = 결제됐는지 모름(네트워크·5xx·처리 중·중복 주문번호·우리 설정 문제): 주문번호로 조회해 답을 알기 전에는 다시 청구하지 않고 카드 실패로 세지 않는다 */
 export type ChargeResult = { ok: true; paymentKey?: string } | { ok: false; uncertain: boolean; code: string };
 
 export type LookupResult = { state: 'paid'; paymentKey: string } | { state: 'none' } | { state: 'uncertain'; code: string };
