@@ -82,6 +82,7 @@
     route();
   };
   const gate = (title, fields, go, submit) => {
+    turn += 1;
     const err = h('p', { class: 'err', role: 'alert' });
     const ok = h('button', { class: 'btn pri' }, go);
     app.replaceChildren(

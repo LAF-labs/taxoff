@@ -2624,6 +2624,8 @@ function cpEditPanel(c, add = null) {
         saving = true;
         const f = new FormData(form);
         const no = f.get('bizNo');
+        const now = c && state.cps.find((x) => x.id === c.id);
+        for (const k of ['name', 'rep', 'phone', 'email', 'item', 'remark']) if (now && f.get(k) === (c[k] ?? '')) f.set(k, now[k] ?? '');
         try {
           const r = await call('counterparty.save', { id: c?.id ?? null, name: f.get('name'), bizNo: no === null ? null : bizDigits(no), rep: f.get('rep'), phone: f.get('phone'), email: f.get('email'), item: f.get('item'), remark: f.get('remark'), certHold });
           state.cps = r.counterparties;

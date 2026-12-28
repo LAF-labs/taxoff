@@ -152,12 +152,13 @@ export function parseAmountKo(raw: Cell | undefined): number | null {
     const m = re.exec(s);
     if (!m) return null;
     const digit = m[2] ? DIGIT_UNIT[m[2]]! : 1;
-    if (digit >= lastDigit) return null;
+    const value = Number(m[1]) * digit;
+    if (digit >= lastDigit || value >= lastDigit) return null;
     lastDigit = digit;
-    group += Number(m[1]) * digit;
+    group += value;
     if (m[3]) {
       const unit = GROUP_UNIT[m[3]]!;
-      if (unit > lastGroup || (unit === lastGroup && group >= lowest)) return null;
+      if (unit > lastGroup || group * unit >= (unit === lastGroup ? lowest * unit : lastGroup)) return null;
       lastGroup = unit;
       lowest = digit;
       sum += group * unit;
@@ -166,6 +167,7 @@ export function parseAmountKo(raw: Cell | undefined): number | null {
     }
     at = re.lastIndex;
   }
+  if (group >= lastGroup) return null;
   sum += group;
   const n = Math.round(sum);
   if (Math.abs(n - sum) > 1e-6 || !Number.isSafeInteger(n)) return null;
@@ -556,7 +558,8 @@ function tokenRows(lines: string[], today: string): Cell[][] {
       if (!tok) continue;
       const own = /^\d{3}-?\d{2}-?\d{5}$/.test(tok) || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(tok) || (/\d/.test(tok) && parseInvoiceDate(tok, today) !== null && /[-./월]/.test(tok)) || (AMOUNT_TOKEN.test(tok) && parseAmountKo(tok) !== null);
       const last = cells[cells.length - 1];
-      if (own && !run.length && typeof last === 'string' && /[억만천]$/.test(last) && AMOUNT_TOKEN.test(tok) && parseAmountKo(last + tok) !== null) cells[cells.length - 1] = last + tok;
+      const continues = typeof last === 'string' && /[억만천]$/.test(last) && AMOUNT_TOKEN.test(tok) && parseAmountKo(last + tok) !== null && parseAmountKo(tok)! < parseAmountKo(last)!;
+      if (own && !run.length && continues) cells[cells.length - 1] = last + tok;
       else if (own) {
         flush();
         cells.push(tok);
