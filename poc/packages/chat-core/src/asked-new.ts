@@ -1,5 +1,5 @@
 import type { Redactor } from '@sax/redaction';
-import { amountRole, asksNew, correctsIssued, fixesIssued, ordersItem, ordersOwn, ordersUnnamed, picksInvoice, wantedAmounts } from './amend-said.ts';
+import { addsInvoice, amountRole, asksNew, correctsIssued, fixesIssued, ordersItem, ordersOwn, ordersUnnamed, picksInvoice, wantedAmounts } from './amend-said.ts';
 import type { AgentAsk } from './tables.ts';
 import { saidCounterparties, type AskedNew, type ChatRecord, type CounterpartyAsk } from './rules.ts';
 
@@ -70,16 +70,18 @@ export const orderHeard = (red: Redactor, s: AskedNew, user: string, recs: reado
 
 /**
  * 빈 칸을 물으며 턴을 끝낼 때, 그 칸이 새로 끊을 계산서의 것인가. wanting은 이 턴에 빈 칸이 남아 카드를 못 만든 거래처들,
- * onCard는 열린 카드의 칸을 물었는가, open은 열린 카드의 거래처들이다. 거래처 화면의 단추로 고른 말은 새로 끊자는 말이고, 더하거나 뺄 만큼을 부른 말("10만원 더")은 있는 계산서의 이야기다.
+ * onCard는 열린 카드의 칸을 물었는가, open은 열린 카드의 거래처들이다. 모델이 어느 도구를 불렀든 사장님 말로 정한다. 카드가 열린 거래처의 "금액이 틀렸어"는
+ * 그 카드의 이야기이고, "하나 더 끊어줘"는 새 계산서다. 거래처 화면의 단추로 고른 말은 새로 끊자는 말이고, 더하거나 뺄 만큼을 부른 말("10만원 더")은 있는 계산서의 이야기다.
  */
 export function newInvoiceAsked(red: Redactor, s: AskedNew & Pick<CounterpartyAsk, 'picked'>, user: string, recs: readonly ChatRecord[], turn: { wanting: ReadonlySet<string>; onCard: boolean; open: Iterable<string> }): AskedNew['askedNew'] {
   const one = (ids: ReadonlySet<string>): AskedNew['askedNew'] => ({ counterpartyId: ids.size === 1 ? [...ids][0]! : null });
   if (!asksNew(user) && amountRole([user], []).diff) return null;
-  if (turn.wanting.size) return one(turn.wanting);
-  if (turn.onCard || fixesIssued(user)) return null;
-  const said = new Set(saidCounterparties(red, user, recs, true).flat());
+  const [open, said] = [new Set(turn.open), new Set(saidCounterparties(red, user, recs, true).flat())];
+  const orders = asksNew(user) || s.askedNew !== null || s.picked?.alone;
+  const wanting = new Set([...turn.wanting].filter((id) => !open.has(id) || (!fixesIssued(user) && (orders || said.has(id)))));
+  if (wanting.size) return one(wanting);
+  if (turn.wanting.size || (turn.onCard && !addsInvoice(user)) || fixesIssued(user)) return null;
   if (!asksNew(user) && !s.picked?.alone) return s.asked === null || !s.askedNew ? null : said.size === 1 ? one(said) : s.askedNew;
-  const open = new Set(turn.open);
   const about = said.size ? said : open;
   return s.picked?.alone || ordersOwn(user, said.size > 0) || [...about].some((id) => !open.has(id)) || !about.size ? one(about) : null;
 }

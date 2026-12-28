@@ -188,6 +188,28 @@ it('열린 카드를 고치는 말은 부른 칸만 바꾼다. 모델이 그 칸
   }
 });
 
+it('앱이 금액을 되물은 뒤의 답은 처음 한 말대로 읽는다. "하나 더"는 새 계산서이고 "금액이 틀렸어"는 열린 카드다', async () => {
+  const card = (b: Item) => /카드 (d\d+)\(세금계산서/.exec(nowText(b))![1];
+  const models: Record<string, Step> = {
+    invoice_draft: (b) => draftOf({ counterparty: nameOf(b), amount: amt(b) }),
+    draft_edit: (b) => edit(b, { draft: card(b), amount: amt(b) }),
+  };
+  for (const [how, step] of Object.entries(models)) for (const [first, answer, want] of [
+    ['하나 더 끊어줘', '300원', [200, 300]],
+    ['가람유통 하나 더', '300원이야', [200, 300]],
+    ['금액이 틀렸어', '300원이야', [300]],
+    ['금액이 안 맞아', '300원', [300]],
+  ] as const) {
+    const t = app();
+    await t.say('가람유통 200원 계산서 끊어줘', (b) => draftOf({ counterparty: nameOf(b), amount: amt(b) }));
+    const r = await t.say(first, step);
+    assert.ok(r.kind === 'agent');
+    assert.equal(r.ask?.kind, 'amount', `${first} | ${how}`);
+    await t.say(answer, step, lost);
+    assert.deepEqual(t.runs.list().filter((x) => !x.replaced).map((x) => x.amount).sort((a, b) => a - b), want, `${first}, ${answer} | ${how}`);
+  }
+});
+
 it('거래처나 날짜로 다른 계산서를 부르면 열린 수정 카드의 금액을 건드리지 않는다', async () => {
   const t = app();
   const card = await t.open();
