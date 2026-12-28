@@ -2891,6 +2891,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       log.event('main.bulk_list_load_failed', { error: e.message.slice(0, 60) });
       return [];
     });
+  const keepBulkList = (id: string, list: string | null) => host.rpc('bulkList.save', { id, list });
   const handlers: ShellHandlers = {
     'bankChat.start': () => {
       needGesture(3_000);
@@ -3198,7 +3199,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       if (!opts.downloadsDir) desktop.showItemInFolder(file);
       return { name: path.basename(file) };
     },
-    'bulk.keep': (p) => host.rpc('bulkList.save', { id: p.id, list: p.list ?? null }),
+    'bulk.keep': (p) => keepBulkList(p.id, p.list ?? null),
     'bulk.issue': async (p) => {
       needGesture(3_000);
       if (!termsOk()) throw new Error('onboarding_terms');
@@ -3226,7 +3227,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         const due = new Set(againDue(issued).map((x) => x.cpId));
         if (parties.length !== rows.length || parties.some((c) => !due.has(c.id))) throw new Error('bulk.again_changed');
       }
-      await host.rpc('bulkList.save', { id: p.list, list: null });
+      await keepBulkList(p.list, null);
       const made: Array<{ key: string; runId: string }> = [];
       for (const [i, row] of rows.entries()) {
         const said = splitOf(row.supply, row.vat)!;
