@@ -1107,14 +1107,14 @@ export class ChatAgent {
       turn.replay.push(...r.replay);
       if (!r.toolCalls.length) {
         const checked = this.checkReply(s, turn, r.output);
-        return this.byTaxKind(s, turn, checked) ?? this.fixNamed(s, turn, checked, null) ?? this.useSaid(s, turn, checked, null) ?? this.finish(s, this.settled(s, turn, checked));
+        return this.byTaxKind(s, turn, checked) ?? this.fixNamed(s, turn, checked, null) ?? this.finish(s, this.settled(s, turn, checked));
       }
       const tc = r.toolCalls.map((c) => ({ ...c, arguments: goodsArgs(c.name, uncountedArgs(c.name, totalArgs(c.name, braceTokens(c.arguments), turn.user), (q, price) => this.quantityUse(s, turn, c.name, q, price)), (v) => this.goodsOf(s, turn, v)) }));
       const said = tc.find((c) => c.name === 'reply');
       if (said) {
         const a = said.arguments as Record<string, unknown>;
         const checked = this.checkReply(s, turn, { kind: a.kind, text: a.text, show: [], ask: a.kind === 'ask' ? (a.ask ?? null) : null, reason: a.kind === 'cannot' ? (a.reason ?? null) : null });
-        const fix = tc.length > 1 ? null : (this.byTaxKind(s, turn, checked) ?? this.fixNamed(s, turn, checked, said.callId) ?? this.useSaid(s, turn, checked, said.callId));
+        const fix = tc.length > 1 ? null : (this.byTaxKind(s, turn, checked) ?? this.fixNamed(s, turn, checked, said.callId));
         if (fix) return fix;
         if (checked.filtered !== 'unchecked' || turn.rechecked) return this.finish(s, this.settled(s, turn, checked));
         turn.rechecked = true;
@@ -1219,14 +1219,6 @@ export class ChatAgent {
     const [id] = ids;
     if (ids.size !== 1 || s.denied.has(id!)) return null;
     return this.callNow(turn, this.amendNamed(s, turn, id!, lost ? token : amountRole([turn.user], []).token), callId);
-  }
-
-  /** 사장님이 이미 말한 날짜나 금액을 모델이 쓰지 않고 되물었으면, 하나뿐인 열린 카드를 그 값으로 고친다 */
-  private useSaid(s: Session, turn: Turn, r: AgentReply, callId: string | null): StepResult | null {
-    if ((r.ask !== 'date' && r.ask !== 'amount') || turn.done.size || turn.frameRefs.size !== 1 || turn.amends.size || s.askedNew || asksNew(turn.user)) return null;
-    const [draft] = turn.frameRefs.keys();
-    const call = this.parseCall(s, turn, { callId: '', name: 'draft_edit', arguments: { draft, amount: null, vat: null, item: null, date_month_offset: null, date_day: null, quantity: null, unit_price: null } });
-    return !('status' in call) && call.tool === 'draft_edit' ? this.callNow(turn, call, callId) : null;
   }
 
   private callNow(turn: Turn, call: Extract<DomainCall, { tool: 'invoice_amend' | 'draft_edit' | 'invoice_draft' }>, callId: string | null): StepResult {
@@ -1633,6 +1625,11 @@ export class ChatAgent {
         if (d && fresh && !('status' in fresh) && fresh.tool === 'invoice_draft' && fresh.counterpartyId === turn.frameRefs.get(d)) return saidNew(turn.user) || asksTwice(turn.user) ? amountAsk(d) : fresh;
         if (d && [a.amount, a.unit_price].some((v) => (v ?? null) !== null) && unread) return amountAsk(d);
         const [said, unit] = [a.amount, a.unit_price].map(amountToken);
+        const named = d && said ? turn.user.match(/\[(?:NAME|BIZNO)_\d+\]/)?.[0] : undefined;
+        if (d && said && named && wantedAmounts(turn.user).join() === said && cardAmount(d).valueOf(said) !== cardAmount(d).now && cardAmount(d).mine(turn.user) === true && ordersOwn(turn.user, true) && !correctsIssued(turn.user)) {
+          const made = this.parseCall(s, turn, { ...c, name: 'invoice_draft', arguments: { counterparty: named, amount: a.amount, vat: a.vat ?? null, item: a.item ?? null, date_month_offset: a.date_month_offset ?? null, date_day: a.date_day ?? null, quantity: a.quantity ?? null, unit_price: a.unit_price ?? null, copies: null } });
+          return !('status' in made) && made.tool === 'invoice_draft' && made.counterpartyId === turn.frameRefs.get(d) ? made : amountAsk(d);
+        }
         if (d && ((said && !isDraftAmount(spoken, said, s.asked, cardAmount(d))) || (unit && (amountRole(spoken, [unit]).diff || saysChange(spoken, unit) || saysOtherCard(spoken, unit, s.asked, cardAmount(d)))) || strayGoods || leftOut)) return amountAsk(d);
         if (!d) return engineAnswer('no_such_draft');
         const call = { tool: 'draft_edit' as const, draft: d, amount: amount(a.amount), vat: vatSaid(spoken, s.asked) ? saidVat(a.vat, asksTwice(turn.user) || cardAmount(d).mine(turn.user) === false ? [] : undefined) : null, item: ownItem(a.item), ...extra(), ...editDate(d) };

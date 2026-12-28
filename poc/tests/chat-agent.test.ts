@@ -1819,7 +1819,7 @@ describe('PR #296 r3 판정 반영', () => {
     for (const last of [draft, edit]) for (const step of [ask, edit]) assert.deepEqual(await run('금액 바꿔줘', step, '300원', last), fixed);
   });
 
-  it('카드가 열린 거래처에 모델이 고치기를 부르면 새 계산서로 바꾸지 않고, 새 계산서를 불러도 고치는 말이면 새 카드를 만들지 않는다. 알 수 없으면 묻는다', async () => {
+  it('카드가 열린 거래처와 금액을 함께 불러 끊어 달라고 하면 모델이 고치기를 불러도 새 카드를 만든다. 그 밖에는 모델이 고른 도구를 따르고, 새 계산서를 불러도 고치는 말이면 새 카드를 만들지 않는다. 알 수 없으면 묻는다', async () => {
     const run = async (lines: readonly string[], tool: 'draft_edit' | 'invoice_draft') => {
       const a = closing();
       const pc = new FakePc();
@@ -1841,12 +1841,14 @@ describe('PR #296 r3 판정 반영', () => {
     const fixes = ['아니 300원으로', '아니다 300원', '금액 잘못 말했어 30만원이야', '300원으로 바꿔줘', 'A상사 300원으로 바꿔서 끊어줘', 'A상사 300원이야', '금액은 300원', '200원 말고 300원', '300원으로 끊어줘', '부가세 포함으로 바꿔줘', '300원 부가세 포함으로', '품목은 볼펜으로 해줘',
       '300원 끊어줘', '300원 발급해줘', 'A상사 부가세 포함으로 바꿔서 끊어줘', '아니 300원 끊어줘', '아니 A상사 300원으로 끊어줘', '잘못 말했어 300원 끊어줘', '200원 말고 300원 끊어줘', 'A상사 200원 아니고 300원 끊어줘', 'A상사 거 300원으로 해줘'];
     const unsure = ['아니 300원짜리로 끊어줘', '아니 300원이야 끊어줘', '아 미안 300원 끊어줘', '300원인데 다시 끊어줘', 'A상사 계산서는 300원이라고'];
-    const more = ['같은 곳에 30만원짜리 하나 더', 'A상사 300원 하나 더 끊어줘', 'A상사 300원 또 끊어줘', 'A상사에 300원 계산서 새로 만들어줘', '300원짜리도 하나 끊어줘', '볼펜 300원 끊어줘'];
-    const either = [['한 장 더', '300원'], ['A상사 한 장 더 끊어줘', '300원으로 해줘'], ['A상사 300원 발급해줘'], ['A상사 300원으로 끊어줘'], ['A상사 계산서 끊어줘', '300원']];
+    const more = ['같은 곳에 30만원짜리 하나 더', '300원짜리도 하나 끊어줘', '볼펜 300원 끊어줘'];
+    const named = ['A상사 300원 끊어줘', 'A상사 300원 발급해줘', 'A상사 300원으로 끊어줘', 'A상사 300원 하나 더 끊어줘', 'A상사 300원 또 끊어줘', 'A상사에 300원 계산서 새로 만들어줘'];
+    const either = [['한 장 더', '300원'], ['A상사 한 장 더 끊어줘', '300원으로 해줘'], ['A상사 계산서 끊어줘', '300원']];
     for (const tool of ['draft_edit', 'invoice_draft'] as const) {
       for (const line of fixes) assert.deepEqual(await run([line], tool), ['draft_edit'], `${tool} ${line}`);
       for (const line of unsure) assert.deepEqual(await run([line], tool), [], `${tool} ${line}`);
       for (const line of more) assert.deepEqual(await run([line], tool), tool === 'draft_edit' ? [] : [tool], `${tool} ${line}`);
+      for (const line of named) assert.deepEqual(await run([line], tool), ['invoice_draft'], `${tool} ${line}`);
       for (const lines of either) assert.deepEqual(await run(lines, tool), [tool], `${tool} ${lines.join(', ')}`);
     }
   });

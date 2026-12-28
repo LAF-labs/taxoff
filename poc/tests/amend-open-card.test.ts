@@ -142,7 +142,7 @@ it('고를 카드가 없으면 골라 달라고 하지 않는다', async () => {
   }
 });
 
-it('열린 카드를 고치는 말은 부른 칸만 바꾼다. 모델이 그 칸을 빠뜨리거나 되물어도 앱이 말에서 읽는다', async () => {
+it('열린 카드를 고치는 말은 부른 칸만 바꾼다. 모델이 그 칸을 빠뜨려도 앱이 말에서 읽고, 되물으면 카드를 그대로 둔다', async () => {
   const stories: Array<[string[], number, string]> = [
     [['날짜를 12월 21일로 바꿔 줘'], 200, '2026-12-21'],
     [['12월 21일'], 200, '2026-12-21'],
@@ -167,7 +167,7 @@ it('열린 카드를 고치는 말은 부른 칸만 바꾼다. 모델이 그 칸
     const t = app();
     await t.say('가람유통 200원 계산서 12월 22일로 끊어줘', (b) => draftOf({ counterparty: nameOf(b), amount: amt(b), date_month_offset: 0, date_day: '22' }));
     for (const line of lines) await t.say(line, step);
-    assert.deepEqual(t.runs.list().filter((r) => !r.replaced).map((r) => [r.amount, r.writeDate, r.item]), [[amount, writeDate, '용역']], `${lines.join(', ')} | ${how}`);
+    assert.deepEqual(t.runs.list().filter((r) => !r.replaced).map((r) => [r.amount, r.writeDate, r.item]), [how === '되물음' ? [200, '2026-12-22', '용역'] : [amount, writeDate, '용역']], `${lines.join(', ')} | ${how}`);
   }
 });
 

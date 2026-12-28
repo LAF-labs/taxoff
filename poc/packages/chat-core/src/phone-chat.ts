@@ -948,7 +948,13 @@ export class PhoneChat {
         if (fresh && !('status' in fresh) && fresh.tool === 'invoice_draft' && fresh.counterpartyId === st.drafts.find((x) => x.ref === d && x.state === 'open')?.counterpartyId) return saidNew(turn.user) || asksTwice(turn.user) ? out('needs_input', d, ['amount']) : fresh;
         if (d && a.amount !== null && unread) return out('needs_input', d, ['amount']);
         if (d && leftOut) return out('needs_input', d, ['amount']);
-        if (d && amountToken(a.amount) && !isDraftAmount(turn.said, amountToken(a.amount)!, s.asked, cardAmount(d))) return out('needs_input', d, ['amount']);
+        const said = d ? amountToken(a.amount) : null;
+        const named = said ? turn.user.match(/\[(?:NAME|BIZNO)_\d+\]/)?.[0] : undefined;
+        if (d && said && named && !turn.created.includes(d) && wantedAmounts(turn.user).join() === said && cardAmount(d).valueOf(said) !== cardAmount(d).now && cardAmount(d).mine(turn.user) === true && ordersOwn(turn.user, true) && !correctsIssued(turn.user)) {
+          const made = this.parseCall(st, s, copy, turn, { ...c, name: 'invoice_draft', arguments: { counterparty: named, amount: a.amount, vat: a.vat ?? null, item: a.item ?? null } });
+          return !('status' in made) && made.tool === 'invoice_draft' && made.counterpartyId === st.drafts.find((x) => x.ref === d)?.counterpartyId ? made : out('needs_input', d, ['amount']);
+        }
+        if (d && said && !isDraftAmount(turn.said, said, s.asked, cardAmount(d))) return out('needs_input', d, ['amount']);
         if (!d) return out('no_such_draft');
         const call = { tool: 'draft_edit' as const, draft: d, amount: amount(a.amount), vat: vatSaid(turn.said, s.asked) ? saidVat(a.vat, asksTwice(turn.user) || cardAmount(d).mine(turn.user) === false ? [] : undefined) : null, item: ownItem(a.item) };
         const own = wantedAmounts(turn.user);
