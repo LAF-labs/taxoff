@@ -458,7 +458,7 @@ const splitsAt = (row: Cell[]) => row.flatMap((_, i) => (GROUP_HEAD.test(cellTex
 
 /**
  * 쉼표 표에서는 "1,500,000"이 세 칸으로 갈라진다. 쉼표마다 칸을 나눈 것과 천 단위를 끊은 것 둘 다 해 보고, 금액이 읽히는 길이 하나뿐인 줄만 읽는다.
- * 길마다 금액이 다르면 수량×단가나 부가세가 맞는 길을 고르고, 그래도 하나가 아니면 그 칸부터 비우고 clear를 false로 돌려 묻는다.
+ * 길마다 금액이 다르면 수량×단가나 부가세가 맞는 길을 고른다. 그래도 하나가 아니거나, 칸 수가 맞는데 셈으로 가릴 수 없는 길이 있으면 그 칸부터 비우고 clear를 false로 돌려 묻는다.
  */
 function readThousands(row: Cell[], columns: InvoiceColumn[], width: number): { cells: Cell[]; clear: boolean } {
   const said = (c: Cell | undefined) => cellText(c ?? null).trim();
@@ -470,16 +470,20 @@ function readThousands(row: Cell[], columns: InvoiceColumn[], width: number): { 
   const worth = (c: Cell | undefined) => parseAmountKo(c) ?? (/\d,\d{3}/.test(said(c)) ? Infinity : null);
   const won = (cells: Cell[], ...roles: InvoiceRole[]) => roles.map((r) => worth(cells[columns.find((c) => c.role === r)?.index ?? -1])).find((v) => v !== null) ?? NaN;
   const readable = (cells: Cell[]) => !Number.isNaN(columns.some((c) => c.role === 'qty') && Number.isNaN(won(cells, 'qty')) ? won(cells, ...MONEY_ROLES) : won(cells, ...MONEY_ROLES, 'unit_price'));
+  /** 견줄 수 있는 셈(수량×단가, 부가세 10%, 합계)이 모두 맞는가. 견줄 것이 없으면 null */
   const agrees = (cells: Cell[]) => {
     const [qty, unit, vat, total] = (['qty', 'unit_price', 'vat', 'total'] as const).map((r) => won(cells, r)) as [number, number, number, number];
-    const supply = won(cells, 'supply', 'amount');
-    return near(qty * unit, supply) || [supply, qty * unit, columns.some((c) => c.role === 'qty') ? NaN : unit].some((v) => near(v / 10, vat) || near(v * 1.1, total));
+    const money = won(cells, 'supply', 'amount');
+    const supply = [money, qty * unit, columns.some((c) => c.role === 'qty') ? NaN : unit, total - vat].find((v) => !Number.isNaN(v)) ?? NaN;
+    const checks = ([[qty * unit, money], [supply / 10, vat], [supply * 1.1, total]] as const).filter((x) => !x.some(Number.isNaN));
+    return checks.length ? checks.every(([a, b]) => near(a, b)) : null;
   };
   const sums = (cells: Cell[]) => numbers.map((c) => worth(cells[c.index])).join();
   const extra = row.slice(width).every((c) => parseAmountKo(c) === null) && numbers.every((c) => !said(row[c.index]) || parseAmountKo(row[c.index]) !== null);
   const ways = splits.length > 8 ? [] : row.reduce<Cell[][]>((all, c, i) => all.flatMap((w) => [...(splits.includes(i) && said(c).startsWith('0') ? [] : [[...w, c]]), ...(splits.includes(i) ? [[...w.slice(0, -1), `${said(w.at(-1))},${said(c)}`]] : [])]), [[]]);
   const fit = ways.filter((w) => (w.length === width && size(w) > 0) || (readable(w) && (size(w) <= width || (w.length === row.length && (splits.length > 0 || extra)))));
-  const sure = new Set(fit.map(sums)).size > 1 ? fit.filter(agrees) : fit;
+  const open = fit.some((w) => w.length === width && agrees(w) === null);
+  const sure = new Set(fit.map(sums)).size > 1 ? fit.filter((w) => !open && agrees(w)) : fit;
   if (sure.length && new Set(sure.map(sums)).size === 1) return { cells: sure.find((w) => w.length === width) ?? sure[0]!, clear: true };
   const from = splits.length ? splits[0]! - 1 : Math.min(...numbers.map((c) => c.index));
   return { cells: row.slice(0, width).map((c, i) => (i < from ? c : UNREAD)), clear: false };

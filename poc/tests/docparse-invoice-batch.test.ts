@@ -349,8 +349,10 @@ describe('여러 건 발급 표 읽기(ADR-059)', () => {
     assert.equal(show(parseInvoiceText('거래처, 공급가액, 세액\n가온, 1,500,000, 150,000', { today: TODAY })), '가온/ 1500000+150000', '칸마다 띄워 쓰면 어디까지가 한 금액인지 안다');
     await both('거래처,품목,금액,비고\n가온,컵,1,500,000 원\n나래,컵,₩ 1,500,000\n다온,컵,1,500,000.00\n라온,컵,1,500,000원정,메모', '가온/컵 null+null amount_missing | 나래/컵 null+null amount_missing | 다온/컵 null+null amount_missing | 라온/컵 1500000+150000');
     await both('거래처,품목,금액\n가온,컵,500,101', '가온/컵 null+null amount_missing');
-    await both('거래처,수량,단가,금액\n가온,10,500,5000,메모', '가온/ 5000+500');
-    await both('거래처,품목,수량,공급가액,세액\n나래,컵,3,900,90,', '나래/컵 900+90');
+    await both('거래처,수량,단가,금액\n가온,10,500,5000,메모\n나래,10,500,5000', '가온/ null+null amount_missing | 나래/ 5000+500');
+    await both('거래처,품목,수량,공급가액,세액\n나래,컵,3,900,90,', '나래/컵 null+null amount_missing');
+    await both('거래처,부가세,공급가\n가온,89,900원,', '가온/ null+null amount_missing');
+    await both('거래처,합계,부가세,공급가액\n가온,666,600,60,600,', '가온/ 606000+60600');
     await both('거래처,품목,합계,수량,단가,과세구분\n가온,책,5000,10,500,면세', '가온/책 null+null amount_missing');
     await both('거래처,품목,금액,비고\n가온,컵,5000,\n,접시,1,500', '가온/컵 5000+500 | 가온/접시 null+null amount_missing,party_filled_down');
     const form = parseInvoiceText('사업자번호,상호,공급가액,세액,품목1,수량1,단가1,공급가액1,세액1,품목2,수량2,단가2,공급가액2,세액2\n,가온,5000,500,컵,10,500,5000,500,,,,,', { today: TODAY }).rows[0]!;
