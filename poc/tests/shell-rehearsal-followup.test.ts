@@ -69,7 +69,8 @@ describe('F-04 발급 PDF가 이 PC에 없다(화면만)', () => {
     assert.equal(runs.get(e.id)!.result!.noFile, true);
     const s = read('static/shell/shell.js');
     assert.match(s, /const find = \(\) => state\.docs\.find\(\(d\) => d\.runId === run\.id\);/);
-    assert.match(s, /openRunDoc: \(run, reveal = false\) => runDoc\(run\)\.then\(\(d\) => \(d \? \(reveal \? act\.revealDoc\(d\.id\) : act\.openDoc\(d\.id\)\) : toast\(NO_FILE_TEXT\)\)\),/);
+    assert.match(s, /openRunDoc: \(run, reveal = false\) => withRunDoc\(run, \(d\) => \(reveal \? act\.revealDoc\(d\.id\) : act\.openDoc\(d\.id\)\)\),/);
+    assert.match(s, /toast\(run\.cert \? DOC_ERR\.file_missing : NO_FILE_TEXT\)/);
     const v = read('static/shell/shell-views.js');
     assert.match(v, /export const NO_FILE_TEXT = '세금계산서 PDF는 홈택스 발급목록에서 확인할 수 있어요\.';/);
     // 완료 카드는 기준판(PC 부품 "발급 완료")대로 [자세히]만, 파일 열기와 폴더에서 보기는 [자세히]로 여는 패널에 있다

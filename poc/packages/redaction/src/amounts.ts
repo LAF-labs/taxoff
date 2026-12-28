@@ -1,4 +1,4 @@
-import { AMOUNT_COUNTER, AMOUNT_TAIL, dateSpans, type Span } from './entities.ts';
+import { AMOUNT_COUNTER, AMOUNT_TAIL, BARE_END, COUNTER_END, WON, WON_END, dateSpans, type Span } from './entities.ts';
 import { normalizeForRedaction } from './normalize.ts';
 
 const DIGIT: Record<string, number> = { 영: 0, 공: 0, 일: 1, 이: 2, 삼: 3, 사: 4, 오: 5, 육: 6, 륙: 6, 칠: 7, 팔: 8, 구: 9 };
@@ -13,6 +13,9 @@ const TWO_READINGS = /^(?:[이칠]|[이삼]?십일) (?=[십백천만억])|^\d[\d
 
 /** "12.5 백만원"(12월 5일에 100만인지 1,250만인지) */
 const DATE_OR_FIGURE = /^(?:0?[1-9]|1[0-2])\.(?:0?[1-9]|[12]\d|3[01]) [십백천]/u;
+
+/** "40만 백 포장", "50만 2026 캘린더"처럼 원 없이 띄어 쓴 끝수는 다음 낱말의 수일 수 있다 */
+const LOOSE_END = /[만억조].* .*(?<!원|krw)$/iu;
 
 /** 숫자 묶음을 읽는다. unit은 바로 뒤의 단위다. "12.5300만"(12.5와 300만), "1205300만"처럼 날짜가 붙었을 수 있는 수는 읽지 않는다 */
 function figure(raw: string, unit: string | undefined): number | null {
@@ -31,7 +34,21 @@ function figure(raw: string, unit: string | undefined): number | null {
  */
 export function readAmount(raw: string): number | null {
   const whole = normalizeForRedaction(raw).replace(/\s+/g, ' ').trim();
-  return TWO_READINGS.test(whole) || DATE_OR_FIGURE.test(whole) ? null : valueOf(whole);
+  const n = TWO_READINGS.test(whole) || DATE_OR_FIGURE.test(whole) ? null : valueOf(whole);
+  return n !== null && LOOSE_END.test(whole) && n % (whole.includes('만') ? 1e3 : 1e6) !== 0 ? null : n;
+}
+
+const IN_NUMBER = new RegExp(`[\\d,.${WORDS}]`, 'u');
+const ENDS_IN_WON = new RegExp(`^${WON_END}`, 'u');
+/** 이 구간이 한 금액의 가운데 토막인가("이천사백만원" 안의 "천사", "3650만원" 안의 "365"). 그러면 상호가 아니다 */
+export function insideAmount(t: string, start: number, end: number): boolean {
+  if (![...t.slice(start, end)].every((c) => c === ' ' || IN_NUMBER.test(c))) return false;
+  let [a, b] = [start, end];
+  while (a > 0 && IN_NUMBER.test(t[a - 1]!)) a--;
+  while (b < t.length && IN_NUMBER.test(t[b]!)) b++;
+  while (a < start && /[,.]/.test(t[a]!)) a++;
+  while (b > end && /[,.]/.test(t[b - 1]!)) b--;
+  return (b - a > end - start || ENDS_IN_WON.test(t.slice(b))) && valueOf(`${t.slice(a, b)}원`) !== null;
 }
 
 function valueOf(whole: string): number | null {
@@ -87,8 +104,19 @@ function valueOf(whole: string): number | null {
   return n > 0 && n <= Number.MAX_SAFE_INTEGER && Math.abs(n - total) <= 1e-6 * total ? n : null;
 }
 
-const RUN = new RegExp(`(?:${FIGURE}|[${WORDS}])(?: ?(?:${FIGURE}|[${WORDS}]))*(?: ?원)?`, 'gu');
-const COUNTED = new RegExp(`(?<![\\d,.])(?:(?:\\d{1,3}|(?<![만억] ?)\\d+|[${WORDS}]+) ?${AMOUNT_COUNTER}|(?:\\d+|[${WORDS}]+) ?(?:${AMOUNT_COUNTER}|박스|세트|매|병|통|포|롤|톤|호|층)(?:$|[^가-힣]|${AMOUNT_TAIL}))`, 'gu');
+const RUN = new RegExp(`(?:${FIGURE}|[${WORDS}])(?: ?(?:${FIGURE}|[${WORDS}]))*(?:${WON})?`, 'gu');
+const COUNTER = `(?:${AMOUNT_COUNTER}|(?:박스|세트|매|병|통|포|롤|톤|호|층)(?=$|[^가-힣]|${AMOUNT_TAIL}))`;
+const COUNTED = new RegExp(`(?<![\\d,.])(?:\\d{1,3}|(?<![만억])\\d+|[${WORDS}]+) ?${COUNTER}`, 'gu');
+/** "3만 5000 박스"(35,000원인 박스인지 3만원에 5000박스인지) */
+const COUNT_OR_END = new RegExp(`(?<=[만억] )(?:\\d{4}|\\d{1,2},\\d{3}) ${COUNTER}`, 'gu');
+const LATIN_UNIT = '(?:ea|pcs?|sets?|box|rolls?|[cmk]?m[23]?|[mk]?g|t(?:on)?|m?l|cc|kwh?|[kmgt]b|p)(?![a-z\\d])';
+/** 수를 센 말. 건과 가구는 그 금액의 거래나 물건일 수 있어 뺀다. 조사가 붙어 다른 낱말이 되는 말(대가, 회로, 통로, 포도, 매도)은 조사 없이 끝나야 한다 */
+const COUNT_UNIT = `(?:(?:개|장|명|권|마리|세대|시간|개월|년|km|킬로|미터|박스|세트)${COUNTER_END}|(?:회|번|곳|대|평|분|매|병|통|포|롤|톤|호|층)${BARE_END}|개(?:소|사|국|입|들이)|년(?:차|치|식)|회(?:차|분)|(?:명|개월|시간)(?:분|치)|평형)`;
+const SPACED_UNIT = '(?:개|장|명|권|대|평|매|병|통|롤|톤|마리|세대|시간|개월|박스|세트)(?![가-힣])';
+/** 센 수("볼펜 50만 1,000개", "의자 백이십 개", "1,000cc")는 금액이 아니다. 십만이 넘으면 금액으로 본다("A상사 550,000세트") */
+const COUNT_FIGURE = new RegExp(`(?<![\\d,.])\\d{1,3}(?:,\\d{3})+(?:${COUNT_UNIT}|${LATIN_UNIT})|(?<![만억조] )(?:(?<![\\d,.만억조])(?:\\d{1,3}(?:,\\d{3})+|\\d{4,})|(?<![가-힣\\d])(?<!\\d )[일이삼사오육칠팔구십백천만]{2,})(?:${COUNT_UNIT}| (?<spaced>${SPACED_UNIT}))`, 'giu');
+const COUNT_MAX = 100_000;
+const LEADING_FIGURE = /^(?:[\d,]+|[일이삼사오육칠팔구십백천만]+)/u;
 const DAY = /(?<!\d|\d[.,](?=\d{3}(?!\d)))(?:(?:19|20)\d{2} ?년|\d{1,3} ?(?:년|월|일(?!\d)))|(?<![가-힣\d])(?:[영공일이삼사오육칠팔구십백천]{1,7}년|(?:십[일이]?|[일이삼사오육칠팔구])월|[이삼]?십[일이삼사오육칠팔구]일|[이삼]?십일(?=자|부로| [\d일이삼사오육칠팔구]))/gu;
 /** 금액과 띄어 쓴 날짜("12/5 300만원", "26.12.5 백만원"). "12.5 백만원"처럼 점 하나로 붙여 쓴 것은 12.5백만일 수도 있어 빼고, "10-20 만원"처럼 단위가 이어지는 수도 뺀다 */
 const SHORT_DATE = /(?<![A-Za-z\d./,-])(?<![\d./,-] )(?:(?:\d{4}|\d{2}) ?([./-]) ?(?:0?[1-9]|1[0-2]) ?\1|(?:0?[1-9]|1[0-2])(?:[/-]|\. ?(?=\d{1,2} \d)|\. )) ?(?:0?[1-9]|[12]\d|3[01])\.?(?= )(?! ?(?:[만억조원]|[십백천]+원))/gu;
@@ -141,10 +169,17 @@ interface Word {
   end: number;
 }
 
+/** 거래처 바로 뒤에 띄어 쓴 수는 센 수가 아니라 금액이다("A상사 50,000 박스 제작") */
+const AFTER_NAME = new RegExp(`^${JOSA}[ ,:]*$`, 'u');
+const AFTER_TOKEN = new RegExp(`\\[NAME_\\d+\\]${JOSA}[ ,:]*$`, 'u');
+
 /** 금액으로 가린 구간을 앞뒤에 붙거나 한 칸 띄운 수까지 넓힌다. 한 금액으로 읽히면 한 구간으로 잇고, 두 금액이면 나눠 두고, 알 수 없으면 읽을 수 없는 한 구간으로 둔다 */
 export function wholeAmounts(t: string, spans: readonly Span[], isListed: (start: number, token?: string) => boolean = () => true): Span[] {
-  const money = spans.filter((s) => s.kind === 'AMT');
-  if (!money.length) return [...spans];
+  const afterName = (at: number) => spans.some((s) => s.kind === 'NAME' && s.end <= at && AFTER_NAME.test(t.slice(s.end, at))) || AFTER_TOKEN.test(t.slice(0, at));
+  const counts = [...t.matchAll(COUNT_FIGURE)].filter((m) => (valueOf(LEADING_FIGURE.exec(m[0])![0]) ?? Infinity) < COUNT_MAX && !(m.groups!.spaced && afterName(m.index))).map((m) => [m.index, m.index + m[0].length] as const);
+  const isMoney = (s: Span) => s.kind === 'AMT' && !counts.some(([a, b]) => a <= s.start && s.end <= b);
+  const money = spans.filter(isMoney);
+  if (!money.length) return spans.filter((s) => s.kind !== 'AMT');
   const seeded = (a: number, b: number) => money.some((s) => s.start < b && s.end > a);
   const chars = t.split('');
   const wall = (a: number, b: number) => chars.fill('\n', a, b);
@@ -153,7 +188,9 @@ export function wholeAmounts(t: string, spans: readonly Span[], isListed: (start
   for (const m of t.matchAll(SHORT_DATE)) wall(m.index, m.index + m[0].length);
   for (const m of t.matchAll(DAY_NUMBER)) wall(m.index, m.index + m[0].length);
   for (const m of t.matchAll(DAY)) wall(m.index, m.index + m[0].length);
-  for (const m of t.matchAll(COUNTED)) if (!seeded(m.index, m.index + m[0].length)) wall(m.index, m.index + m[0].length);
+  for (const [a, b] of counts) wall(a, b);
+  const unsure = [...t.matchAll(COUNT_OR_END)].map((m) => [m.index, m.index + m[0].length] as const);
+  for (const m of t.matchAll(COUNTED)) if (!seeded(m.index, m.index + m[0].length) && !unsure.some(([a]) => a === m.index)) wall(m.index, m.index + m[0].length);
   const text = chars.join('');
   const found: Word[] = [];
   for (const run of text.matchAll(RUN)) {
@@ -167,7 +204,7 @@ export function wholeAmounts(t: string, spans: readonly Span[], isListed: (start
     const sign = money.find((s) => touches(s, f) && CURRENCY.test(t.slice(s.start, s.end)));
     const before = text.slice(Math.max(0, f.start - GLUED_MAX), f.start);
     const glued = (GLUED_BEFORE.exec(before) ?? (/^(?:\d{4}|\d{1,2}\.\d)/.test(t.slice(f.start, f.end)) ? MONTH_BEFORE.exec(before) : null))?.[0].length ?? 0;
-    return { start: Math.min(f.start - glued, sign?.start ?? f.start), end: Math.max(f.end, sign?.end ?? f.end), kind: 'AMT' as const };
+    return { start: Math.min(f.start - glued, sign?.start ?? f.start), end: Math.max(f.end, sign?.end ?? 0, unsure.find(([a]) => f.start < a && a < f.end)?.[1] ?? 0), kind: 'AMT' as const };
   });
   const all = [...kept, ...whole].map((s) => ({ ...s })).sort((a, b) => a.start - b.start);
   for (const s of all) {

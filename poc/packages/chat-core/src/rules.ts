@@ -1,13 +1,14 @@
-import { AMOUNT_RE, detokenize, normalizeForRedaction, privateDays, readAmount, type RedactedText, type Redactor } from '@sax/redaction';
+import { AMOUNT_RE, detokenize, insideAmount, normalizeForRedaction, privateDays, readAmount, type RedactedText, type Redactor } from '@sax/redaction';
 import { certDocOf } from './cert-docs.ts';
+import type { AgentAsk } from './tables.ts';
 import { choiceLabel, CP_CHOICES_MAX, counterpartiesLike, counterpartiesNamed, counterpartyChoiceText, nameCore, nameKey, nameWord } from './names.ts';
 
 const SINO = '영일이삼사오육칠팔구십백천만억';
 const NUM_TAIL = '(?=$|[^가-힣]|(?:원|건|월|일|년|개월|번째|에|에서|으로|로|을|를|이|가|은|는|도|만|짜리|정도|쯤|씩|예요|이에요|였|이었))';
 const CHAT_MASKS = new WeakMap<Redactor, { names: Array<{ re: RegExp }>; emails: RegExp[] }>();
 const TYPO_OF = new WeakMap<Redactor, Map<string, string>>();
-const BARE_AMOUNT = /(?<![\dA-Za-z.,\-/_])(?:\d{1,3}(?:,\d{3})+|\d{5,})(?![\dA-Za-z.,\-/_])/gu;
-const SPLIT_AMOUNT = /(?<![\dA-Za-z.,\-/_])(?:\d{1,3}(?:[ .]\d{3})+|\d{1,4} 0000)(?![\dA-Za-z,\-/_]|\.\d)/gu;
+const BARE_AMOUNT = /(?<![\dA-Za-z.\-/_]|\d,)(?:\d{1,3}(?:,\d{3})+|\d{5,})(?![\dA-Za-z\-/_]|[.,]\d)/gu;
+const SPLIT_AMOUNT = /(?<![\dA-Za-z.\-/_]|\d,)(?:\d{1,3}(?:[ .]\d{3})+|\d{1,4} 0000)(?![\dA-Za-z,\-/_]|\.\d)/gu;
 const CURRENCY_AMOUNT = /(?<![A-Za-z\d])(?:(?:KRW|₩|x)\s?(?:\d{1,3}(?:,\d{3})+|\d{4,})|(?:\d{1,3}(?:,\d{3})+|\d{4,})\s?KRW)(?![A-Za-z\d])/giu;
 const UNIT_AMOUNT = /(?<![가-힣\d.,])[백천만억]\s?원(?!래|칙|인)/gu;
 const BIZNO_SLASH = /(?<![\d,])\d{3} ?[/_,:] ?\d{2} ?[/_,:] ?\d{5}(?![\d,])/gu;
@@ -26,6 +27,7 @@ export function emailFragmentRes(emails: readonly string[]): RegExp[] {
   return [...frags].sort((x, y) => y.length - x.length).map((f) => new RegExp(`(?<![A-Za-z0-9])${escapeRe(f)}(?![A-Za-z0-9])`, 'giu'));
 }
 
+const ONLY_NUMBER = new RegExp(`^[\\d공륙조${SINO}]+$`, 'u');
 const SPACED_UNIT_HEAD = new RegExp(`(?<![가-힣\\d])(?<![${SINO}] )([십백천만억]) (?=[${SINO}]+(?:원|(?![가-힣])))`, 'gu');
 const KO_AMOUNT_SPACED = new RegExp(`(?<![가-힣])[${SINO}](?: ?[${SINO}])+${NUM_TAIL}`, 'gu');
 const KO_JO_AMOUNT = new RegExp(`(?<![가-힣])[일이삼사오육륙칠팔구십백천]+조(?: ?[${SINO}](?: ?[${SINO}])*)?${NUM_TAIL}`, 'gu');
@@ -38,7 +40,7 @@ const NOT_AMOUNT = (m: string, after: string, before: string) => (m === '이만'
 const ONE_THING = /(?<![가-힣])하나(?= ?더(?:요|만)?(?![가-힣]))|(?<![가-힣])(?<!(?:랑|와|과|하고|말고|아니고|아니라|대신|및|,) ?)하나(?=만(?![가-힣]))|(?<=(?:계산서|증명서|확인서|등록증|서류|짜리) ?)하나(?![가-힣])/gu;
 
 /** 띄어 쓴 자릿수("1 100 000원", "55 0000"). 앞 수가 날짜나 규격이거나 뒤 수가 따로 금액이면("12/5 300만원", "M10 100만원", "볼트 5 300,000원") 잇지 않는다 */
-const DIGITS_ALONE = '(?<![\\d.,] ?)(?<![A-Za-z/:~*#-])';
+const DIGITS_ALONE = '(?<![\\d.] ?|\\d, ?)(?<![A-Za-z/:~*#-])';
 const NOT_OWN_AMOUNT = '(?! ?\\d|[.,]\\d| ?[십백천만억조])';
 const SPACED_THOUSANDS = new RegExp(`${DIGITS_ALONE}\\d{1,3}(?: \\d{3})*(?: 000|(?<= \\d{3}) \\d{3})${NOT_OWN_AMOUNT}`, 'gu');
 const SPACED_MYRIAD = new RegExp(`${DIGITS_ALONE}\\d{1,4} 0000${NOT_OWN_AMOUNT}`, 'gu');
@@ -65,7 +67,7 @@ export function chatInput(text: string, recs: ReadonlyArray<Pick<ChatRecord, 'na
 export function chatMaskSpans(t: string, names: ReadonlyArray<{ re: RegExp }>, emails: readonly RegExp[] = []): Array<{ start: number; end: number; kind: 'AMT' | 'NAME' | 'BIZNO' | 'EMAIL' | 'ACCT' }> {
   const out: Array<{ start: number; end: number; kind: 'AMT' | 'NAME' | 'BIZNO' | 'EMAIL' | 'ACCT' }> = [];
   const push = (m: RegExpMatchArray, kind: 'AMT' | 'NAME' | 'BIZNO' | 'EMAIL' | 'ACCT') => out.push({ start: m.index!, end: m.index! + m[0].length, kind });
-  for (const x of names) for (const m of t.matchAll(x.re)) push(m, 'NAME');
+  for (const x of names) for (const m of t.matchAll(x.re)) if (!insideAmount(t, m.index!, m.index! + m[0].length)) push(m, 'NAME');
   for (const re of emails) for (const m of t.matchAll(re)) push(m, 'EMAIL');
   for (const m of t.matchAll(BIZNO_SLASH)) push(m, 'BIZNO');
   for (const m of t.matchAll(CURRENCY_AMOUNT)) push(m, 'AMT');
@@ -293,13 +295,18 @@ export function choiceSaid<T extends { name: string }>(text: string, choices: re
 
 /** 거래처를 되물은 뒤의 상태: 물은 칸, 보인 고를 곳, 이 대화에서 마다한 곳. PC 대화와 폰 대화가 같이 쓴다 */
 export interface CounterpartyAsk {
-  asked: string | null;
+  asked: AgentAsk | null;
   choices: string[];
   denied: Set<string>;
 }
 
 /** 고를 곳을 보인 뒤 "응"이나 상호 일부로 답하면 가린 말 뒤에 붙이는 표시. 이 앞까지가 사장님 말이다 */
 export const PICKED = '(고른 거래처: ';
+
+/** 부가세를 두고 한 말인가 */
+export const VAT_NAMED_RE = /부가(?! ?(?:서비스|상품|기능))|부과세|v\.?a\.?t|10 ?(?:%|프로|퍼센트) ?(?:포함|별도|붙|더)|(?<![가-힣])세[전후]|브이에이티|[텍택]스|세액|세금(?! ?계산서)|(?<![가-힣])세 ?(?:포함|별도|따로)|(?<![가-힣])부[포별](?=[함도]|으?로|[이예]|$|[^가-힣 ]| (?:[^가-힣]|끊|떼|발[행급]|보내|작성|만들|써|해|부탁|계산서|세금))|공급가|영세율|면세/iu;
+/** 무엇을 두고 한 말인지 없이 "포함", "별도", "따로"라고만 한 말("아니 포함으로", "30만원 별도", "끊어줘 포함으로"). 앞에 다른 물건이 오면("배송비 포함") 아니다 */
+export const BARE_VAT_RE = /(?:^|\][가-힣]*[ ,.(]*|(?:^|[ ,.(])(?:아니|아냐|아뇨|아니야|아니요|네|예|응|어|그냥|그럼|그러면|그건|그거|그게|이거|이건|이게|저거|금액|가격|전부|모두|다|(?:끊어|떼어?|발[행급] ?해|작성 ?해|보내|만들어|써|(?<!(?:추가|포함|합산) )해) ?(?:줘요?|주세요|줄래요?|드려요|드립니다)|부탁[가-힣]*)[은는이가도]?[ ,.]+)(?:포함|별도)/u;
 
 /** 이번 말의 이름·사업자번호 토큰마다 가리키는 거래처들. plain이면 다른 말이 붙거나 마다한 이름은 뺀다 */
 export function saidCounterparties(red: Redactor, user: string, recs: readonly ChatRecord[], plain = false): string[][] {
@@ -309,6 +316,12 @@ export function saidCounterparties(red: Redactor, user: string, recs: readonly C
     const ids = rec?.startsWith('cp:') ? [rec] : tok.startsWith('[NAME_') ? counterpartiesNamed(red.map.valueOf(tok) ?? '', recs) : [];
     return ids.map((id) => id.slice(3));
   });
+}
+
+/** 말에 나온 거래처(saidCounterparties) 가운데 이 카드의 거래처가 있는가. 나온 거래처가 없으면 null */
+export function namesCard(said: readonly string[][], counterpartyId: string | undefined): boolean | null {
+  const ids = said.flat();
+  return ids.length ? ids.some((id) => id === counterpartyId) : null;
 }
 
 /** 끊어 달라고 부른 거래처 가운데 카드를 만들지 못한 곳을 알리는 말. 다 만들었으면 null */
@@ -461,7 +474,6 @@ export function pricedGoods(line: string, token: string): PricedGoods | null {
   const each = lead !== '' || mark?.[1] === '씩';
   if (!mark && !each) return null;
   const several = new Set(said.match(/\[NAME_\d+\]/g)).size > 1;
-  if (several && mark?.[1] !== '짜리') return null;
   const flat = (t: string) => t.replace(/\[(?:NAME|BIZNO)_\d+\][가-힣]*/g, ' ').replace(ITEM_SPEC, ' ').replace(/ +/g, ' ');
   const from = head.slice(0, head.length - lead.length);
   const before = `${flat(several ? from.slice(Math.max(0, from.lastIndexOf('[NAME_'))) : from).trimEnd()} `;
@@ -471,6 +483,10 @@ export function pricedGoods(line: string, token: string): PricedGoods | null {
   const own = `${before}\n${after}`;
   const hit = COUNT_AFTER.exec(after);
   const back = hit ? null : COUNT_BEFORE.exec(before);
+  if (several && mark?.[1] !== '짜리') {
+    const shared = new Set(said.match(/\[NAME_\d+\]/g)).size > said.match(/\[AMT_\d+\]/g)!.length;
+    if (shared || (!hit && !back)) return shared && [...said.matchAll(ANY_COUNT)].some((m) => !/^[장건번]$/u.test(m[2]!)) ? { count: null, unclear: true, invoices: false, each, spare: [] } : null;
+  }
   const [n, counter] = hit ? [hit[2]!, hit[3]!] : [back?.[1], back?.[2]];
   const invoices = INVOICE_COUNT.test(own) || (counter !== undefined && /^[장건번]$/u.test(counter));
   const numbers = (t: string) => t.replace(/\[[A-Z]+_\d+\](?! ?(?:개|박스|세트|병|자루)(?![가-힣]))/g, ' ').replace(NOT_COUNT, ' ');
@@ -581,6 +597,7 @@ export function typoAliases(text: string, cps: Array<{ recordId: string; name: s
       const w = t.slice(i, i + n.length);
       if (!w.every((ch) => /[\p{L}\p{N}]/u.test(ch))) continue;
       const word = w.join('');
+      if (ONLY_NUMBER.test(word)) continue;
       const low = word.toLowerCase();
       if (knownSet.has(low) || [...low].filter((ch, k) => ch !== n[k]).length !== 1) continue;
       const inner = knownLow.filter((k) => low.includes(k));

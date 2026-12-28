@@ -307,7 +307,7 @@ const act = {
       if (errText(e) === 'file_missing') void loadDocs();
     }),
   revealDoc: (id) => call('docs.reveal', { id }).catch((e) => toast(docErr(e))),
-  openRunDoc: (run, reveal = false) => runDoc(run).then((d) => (d ? (reveal ? act.revealDoc(d.id) : act.openDoc(d.id)) : toast(NO_FILE_TEXT))),
+  openRunDoc: (run, reveal = false) => withRunDoc(run, (d) => (reveal ? act.revealDoc(d.id) : act.openDoc(d.id))),
   supplier: () => state.boot.profiles.business.name,
   open: (id) => openPanel({ kind: 'run', id }),
   runShown: (id) => state.panel?.kind === 'run' && state.panel.id === id,
@@ -319,9 +319,7 @@ const act = {
   webNav: (id, to) => webCall('web.nav', { id, to }),
   openRunDetail: async (run) => {
     if (state.runs.has(run.id)) return act.open(run.id);
-    const d = await runDoc(run);
-    if (!d) return toast(NO_FILE_TEXT);
-    await boardGo({ to: 'doc', id: d.id });
+    await withRunDoc(run, (d) => boardGo({ to: 'doc', id: d.id }));
   },
   openG24: (id) => openPanel({ kind: 'g24', id }),
   closePanel: () => openPanel(null),
@@ -722,6 +720,7 @@ function buildChat() {
     autoGrow();
     renderQuick();
   });
+  for (const on of [true, false]) chat.input.addEventListener(on ? 'compositionstart' : 'compositionend', () => (chat.imeOn = on));
   chat.input.addEventListener('pointerdown', () => ((state.composing = true), renderQuick()));
   chat.input.addEventListener('blur', () => {
     if (chat.input.value.trim() || !state.composing) return;
@@ -1241,15 +1240,15 @@ function prepareRefusal(c) {
   return c === 'throttled' ? '조금 뒤에 다시 눌러 주세요.' : null;
 }
 
-async function runDoc(run) {
+async function withRunDoc(run, open) {
   const find = () => state.docs.find((d) => d.runId === run.id);
-  if (find()) return find();
   try {
-    state.docs = await call('docs.list');
-  } catch {
-    return null;
+    if (!find()) state.docs = await call('docs.list');
+  } catch (e) {
+    return toast(docErr(e));
   }
-  return find() ?? null;
+  const d = find();
+  return d ? open(d) : toast(run.cert ? DOC_ERR.file_missing : NO_FILE_TEXT);
 }
 
 async function addCpFromAsk(name) {
@@ -1329,12 +1328,15 @@ async function send(said) {
   if (await ask(text, vat)) return;
   unsend(me, was);
   state.vat ??= vat;
-  if (!chat.input.value) {
-    chat.input.value = text;
+  const putBack = () => {
+    const typing = chat.input.value;
+    chat.input.setRangeText(typing ? `${text}\n` : text, 0, 0, typing ? 'preserve' : 'end');
     state.composing = true;
     autoGrow();
     renderQuick();
-  }
+  };
+  if (chat.imeOn) chat.input.addEventListener('compositionend', putBack, { once: true });
+  else putBack();
 }
 
 function unsend(me, was) {
@@ -1746,7 +1748,7 @@ async function loadMonthSum() {
   if (state.boot.profiles.business.placeholder) return;
   const [r, s] = await Promise.all([call('bank.report', { months: 1 }).catch(() => null), call('bank.summary').catch(() => null)]);
   const left = s?.hasAccounts ? s.unpaidTotal : null;
-  state.monthSum = r || left ? { month: r?.month ?? null, sales: r && !neverFetched(r) ? r.sales.total.amount : null, left } : null;
+  state.monthSum = r || left ? { month: r?.month ?? null, sales: r && !neverFetched(r) && !r.without.sales ? r.sales.total.amount : null, left } : null;
   renderToday();
 }
 // 홈택스나 은행 받기 중에는 장부 소식이 잇달아 온다. 잠깐 모아 한 번만 다시 읽는다
