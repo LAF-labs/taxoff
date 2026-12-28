@@ -194,7 +194,7 @@ function viewOf(card: Omit<AmendCard, 'view'>): AmendView {
     title: titleOf(one ? one.counterpartName : nameOf(card.originals), what),
     icon: what && AMEND_FULL_CANCEL.has(what) ? 'cancel' : 'pencil',
     stage: !one ? 'which' : !what ? 'what' : 'values',
-    which: one ? [] : card.originals.map((x, i) => ({ ...line(x), total: x.supply + x.tax, tag: amendStateText({ cancelled: x.cancelled === true, replaced: x.replaced === true, adjusted: x.adjusted ?? { supply: 0, tax: 0 } }), off: card.ticks ? !tickable(x) : closed(x), on: card.ticks?.includes(i) === true })),
+    which: one ? [] : card.originals.map((x, i) => ({ ...line(x), total: x.supply + x.tax, tag: amendStateText({ cancelled: x.cancelled === true || amendCurrent(x).total <= 0, replaced: x.replaced === true, adjusted: x.adjusted ?? { supply: 0, tax: 0 } }), off: card.ticks ? !tickable(x) : closed(x), on: card.ticks?.includes(i) === true })),
     named: card.named ?? 0,
     original: o ? { ...line(o), total: o.supply + o.tax } : null,
     repick: card.originals.length > 1,

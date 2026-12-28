@@ -224,6 +224,8 @@ describe('말로 고치고 취소하기', () => {
     runs.updateAmend(card.id, { set: true });
     const now = runs.sayAmend([src(1, 100, { cancelled: true }), src(2), src(3)], {})!.amend!;
     assert.deepEqual([now.view.stage, now.view.which.map((w) => [w.tag, w.off, w.on])], ['which', [['취소됨', true, false], [null, false, false], [null, false, false]]]);
+    const zeroed = runs.sayAmend([src(1, 100, { cancelled: true }), src(2, 100, { adjusted: { supply: -100, tax: -10 } }), src(3, 100, { adjusted: { supply: -50, tax: -5 } })], {})!.amend!;
+    assert.deepEqual(zeroed.view.which.map((w) => [w.tag, w.off]), [['취소됨', true], ['취소됨', true], ['55원 줄임', false]]);
     const own = runs.openAmend(src(2));
     runs.updateAmend(own.id, { what: 'amount_changed' });
     assert.equal(runs.openAmend(src(2, 100, { adjusted: { supply: -50, tax: -5 } })).amend!.view.stage, 'which');
