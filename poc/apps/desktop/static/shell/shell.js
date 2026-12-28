@@ -1030,14 +1030,25 @@ async function reopenSetup(item) {
   }
 }
 
-const history = { oldest: null, more: false, loading: false };
+const history = { oldest: null, more: false, loading: false, shownAt: 0 };
 const historyBubble = (it) => {
-  if (!it.card) return h('div', { class: it.side === 'me' ? 'sx-me' : 'sx-app', 'data-history': String(it.seq) }, it.text);
-  const el = historyCard(it.card, it.at, act);
+  const el = it.card ? historyCard(it.card, it.at, act) : h('div', { class: it.side === 'me' ? 'sx-me' : 'sx-app' }, it.text);
   el.dataset.history = String(it.seq);
+  el.dataset.at = String(it.at);
   return el;
 };
+const threadTime = (el) => Number(el.dataset.stamp ?? el.dataset.at ?? Infinity);
+const isPastReply = (el) => el.matches('.sx-app[data-history]');
+function placeByTime(el, at) {
+  const next = [...chat.thread.children].find((x) => x !== el && threadTime(x) > at && !isPastReply(x)) ?? null;
+  if (el.isConnected && el.nextElementSibling === next) return;
+  next?.previousElementSibling?.classList.remove('is-joined-next');
+  next?.classList.remove('is-joined-prev');
+  el.dataset.at = String(at);
+  chat.thread.insertBefore(el, next);
+}
 function showHistory(page) {
+  history.shownAt = Date.now();
   for (const it of page.items) {
     const el = historyBubble(it);
     stampFor(el, it.at);
@@ -1063,7 +1074,9 @@ async function loadOlder() {
     const height = chat.scroll.scrollHeight;
     const first = chat.thread.querySelector(':scope > .sx-stamp');
     if (prev && first && !startsStamp(prev.at, Number(first.dataset.stamp))) first.remove();
+    const restored = chat.thread.querySelectorAll(':scope > [data-at]:not([data-history])');
     chat.thread.prepend(older);
+    for (const el of restored) placeByTime(el, Number(el.dataset.at));
     chat.scroll.scrollTop += chat.scroll.scrollHeight - height;
     history.oldest = page.items[0]?.seq ?? history.oldest;
     history.more = page.more;
@@ -1662,6 +1675,17 @@ function putRun(run) {
   renderToday();
 }
 
+function putCard(old, el, run, wasNear) {
+  if (old) {
+    if (old.dataset.at) el.dataset.at = old.dataset.at;
+    if (old !== el) old.replaceWith(el);
+    if (chat.thread.lastElementChild === el || run.status === 'waiting') followEnd(wasNear);
+  } else if (run.madeAt < history.shownAt) {
+    placeByTime(el, run.madeAt);
+    if (wasNear) scrollToEnd();
+  } else appendThread(el);
+}
+
 function renderRun(run) {
   const wasNear = nearEnd();
   const cardAct = { ...act, amendEdit: state.amendEdit, editing: state.editing, editingFields: state.editingFields, editingFocus: state.editingFocus, draftErr: state.draftErr, editingCp: state.editingCp, counterparties: state.cps, stepsOpen: state.stepsOpen, toggleSteps: (id, open) => (open ? state.stepsOpen.add(id) : state.stepsOpen.delete(id)) };
@@ -1672,18 +1696,14 @@ function renderRun(run) {
     const alone = [...chat.thread.querySelectorAll(`[data-run="${run.id}"]`)].find((x) => !x.closest('[data-batch]'));
     const old = chat.thread.querySelector(`[data-batch="${run.batch.id}"]`) ?? alone;
     if (alone !== old) alone?.remove();
-    if (old) old.replaceWith(el);
-    else appendThread(el);
-    if (old && (chat.thread.lastElementChild === el || run.status === 'waiting')) followEnd(wasNear);
+    putCard(old, el, run, wasNear);
     return;
   }
   const el = taskCard(run, cardAct);
   // 승인 카드(별도 화면)가 떠 있는 동안 승인 대기 줄은 숨긴다: 카드 머리와 같은 내용이다(인수 시험 11-28 #10). 렌더러는 카드가 어느 실행 것인지 받지 않으므로 상태로 고른다.
   el.hidden = state.barActive && run.status === 'waiting';
   const old = chat.thread.querySelector(`[data-run="${run.id}"]`);
-  if (old && old !== el) old.replaceWith(el);
-  else if (!old) appendThread(el);
-  if (old && (chat.thread.lastElementChild === el || run.status === 'waiting')) followEnd(wasNear);
+  putCard(old, el, run, wasNear);
   renderHandoff();
 }
 

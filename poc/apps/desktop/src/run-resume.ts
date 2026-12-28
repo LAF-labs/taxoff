@@ -42,6 +42,7 @@ export interface UnsureRun extends ResumeApproved {
 /** 신청이 나갔을 수 있는데 아직 PDF를 못 받은 홈택스 증명서. 다시 켜면 새로 신청하지 않고 찾아 받는다(ADR-104). */
 export interface ResumeCert {
   from: string;
+  madeAt: number;
   code: CertCode;
   inputs: Record<string, string>;
 }
@@ -89,7 +90,7 @@ export function pendingWork(
   const certs = list
     .filter((r) => r.cert && !r.rehearsal && r.checkOnly !== 'restart' && !followed(r))
     .filter((r) => (running(r) ? maybeIssued(r) || r.stopsNow || r.checkOnly : r.certEnd?.kind === 'missing' && r.endCode !== 'cert.not_applied'))
-    .map((r) => ({ from: r.id, code: r.cert!.code, inputs: { ...r.cert!.inputs } }));
+    .map((r) => ({ from: r.id, madeAt: r.madeAt, code: r.cert!.code, inputs: { ...r.cert!.inputs } }));
   return { items, approved, certs };
 }
 
@@ -194,7 +195,7 @@ export class RunResumeStore {
     return {
       items: (Array.isArray(f.items) ? f.items.filter(itemOk) : []).map(aged).filter((it) => now - it.madeAt <= KEEP_MS),
       approved: (Array.isArray(f.approved) ? f.approved.filter(approvedOk) : []).map((a) => ({ ...a, at: a.at ?? at, ...(a.item ? { item: aged(a.item) } : {}) })),
-      certs: Array.isArray(f.certs) ? f.certs.filter(certOk) : [],
+      certs: (Array.isArray(f.certs) ? f.certs.filter(certOk) : []).map((c) => ({ ...c, madeAt: c.madeAt ?? at })),
       ...(phone.length ? { phone } : {}),
     };
   }

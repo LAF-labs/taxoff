@@ -1121,8 +1121,8 @@ export class ShellRuns extends EventEmitter implements Drafts {
       const d = it.amend ? this.amendAgain(it.amend) : this.createDraft(cp!, it.amount, it.vat, it.item, it);
       if (it.email !== undefined && emailOk(it.email)) d.email = { value: it.email };
       if (it.remark !== undefined) d.remark = it.remark;
-      d.madeAt = it.madeAt;
-      if (!it.draft) {
+      if (it.draft) d.madeAt = it.madeAt;
+      else {
         d.resumedFrom = it.from;
         d.info = RESUMED_NOTE;
       }
@@ -1311,6 +1311,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
         continue;
       }
       r.resumedFrom = c.from;
+      r.madeAt = c.madeAt;
       this.certMissing(r);
       this.emit('update', r);
       this.emit('restart', { from: c.from, to: r.id });
@@ -1356,6 +1357,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
   private fetchCert(r: RunView, how: NonNullable<RunView['checkOnly']>): void {
     const d = this.markRestarted(r, this.createCertDraft(r.cert!.code, r.cert!.inputs, { checkOnly: how }));
     d.resumedFrom = r.id;
+    if (how === 'restart') d.madeAt = r.madeAt;
     this.emit('update', d);
     this.emit('restart', { from: r.id, to: d.id });
     this.src.log?.('main.cert_fetch', { how });
