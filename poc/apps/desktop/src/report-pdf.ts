@@ -211,9 +211,9 @@ export function reportDoc(r: ReportResult, biz: { name: string; bizNo: string | 
 }
 
 /** 다운로드 폴더에 같은 이름이 있으면 (2), (3)을 붙인다. 쓰기는 .part를 거쳐 이름 잡기와 함께 한 번에 건다 */
-async function saveReportPdf(dir: string, name: string, html: string, render: HtmlToPdf): Promise<string> {
+async function saveReportPdf(dir: string, name: string, pdf: Uint8Array): Promise<string> {
   const tmp = path.join(dir, `${randomUUID()}.part`);
-  await writePrivateExport(tmp, await render(html));
+  await writePrivateExport(tmp, pdf);
   try {
     const stem = name.replace(/\.pdf$/, '');
     for (let i = 1; i < 100; i++) {
@@ -243,8 +243,9 @@ export function reportPdfSaver(staticDir: string, render: HtmlToPdf): (dir: stri
     const key = sha256(JSON.stringify([dir, name, { ...doc, made: '' }]));
     const last = saved.get(key);
     if (last && (await intact(last))) return { file: last.file, again: true };
-    const file = await saveReportPdf(dir, name, await reportPdfHtml(doc, staticDir), render);
-    saved.set(key, { file, hash: sha256(await fs.readFile(file)) });
+    const pdf = await render(await reportPdfHtml(doc, staticDir));
+    const file = await saveReportPdf(dir, name, pdf);
+    saved.set(key, { file, hash: sha256(pdf) });
     return { file, again: false };
   };
 }

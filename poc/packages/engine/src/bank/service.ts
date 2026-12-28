@@ -1570,6 +1570,7 @@ export class BankService {
     const latestDay = this.repo.coverage(pid, 'in').to;
     const stale = !latestDay || latestDay < addDays(today, -STALE_DAYS);
     const accounts = this.repo.accounts(pid);
+    const blocked = accounts.filter((a) => a.linkState === 'auto_error' && a.linkError !== null && SOURCE_NEEDS_USER.has(a.linkError));
     // 통장 기록 전이라 입금을 볼 수 없던 건(unknown)은 못 받은 돈에 넣지 않는다(데이터 검증 F16)
     const open = list.filter((v) => OWED.has(v.status));
     const unsure = list.filter((v) => v.status === 'unknown');
@@ -1577,7 +1578,7 @@ export class BankService {
     const arrivedIds = [...new Set(list.flatMap((v) => (v.status === 'arrived' && v.arrival ? [v.arrival.txnId] : [])))];
     const waitingIds = review.filter((t) => !t.ignoredReason).map((t) => t.id);
     return {
-      today, latestDay, stale, hasAccounts: accounts.length > 0, linkBlocked: accounts.find((a) => a.linkState === 'auto_error' && a.linkError !== null && SOURCE_NEEDS_USER.has(a.linkError))?.linkError ?? null, staleAccounts: this.staleAccounts(pid, accounts, today), hometaxAt: this.hometaxLastAt(pid),
+      today, latestDay, stale, hasAccounts: accounts.length > 0, linkBlocked: blocked[0]?.linkError ?? null, staleAccounts: this.staleAccounts(pid, accounts.filter((a) => !blocked.includes(a)), today), hometaxAt: this.hometaxLastAt(pid),
       unpaidCount: open.length, unpaidTotal: open.reduce((s, v) => s + v.remaining, 0),
       unconfirmedCount: unsure.length, unconfirmedTotal: unsure.reduce((s, v) => s + v.remaining, 0),
       overdueCount: over.length, overdueTotal: over.reduce((s, v) => s + v.remaining, 0), overdueIds: over.map((v) => v.id),

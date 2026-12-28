@@ -18,10 +18,11 @@ describe('알림함 받을 돈·입금 확인', () => {
     assert.deepEqual(stale.map((x) => [x.id, x.kind, x.detail, x.target]), [['bank-stale:a1:2026-11-03', 'bank', '국민 1111 거래내역이 11월 3일까지만 있어요.', { to: 'view', view: 'bank', tab: 'accounts' }]]);
     assert.deepEqual(bankBoardItems({ ...base, overdueCount: 0, reviewCount: 0 }), []);
   });
-  it('자동 통장을 다시 연결해야 하면 통장 알림 하나(인증서 만료는 그 말로), 누르면 계좌 관리, 끊긴 계좌 알림은 함께 띄우지 않는다', () => {
-    const quiet = { ...base, staleAccounts: [{ id: 'a1', bank: '국민', last4: '1111', until: '2026-11-03' }], overdueCount: 0, reviewCount: 0 };
+  it('자동 통장을 다시 연결해야 하면 통장 알림 하나(인증서 만료는 그 말로), 누르면 계좌 관리. 다른 계좌가 끊겼으면 그 알림도 띄운다', () => {
+    const quiet = { ...base, overdueCount: 0, reviewCount: 0 };
     assert.deepEqual(bankBoardItems({ ...quiet, linkBlocked: 'source.cert_expired' }).map((x) => [x.id, x.kind, x.label, x.detail, x.tone, x.target]), [['bank-link', 'bank', '통장', '인증서가 만료돼 통장 내역을 못 받고 있어요.', 'attention', { to: 'view', view: 'bank', tab: 'accounts' }]]);
     assert.deepEqual(bankBoardItems({ ...quiet, linkBlocked: 'source.not_remembered' }).map((x) => x.detail), ['통장 내역을 못 받고 있어요.']);
+    assert.deepEqual(bankBoardItems({ ...quiet, linkBlocked: 'source.cert_expired', staleAccounts: [{ id: 'a2', bank: '국민', last4: '1111', until: '2026-11-03' }] }).map((x) => x.id), ['bank-link', 'bank-stale:a2:2026-11-03']);
   });
 });
 

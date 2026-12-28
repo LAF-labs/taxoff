@@ -355,7 +355,7 @@ export function bankBoardItems(s: BankSummaryLike): BoardItem[] {
   const items: BoardItem[] = [];
   const target = { to: 'view' as const, view: 'bank' as const };
   if (s.linkBlocked) items.push({ id: 'bank-link', kind: 'bank', label: '통장', detail: s.linkBlocked === 'source.cert_expired' ? '인증서가 만료돼 통장 내역을 못 받고 있어요.' : '통장 내역을 못 받고 있어요.', tone: 'attention', target: { ...target, tab: 'accounts' } });
-  else for (const a of s.staleAccounts) items.push({ id: `bank-stale:${a.id}:${a.until}`, kind: 'bank', label: '통장', detail: `${a.bank} ${a.last4} 거래내역이 ${Number(a.until.slice(5, 7))}월 ${Number(a.until.slice(8, 10))}일까지만 있어요.`, tone: 'attention', target: { ...target, tab: 'accounts' } });
+  for (const a of s.staleAccounts) items.push({ id: `bank-stale:${a.id}:${a.until}`, kind: 'bank', label: '통장', detail: `${a.bank} ${a.last4} 거래내역이 ${Number(a.until.slice(5, 7))}월 ${Number(a.until.slice(8, 10))}일까지만 있어요.`, tone: 'attention', target: { ...target, tab: 'accounts' } });
   if (s.overdueCount > 0) items.push({ id: 'bank-overdue', kind: 'recv', label: '받을 돈', detail: `기한이 지난 돈이 ${bigWon(s.overdueTotal)} 있어요.`, tone: 'late', target: { ...target, filter: 'overdue' }, about: s.overdueIds });
   if (s.reviewCount > 0) items.push({ id: 'bank-review', kind: 'deposit', label: '입금 확인', detail: `맞춰 볼 입금이 ${s.reviewCount}건 있어요.`, tone: null, target: { ...target, filter: 'review' }, about: s.reviewIds });
   return items;
