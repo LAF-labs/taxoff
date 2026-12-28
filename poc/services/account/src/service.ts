@@ -619,10 +619,11 @@ export class AccountService {
     return { status: 200, html: this.resultPage(canceled ? '카드 등록을 취소했어요' : '카드를 등록하지 못했어요', '앱에서 구독하기를 다시 눌러 주세요.', nonce) };
   }
 
-  /** 답을 못 받은 청구를 끝내고 갱신일이 된 구독을 청구한다. `until`이 지나면 새로 시작하지 않고 다음 실행에 남긴다. */
+  /** 갱신일이 된 구독을 청구하고 답을 못 받은 청구를 끝낸다. `until`이 지나면 새로 시작하지 않고 다음 실행에 남긴다. */
   async runCharges(until: number): Promise<{ paid: number; declined: number; uncertain: number }> {
+    const out = await this.chargeDue(until);
     await this.settleCharges(undefined, until);
-    return this.chargeDue(until);
+    return out;
   }
 
   async chargeDue(until = Infinity): Promise<{ paid: number; declined: number; uncertain: number }> {
@@ -650,22 +651,20 @@ export class AccountService {
         [ref, now + BILLING.chargeLeaseMs, now],
       );
       if (lease !== 1) return null;
-      const s = (await q.one<{ account_id: string; status: string; renew_at: number; charge_attempts: number; billing_key_sealed: Buffer }>('SELECT account_id, status, renew_at, charge_attempts, billing_key_sealed FROM subscriptions WHERE pg_customer_ref = $1', [ref]))!;
+      const s = (await q.one<{ account_id: string; renew_at: number; charge_attempts: number; billing_key_sealed: Buffer }>('SELECT account_id, renew_at, charge_attempts, billing_key_sealed FROM subscriptions WHERE pg_customer_ref = $1', [ref]))!;
       if (await this.chargeOpen(q, s.account_id)) return null;
-      const failed = (await q.one<{ n: number }>("SELECT COUNT(*) AS n FROM payments WHERE account_id = $1 AND status = 'failed'", [s.account_id]))!;
       const bk = openAead(this.d.billingKeySealKey!, bkAad(ref), Buffer.from(s.billing_key_sealed));
-      const attempts = Number(s.charge_attempts);
-      const orderId = bk && `${ref.slice(4)}-${Number(s.renew_at).toString(36)}-${Number(failed.n)}-${createHash('sha256').update(bk).digest('base64url').slice(0, 8)}`;
+      const orderId = bk && `${ref.slice(4)}-${Number(s.renew_at).toString(36)}-${Number(s.charge_attempts)}-${createHash('sha256').update(bk).digest('base64url').slice(0, 8)}`;
       if (orderId) await this.recordPayment(q, orderId, s.account_id, b.mode, null, 'charging', now);
-      return { account_id: s.account_id, status: s.status, bk, attempts, orderId };
+      return { account_id: s.account_id, bk, orderId };
     });
     if (!row) return 'busy';
-    const { bk, attempts, orderId } = row;
+    const { bk, orderId } = row;
     if (!bk || !orderId) {
       this.d.onEvent?.('account.billing_key_unsealable');
       return 'uncertain';
     }
-    const r = await b.charge({ billingKey: bk.toString('utf8'), customerKey: ref, orderId, amountKrw: PLAN.amountKrw, orderName: BILLING.orderName });
+    const r = await b.charge({ billingKey: bk.toString('utf8'), customerKey: ref, orderId, idempotencyKey: `${orderId}-${now.toString(36)}`, amountKrw: PLAN.amountKrw, orderName: BILLING.orderName });
     if (r.ok) {
       const found = r.paymentKey ? null : await b.lookup({ orderId, amountKrw: PLAN.amountKrw });
       const key = r.paymentKey ?? (found?.state === 'paid' ? found.paymentKey : null);
@@ -677,26 +676,33 @@ export class AccountService {
       this.d.onEvent?.(`account.billing_charge_uncertain.${r.code}`);
       return 'uncertain';
     }
-    this.d.onEvent?.(`account.billing_charge_declined.${r.code}`);
-    await this.recordPayment(this.db, orderId, row.account_id, b.mode, null, 'failed', now);
-    const failed = attempts + 1;
-    if (row.status === 'pending') {
-      await this.db.run('UPDATE subscriptions SET billing_key_sealed = NULL, charge_attempts = $2, next_charge_at = NULL WHERE pg_customer_ref = $1', [ref, failed]);
-    } else if (failed >= BILLING.maxFailedCharges) {
-      await this.db.tx(async (q) => {
-        await q.run("UPDATE subscriptions SET status = 'canceled', billing_key_sealed = NULL, charge_attempts = $2, next_charge_at = NULL WHERE pg_customer_ref = $1", [ref, failed]);
-        await this.enqueueNotice(q, row.account_id, 'subscription_ended', now);
-      });
-      this.d.onEvent?.('account.billing_canceled_after_failures');
-      this.kickNotices();
-    } else {
-      await this.db.tx(async (q) => {
-        await q.run("UPDATE subscriptions SET status = 'past_due', charge_attempts = $2, next_charge_at = $3 WHERE pg_customer_ref = $1 AND status <> 'canceled'", [ref, failed, now + BILLING.retryAfterMs]);
-        await this.enqueueNotice(q, row.account_id, 'payment_failed', now);
-      });
-      this.kickNotices();
-    }
+    await this.settleDeclined(orderId, row.account_id, r.code, now);
     return 'declined';
+  }
+
+  /** 거절된 청구를 적는다. 첫 결제면 카드를 지워 다시 등록하게 하고, 갱신이면 하루 뒤 다시 청구하며 세 번째면 구독을 끝낸다. */
+  private async settleDeclined(orderId: string, accountId: string, code: string, at: number): Promise<void> {
+    const [, ref, start] = CHARGE_ORDER.exec(orderId)!;
+    const cus = `cus_${ref!}`;
+    const now = this.now();
+    await this.db.tx(async (q) => {
+      if (!(await q.run("UPDATE payments SET status = 'failed' WHERE order_id = $1 AND status = 'charging' AND at = $2", [orderId, at]))) return;
+      this.d.onEvent?.(`account.billing_charge_declined.${code}`);
+      const s = await q.one<{ status: string; charge_attempts: number }>(`SELECT status, charge_attempts FROM subscriptions WHERE pg_customer_ref = $1 AND renew_at = $2 AND billing_key_sealed IS NOT NULL${q.forUpdate}`, [cus, parseInt(start!, 36)]);
+      if (!s) return;
+      const failed = Number(s.charge_attempts) + 1;
+      if (s.status === 'pending') {
+        await q.run('UPDATE subscriptions SET billing_key_sealed = NULL, charge_attempts = $2, next_charge_at = NULL WHERE pg_customer_ref = $1', [cus, failed]);
+      } else if (failed >= BILLING.maxFailedCharges) {
+        await q.run("UPDATE subscriptions SET status = 'canceled', billing_key_sealed = NULL, charge_attempts = $2, next_charge_at = NULL WHERE pg_customer_ref = $1", [cus, failed]);
+        await this.enqueueNotice(q, accountId, 'subscription_ended', now);
+        this.d.onEvent?.('account.billing_canceled_after_failures');
+      } else {
+        await q.run("UPDATE subscriptions SET status = 'past_due', charge_attempts = $2, next_charge_at = $3 WHERE pg_customer_ref = $1", [cus, failed, now + BILLING.retryAfterMs]);
+        await this.enqueueNotice(q, accountId, 'payment_failed', now);
+      }
+    });
+    this.kickNotices();
   }
 
   /** 됐다고 확인한 청구를 적고 구독을 한 달 늘린다. 프로모션이 더 길면 다음 결제는 그 뒤다. 그 사이 다시 구독하러 온 계정이면 낸 기간만 옮겨 적는다. */
@@ -732,6 +738,7 @@ export class AccountService {
       if (this.now() >= until) return false;
       const r = await b.lookup({ orderId: p.order_id, amountKrw: PLAN.amountKrw });
       if (r.state === 'paid') await this.settlePaid(p.order_id, p.account_id, r.paymentKey, Number(p.at));
+      else if (r.state === 'declined') await this.settleDeclined(p.order_id, p.account_id, r.code, Number(p.at));
       else if (r.state === 'none') await this.db.run("UPDATE payments SET status = 'failed' WHERE order_id = $1 AND status = 'charging' AND at = $2", [p.order_id, Number(p.at)]);
       else {
         known = false;
@@ -765,7 +772,7 @@ export class AccountService {
   }
 
   /** 청구를 보내기 전에 'charging'으로 먼저 적는다. 답이 오지 않아도 줄이 남는다. */
-  private async recordPayment(q: Sql, orderId: string, accountId: string, mode: 'test' | 'live', key: string | null, status: 'charging' | 'paid' | 'failed', now: number): Promise<void> {
+  private async recordPayment(q: Sql, orderId: string, accountId: string, mode: 'test' | 'live', key: string | null, status: 'charging' | 'paid', now: number): Promise<void> {
     await q.run("INSERT INTO payments (order_id, account_id, mode, payment_key, amount, at, status) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (order_id) DO UPDATE SET payment_key = $4, at = $6, status = $7 WHERE payments.status IN ('charging', 'failed')", [orderId, accountId, mode, key, PLAN.amountKrw, now, status]);
   }
 

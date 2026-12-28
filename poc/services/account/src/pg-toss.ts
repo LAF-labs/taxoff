@@ -96,8 +96,8 @@ export class TossPaymentGateway implements PaymentGateway {
     return null;
   }
 
-  private async chargeOnce(o: { billingKey: string; customerKey: string; orderId: string; amountKrw: number; orderName: string }): Promise<ChargeResult> {
-    const r = await this.call(chargePath(o.billingKey), { customerKey: o.customerKey, amount: o.amountKrw, orderId: o.orderId, orderName: o.orderName }, o.orderId);
+  private async chargeOnce(o: { billingKey: string; customerKey: string; orderId: string; idempotencyKey: string; amountKrw: number; orderName: string }): Promise<ChargeResult> {
+    const r = await this.call(chargePath(o.billingKey), { customerKey: o.customerKey, amount: o.amountKrw, orderId: o.orderId, orderName: o.orderName }, o.idempotencyKey);
     if (!r) return { ok: false, uncertain: true, code: 'network' };
     if (r.status === 200 && r.json.status === 'DONE' && r.json.orderId === o.orderId && r.json.totalAmount === o.amountKrw) return typeof r.json.paymentKey === 'string' ? { ok: true, paymentKey: r.json.paymentKey } : { ok: true };
     const c = code(r.json);
@@ -113,7 +113,7 @@ export class TossPaymentGateway implements PaymentGateway {
     const { status, orderId, totalAmount, paymentKey } = r.json;
     if (r.status === 200 && orderId === o.orderId) {
       if ((status === 'DONE' || status === 'PARTIAL_CANCELED') && totalAmount === o.amountKrw && typeof paymentKey === 'string') return { state: 'paid', paymentKey };
-      if (status === 'ABORTED' || status === 'EXPIRED' || status === 'CANCELED') return { state: 'none' };
+      if (status === 'ABORTED' || status === 'EXPIRED' || status === 'CANCELED') return { state: 'declined', code: status };
     }
     const c = code(r.json);
     return r.status === 404 && c === 'NOT_FOUND_PAYMENT' ? { state: 'none' } : { state: 'uncertain', code: c };
