@@ -289,7 +289,7 @@ ${REPORT_CLIENT}
       const g = 'genEtxivLsatTop_' + n + '_';
       rows += '<tr>' + '<td>' + ro(g + 'edtLsatSplMmTop', (n + 1) + '행 월') + '</td><td>' + tx(g + 'edtLsatSplDdTop', (n + 1) + '행 일') + '</td><td>' + tx(g + 'edtLsatNmTop', (n + 1) + '행 품목') +
         '</td><td>' + tx(g + 'edtLsatRszeNmTop', (n + 1) + '행 규격') + '</td><td>' + tx(g + 'edtLsatQtyTop', (n + 1) + '행 수량') + '</td><td>' + tx(g + 'edtLsatUtprcTop', (n + 1) + '행 단가') +
-        '</td><td>' + tx(g + 'edtLsatSplCftTop', (n + 1) + '행 공급가액') + '</td><td>' + ro(g + 'edtLsatTxamtTop', (n + 1) + '행 세액') + '</td><td>' + tx(g + 'edtLsatRmrkCntnTop', (n + 1) + '행 비고') + '</td></tr>';
+        '</td><td>' + tx(g + 'edtLsatSplCftTop', (n + 1) + '행 공급가액') + '</td><td>' + tx(g + 'edtLsatTxamtTop', (n + 1) + '행 세액') + '</td><td>' + tx(g + 'edtLsatRmrkCntnTop', (n + 1) + '행 비고') + '</td></tr>';
     }
     wrap.innerHTML = header() + '<div id="mf_txppWframe"><h2 id="' + P + 'lblTtl">전자세금계산서</h2>' +
       '<div><a id="' + P + 'tabControl1_tab_tabs1_tabHTML">세금계산서(영세율포함)</a> <a id="' + P + 'tabControl1_tab_tabs2_tabHTML">계산서(면세)</a></div>' +
@@ -334,7 +334,12 @@ ${REPORT_CLIENT}
         if (r.pfbAdr) v('edtDmnrPfbAdrTop').value = r.pfbAdr;
       }
     });
-    // 공급가액: 칸을 떠나야(blur) 쉼표·세액·합계를 계산한다.
+    const sums = () => {
+      let sp = 0; let tx = 0;
+      for (let k = 0; k < 4; k++) { sp += Number(digits(v('genEtxivLsatTop_' + k + '_edtLsatSplCftTop').value) || 0); tx += Number(digits(v('genEtxivLsatTop_' + k + '_edtLsatTxamtTop').value) || 0); }
+      v('edtSumSplCftTop').textContent = comma(sp); v('edtSumTxamtTop').textContent = comma(tx); v('edtTotaAmtTop').textContent = comma(sp + tx);
+    };
+    // 공급가액: 칸을 떠나야(blur) 쉼표·세액·합계를 계산한다. 세액 칸은 고칠 수 있다(아래쪽 세액 칸 실측 2026-12-23, 위쪽 칸과 합계가 따라오는 것은 가정).
     for (let n = 0; n < 4; n++) {
       const c = v('genEtxivLsatTop_' + n + '_edtLsatSplCftTop');
       c.addEventListener('blur', () => {
@@ -342,11 +347,10 @@ ${REPORT_CLIENT}
         if (!digits(c.value)) return;
         c.value = comma(a);
         v('genEtxivLsatTop_' + n + '_edtLsatTxamtTop').value = comma(Math.floor(a / 10));
-        let sp = 0; let tx = 0;
-        for (let k = 0; k < 4; k++) { sp += Number(digits(v('genEtxivLsatTop_' + k + '_edtLsatSplCftTop').value) || 0); tx += Number(digits(v('genEtxivLsatTop_' + k + '_edtLsatTxamtTop').value) || 0); }
-        v('edtSumSplCftTop').textContent = comma(sp); v('edtSumTxamtTop').textContent = comma(tx); v('edtTotaAmtTop').textContent = comma(sp + tx);
+        sums();
         setTimeout(() => v('genEtxivLsatTop_' + n + '_edtLsatTxamtTop').focus(), 0);
       });
+      v('genEtxivLsatTop_' + n + '_edtLsatTxamtTop').addEventListener('change', (e) => { e.target.value = comma(Number(digits(e.target.value) || 0)); sums(); });
     }
     const form = () => {
       const lines = [];
@@ -681,15 +685,18 @@ ${REPORT_CLIENT}
     if (what === 'wrong_entry' || what === 'duplicate' || what === 'deal_cancelled') setTotals('Top', -os, -ot);
     if (what === 'wrong_entry' || what === 'duplicate') for (const id of [g + 'edtLsatSplDdTop', g + 'edtLsatNmTop', g + 'edtLsatSplCftTop']) lock(id);
     // 공급가액 칸은 음(-) 부호를 받는다. 칸을 떠나면 부호를 살린 채 세액(10%, 원 미만 버림)과 합계를 계산한다.
+    const num = (c) => (c.value.trim().startsWith('-') ? -1 : 1) * Number(digits(c.value));
     const signed = (side) => {
       const c = v('genEtxivLsat' + side + '_0_edtLsatSplCft' + side);
       c.addEventListener('blur', (e) => {
         e.stopImmediatePropagation();
         const d = digits(c.value);
         if (!d) return;
-        const a = (c.value.trim().startsWith('-') ? -1 : 1) * Number(d);
+        const a = num(c);
         setTotals(side, a, Math.trunc(a / 10));
       }, true);
+      const t = v('genEtxivLsat' + side + '_0_edtLsatTxamt' + side);
+      t.addEventListener('change', (e) => { e.stopImmediatePropagation(); setTotals(side, num(c), num(t)); }, true);
     };
     signed('Top');
     C.amendSheet = () => ({ rmrk, rsn });

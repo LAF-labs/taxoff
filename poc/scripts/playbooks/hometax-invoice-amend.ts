@@ -11,7 +11,7 @@ import { AMEND_HOMETAX, AMEND_READY, AMEND_WHATS } from '../../packages/chat-cor
  * 손으로 고치지 말고 이 파일을 고친 뒤 `node --conditions=development scripts/gen-amend-playbook.ts`로 다시 만든다.
  */
 export const AMEND_ID = 'hometax.invoice.amend';
-export const AMEND_VERSION = '1.2.0';
+export const AMEND_VERSION = '1.3.0';
 const VERIFIED = '2026-11-24';
 const FORM_VERIFIED = '2026-11-25';
 /** 수정발급 1단계 주소. 상위 메뉴(tm2lIdx)는 건별발급과 같은 4601000000이다. 메뉴 링크는 접힌 메뉴 안에 숨어 있어 누를 수 없다(2026-12-22 실화면). */
@@ -74,6 +74,7 @@ function amendEntries(): Record<string, SelectorEntry> {
     'hometax.amend.new.item1.qty': form(`${P}genEtxivLsatBot_0_edtLsatQtyBot`, 'textbox', { ...shown, allowedConstants: [''] }),
     'hometax.amend.new.item1.unitPrice': form(`${P}genEtxivLsatBot_0_edtLsatUtprcBot`, 'textbox', { ...shown, allowedConstants: [''] }),
     'hometax.amend.new.item1.supply': form(`${P}genEtxivLsatBot_0_edtLsatSplCftBot`, 'textbox', { ...shown, inputType: 'number' }),
+    'hometax.amend.new.item1.tax': form(`${P}genEtxivLsatBot_0_edtLsatTxamtBot`, 'textbox', { ...shown, inputType: 'number' }),
     'hometax.amend.new.total': form(`${P}edtTotaAmtBot`, 'generic', { namePattern: '^.{0,30}$' }),
   });
   return out;
@@ -142,6 +143,11 @@ export function amendPackage(): PackageFiles {
   };
   const reasonClick = (what: string, id: string): Step => click(id, REASON_BUTTON[what]!.key);
   const totalShown = (id: string, target: string): Step => ({ id, type: 'repeat', max: 10, until: { textMatches: { target, patternRef: 'form.amountShown' } }, steps: [{ id: `${id.slice(0, -1)}z`, type: 'wait', for: 'idle', timeoutMs: 3000 }], onFail: { retry: 0, then: 'handoff' } } as Step);
+  const typedTax = ([on, type, leave]: [string, string, string], target: string, next: string): Step[] => [
+    { id: on, type: 'branch', on: { inputPresent: 'tax' }, cases: { true: type }, default: next } as Step,
+    fill(type, target, '$inputs.tax'),
+    { id: leave, type: 'press', key: 'Tab', target } as Step,
+  ];
   const steps: Step[] = [
     ...H01_LOGIN_STEPS.map(byId),
     { id: 's10', type: 'goto', url: AMEND_URL } as Step,
@@ -196,6 +202,7 @@ export function amendPackage(): PackageFiles {
     fill('s72', 'hometax.amend.new.item1.supply', '$inputs.amounts.supply'),
     { id: 's72a', type: 'press', key: 'Tab', target: 'hometax.amend.new.item1.supply' } as Step,
     totalShown('s72b', 'hometax.amend.new.total'),
+    ...typedTax(['s72f', 's72g', 's72h'], 'hometax.amend.new.item1.tax', 's72c'),
     { id: 's72c', type: 'readback', fields: ['cancelTotalAmount'] } as Step,
     { id: 's72d', type: 'assert', cond: { readbackEquals: { fieldKey: 'cancelTotalAmount', ref: '$inputs.cancelTotal' } }, code: 'assert.cancel_mismatch', onFail: { retry: 0, then: 'abort' } } as Step,
     jump('s72e', 's15'),
@@ -206,6 +213,7 @@ export function amendPackage(): PackageFiles {
     fill('s75c', 'hometax.invoice.form.item1.supply', '$inputs.amounts.supply'),
     { id: 's75d', type: 'press', key: 'Tab', target: 'hometax.invoice.form.item1.supply' } as Step,
     totalShown('s75e', 'hometax.invoice.form.total'),
+    ...typedTax(['s75g', 's75h', 's75i'], 'hometax.invoice.form.item1.tax', 's75f'),
     jump('s75f', 's15'),
     // 거래 취소: 계약 해제일만. 금액(전액 음수)과 비고(당초 작성일자, 승인번호)는 홈택스가 채운다.
     fill('s80', 'hometax.amend.form.writeDate', '$inputs.issueDate'),
@@ -264,8 +272,8 @@ export function amendPackage(): PackageFiles {
   const all = { ...h01.selectors.entries, ...added, ...preview } as Record<string, SelectorEntry>;
   // 비고는 홈택스가 당초 승인번호(사유에 따라 당초 작성일자도)로 채우고 잠근다. 읽기만 한다.
   all['hometax.invoice.form.remark'] = { ...all['hometax.invoice.form.remark']!, expect: { visible: true } } as SelectorEntry;
-  // 금액 바뀜, 반품의 공급가액 칸은 음(-) 부호를 받는 일반 칸이다(되읽기 없이 채우기만).
-  all['hometax.invoice.form.item1.supply'] = { ...all['hometax.invoice.form.item1.supply']!, expect: { visible: true, enabled: true } } as SelectorEntry;
+  // 금액 바뀜, 반품의 공급가액과 세액 칸은 음(-) 부호를 받는 일반 칸이다(되읽기 없이 채우기만).
+  for (const k of ['hometax.invoice.form.item1.supply', 'hometax.invoice.form.item1.tax']) all[k] = { ...all[k]!, expect: { visible: true, enabled: true } } as SelectorEntry;
   const stale = [...keys].filter((k) => JSON.stringify(all[k]!.candidates).includes('_isnPreviewPopup'));
   if (stale.length) throw new Error(`건별발급 미리보기 칸이 남았다: ${stale.join(', ')}`);
   for (const k of [...keys]) for (let l = all[k]!.landmark; l && !keys.has(l); l = all[l]?.landmark) keys.add(l);
@@ -297,6 +305,7 @@ export function amendPackage(): PackageFiles {
       email: { type: 'email', required: false },
       emailLocal: h01.playbook.inputs.emailLocal,
       emailDomain: h01.playbook.inputs.emailDomain,
+      tax: h01.playbook.inputs.tax,
     },
     preconditions: [{ profileHas: 'signMethod' }],
     recovery: h01.playbook.recovery,

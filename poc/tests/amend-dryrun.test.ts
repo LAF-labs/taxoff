@@ -26,6 +26,16 @@ describe('수정세금계산서 패키지: 가짜 홈택스 건조 실행(ADR-05
     assert.ok(o.steps.includes('s72d'), '취소분 합계 대조');
   });
 
+  it('홈택스의 10% 셈과 1원 다른 세액도 카드 값대로 발급한다(잘못 적음은 부가세 포함 100,000원, 금액 바뀜은 차액 -299,995원과 -30,000원)', async () => {
+    const issued = async (what: string, supply: number, tax: number) => {
+      const o = await realDryRun({ loggedIn: true, amend: { what, values: { supply, tax } } });
+      assert.equal(o.end?.status, 'success', show(o));
+      return amends(o).map((i) => [i.sumSplCftStr, i.sumTxamtStr]);
+    };
+    assert.deepEqual(await issued('wrong_entry', 90_909, 9_091), [['-3,300,000', '-330,000'], ['90,909', '9,091']]);
+    assert.deepEqual(await issued('amount_changed', 3_000_005, 300_000), [['-299,995', '-30,000']]);
+  });
+
   it('두 번 발급: 값 입력 없이 당초 작성일자로 전액 음수 1장', async () => {
     const o = await realDryRun({ loggedIn: true, amend: { what: 'duplicate' } });
     assert.equal(o.end?.status, 'success', show(o));

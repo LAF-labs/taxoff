@@ -1,7 +1,7 @@
 {
  "ir": 2,
  "id": "hometax.invoice.issue",
- "version": "2.6.2",
+ "version": "2.7.0",
  "portal": "hometax",
  "profileKinds": [
   "business"
@@ -45,6 +45,10 @@
    "required": false
   },
   "remark": {
+   "type": "string",
+   "required": false
+  },
+  "tax": {
    "type": "string",
    "required": false
   }
@@ -542,6 +546,30 @@
     "retry": 0,
     "then": "handoff"
    }
+  },
+  {
+   "id": "s17f",
+   "type": "branch",
+   "on": {
+    "inputPresent": "tax"
+   },
+   "cases": {
+    "true": "s17g"
+   },
+   "default": "s18"
+  },
+  {
+   "id": "s17g",
+   "type": "fill",
+   "target": "hometax.invoice.form.item1.tax",
+   "value": "$inputs.tax",
+   "keyEvents": true
+  },
+  {
+   "id": "s17h",
+   "type": "press",
+   "key": "Tab",
+   "target": "hometax.invoice.form.item1.tax"
   },
   {
    "id": "s18",

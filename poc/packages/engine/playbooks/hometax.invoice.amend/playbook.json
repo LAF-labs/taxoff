@@ -1,7 +1,7 @@
 {
  "ir": 2,
  "id": "hometax.invoice.amend",
- "version": "1.2.0",
+ "version": "1.3.0",
  "portal": "hometax",
  "profileKinds": [
   "business"
@@ -80,6 +80,10 @@
    "required": false
   },
   "emailDomain": {
+   "type": "string",
+   "required": false
+  },
+  "tax": {
    "type": "string",
    "required": false
   }
@@ -919,6 +923,30 @@
    }
   },
   {
+   "id": "s72f",
+   "type": "branch",
+   "on": {
+    "inputPresent": "tax"
+   },
+   "cases": {
+    "true": "s72g"
+   },
+   "default": "s72c"
+  },
+  {
+   "id": "s72g",
+   "type": "fill",
+   "target": "hometax.amend.new.item1.tax",
+   "value": "$inputs.tax",
+   "keyEvents": true
+  },
+  {
+   "id": "s72h",
+   "type": "press",
+   "key": "Tab",
+   "target": "hometax.amend.new.item1.tax"
+  },
+  {
    "id": "s72c",
    "type": "readback",
    "fields": [
@@ -1007,6 +1035,30 @@
     "retry": 0,
     "then": "handoff"
    }
+  },
+  {
+   "id": "s75g",
+   "type": "branch",
+   "on": {
+    "inputPresent": "tax"
+   },
+   "cases": {
+    "true": "s75h"
+   },
+   "default": "s75f"
+  },
+  {
+   "id": "s75h",
+   "type": "fill",
+   "target": "hometax.invoice.form.item1.tax",
+   "value": "$inputs.tax",
+   "keyEvents": true
+  },
+  {
+   "id": "s75i",
+   "type": "press",
+   "key": "Tab",
+   "target": "hometax.invoice.form.item1.tax"
   },
   {
    "id": "s75f",

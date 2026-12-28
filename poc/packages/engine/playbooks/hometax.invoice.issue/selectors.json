@@ -273,6 +273,26 @@
     "editable": true
    }
   },
+  "hometax.invoice.form.item1.tax": {
+   "candidates": [
+    {
+     "kind": "css",
+     "value": "#mf_txppWframe_genEtxivLsatTop_0_edtLsatTxamtTop"
+    }
+   ],
+   "role": "textbox",
+   "namePattern": "^.{0,60}$",
+   "frame": "main",
+   "landmark": "hometax.invoice.form.root",
+   "commits": false,
+   "lastVerified": "2026-11-13",
+   "inputType": "number",
+   "expect": {
+    "visible": true,
+    "enabled": true,
+    "editable": true
+   }
+  },
   "hometax.invoice.form.remark": {
    "candidates": [
     {
