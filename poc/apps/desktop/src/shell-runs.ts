@@ -835,11 +835,12 @@ export class ShellRuns extends EventEmitter implements Drafts {
     }
     if (patch.amount !== undefined) {
       if (!Number.isInteger(patch.amount) || patch.amount <= 0 || patch.amount > 1e12) throw new Error('bad_amount');
+      const same = r.amount === patch.amount;
       r.amount = patch.amount;
       if (patch.quantity && patch.unitPrice && patch.quantity * patch.unitPrice === patch.amount) {
         r.quantity = patch.quantity;
         r.unitPrice = patch.unitPrice;
-      } else {
+      } else if (!same) {
         delete r.quantity;
         delete r.unitPrice;
       }
@@ -875,7 +876,20 @@ export class ShellRuns extends EventEmitter implements Drafts {
     this.runs.delete(id);
     const shown = { ...r, discarded: true };
     this.emit('update', shown);
+    this.unfoldBefore(id);
     return shown;
+  }
+
+  private unfoldBefore(id: string): void {
+    const prev = [...this.runs.values()].find((x) => x.restartedAs === id);
+    if (!prev) return;
+    prev.restartedAs = undefined;
+    this.nextOf.delete(prev.id);
+    if (prev.maintenance?.until) {
+      prev.maintenance = { until: null };
+      prev.stoppedNote = MAINTENANCE_UNKNOWN_NOTE;
+    }
+    this.emit('update', prev);
   }
 
   private mustDraft(id: string): RunView {
@@ -1177,7 +1191,10 @@ export class ShellRuns extends EventEmitter implements Drafts {
     const failed = (e: Error, d?: RunView) => {
       this.src.log?.(`main.${by}_failed`, { why: e.message.slice(0, 60) });
       r.restarting = false;
-      if (d) this.emit('restart', { from: d.id, to: r.id });
+      if (d) {
+        if (d.status === 'draft') this.unsay(d.id, by === 'wake_restart' ? WAKE_RESUMED_NOTE : AUTO_RETRY_NOTE);
+        this.emit('restart', { from: d.id, to: r.id });
+      }
       this.emit('update', r);
     };
     setImmediate(() => {
@@ -1206,7 +1223,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     return !r.result && !r.cert && !r.autoRetryOf && !r.certRetryOf && !r.replaced && !r.browserClosed && TRANSIENT_END.test(code ?? '');
   }
 
-  async prepare(id: string): Promise<RunView> {
+  startable(id: string): RunView {
     const r = this.mustDraft(id);
     if (!r.cert) this.dateToday(r);
     if (r.amend && !amendCardPlan(r.amend)?.ready) throw new Error('amend.not_ready');
@@ -1214,6 +1231,11 @@ export class ShellRuns extends EventEmitter implements Drafts {
       const error = invoiceDraftError(r);
       if (error) throw new Error(error);
     }
+    return r;
+  }
+
+  async prepare(id: string): Promise<RunView> {
+    const r = this.startable(id);
     if (this.anyActive()) throw new Error('busy');
     const noChrome = !!this.src.chromeReady && !this.src.chromeReady();
     if (noChrome || r.noChrome) {
@@ -1305,7 +1327,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     for (const c of certs) {
       let r: RunView;
       try {
-        r = this.createCertDraft(c.code, c.inputs, { checkOnly: 'restart' });
+        r = this.createCertDraft(c.code, c.inputs);
       } catch {
         continue;
       }
@@ -1381,12 +1403,11 @@ export class ShellRuns extends EventEmitter implements Drafts {
   }
 
   private markRestarted(r: RunView, d: RunView): RunView {
-    this.nextOf.set((this.latest(r.id) ?? r).id, d.id);
-    if (r.maintenance) {
-      r.maintenance.restartedAs = d.id;
-      this.clearMaintenanceTimer(r.id);
-      this.emit('update', r);
-    }
+    const last = this.latest(r.id) ?? r;
+    this.nextOf.set(last.id, d.id);
+    last.restartedAs = d.id;
+    this.clearMaintenanceTimer(last.id);
+    this.emit('update', last);
     return d;
   }
 
@@ -1413,7 +1434,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
   private async maintenanceRestart(id: string): Promise<void> {
     this.maintTimers.delete(id);
     const r = this.runs.get(id);
-    if (!r?.maintenance || r.maintenance.restartedAs || r.status !== 'attention') return;
+    if (!r?.maintenance || r.restartedAs || r.status !== 'attention') return;
     if (this.anyActive()) return this.maintenanceAfter(id, MAINTENANCE_BUSY_RETRY_MS);
     let d: RunView | null = null;
     try {
@@ -1471,7 +1492,10 @@ export class ShellRuns extends EventEmitter implements Drafts {
       d.info = CERT_RETRY_NOTE;
       this.emit('update', d);
       this.emit('restart', { from: r.id, to: d.id });
-      void (this.src.prepare ? this.src.prepare(d.id) : this.prepare(d.id)).catch((e: Error) => this.src.log?.('main.cert_retry_failed', { why: e.message.slice(0, 60) }));
+      void (this.src.prepare ? this.src.prepare(d.id) : this.prepare(d.id)).catch((e: Error) => {
+        this.src.log?.('main.cert_retry_failed', { why: e.message.slice(0, 60) });
+        if (d.status === 'draft') this.unsay(d.id, CERT_RETRY_NOTE);
+      });
     });
   }
 
@@ -1484,6 +1508,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       r.info = undefined;
       r.stoppedNote = '취소했어요.';
       this.emit('update', r);
+      this.unfoldBefore(id);
       return r;
     }
     if (!['preparing', 'turn', 'waiting'].includes(r.status)) {
@@ -1819,6 +1844,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       void this.host.control('run.end', { runId: r.id }).catch(() => {});
       this.src.log?.('main.run_end', { status: e.status, code: (e.code ?? 'none').slice(0, 80) });
       r.endedAt = this.clock();
+      this.emit('doc', issuedDoc(r));
       this.batchAfter(r, e.code ?? e.status);
       this.emit('update', r);
       return;
@@ -1829,7 +1855,8 @@ export class ShellRuns extends EventEmitter implements Drafts {
     }
     void this.host.control('run.end', { runId: r.id }).catch(() => {});
     if (e.status !== 'in_doubt') r.handUnchecked = false;
-    const past = maybeIssued(r);
+    const approved = pastGate(r);
+    const past = r.handoff?.afterGate === true;
     const looked = r.stopsNow === true;
     r.stopsNow = undefined;
     r.fetching = undefined;
@@ -1872,7 +1899,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       r.inDoubt = e.status === 'in_doubt';
       r.check = undefined;
       r.redo = !r.inDoubt && (!past || !!r.cert) && !settled;
-      if (code === MAINTENANCE_CODE && !r.inDoubt && !past) this.maintenanceEnd(r, e.maintenanceUntil ?? e.until);
+      if (code === MAINTENANCE_CODE && !r.inDoubt && !past) this.maintenanceEnd(r, approved ? undefined : (e.maintenanceUntil ?? e.until));
       else if (e.status === 'handoff' && !past) {
         r.handoffEnd = true;
         const base = code && NOTE[code] ? NOTE[code]! : HANDOFF_END_NOTE;
@@ -1886,10 +1913,10 @@ export class ShellRuns extends EventEmitter implements Drafts {
     if (!r.result && !r.inDoubt && !past && (r.browserClosed || this.clock() - this.goneAt < 10_000)) this.markClosed(r);
     this.batchAfter(r, code);
     this.certRetryAfter(r);
-    const by = this.restartsBy(r, code);
+    const by = approved ? null : this.restartsBy(r, code);
     r.restarting = by !== null;
-    this.emit('update', r);
     if (by) this.restart(r, by, code);
+    this.emit('update', r);
   }
 
   /** 증명서는 PDF를 받아야 발급이다(ADR-104). 신청이 나가기 전에 멈춘 실행이면 undefined이고 여느 실행처럼 끝난다. */

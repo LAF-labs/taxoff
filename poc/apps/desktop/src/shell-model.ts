@@ -1,5 +1,5 @@
 import { amendCardOriginal, type AmendCard } from '@sax/chat-core';
-import { BIZNO_OK_STATUS } from '@sax/db';
+import { BIZNO_OK_STATUS, type ChatCard, type ChatCardStatus } from '@sax/db';
 import { cleanItem, fixJosa, type Vat } from '@sax/chat-core';
 import type { DraftExtraValues } from './agent-chat.ts';
 import { kstToday } from './approval-gate.ts';
@@ -376,7 +376,8 @@ export interface RunViewBase {
   endedAt?: number;
   discarded?: boolean;
   handoffEnd?: boolean;
-  maintenance?: { until: string | null; restartedAs?: string };
+  maintenance?: { until: string | null };
+  restartedAs?: string;
   dupToday?: boolean;
   /** 이 사업자의 평소 매출보다 훨씬 큰 금액(shell-runs bigAmount). 막지 않고 한 번 더 보게 한다 */
   bigAmount?: boolean;
@@ -442,6 +443,32 @@ export const draftExtraOf = (r: Pick<RunViewBase, 'writeDate' | 'writeDateSet' |
   ...(r.writeDateSet ? { writeDate: r.writeDate } : {}),
   ...(r.quantity && r.unitPrice ? { quantity: r.quantity, unitPrice: r.unitPrice } : {}),
 });
+
+function keptEnd(r: RunView): ChatCardStatus | null {
+  if (r.replaced || r.discarded) return null;
+  if (r.status === 'done' || r.status === 'stopped') return r.status;
+  if (r.status !== 'attention' || r.endedAt === undefined || r.restarting || r.restartedAs) return null;
+  if (r.certEnd) return r.certEnd.kind === 'refused' ? 'refused' : null;
+  return r.redo && !r.maintenance?.until ? 'failed' : null;
+}
+
+export function chatCardOf(r: RunView): { text: string; card: ChatCard } | null {
+  const status = keptEnd(r);
+  if (!status) return null;
+  const title = r.cert ? r.cert.name : r.amend ? r.amend.view.title : `${r.counterparty.name} 세금계산서`;
+  const end = { done: '발급 완료', stopped: '중지함', failed: '발급 안 됨', refused: `${PORTAL_NAME[r.cert?.portal ?? 'hometax']}에서 발급할 수 없대요` }[status];
+  return {
+    text: `${title} ${end}`,
+    card: {
+      id: r.id,
+      status,
+      total: r.cert ? null : r.total,
+      cert: r.cert ? { name: r.cert.name, portal: r.cert.portal } : null,
+      amend: r.amend ? { view: { title: r.amend.view.title, icon: r.amend.view.icon } } : null,
+      counterparty: { name: r.counterparty.name },
+    },
+  };
+}
 
 export const sameInvoice = (a: RunView, b: RunView): boolean =>
   !a.cert && !b.cert && a.counterparty.id === b.counterparty.id && a.supply === b.supply && a.item === b.item && a.vat === b.vat && a.email.value === b.email.value;

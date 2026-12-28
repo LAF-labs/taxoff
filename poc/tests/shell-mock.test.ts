@@ -331,8 +331,8 @@ describe('셸 목업', () => {
     await runs.prepare(sent.id);
     host.emit('gate', gateFor(sent.id, {}));
     runs.approved(sent.id);
-    host.emit('run', { runId: sent.id, type: 'end', status: 'failed', code: 'step.timeout' });
-    assert.deepEqual([runs.get(sent.id)!.redo, runs.redraft(c.run.id).id], [false, sent.id], '승인한 뒤 실패해 발급됐을 수 있는 건도 앞 카드에서 또 만들지 않는다');
+    host.emit('run', { runId: sent.id, type: 'end', status: 'in_doubt', code: 'verify.unknown' });
+    assert.deepEqual([runs.get(sent.id)!.redo, runs.redraft(c.run.id).id], [false, sent.id], '승인한 뒤 발급됐을 수 있는 건은 앞 카드에서 또 만들지 않는다');
     await runs.prepare(b.run.id);
     host.emit('run', { runId: b.run.id, type: 'end', status: 'stopped', code: 'run.stopped' });
     assert.ok(!runs.get(b.run.id)!.redo);

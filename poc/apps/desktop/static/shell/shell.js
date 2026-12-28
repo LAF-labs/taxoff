@@ -306,7 +306,7 @@ const act = {
       if (errText(e) === 'file_missing') void loadDocs();
     }),
   revealDoc: (id) => call('docs.reveal', { id }).catch((e) => toast(docErr(e))),
-  openRunDoc: (run, reveal = false) => runDoc(run).then((d) => (d ? (reveal ? act.revealDoc(d.id) : act.openDoc(d.id)) : toast(NO_FILE_TEXT))),
+  openRunDoc: (run, reveal = false) => withRunDoc(run, (d) => (reveal ? act.revealDoc(d.id) : act.openDoc(d.id))),
   supplier: () => state.boot.profiles.business.name,
   open: (id) => openPanel({ kind: 'run', id }),
   runShown: (id) => state.panel?.kind === 'run' && state.panel.id === id,
@@ -318,9 +318,7 @@ const act = {
   webNav: (id, to) => webCall('web.nav', { id, to }),
   openRunDetail: async (run) => {
     if (state.runs.has(run.id)) return act.open(run.id);
-    const d = await runDoc(run);
-    if (!d) return toast(NO_FILE_TEXT);
-    await boardGo({ to: 'doc', id: d.id });
+    await withRunDoc(run, (d) => boardGo({ to: 'doc', id: d.id }));
   },
   openG24: (id) => openPanel({ kind: 'g24', id }),
   closePanel: () => openPanel(null),
@@ -415,7 +413,8 @@ const act = {
   },
   saveFields: async (id, item, email, remark) => {
     try {
-      putRun(await call('draft.update', { id, item: String(item), email: String(email), remark: String(remark ?? '') }));
+      const kept = String(item).trim() === state.runs.get(id)?.item;
+      putRun(await call('draft.update', { id, ...(kept ? {} : { item: String(item) }), email: String(email), remark: String(remark ?? '') }));
       state.editingFields = null;
       state.draftErr = null;
       renderRun(state.runs.get(id));
@@ -720,6 +719,7 @@ function buildChat() {
     autoGrow();
     renderQuick();
   });
+  for (const on of [true, false]) chat.input.addEventListener(on ? 'compositionstart' : 'compositionend', () => (chat.imeOn = on));
   chat.input.addEventListener('pointerdown', () => ((state.composing = true), renderQuick()));
   chat.input.addEventListener('blur', () => {
     if (chat.input.value.trim() || !state.composing) return;
@@ -1239,15 +1239,15 @@ function prepareRefusal(c) {
   return c === 'throttled' ? '조금 뒤에 다시 눌러 주세요.' : null;
 }
 
-async function runDoc(run) {
+async function withRunDoc(run, open) {
   const find = () => state.docs.find((d) => d.runId === run.id);
-  if (find()) return find();
   try {
-    state.docs = await call('docs.list');
-  } catch {
-    return null;
+    if (!find()) state.docs = await call('docs.list');
+  } catch (e) {
+    return toast(docErr(e));
   }
-  return find() ?? null;
+  const d = find();
+  return d ? open(d) : toast(run.cert ? DOC_ERR.file_missing : NO_FILE_TEXT);
 }
 
 async function addCpFromAsk(name) {
@@ -1327,12 +1327,15 @@ async function send(said) {
   if (await ask(text, vat)) return;
   unsend(me, was);
   state.vat ??= vat;
-  if (!chat.input.value) {
-    chat.input.value = text;
+  const putBack = () => {
+    const typing = chat.input.value;
+    chat.input.setRangeText(typing ? `${text}\n` : text, 0, 0, typing ? 'preserve' : 'end');
     state.composing = true;
     autoGrow();
     renderQuick();
-  }
+  };
+  if (chat.imeOn) chat.input.addEventListener('compositionend', putBack, { once: true });
+  else putBack();
 }
 
 function unsend(me, was) {

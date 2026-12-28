@@ -240,12 +240,8 @@ export class DataService {
         if (typeof p.value !== 'string' || p.value.length > RESUME_MAX_CHARS) throw new DataError('bad_resume');
         return void this.db.prepare('INSERT INTO settings(key, value_json) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json').run(RESUME_KEY, p.value);
       }
-      case 'resume.take':
-        return this.db.transaction(() => {
-          const v = this.db.prepare('SELECT value_json FROM settings WHERE key = ?').pluck().get(RESUME_KEY) as string | undefined;
-          this.db.prepare('DELETE FROM settings WHERE key = ?').run(RESUME_KEY);
-          return v ?? null;
-        })();
+      case 'resume.load':
+        return this.db.prepare('SELECT value_json FROM settings WHERE key = ?').pluck().get(RESUME_KEY) ?? null;
       case 'chat.append':
         return this.chatLog.append(p.side as ChatSide, p.text as string, p.at as number, p.card ?? null);
       case 'chat.page':

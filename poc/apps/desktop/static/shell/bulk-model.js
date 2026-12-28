@@ -112,6 +112,7 @@ export function makeBatch(rows, cps, today, id = `bulk-${Date.now()}`, status = 
 
 /** 칸 하나를 고친다. 이름을 거래처 목록에 하나뿐인 이름으로 고치면 그 거래처로 바꾸고, 아니면 파일의 번호를 그대로 둔다. 공급가액을 고치면 부가세가 따라 바뀐다(따로 고친 뒤에는 그대로). 확인할 것이 다 풀리면 체크가 저절로 켜진다. */
 export function editRow(batch, row, field, value, cps) {
+  if ((typeof value === 'string' ? value.trim() : value) === row[field]) return;
   for (const c of CLEARS[field] ?? []) row.fileIssues = row.fileIssues.filter((x) => x !== c);
   if (field === 'name') {
     row.name = String(value).trim();
@@ -229,10 +230,16 @@ export function parseDateInput(text, today) {
   if (m) return valid(ty, Number(today.slice(5, 7)), Number(m[1]));
   return null;
 }
-/** 표 칸에 친 금액: 숫자와 쉼표만 본다. 비우면 null */
+const EOK_MAN = /^(?!.*\..*[억만].)(?:(\d{1,4}(?:\.\d{1,2})?)억)?(?:(\d{1,4}(?:\.\d{1,2})?|\d{1,2}(?:\.\d)?[천백])만(?:(\d)천|(\d{4}))?)?$/u;
+const SMALL = { 천: 1000, 백: 100 };
+const LOOSE = /(?<!\d),|,(?!\d{3}(?!\d))|\d\s+\d/;
+/** 표 칸에 친 금액: 숫자와 쉼표, "30만원", "1억 2천만"처럼 억과 만으로 쓴 금액. 비우면 null, 못 읽으면 undefined. bulk-rows 시험이 chat-core의 parseKrw와 대조한다 */
 export function parseAmountInput(text) {
   const s = String(text ?? '').replace(/[,\s원₩]/g, '');
   if (!s) return null;
-  if (!/^-?\d{1,13}$/.test(s)) return undefined;
-  return Number(s);
+  if (/^-?\d{1,13}$/.test(s)) return Number(s);
+  const m = LOOSE.test(text) ? null : EOK_MAN.exec(s);
+  if (!m) return undefined;
+  const [, eok = '0', man = '0', cheon = '0', rest = '0'] = m;
+  return Math.round(parseFloat(eok) * 1e8 + parseFloat(man) * (SMALL[man.at(-1)] ?? 1) * 1e4 + Number(cheon) * 1e3 + Number(rest));
 }
