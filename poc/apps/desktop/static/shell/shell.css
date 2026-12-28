@@ -887,12 +887,12 @@ body:has(#modal > *, #onb) #toast { left: 0; right: 0; bottom: 12px; max-width: 
 .pg-group.is-first { padding-top: var(--space-2); }
 .pg-row { flex: none; box-sizing: border-box; width: 100%; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 var(--space-4); padding: var(--space-3) var(--space-4); border: 0; border-radius: var(--radius-md); background: transparent; color: var(--ink); font: inherit; font-size: var(--text-body); line-height: var(--line-body); text-align: left; cursor: pointer; }
 .pg-row:hover, .pg-row.is-on { background: var(--surface-tint); }
-.pg-row-main { display: flex; flex-direction: column; gap: var(--space-0); min-width: 0; }
-.pg-row-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pg-row-main { flex: 1 1 auto; display: flex; flex-direction: column; gap: var(--space-0); min-width: 0; }
+.pg-row-name { contain: inline-size; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pg-row-sub { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sub); line-height: var(--line-sub); color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .pg-row-sub .is-attention { color: var(--attention); font-weight: 600; }
 .pg-row-sub .is-late { color: var(--late); font-weight: 600; }
-.pg-row-sub:has(.is-payer) { overflow: hidden; }
+.pg-row-sub:has(.is-payer) { contain: inline-size; overflow: hidden; }
 .pg-row-sub .is-payer { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-weight: 600; }
 .pg-row-sub .is-payer ~ :last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pg-sep { flex: none; width: 1px; height: 10px; background: var(--line-strong); }
