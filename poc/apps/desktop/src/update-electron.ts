@@ -1,4 +1,6 @@
 import fs from 'node:fs/promises';
+import path from 'node:path';
+import { retryingOnWindows } from '@sax/platform';
 import type { Channel, FeedInfo, ReleaseFile, VerifiedRelease } from '@sax/updater';
 import type { UpdateInstaller } from './update-host.ts';
 
@@ -48,6 +50,10 @@ function verifiedFeed(Base: ProviderBase) {
   };
 }
 
+interface CancelToken {
+  cancel(): void;
+}
+
 export interface AppUpdaterLike {
   autoDownload: boolean;
   autoInstallOnAppQuit: boolean;
@@ -56,8 +62,8 @@ export interface AppUpdaterLike {
   disableDifferentialDownload: boolean;
   autoRunAppAfterInstall: boolean;
   setFeedURL(o: VerifiedFeedConfig & { updateProvider: unknown }): void;
-  checkForUpdates(): Promise<{ updateInfo: FeedInfo; isUpdateAvailable?: boolean } | null>;
-  downloadUpdate(): Promise<string[]>;
+  checkForUpdates(): Promise<{ updateInfo: FeedInfo; isUpdateAvailable?: boolean; cancellationToken?: CancelToken } | null>;
+  downloadUpdate(token?: CancelToken): Promise<string[]>;
   quitAndInstall(isSilent?: boolean, isForceRunAfter?: boolean): void;
 }
 
@@ -76,15 +82,34 @@ export function electronInstaller(u: AppUpdaterLike, o: { origin: string; channe
   u.disableDifferentialDownload = true;
   u.autoRunAppAfterInstall = false;
   let next: VerifiedUpdateInfo | null = null;
+  let token: CancelToken | undefined;
+  const keptDir = (file: string) => `${path.dirname(file)}-ready`;
   u.setFeedURL({ provider: 'custom', updateProvider: verifiedFeed(o.Provider), url: feedUrl(o.origin, o.channel, { loopback: o.loopback }), info: () => next });
   return {
     async check(release, installer) {
       next = updateInfoOf(release, installer);
       const r = await u.checkForUpdates();
       if (!r || r.isUpdateAvailable === false) return null;
+      token = r.cancellationToken;
       return r.updateInfo;
     },
-    download: () => u.downloadUpdate(),
+    async download(stop) {
+      const cancel = () => token?.cancel();
+      if (stop?.aborted) cancel();
+      stop?.addEventListener('abort', cancel, { once: true });
+      return u.downloadUpdate(token).finally(() => stop?.removeEventListener('abort', cancel));
+    },
+    async setAside(file) {
+      const dir = path.dirname(file);
+      const kept = keptDir(file);
+      await fs.rm(kept, { recursive: true, force: true });
+      await retryingOnWindows(() => fs.rename(dir, kept));
+      return async () => {
+        await fs.mkdir(dir, { recursive: true });
+        for (const f of await fs.readdir(kept)) await retryingOnWindows(() => fs.rename(path.join(kept, f), path.join(dir, f)));
+      };
+    },
+    tidy: (file) => fs.rm(keptDir(file), { recursive: true, force: true }).catch(() => {}),
     async discard(file) {
       await fs.rm(file, { force: true }).catch(() => {});
     },
