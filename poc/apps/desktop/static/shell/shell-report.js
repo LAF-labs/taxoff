@@ -189,6 +189,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
     } catch (e) {
       if (seq !== s.seq) return;
       s.failed = errText(e) || true;
+      if (s.data && (s.data.months !== s.months || monthOf(s.data) !== s.month)) s.data = null;
     } finally {
       if (seq === s.seq) s.busy = false;
       rerender();
@@ -470,7 +471,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
     const last = !today || end >= today.slice(0, 7);
     const unit = s.months === 1 ? '달' : s.months === 3 ? '분기' : s.months === 6 ? '반기' : '해';
     const step = (dir) => {
-      const to = month ? shift(month, dir * s.months) : null;
+      const to = month ? [shift(month, dir * s.months), today?.slice(0, 7) ?? month].sort()[0] : null;
       const off = !to || (dir > 0 && last) || (dir < 0 && (!d?.since || periodEnd(to, s.months) < d.since));
       return h(
         'button',
@@ -941,7 +942,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
         'div',
         { class: 'rp-sources' },
         ...sourceRows(d).map(([label, st]) =>
-          h('span', { class: st ? (st.wait ? 'is-wait' : st.miss ? 'is-miss' : 'is-ok') : 'is-none' }, icon(st ? (st.wait ? 'clock' : st.miss ? 'warn' : 'doneCircle') : 'info'), st ? (st.wait ? `${label} ${monthNo(d.month)}월분은 ${st.text}` : `${label} ${st.text}`) : `${label} 아직 못 받았어요`),
+          h('span', { class: st ? (st.wait ? 'is-wait' : st.miss ? 'is-miss' : 'is-ok') : 'is-none' }, icon(st ? (st.wait ? 'clock' : st.miss ? 'warn' : 'doneCircle') : 'info'), st ? (st.wait ? `${label} ${monthNo(monthOf(d))}월분은 ${st.text}` : `${label} ${st.text}`) : `${label} 아직 못 받았어요`),
         ),
       ),
     );
