@@ -126,15 +126,7 @@ it('거래처나 날짜로 다른 계산서를 부르면 열린 수정 카드의
   assert.equal(one.runs.get(only.id)!.amend!.values!.supply, 100);
 });
 
-it('"이거 취소할래, 안 고쳐"는 계산서를 취소하지 않고 열린 수정 카드를 버린다. 거래가 취소됐다고 하면 계산서를 고른 뒤 그 사유가 골라져 있다', async () => {
-  const drop = (b: Item) => /카드 (d\d+)\(수정세금계산서/.exec(nowText(b))![1]!;
-  for (const step of [() => amend({}), (b: Item) => amend({ invoice: drop(b) })]) {
-    const t = app();
-    await t.open();
-    const r = await t.say('이거 취소할래, 안 고쳐', step, () => did('카드를 닫았어요.'));
-    assert.ok(r.kind === 'agent');
-    assert.deepEqual(t.cards().filter((c) => c.status === 'draft'), []);
-  }
+it('거래가 취소됐다고 하면 계산서를 고른 뒤 그 사유가 골라져 있다', async () => {
   const t = app();
   await t.say('가람유통 거래가 취소됐어. 계산서 취소해줘', (b) => amend({ counterparty: /\[NAME_\d+\]/.exec(nowText(b).split('사용자: ')[1]!)![0] }));
   const [card] = t.cards();
@@ -330,13 +322,11 @@ it('여러 거래처의 발급 기록에서 어느 거래처인지 모르면 섞
   assert.equal(t.cards().length, 0);
 });
 
-it('열린 수정 카드가 있을 때 다시 취소해 달라고 하면 모델이 말로만 답해도 카드가 대화 끝에 다시 뜨고, "안 고쳐"는 카드를 닫는다', async () => {
+it('열린 수정 카드가 있을 때 다시 취소해 달라고 하면 모델이 말로만 답해도 카드가 대화 끝에 다시 뜬다', async () => {
   const t = app();
   const card = await t.open();
   const r = await t.say('가람유통 계산서 취소해 줘', () => did('카드가 이미 열려 있어요.'));
   assert.ok(r.kind === 'agent');
   assert.deepEqual(r.show.map((x) => [x.type, 'run' in x ? (x.run as { id: string }).id : 'runId' in x ? x.runId : null]), [['card', card.id]]);
   assert.equal(t.runs.get(card.id)!.amend!.view.stage, 'which');
-  await t.say('안 고쳐', () => did('네.'));
-  assert.equal(t.cards().filter((c) => c.status === 'draft').length, 0);
 });

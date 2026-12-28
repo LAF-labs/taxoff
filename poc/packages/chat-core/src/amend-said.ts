@@ -484,8 +484,5 @@ export function saysWhy(line: string): AmendWhat | undefined {
   return said.length === 1 ? said[0]![0] : undefined;
 }
 
-/** 고치려던 것을 그만두겠다는 말("안 고쳐", "수정 안 할래"). 말이 거기서 끝나야 한다("수정 안 해도 되니까 그냥 취소해 줘"는 아니다). 한 칸만 빼라는 말("금액은 안 고쳐도 돼")도 아니다. */
-export const dropsFix = (line: string): boolean => !/금액|공급가|부가세|합계|품목|날짜|작성일|번호|사유|\[AMT_|\d ?일/u.test(line) && /(?:(?:^|\s)안 ?(?:고쳐(?!져|졌|지)|고칠)|(?:수정|정정) ?안 ?(?:해|할)|(?:고치|수정하)지 ?(?:마|않을|말(?!고)))[가-힣 ]{0,4}[\s.!~]*$/u.test(line);
-
 /** 이미 끊은 계산서를 고치거나 취소해 달라고 시킨 말. 열린 카드가 있어도 계산서 고르기를 다시 연다. 방법을 묻는 말은 아니다. */
 export const asksFix = (line: string): boolean => /계산서.*(?:(?:취소|수정|정정) ?(?:해(?!도)|할래|할게|좀|부탁|시켜)|고쳐 ?(?:줘|주)|바꿔 ?(?:줘|주))/u.test(line) && !/[?？]|어떻게|방법/u.test(line) && !asksNew(line);

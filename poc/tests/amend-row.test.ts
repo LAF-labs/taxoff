@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { describe, it } from 'node:test';
-import { amendCardNew, amendCardSay, amendCardUpdate, amendDay, dropsFix, saysMany, saysWhy, type AmendSaid, type AmendSource } from '@sax/chat-core';
+import { amendCardNew, amendCardSay, amendCardUpdate, amendDay, saysMany, saysWhy, type AmendSaid, type AmendSource } from '@sax/chat-core';
 import { buildGateRequest, type GateRequest } from '@sax/engine/gate';
 import { pendingWork, resumePlan, RunResumeStore } from '../apps/desktop/src/run-resume.ts';
 import { dayOffset, type Counterparty, type RunView } from '../apps/desktop/src/shell-model.ts';
@@ -162,7 +162,6 @@ describe('말로 고치고 취소하기', () => {
       ['계산서 취소해줘', undefined], ['거래 취소해줘', undefined], ['거래가 취소된 건 아니고 두 번 발급했어', undefined], ['거래가 취소됐으면 어떻게 해?', undefined],
     ] as const) assert.equal(saysWhy(line), what, line);
     for (const [line, n] of [['5개 취소해줘', 5], ['다섯 개 취소해줘', 5], ['계산서 모두 취소해줘', 0], ['5월 계산서 취소해줘', undefined], ['계산서 한 장 취소해줘', undefined], ['5개월 전 계산서 취소해줘', undefined]] as const) assert.equal(saysMany(line), n, line);
-    for (const [line, drops] of [['이거 취소할래, 안 고쳐', true], ['수정 안 할래', true], ['고치지 마', true], ['고치지 말고 취소해줘', false], ['왜 안 고쳐져', false], ['고쳐줘', false]] as const) assert.equal(dropsFix(line), drops, line);
   });
 
   it('"12월 10일로 나갔던 계산서"는 계산서를 부른 날짜고 "10일로 바꿔 줘"는 작성일이다', () => {
@@ -176,9 +175,7 @@ describe('말로 고치고 취소하기', () => {
     for (const [line, n] of [['다섯 개 취소해 줘', 5], ['[NAME_1] 계산서 3장 취소해줘', 3], ['계산서 세 장 다 취소해줘', 3], ['2건 모두 취소해 줘', 2]] as const) assert.equal(saysMany(line), n, line);
   });
 
-  it('한 칸만 고치지 말라는 말이나 아니라고 한 사유로는 카드를 닫거나 사유를 고르지 않는다', () => {
-    for (const line of ['금액은 안 고쳐도 돼, 날짜만 5일로 바꿔줘', '품목은 수정 안 해도 되고 금액만 [AMT_1]으로', '안 고쳐도 되는 거야?', '수정 안 해도 되니까 그냥 취소해 줘', '안 고칠 건 빼고 취소해 줘']) assert.equal(dropsFix(line), false, line);
-    for (const line of ['안 고쳐', '수정 안 할래', '그냥 안 고칠래']) assert.equal(dropsFix(line), true, line);
+  it('아니라고 한 사유는 고르지 않는다', () => {
     for (const line of ['반품된 거 말고 금액만 고쳐줘', '중복 발급하지 말고 취소해줘']) assert.equal(saysWhy(line), undefined, line);
   });
 

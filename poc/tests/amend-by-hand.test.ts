@@ -27,6 +27,19 @@ describe('수정세금계산서: 발급 직전에 홈택스 목록을 다시 읽
     it(`${name} 발급하지 않는다`, async () => blocked(await realDryRun({ loggedIn: true, listed: [...listed], amend: { what: 'deal_cancelled' } }), code));
   }
 
+  it('앱이 아는 줄임 뒤에 홈택스에서 그 수정분을 한 번 더 줄였으면 0원까지 줄이지 않는다', async () => {
+    const less = byHand(-330_000);
+    const o = await realDryRun({
+      loggedIn: true, listed: [less, { ...byHand(-110_000, 2), amendOf: less.etan }],
+      amend: { what: 'amount_changed', values: { supply: 0, tax: 0 }, prior: (db) => {
+        const repo = new AmendRepo(db);
+        repo.open({ runId: 'r0', intentId: 'i0', originalApprovalNo: AMEND_ORIGINAL.etan, what: 'amount_changed', blockKey: null, issueDate: kstToday(), supply: -300_000, tax: -30_000, item: '유지보수', cpBizNo: '2148651233' });
+        repo.finish('r0', 'committed', less.etan);
+      } },
+    });
+    blocked(o, 'assert.original_mismatch');
+  });
+
   it('금액을 줄인 계산서는 공급가액 변동으로 0원까지 줄인다', async () => {
     const less = byHand(-330_000);
     const o = await realDryRun({

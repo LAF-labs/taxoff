@@ -28,7 +28,7 @@ import {
   type ToolCall,
 } from '@sax/model';
 import type { Egress } from '@sax/net';
-import { leftOverText, namesCard, saysOtherCard, PHONE_AMEND_TEXT, PHONE_NUMBER_TEXT, BACKGROUND_STOP, BACKGROUND_TEXT, BOARD_DEADLINES, CHAT_CALL_UNTIL_MS, TAB_SITE_LABEL, INBOX_LABEL, type InboxKind, RUN_STATE_TEXT, stuck, type StopWay, CERT_DOCS, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, isSoleProprietor, needsPersonalLogin, personalLoginText, counterpartiesNamed, partlyNamed, CP_CHOICES_MAX, counterpartyChoiceText, parseKrw, pickCounterparty, routeAck, saidAgain, saidShowDoc, saidBundle, saidTrend, hearAnswer, saidCounterparties, PICKED, refused, takenAsName, onlySwaps, unreadAmount, ownAmountWord, unsaidAmount, meansPastMoney, pricedGoods, type PricedGoods, saidTotal, amendAmountSaid, amountRole, amountToken, answersChange, asksOrder, asksNew, fillingOrder, fixesDay, fixesIssued, plainFix, correctsIssued, followsChange, leavesOutAmount, itemWithoutCount, summedItem, isDraftAmount, newInvoiceFor, picksInvoice, onlyAmount, otherCertSaid, vatSaid, newCardVatSaid, rememberedVat, asksForAmount, saidInvoiceDay, saidNew, saysChange, type AmendAmountSaid, type CardAmount, type OpenScreen, REMARK_SCOPES, type RemarkScope, CP_INFO_ABOUT, type CpInfoAbout, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, OPEN_SITES, type OpenSite, WEB_BANKS, type WebBank, CARD_KINDS, type CardKind, type CertCode, aheadDate, koDate, dayFromNumber, draftDate, saidOtherDay, saidWriteDate, shortDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed, changeAnswer, quantitySaid, saysTotal, saysUnitPrice, parseQuantity, countThenTotal, amendDay, asksFix, dropsFix } from '@sax/chat-core';
+import { leftOverText, namesCard, saysOtherCard, PHONE_AMEND_TEXT, PHONE_NUMBER_TEXT, BACKGROUND_STOP, BACKGROUND_TEXT, BOARD_DEADLINES, CHAT_CALL_UNTIL_MS, TAB_SITE_LABEL, INBOX_LABEL, type InboxKind, RUN_STATE_TEXT, stuck, type StopWay, CERT_DOCS, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, isSoleProprietor, needsPersonalLogin, personalLoginText, counterpartiesNamed, partlyNamed, CP_CHOICES_MAX, counterpartyChoiceText, parseKrw, pickCounterparty, routeAck, saidAgain, saidShowDoc, saidBundle, saidTrend, hearAnswer, saidCounterparties, PICKED, refused, takenAsName, onlySwaps, unreadAmount, ownAmountWord, unsaidAmount, meansPastMoney, pricedGoods, type PricedGoods, saidTotal, amendAmountSaid, amountRole, amountToken, answersChange, asksOrder, asksNew, fillingOrder, fixesDay, fixesIssued, plainFix, correctsIssued, followsChange, leavesOutAmount, itemWithoutCount, summedItem, isDraftAmount, newInvoiceFor, picksInvoice, onlyAmount, otherCertSaid, vatSaid, newCardVatSaid, rememberedVat, asksForAmount, saidInvoiceDay, saidNew, saysChange, type AmendAmountSaid, type CardAmount, type OpenScreen, REMARK_SCOPES, type RemarkScope, CP_INFO_ABOUT, type CpInfoAbout, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, OPEN_SITES, type OpenSite, WEB_BANKS, type WebBank, CARD_KINDS, type CardKind, type CertCode, aheadDate, koDate, dayFromNumber, draftDate, saidOtherDay, saidWriteDate, shortDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed, changeAnswer, quantitySaid, saysTotal, saysUnitPrice, parseQuantity, countThenTotal, amendDay, asksFix } from '@sax/chat-core';
 import { CHAT_SCOPE_IDLE_MS, ChatTokenMaps, TOKEN_RE, chatDayOf, detokenize, nextChatDayAt, type Redactor } from '@sax/redaction';
 import { ChatError, ChatScope, SCOPE_SPENT, chatSecretShaped, errorOf, thrownErrorOf, type ChatErrorCode } from './chat.ts';
 import { ledgerRecords, registerLedgerRecords } from './ledger-records.ts';
@@ -1184,8 +1184,6 @@ export class ChatAgent {
   /** 열린 카드가 없는데 모델이 어느 카드인지 묻거나 고쳐 달라는 말에 답한 금액을 받지 못했으면, 부른 거래처의 이미 끊은 계산서를 고치는 카드를 연다 */
   private fixNamed(s: Session, turn: Turn, r: AgentReply, callId: string | null): StepResult | null {
     const key = 'fix-named';
-    const dropped = turn.done.size ? null : this.droppedAmend(s, turn);
-    if (dropped) return this.callAmend(turn, { tool: 'draft_discard', draft: dropped }, callId);
     if (turn.frameRefs.size || turn.done.has(key)) return null;
     if (turn.amends.size && !turn.done.size && r.kind !== 'ask' && asksFix(turn.user)) {
       const ids = new Set(saidCounterparties(s.red, turn.user, ledgerRecords(this.db)).flat());
@@ -1204,14 +1202,6 @@ export class ChatAgent {
     const [id] = ids;
     if (ids.size !== 1 || s.denied.has(id!)) return null;
     return this.callAmend(turn, this.amendNamed(s, turn, id!, lost ? token : amountRole([turn.user], []).token), callId);
-  }
-
-  /** "안 고쳐"가 닫을 수정 카드. 열린 것이 하나이고 다른 거래처를 부르지 않았을 때다 */
-  private droppedAmend(s: Session, turn: Turn): string | null {
-    const [card, ...more] = turn.amends;
-    if (!card || more.length || !dropsFix(turn.user)) return null;
-    const said = saidCounterparties(s.red, turn.user, ledgerRecords(this.db)).flat();
-    return said.length && !said.includes(card[1]) ? null : card[0];
   }
 
   private callAmend(turn: Turn, call: Extract<DomainCall, { tool: 'invoice_amend' | 'draft_discard' }>, callId: string | null): StepResult {
@@ -1596,8 +1586,6 @@ export class ChatAgent {
         return d ? { tool: 'draft_discard', draft: d } : engineAnswer('no_such_draft');
       },
       invoice_amend: () => {
-        const dropped = this.droppedAmend(s, turn);
-        if (dropped) return { tool: 'draft_discard', draft: dropped };
         const ref = a.invoice === null || a.invoice === undefined ? null : String(a.invoice).trim();
         if (ref !== null && !/^[rd][1-9]\d{0,5}$/.test(ref)) throw new ChatError('chat.bad_response');
         const id = a.counterparty === null || a.counterparty === undefined ? null : cp(a.counterparty);

@@ -173,8 +173,8 @@ export function amendCardPlan(card: AmendCard): AmendPlan | null {
 
 const closed = (o: AmendSource): boolean => o.cancelled === true || o.replaced === true || amendCurrent(o).total <= 0;
 const reduced = (o: AmendSource): boolean => !!o.adjusted && (o.adjusted.supply !== 0 || o.adjusted.tax !== 0);
-/** 여러 장 고르기에 넣을 수 있는가. 금액을 이미 고친 것은 전부 취소로 낼 수 없어 한 장씩 한다 */
-const tickable = (o: AmendSource): boolean => !closed(o) && !reduced(o);
+/** 여러 장 고르기에 넣을 수 있는가. 금액을 이미 고친 것은 전부 취소로 낼 수 없고, 앞서 낸 수정이 확인되지 않은 것은 아직 다시 낼 수 없어 한 장씩 한다 */
+const tickable = (o: AmendSource): boolean => !closed(o) && !reduced(o) && !o.unconfirmed;
 const manyOk = (os: readonly AmendSource[]): boolean => new Set(os.map((o) => o.counterpartyId)).size === 1 && os.filter(tickable).length > 1;
 const sum = (ns: readonly number[]): number => ns.reduce((a, b) => a + b, 0);
 const line = (o: AmendSource) => ({ date: o.issueDate, item: o.item });
