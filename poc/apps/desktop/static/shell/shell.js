@@ -1038,8 +1038,10 @@ const historyBubble = (it) => {
   return el;
 };
 const threadTime = (el) => Number(el.dataset.stamp ?? el.dataset.at ?? Infinity);
+const isPastReply = (el) => el.matches('.sx-app[data-history]');
 function placeByTime(el, at) {
-  const next = [...chat.thread.children].find((x) => x !== el && threadTime(x) > at) ?? null;
+  const next = [...chat.thread.children].find((x) => x !== el && threadTime(x) > at && !isPastReply(x)) ?? null;
+  if (el.isConnected && el.nextElementSibling === next) return;
   next?.previousElementSibling?.classList.remove('is-joined-next');
   next?.classList.remove('is-joined-prev');
   el.dataset.at = String(at);
