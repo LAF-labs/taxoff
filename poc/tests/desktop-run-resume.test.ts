@@ -153,7 +153,7 @@ describe('앱이 꺼졌다 켜진 뒤 이어하기', () => {
   it('증명서는 세금계산서 안내에 섞지 않는다', async () => {
     const cert = at(make().createCertDraft('H-03', {}), 'issuing');
     const { items, approved, certs } = await reopened([cert]);
-    assert.deepEqual([items, approved, certs], [[], [], [{ from: cert.id, code: 'H-03', inputs: {} }]]);
+    assert.deepEqual([items, approved, certs], [[], [], [{ from: cert.id, madeAt: cert.madeAt, code: 'H-03', inputs: {} }]]);
   });
 
   it('받지 못한 증명서는 사흘까지 이어 받는다', async () => {

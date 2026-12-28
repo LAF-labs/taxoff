@@ -1314,6 +1314,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
         continue;
       }
       r.resumedFrom = c.from;
+      r.madeAt = c.madeAt;
       this.certMissing(r);
       this.emit('update', r);
       this.emit('restart', { from: c.from, to: r.id });
