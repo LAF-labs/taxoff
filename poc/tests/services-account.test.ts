@@ -580,6 +580,23 @@ describe('M4-5 계정: 구독(19,900원 한 플랜, 모의 PG)', () => {
     assert.ok(e.events.includes('account.deleted'));
   });
 
+  it('지우는 순간에 탈퇴를 취소하면 계정도 기기도 그대로다', async () => {
+    const s = await login(e, 'stay@example.com');
+    const { accountId } = await e.svc.session(`Bearer ${s}`);
+    const pc = await desktop(e, s);
+    await e.svc.requestAccountDelete(accountId);
+    e.clock.advance(7 * D);
+    const tx = e.db.tx.bind(e.db);
+    e.db.tx = async (fn) => {
+      e.db.tx = tx;
+      await e.svc.cancelAccountDelete(accountId);
+      return tx(fn);
+    };
+    await e.svc.sweep();
+    assert.equal((await e.svc.accountDeletion(accountId)).deleteAfter, null);
+    assert.ok(!e.stopped.includes(pc.d.id));
+  });
+
   it('웹훅 순서는 PG 이벤트 시각: 늦은·재전송 이벤트 무시, 결제 실패 뒤 같은 기간 재결제는 active, 해지는 끝 상태', async () => {
     const s = await login(e, 'order@example.com');
     const t0 = e.clock.now();

@@ -147,6 +147,8 @@ export interface Outcome {
   handoffs: string[];
   steps: string[];
   gate: boolean;
+  /** 띄운 승인 카드마다 같은 건 표시($dup.businessKey) */
+  dup: Array<string | null>;
   fx: HometaxFake;
   actions: string[];
   ladder?: LadderOutcome;
@@ -296,7 +298,7 @@ export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
     await rb.browser.close().catch(() => {});
     sc.afterRun?.(db);
     const found = events.find((e) => e.type === 'found');
-    return { end: events.find((e) => e.type === 'end') as Outcome['end'], ...(found ? { found } : {}), journal, eventTypes: events.map((e) => e.type), handoffs: events.flatMap((e) => (e.type === 'handoff' ? [`${e.phase}:${e.code ?? ''}`] : [])), steps, ...(lo ? { ladder: lo } : {}), gate: gm.some((m) => m.t === 'gate.request'), ...(amendDay ? { today: amendDay } : {}), fx, actions: fx.requests().map((r) => r.actionId ?? `perm:${r.screenId}`) };
+    return { end: events.find((e) => e.type === 'end') as Outcome['end'], ...(found ? { found } : {}), journal, eventTypes: events.map((e) => e.type), handoffs: events.flatMap((e) => (e.type === 'handoff' ? [`${e.phase}:${e.code ?? ''}`] : [])), steps, ...(lo ? { ladder: lo } : {}), gate: gm.some((m) => m.t === 'gate.request'), dup: gm.flatMap((m) => (m.t === 'gate.request' ? [m.req.fields.find((x) => x.fieldKey === '$dup.businessKey')?.value ?? null] : [])), ...(amendDay ? { today: amendDay } : {}), fx, actions: fx.requests().map((r) => r.actionId ?? `perm:${r.screenId}`) };
   } finally {
     db.close();
     await h.close();

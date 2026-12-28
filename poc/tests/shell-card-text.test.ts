@@ -174,7 +174,7 @@ describe('묶음 카드', () => {
     const opened: string[] = [];
     const card = V.batchCard([runs.get(drafts[0]!.id)!, runs.discardDraft(drafts[1]!.id), runs.get(drafts[2]!.id)!], { ...act, open: (id: string) => opened.push(id) }) as FakeEl;
     const rows = (n: FakeNode): FakeEl[] => (n instanceof FakeEl ? [...(n.attrs['data-batch-row'] ? [n] : []), ...n.children.flatMap(rows)] : []);
-    for (const row of rows(card)) row.on.click?.();
+    for (const row of rows(card)) row.on.click?.({});
     assert.deepEqual(opened, [drafts[0]!.id, drafts[2]!.id]);
   });
 });
