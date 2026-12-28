@@ -1,7 +1,7 @@
 import { sameDetail, sameInvoice, type RunView } from './shell-model.ts';
 import { QUEUED_NOTE, REPLACED_NOTE, REPLACING_NOTE, SAME_NOTE, type ShellRuns } from './shell-runs.ts';
 
-type QueueRuns = Pick<ShellRuns, 'get' | 'list' | 'activeRun' | 'anyActive' | 'replaceable' | 'say' | 'unsay' | 'markStarting' | 'stop' | 'on'>;
+type QueueRuns = Pick<ShellRuns, 'get' | 'list' | 'activeRun' | 'anyActive' | 'replaceable' | 'startable' | 'say' | 'unsay' | 'markStarting' | 'stop' | 'on'>;
 
 export interface PrepareQueue {
   prepareNow(id: string): Promise<unknown>;
@@ -37,7 +37,14 @@ export function prepareQueue(runs: QueueRuns, log: (name: string, data: Record<s
       runs.markStarting(id, false);
       return startNext();
     }
-    prepareNow(id).catch((e: Error) => log('main.prepare_next_failed', { code: e.message.slice(0, 60) }));
+    prepareNow(id).catch((e: Error) => {
+      if (e.message !== 'busy' || runs.get(id)?.status !== 'draft') return log('main.prepare_next_failed', { code: e.message.slice(0, 60) });
+      log('main.prepare_next_held', {});
+      nextUp.unshift(id);
+      runs.markStarting(id, true);
+      runs.say(id, QUEUED_NOTE);
+      whenFree();
+    });
   };
   const whenFree = (): void => {
     if ((!nextUp.length && !sameAs.size) || runs.anyActive() || preparing.size) return;
@@ -76,6 +83,7 @@ export function prepareQueue(runs: QueueRuns, log: (name: string, data: Record<s
     const active = runs.activeRun();
     const ahead = runs.list().filter((x) => x.id !== id && (x.id === active?.id || x.settling === true || preparing.has(x.id) || (x.status === 'draft' && nextUp.includes(x.id))));
     if (!ahead.length) return false;
+    runs.startable(id);
     const waits = (x: RunView) => x.status === 'draft' && nextUp.includes(x.id);
     if (ahead.some((x) => sameInvoice(x, d) && (sameDetail(x, d) || !(runs.replaceable(x.id) || waits(x))))) {
       log('main.prepare_same', {});

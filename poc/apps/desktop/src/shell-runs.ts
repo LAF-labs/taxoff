@@ -1219,7 +1219,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     return !r.result && !r.cert && !r.autoRetryOf && !r.certRetryOf && !r.replaced && !r.browserClosed && TRANSIENT_END.test(code ?? '');
   }
 
-  async prepare(id: string): Promise<RunView> {
+  startable(id: string): RunView {
     const r = this.mustDraft(id);
     if (!r.cert) this.dateToday(r);
     if (r.amend && !amendCardPlan(r.amend)?.ready) throw new Error('amend.not_ready');
@@ -1227,6 +1227,11 @@ export class ShellRuns extends EventEmitter implements Drafts {
       const error = invoiceDraftError(r);
       if (error) throw new Error(error);
     }
+    return r;
+  }
+
+  async prepare(id: string): Promise<RunView> {
+    const r = this.startable(id);
     if (this.anyActive()) throw new Error('busy');
     const noChrome = !!this.src.chromeReady && !this.src.chromeReady();
     if (noChrome || r.noChrome) {

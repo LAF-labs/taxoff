@@ -1898,8 +1898,13 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (!r || r.status !== 'draft' || (!r.cert && !String(r.item ?? '').trim())) return;
     setImmediate(() => {
       log.event('main.prepare_auto', {});
-      if (queueIfBusy(id)) return;
-      prepareNow(id).catch((e: Error) => log.event('main.prepare_auto_failed', { code: e.message.slice(0, 60) }));
+      const failed = (e: Error) => log.event('main.prepare_auto_failed', { code: e.message.slice(0, 60) });
+      try {
+        if (queueIfBusy(id)) return;
+      } catch (e) {
+        return failed(e as Error);
+      }
+      prepareNow(id).catch(failed);
     });
   };
   const prepareOnce = async (id: string) => {
