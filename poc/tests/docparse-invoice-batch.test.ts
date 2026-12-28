@@ -282,12 +282,12 @@ describe('여러 건 발급 표 읽기(ADR-059)', () => {
     const total = parseInvoiceText('NO  거래처  품목  공급가액\n1  가람  컵  30,000\n2  나래  컵  10,000', { today: TODAY, looseAmount: 'total' });
     assert.deepEqual(total.rows.map((r) => [r.name, r.supply]), [['가람', 30_000], ['나래', 10_000]], '모르는 머리글이 있어도 공급가액은 공급가액이다');
     const lost = parseInvoiceText('거래처 작성일 품목 수량 공급가액\n가람 11/3 컵 2 20,000\n나래 병 20,000', { today: TODAY }).rows[1]!;
-    assert.deepEqual([lost.supply, lost.date, lost.issues], [null, null, ['amount_missing', 'date_invalid']], '못 맞춘 줄의 날짜를 오늘로 두지 않는다');
+    assert.deepEqual([lost.supply, lost.date, lost.issues], [null, null, ['amount_missing', 'date_invalid', 'item_missing']], '못 맞춘 줄의 날짜를 오늘로 두지 않는다');
     assert.deepEqual(read('가람 30,000 3,000 33,000\n나래 10,000 1,000 11,000\n다온 20,000 22,000'), gap, '머리글이 없어도');
   });
 
-  it('머리글이 없거나 칸이 빈 표에서 품목인지 금액인지 모를 칸은 물음표로 두고 묻는다', () => {
-    const read = (s: string) => parseInvoiceText(s, { today: TODAY }).rows.map((r) => `${r.name}/${r.lines[0]?.item ?? ''} ${r.date?.slice(5)} ${r.supply}+${r.vat}`).join(' | ');
+  it('머리글이 없거나 칸이 빈 표에서 품목인지 금액인지 모를 칸은 비워 두고 묻는다', () => {
+    const read = (s: string) => parseInvoiceText(s, { today: TODAY }).rows.map((r) => `${r.name}/${r.issues.includes('item_missing') ? '?' : ''}${r.lines[0]?.item ?? ''} ${r.date?.slice(5)} ${r.supply}+${r.vat}`).join(' | ');
     assert.equal(read('가온\t6204\t50,000\n나래\t자재 납품\t70,000'), '가온/6204 11-24 50000+5000 | 나래/자재 납품 11-24 70000+7000');
     assert.equal(read('가온\t6204\t610\t61\t671'), '가온/ 11-24 610+61');
     assert.equal(read('가온\t\t10,000\n나래\t컵\t20,000\n다온\t\t30,000'), '가온/ 11-24 10000+1000 | 나래/? 11-24 20000+2000 | 다온/ 11-24 30000+3000');

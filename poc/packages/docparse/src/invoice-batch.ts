@@ -76,7 +76,7 @@ export interface InvoiceLine {
 export type InvoiceIssue =
   | 'party_missing' | 'party_filled_down' | 'bizno_invalid' | 'bizno_not_business'
   | 'amount_missing' | 'amount_zero' | 'amount_negative' | 'amount_mismatch' | 'vat_unusual'
-  | 'date_invalid' | 'date_future' | 'duplicate_in_file';
+  | 'item_missing' | 'date_invalid' | 'date_future' | 'duplicate_in_file';
 
 export interface InvoiceDraftRow {
   /** 파일에서 본 줄 번호(1부터). 사장님에게 "37번째 줄"로 말할 수 있다. */
@@ -562,7 +562,10 @@ export function parseInvoiceBatch(out: SheetOutput, opts: InvoiceBatchOptions): 
     }
 
     if (!lines.length) {
-      const item = text(at('item')) ?? (unclearItem(raw) ? UNREAD : null);
+      const said = text(at('item'));
+      const unclear = said === UNREAD || (said === null && unclearItem(raw));
+      const item = unclear ? null : said;
+      if (unclear) issues.push('item_missing');
       if (item !== null || mainQty !== null || mainUnit !== null) lines.push({ item, spec: text(at('spec'), 60), qty: mainQty, unitPrice: mainUnit, supply, vat, memo: null });
     }
 

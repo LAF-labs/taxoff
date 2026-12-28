@@ -47,7 +47,7 @@ export function bulkRows(p: InvoiceBatchParse, source: 'file' | 'text', ask: boo
     name: r.name ?? '',
     bizNo: r.bizNo,
     date: r.date,
-    item: r.lines[0]?.item ?? r.memo ?? '',
+    item: r.lines[0]?.item ?? (r.issues.includes('item_missing') ? '' : (r.memo ?? '')),
     supply: r.supply,
     vat: r.vat,
     taxable: r.taxType === 'taxable',

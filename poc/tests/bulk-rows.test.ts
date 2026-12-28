@@ -159,8 +159,10 @@ describe('여러 건 발급 경계값(ADR-059, ADR-063)', () => {
 
   it('모르는 품목은 거래처의 품목으로 채우지 않고 묻는다', () => {
     const cps = [{ id: 'cp1', name: '가온', bizNo: BUYER, item: '용역' }];
-    const read = (text: string) => makeBatch((readBulkText(text, TODAY) as { rows: BulkRow[] }).rows, cps, TODAY, 'b1').rows.map((r) => [r.item, r.issues]);
-    assert.deepEqual(read('가온\t\t10,000\n가온\t컵\t20,000\n가온\t\t30,000'), [['?', ['item_missing']], ['용역', []], ['용역', []]]);
+    const batch = makeBatch((readBulkText('가온\t\t10,000\n가온\t컵\t20,000\n가온\t\t30,000', TODAY) as { rows: BulkRow[] }).rows, cps, TODAY, 'b1');
+    assert.deepEqual(batch.rows.map((r) => [r.item, r.issues, r.on]), [['', ['item_missing'], false], ['용역', [], true], ['용역', [], true]]);
+    editRow(batch, batch.rows[0]!, 'item', '컵', cps);
+    assert.deepEqual([batch.rows[0]!.item, batch.rows[0]!.issues, batch.rows[0]!.on], ['컵', [], true]);
   });
 
   it('붙여 넣은 표도 금액 칸이 둘이면 묻고, 고른 칸으로 다시 읽는다', () => {

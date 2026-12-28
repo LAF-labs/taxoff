@@ -30,11 +30,12 @@ export const SOFT = new Set(['duplicate_in_file', 'party_filled_down', 'amount_m
 /** 그 칸을 고치면 파일에서 온 이유가 풀린다 */
 const CLEARS = {
   name: ['party_missing', 'party_filled_down'],
+  item: ['item_missing'],
   supply: ['amount_mismatch'],
   vat: ['amount_mismatch'],
 };
 const ORDER = Object.keys(REASON);
-const FILE_KEEP = new Set(['bizno_invalid', 'bizno_not_business', 'duplicate_in_file', 'party_filled_down', 'amount_mismatch']);
+const FILE_KEEP = new Set(['bizno_invalid', 'bizno_not_business', 'duplicate_in_file', 'party_filled_down', 'amount_mismatch', 'item_missing']);
 
 /** 화면은 패키지를 불러오지 못해 chat-core의 이름과 부가세 규칙(names.ts partiesNamed, fill.ts splitOf)을 옮겨 적는다. bulk-rows 시험이 둘을 대조한다. */
 const LEGAL_FORMS = /주식회사|유한책임회사|유한회사|합자회사|합명회사|영농조합법인|농업회사법인|영어조합법인|어업회사법인|사회적협동조합|협동조합|사회복지법인|의료법인|사단법인|재단법인|\((?:주|유|합|사|재)\)/gu;
@@ -76,7 +77,7 @@ export function rowIssues(row, cps, today, status = {}) {
   } else if (party.issue && !(party.issue === 'bizno_missing' && (out.has('bizno_invalid') || out.has('bizno_not_business')))) out.add(party.issue);
   if (party.bizNo && party.bizNo in status) out.add(STATUS_ISSUE[status[party.bizNo]]);
   if (row.itemOfCp && row.itemOfCp !== row.cpId) row.item = '';
-  if (!String(row.item ?? '').trim()) {
+  if (!String(row.item ?? '').trim() && !out.has('item_missing')) {
     row.item = cps.find((c) => c.id === row.cpId)?.item ?? '';
     row.itemOfCp = row.item ? row.cpId : null;
   }
