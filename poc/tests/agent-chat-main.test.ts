@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
-import { CHAT_ADVICE_TEXT, type DomainCall, type ShownReply, type StepParams, type StepResult, type ToolOutput } from '@sax/engine';
+import { CHAT_ADVICE_TEXT, type DomainCall, type LeftOut, type ShownReply, type StepParams, type StepResult, type ToolOutput } from '@sax/engine';
 import { finalOf, fixJosa, SLOT_FIELDS, type AmendSource } from '@sax/chat-core';
 import { CHAT_SCOPE_IDLE_MS, nextChatDayAt } from '@sax/redaction';
 import {
@@ -126,7 +126,8 @@ let payable: ReceivableRow[] | null;
 let cash: CashFlowValues | null;
 let cashMonths: string[];
 let issued: IssuedRow[];
-let invoiceMonths: string[];
+let invoiceAsks: Array<[string, number]>;
+let without: LeftOut | null;
 let local: unknown[][];
 let promised: ReceivableRow[] | null;
 let settingResult: SettingResult | void;
@@ -155,11 +156,13 @@ function chat(): AgentChat {
     profileId: () => profile,
     drafts: guarded(drafts, DRAFT_KEYS, strays),
     issued: () => issued,
-    invoices: async (kind, month) => {
-      invoiceMonths.push(month);
-      const rows = kind === 'sale' ? issued.filter((x) => x.date.startsWith(`${month}-`)) : [];
+    invoices: async (kind, month, months) => {
+      invoiceAsks.push([month, months]);
+      const at = (ym: string) => Number(ym.slice(0, 4)) * 12 + Number(ym.slice(5, 7));
+      const end = Math.ceil(at(month) / months) * months;
+      const rows = kind === 'sale' ? issued.filter((x) => at(x.date) > end - months && at(x.date) <= end && !without?.months.includes(x.date.slice(0, 7))) : [];
       const line = { amount: rows.reduce((t, x) => t + (x.total ?? 0), 0), partial: false };
-      return { line, rows, ...(bookTotal !== null && kind === 'sale' ? { book: { total: { amount: bookTotal, partial: false }, parts: [{ name: '세금계산서', line }] } } : {}) };
+      return { line, rows, without, ...(bookTotal !== null && kind === 'sale' ? { book: { total: { amount: bookTotal, partial: false }, parts: [{ name: '세금계산서', line }] } } : {}) };
     },
     receivables: async () => receivable,
     payables: async () => payable,
@@ -208,7 +211,8 @@ beforeEach(() => {
   phases = [];
   strays = [];
   issued = ISSUED;
-  invoiceMonths = [];
+  invoiceAsks = [];
+  without = null;
   clock = 1_000_000;
   profile = 'pf-1';
   receivable = null;
@@ -397,11 +401,11 @@ describe('AgentChat 11턴', () => {
 });
 
 describe('AgentChat 기간·거래처 매출과 앱 밖 발급', () => {
-  it('한 거래처의 한 해 매출은 그해 달을 다 읽어 그 거래처 세금계산서만 싣고, 장부 전체 합계 칸은 채우지 않는다', async () => {
+  it('한 거래처의 한 해 매출은 그해를 한 번에 읽어 그 거래처 세금계산서만 싣고, 장부 전체 합계 칸은 채우지 않는다', async () => {
     const a = chat();
     let ref = '';
     const t = agent(await say(a, 'A상사 올해 매출 얼마야', () => tools({ tool: 'sales_summary', monthOffset: 0, period: 'year', counterpartyId: 'cpA', compareTo: null }), (p) => ((ref = outputs(p)[0]!.ref!), reply({ text: `{${ref}.count}건 {${ref}.sum.total}이에요.`, show: [ref] }))));
-    assert.deepEqual(invoiceMonths, Array.from({ length: 11 }, (_, i) => `2026-${String(i + 1).padStart(2, '0')}`));
+    assert.deepEqual(invoiceAsks, [['2026-11', 12]]);
     assert.equal(t.text, '2건 3,300,000원이에요.');
     assert.deepEqual(t.show.map((x) => x.type === 'table' && x.title), ['A상사 2026년 매출 2건, 공급가 3,000,000원, 합계 3,300,000원']);
     const whole = agent(await say(a, '전체 합계는?', () => reply({ text: `{${ref}.book.total}이에요.` })));
@@ -427,10 +431,27 @@ describe('AgentChat 기간·거래처 매출과 앱 밖 발급', () => {
     assert.deepEqual(local, [['report', '2026-11', 1], ['report', '2026-10', 1], ['report', '2026-11', 3], ['report', '2026-11', 12]]);
   });
 
-  it('이번 분기는 그 분기에서 오늘까지의 달만 읽는다', async () => {
+  it('받지 못한 달을 뺀 합계는 말할 때마다 뺀 달을 같이 말하고, 다른 금액과 견주거나 더하지 않는다', async () => {
     const a = chat();
-    agent(await say(a, '이번 분기 매출', () => tools({ tool: 'sales_summary', monthOffset: 0, period: 'quarter', counterpartyId: null, compareTo: null }), () => reply({})));
-    assert.deepEqual(invoiceMonths, ['2026-10', '2026-11']);
+    bookTotal = 1_430_000;
+    without = { months: ['2026-10'], name: '10월' };
+    let ref = '';
+    const t = agent(await say(a, '올해 매출 200만원 넘었나', () => tools({ tool: 'sales_summary', monthOffset: 0, period: 'year', counterpartyId: null, compareTo: 2_000_000 }), (p) => {
+      assert.equal(outputs(p)[0]!.status, 'partial');
+      ref = outputs(p)[0]!.ref!;
+      return reply({ text: `{${ref}.book.total}이에요. {${ref}.book.compare}.`, show: [ref] });
+    }));
+    assert.equal(t.text, '1,430,000원(10월\u00a0빼고)이에요. 비교할 10월 자료가 없어요.');
+    assert.deepEqual(t.show.map((x) => x.type === 'table' && x.title), ['2026년 매출(10월\u00a0빼고) 1,430,000원']);
+    const sum = agent(await say(a, '두 배면 얼마야', () => reply({ text: `{${ref}.book.total+${ref}.book.total}이에요.` })));
+    assert.equal(sum.text, AGENT_SLOT_MISSING_TEXT);
+
+    without = { months: [], name: '카드' };
+    const one = agent(await say(a, 'A상사 올해 매출', () => tools({ tool: 'sales_summary', monthOffset: 0, period: 'year', counterpartyId: 'cpA', compareTo: null }), (p) => {
+      assert.equal(outputs(p)[0]!.status, 'ok', '거래처 하나의 줄은 세금계산서뿐이라 카드를 못 받은 것과 상관없다');
+      return reply({ text: `{${outputs(p)[0]!.ref}.sum.total}이에요.` });
+    }));
+    assert.equal(one.text, '3,300,000원이에요.');
   });
 
   it('홈택스에서 직접 낸 계산서도 앱에서 낸 것처럼 수정 카드를 띄운다. 승인번호가 없는 종이 계산서는 issued_outside로 알린다', async () => {
