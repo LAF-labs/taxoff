@@ -21,13 +21,16 @@ function delimiter(text: string): ',' | '\t' {
   return (first.match(/\t/g)?.length ?? 0) > (first.match(/,/g)?.length ?? 0) ? '\t' : ',';
 }
 
-const TAB_QUOTED = /"(?:(?= *(?:[^\s"]|""))(?:[^"\t]|"")*)?"(?=[\t\r\n]|$)/y;
+const QUOTE_ALONE = /" *(?=[\t\r\n]|$)/y;
+const tabsIn = (s: string) => s.split('\t').length - 1;
+
+function quotedCell(text: string, at: number): string | null {
+  let end = text.indexOf('"', at + 1);
+  while (end >= 0 && text[end + 1] === '"') end = text.indexOf('"', end + 2);
+  return end >= 0 && (end + 1 === text.length || '\t\r\n'.includes(text[end + 1]!)) ? text.slice(at + 1, end) : null;
+}
 
 export function parseCsvText(text: string, d: ',' | '\t' = delimiter(text)): { rows: Cell[][]; truncated: boolean; formulaLike: number } {
-  const opensQuote = (at: number) => {
-    TAB_QUOTED.lastIndex = at;
-    return d === ',' || TAB_QUOTED.test(text);
-  };
   const rows: Cell[][] = [];
   let row: Cell[] = [];
   let field = '';
@@ -36,6 +39,16 @@ export function parseCsvText(text: string, d: ',' | '\t' = delimiter(text)): { r
   let truncated = false;
   let cells = 0;
   let formulaLike = 0;
+  let width = 0;
+  const isDitto = (at: number) => {
+    QUOTE_ALONE.lastIndex = at;
+    if (d === ',' || !QUOTE_ALONE.test(text)) return false;
+    const cell = quotedCell(text, at);
+    if (cell === null) return true;
+    if (cell.trim() !== '') return cell.includes('\t') && cell !== cell.trimEnd();
+    const lines = cell.split('\n');
+    return lines.length === 1 || (row.length + 1 + tabsIn(lines[0]!) === width && (text[at + cell.length + 2] === '\t' || tabsIn(lines.at(-1)!) + 1 === width));
+  };
   const pushField = () => {
     if (row.length < SHEET_LIMITS.maxCols) {
       let v = wasQuoted ? field : field.trim();
@@ -52,6 +65,7 @@ export function parseCsvText(text: string, d: ',' | '\t' = delimiter(text)): { r
   };
   const pushRow = () => {
     pushField();
+    width = Math.max(width, row.length);
     if (rows.length < SHEET_LIMITS.maxRows) rows.push(trimRow(row));
     else truncated = true;
     row = [];
@@ -66,7 +80,7 @@ export function parseCsvText(text: string, d: ',' | '\t' = delimiter(text)): { r
         } else quoted = false;
       } else field += ch;
       if (field.length > SHEET_LIMITS.maxCellChars * 4) throw new SandboxError('sheet_too_large');
-    } else if (ch === '"' && field.trim() === '' && opensQuote(i)) {
+    } else if (ch === '"' && field.trim() === '' && !isDitto(i)) {
       quoted = true;
       wasQuoted = true;
       field = '';

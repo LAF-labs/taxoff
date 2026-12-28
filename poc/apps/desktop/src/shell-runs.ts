@@ -1279,9 +1279,9 @@ export class ShellRuns extends EventEmitter implements Drafts {
   }
 
   redraft(id: string): RunView {
-    // 같은 카드의 [다시 준비]를 또 눌러도 새 카드를 쌓지 않는다. 이어서 만든 마지막 카드가 아직 시작 전이거나 도는 중이거나 이미 발급했으면 그 카드를 돌려준다.
+    // 같은 카드의 [다시 준비]를 또 눌러도 새 카드를 쌓지 않는다. 이어서 만든 마지막 카드가 아직 시작 전이거나 도는 중이거나 발급했거나 발급했을 수 있으면 그 카드를 돌려준다.
     const next = this.latest(id);
-    if (next && (next.status === 'draft' || this.isActive(next.id) || (!next.cert && (next.status === 'done' || next.inDoubt)))) return next;
+    if (next && (next.status === 'draft' || this.isActive(next.id) || (!next.cert && (next.status === 'done' || (next.status === 'attention' && !next.redo))))) return next;
     const r = this.runs.get(id);
     if (r?.certEnd && !(r.certEnd.kind === 'missing' && r.certEnd.again)) throw new Error('not_redoable');
     if (r?.cert && (r.status === 'done' || ((r.status === 'attention' || r.status === 'stopped') && !r.inDoubt))) return this.markRestarted(r, this.createCertDraft(r.cert.code, r.cert.inputs));

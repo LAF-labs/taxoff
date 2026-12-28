@@ -192,7 +192,7 @@ export interface ReportResult {
   hometaxAt: string | null;
   notes: ReportNote[];
   arrivals: ReportArrival[];
-  /** 홈택스 세금계산서를 다 받은 가장 앞 달(YYYY-MM). 받은 적이 없으면 null. 화면은 이 달 앞이 드는 기간으로 넘기지 않는다 */
+  /** 홈택스 자료를 받은 가장 앞 달(YYYY-MM). 받은 적이 없으면 null. 화면은 이 달 앞으로 넘기지 않는다 */
   since: string | null;
 }
 
@@ -252,8 +252,6 @@ const totalOf = (lines: Line[], strict: Line[]): Line => {
   return { amount, partial: strict.some((l) => l.amount === null || l.partial) };
 };
 
-const holed = (ms: CashFlowMonth[], side: 'sales' | 'purchase', total: Line): Line => (ms.some((m) => m.holes[side]) ? { amount: null, partial: false } : total);
-
 function monthLines(ms: CashFlowMonth[], exempt: boolean): { sales: ReportSales; purchase: ReportPurchase; bank: ReportBank } {
   const a = ms.map((m) => m.accrual);
   const sInv = invoiceLine(a.map((x) => ({ v: x.salesInvoices, known: x.invoicesKnown.sale })));
@@ -269,8 +267,8 @@ function monthLines(ms: CashFlowMonth[], exempt: boolean): { sales: ReportSales;
   const cout = ms.reduce((s, m) => s + m.cash.out.total, 0);
   return {
     // 면세사업자의 전자계산서는 아직 홈택스에서 받지 않는다. 받기 전에는 매출 합계를 다 안 것으로 두지 않는다
-    sales: { invoices: sInv, cashReceipts: sCr, cardSales: sCard, cashSales: sCash, total: holed(ms, 'sales', totalOf([sInv, sCr, sCard, sCash], [sInv, sCr, sCard, ...(exempt ? [{ amount: null, partial: true }] : [])])) },
-    purchase: { invoices: pInv, card: pCard, cashReceipts: pCr, receipts: pRec, payroll: pPay, total: holed(ms, 'purchase', totalOf([pInv, pCard, pCr, pRec, pPay], [pInv, pCard, pCr])) },
+    sales: { invoices: sInv, cashReceipts: sCr, cardSales: sCard, cashSales: sCash, total: totalOf([sInv, sCr, sCard, sCash], [sInv, sCr, sCard, ...(exempt ? [{ amount: null, partial: true }] : [])]) },
+    purchase: { invoices: pInv, card: pCard, cashReceipts: pCr, receipts: pRec, payroll: pPay, total: totalOf([pInv, pCard, pCr, pRec, pPay], [pInv, pCard, pCr]) },
     bank: { in: cin, out: cout, net: cin - cout, ownOut: ms.reduce((s, m) => s + m.cash.ownOut, 0), complete: ms.every((m) => m.complete), hasAccounts: ms.some((m) => m.hasAccounts) },
   };
 }
@@ -716,7 +714,7 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
     notes,
     hometaxAt: input.hometaxLastAt,
     arrivals: arrivalsOf(input, now, totals),
-    since: (input.hometax ?? []).filter((r) => r.kind === 'sale_invoice' || r.kind === 'purchase_invoice').map((r) => (r.from.endsWith('-01') ? r.from.slice(0, 7) : shiftMonth(r.from.slice(0, 7), 1))).sort()[0] ?? null,
+    since: [...(input.hometax ?? []), ...input.cardRanges].map((r) => r.from).sort()[0]?.slice(0, 7) ?? null,
   };
 }
 

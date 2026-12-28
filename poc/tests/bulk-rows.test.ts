@@ -107,6 +107,9 @@ describe('여러 건 발급 경계값(ADR-059, ADR-063)', () => {
       editRow(b, b.rows[0], 'name', name, cps);
       assert.deepEqual(issuePayload(b).map((r: { name: string; bizNo: string; cpId: string }) => [r.name, r.bizNo, r.cpId]), [[name, bizNo, cpId]]);
     }
+    const b = makeBatch([{ key: 'r1', line: 2, name: '새거래처', bizNo: BUYER, date: TODAY, item: '용역', supply: 1000, vat: 100, taxable: true, fileIssues: [] }], cps.slice(1), TODAY, 'b1');
+    for (const name of ['거래처2', '새거래처']) editRow(b, b.rows[0], 'name', name, cps.slice(1));
+    assert.deepEqual([b.rows[0].bizNo, b.rows[0].issues], [BUYER, []], '잘못 고쳤다가 되돌리면 파일의 번호로 돌아온다');
   });
 
   it('목록 화면: 10건까지 체크된 줄은 main이 건별 길로 받는다(지난날, 영세율, 부가세 10% 아님은 뺀 채 시작)', () => {

@@ -669,24 +669,6 @@ describe('월 리포트(ADR-068, 순수 함수)', () => {
     assert.deepEqual(sales('2026-12-28', '2026-12-26', received), [{ amount: 5_500_000, partial: true }, 6_600_000, false]);
     assert.deepEqual(sales('2026-12-28', '2026-12-27', [...received, receipt('2026-12-27', 110_000)]), [{ amount: 5_610_000, partial: false }, 6_710_000, true]);
   });
-
-  it('받지 못한 달이 든 기간은 합계를 말하지 않고, 달 끝만 아직 받지 않았으면 받은 만큼 말한다', () => {
-    const daily = ['sale_invoice', 'purchase_invoice', 'cash_receipt_in', 'cash_receipt_out'] as const;
-    const all = (from: string, to: string) => daily.map((kind) => ({ kind, from, to }));
-    const saleOnly = (...ranges: Array<[string, string]>) => [...all('2026-01-01', '2026-12-27').slice(1), ...ranges.map(([from, to]) => ({ kind: 'sale_invoice' as const, from, to }))];
-    const invoices = [inv('a', { writtenOn: '2026-05-10', total: 3_300_000 }), inv('b', { writtenOn: '2026-12-10', total: 1_100_000 })];
-    const sales = (hometax: ReturnType<typeof all>, month: string, months: 1 | 3 | 6 | 12, today = '2026-12-28') => analyzeReport({ ...base({ today, invoices, hometax }), hometaxLastAt: '2026-12-28T01:00:00Z' }, month, months).sales.total.amount;
-    assert.equal(sales(all('2026-01-01', '2026-12-27'), '2026-12', 12), 4_400_000);
-    assert.equal(sales(all('2026-01-01', '2026-12-27'), '2026-12', 12, '2027-01-02'), 4_400_000, '해가 바뀌고 아직 다시 받지 않았다');
-    assert.equal(sales(all('2026-01-06', '2026-12-27'), '2026-12', 12), null, '첫 달을 달 가운데부터 받았다');
-    assert.equal(sales(all('2026-01-06', '2026-12-27'), '2026-12', 6), 1_100_000);
-    assert.equal(sales(all('2026-01-01', '2026-12-27'), '2025-12', 12), null, '처음 받기 전의 해');
-    const middle = saleOnly(['2026-01-01', '2026-03-31'], ['2026-07-01', '2026-12-27']);
-    assert.deepEqual(([[1, '2026-05'], [3, '2026-06'], [6, '2026-06'], [12, '2026-12'], [6, '2026-12']] as const).map(([n, m]) => sales(middle, m, n)), [null, null, null, null, 1_100_000], '가운데 구간을 못 받았다');
-    assert.equal(sales(saleOnly(['2026-01-01', '2026-09-30']), '2026-12', 1), null, '마지막 구간을 못 받았다');
-    assert.equal(sales(saleOnly(), '2026-12', 1), null, '매출 세금계산서를 한 번도 못 받았다');
-    assert.equal(sales(saleOnly(['2026-01-01', '2026-12-26']), '2026-12', 1), 1_100_000, '어제분만 못 받았다');
-  });
 });
 
 describe('BankHost 대화 포트(낼 돈·돈 흐름 요약)', () => {

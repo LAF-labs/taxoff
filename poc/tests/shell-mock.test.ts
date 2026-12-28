@@ -323,6 +323,16 @@ describe('셸 목업', () => {
     await runs.prepare(last.id);
     host.emit('run', { runId: last.id, type: 'end', status: 'success', approvalNo: '20261101-41000012-00000125' });
     assert.deepEqual([runs.get(last.id)!.status, runs.redraft(a.run.id).id, runs.redraft(d.id).id], ['done', last.id, last.id], '이미 발급한 건을 앞 카드에서 또 만들지 않는다');
+    const c = interpret('C테크에 40만원 세금계산서', null, 'business', runs);
+    assert.ok(c.kind === 'draft');
+    await runs.prepare(c.run.id);
+    host.emit('run', { runId: c.run.id, type: 'end', status: 'stopped', code: 'gate.expired' });
+    const sent = runs.redraft(c.run.id);
+    await runs.prepare(sent.id);
+    host.emit('gate', gateFor(sent.id, {}));
+    runs.approved(sent.id);
+    host.emit('run', { runId: sent.id, type: 'end', status: 'failed', code: 'step.timeout' });
+    assert.deepEqual([runs.get(sent.id)!.redo, runs.redraft(c.run.id).id], [false, sent.id], '승인한 뒤 실패해 발급됐을 수 있는 건도 앞 카드에서 또 만들지 않는다');
     await runs.prepare(b.run.id);
     host.emit('run', { runId: b.run.id, type: 'end', status: 'stopped', code: 'run.stopped' });
     assert.ok(!runs.get(b.run.id)!.redo);

@@ -41,9 +41,9 @@ const FILE_KEEP = new Set(['bizno_invalid', 'bizno_not_business', 'duplicate_in_
 const compact = (s) => String(s ?? '').replace(/\s+/g, '').replace(/\(주\)|㈜|주식회사/g, '').toLowerCase();
 export const vatOf = (supply) => (supply == null ? null : Math.floor(supply / 10));
 
-/** 거래처 목록과 맞춘다: 파일 번호 → 같은 이름 한 곳 → 여럿이면 확인 */
+/** 거래처 목록과 맞춘다: 파일 번호(이름을 다른 거래처로 고치지 않았으면) → 같은 이름 한 곳 → 여럿이면 확인 */
 export function matchParty(row, cps) {
-  if (row.fileBizNo) return { bizNo: row.fileBizNo, cpId: cps.find((c) => c.bizNo === row.fileBizNo)?.id ?? null, issue: null };
+  if (row.fileBizNo && !row.renamed) return { bizNo: row.fileBizNo, cpId: cps.find((c) => c.bizNo === row.fileBizNo)?.id ?? null, issue: null };
   const key = compact(row.name);
   if (!key) return { bizNo: null, cpId: null, issue: 'party_missing' };
   const hits = cps.filter((c) => compact(c.name) === key);
@@ -86,7 +86,7 @@ export const totalOf = (r) => (r.supply == null ? null : r.supply + (r.vat ?? 0)
 /** main이 읽은 행(BulkRow) → 화면 행. 확인할 건은 체크가 꺼진 채 맨 위로 모은다(결정 4). */
 export function makeBatch(rows, cps, today, id = `bulk-${Date.now()}`, status = {}) {
   const list = rows.map((r) => {
-    const row = { key: r.key, line: r.line, name: r.name, fileBizNo: r.bizNo, bizNo: r.bizNo, cpId: null, date: r.date, item: r.item, supply: r.supply, vat: r.vat, taxable: r.taxable, fileIssues: [...r.fileIssues], vatTouched: false, itemOfCp: null, issues: [], on: true, flagged: false };
+    const row = { key: r.key, line: r.line, name: r.name, fileName: r.name, fileBizNo: r.bizNo, bizNo: r.bizNo, cpId: null, date: r.date, item: r.item, supply: r.supply, vat: r.vat, taxable: r.taxable, fileIssues: [...r.fileIssues], vatTouched: false, itemOfCp: null, issues: [], on: true, flagged: false };
     row.issues = rowIssues(row, cps, today, status);
     row.on = row.issues.length === 0;
     row.flagged = !row.on;
@@ -101,7 +101,7 @@ export function editRow(batch, row, field, value, cps) {
   for (const c of CLEARS[field] ?? []) row.fileIssues = row.fileIssues.filter((x) => x !== c);
   if (field === 'name') {
     row.name = String(value).trim();
-    if (matchParty({ name: row.name }, cps).bizNo) row.fileBizNo = null;
+    row.renamed = compact(row.name) !== compact(row.fileName) && !!matchParty({ name: row.name }, cps).bizNo;
   } else if (field === 'item') {
     row.item = String(value).trim();
     row.itemOfCp = null;

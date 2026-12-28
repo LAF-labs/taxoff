@@ -175,6 +175,9 @@ describe('M1-5 엔티티 확장(D06 §4)', () => {
     assert.doesNotMatch(r, /330|55만|12,000/, r);
     assert.match(r, /사업장 \[ADDR_1\]/, r);
     assert.match(r, /\[ADDR_2\]/, r);
+    const mask = (text: string) => apply(text, { runId: 'r' }, { frame: 'none' }).redacted;
+    assert.equal(mask('별도로 12/5, 월합계로 3월 5일'), '별도로 12/5, 월합계로 3월 5일', '날짜도 주소가 아니다');
+    assert.equal(mask('테헤란로 152/3층, 세종대로 110 월 임대료'), '[ADDR_1]/3층, [ADDR_2] 월 임대료');
   });
 
   it('같은 값은 구분자가 달라도 같은 번호(정규 키)', () => {
