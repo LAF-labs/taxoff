@@ -264,6 +264,7 @@ export class RunService extends EventEmitter {
   private prewarming: Promise<unknown> | null = null;
   private fresh: { url: string; landed: string; at: number } | null = null;
   private reverifying = false;
+  private endUnwritten = false;
 
   private readonly engine: 'h01' | 'ir';
 
@@ -285,12 +286,17 @@ export class RunService extends EventEmitter {
       [d.portal.kind, { portal: d.portal, rate: this.rate }],
       ...(d.packagePortals ?? []).map((portal) => [portal.kind, { portal, rate: guard(portal.kind, policyFor(portal.kind)) }] as const),
     ]);
+    this.recover();
+    this.deviceId = deviceId(d.db);
+  }
+
+  private recover(): void {
     const promoted = this.ledger.promoteInDoubt();
     const expired = this.gates.expireOpen();
     const interrupted = this.runs.interruptRunning();
     const settled = this.settleInterruptedInvoiceRows();
-    if (promoted || expired || interrupted || settled) d.log.event('engine.recovered', { inDoubt: promoted, gatesExpired: expired, interrupted, invoiceRowsSettled: settled });
-    this.deviceId = deviceId(d.db);
+    if (promoted || expired || interrupted || settled) this.d.log.event('engine.recovered', { inDoubt: promoted, gatesExpired: expired, interrupted, invoiceRowsSettled: settled });
+    this.endUnwritten = false;
   }
 
   private settleInterruptedInvoiceRows(): number {
@@ -875,6 +881,7 @@ export class RunService extends EventEmitter {
         if (a.kind === 'invoice' && !a.amend && !a.bulk && !a.rehearsal) this.d.data.counterparties.setRemark([inputs.counterpart.id], inputs.remark ?? null);
       }
     } catch (e) {
+      this.endUnwritten = true;
       this.d.log.event('run.finish_failed', { runId: a.runId, err: (e as Error)?.name ?? 'unknown' });
     } finally {
       this.active = null;
@@ -1590,6 +1597,7 @@ export class RunService extends EventEmitter {
   }
 
   async reverify(again = false): Promise<ReverifyResult & { older: SyncStep[]; open: SyncStep[] }> {
+    if (this.endUnwritten && !this.active) this.recover();
     const ports = this.salePorts();
     const today = kstDay(ports.now);
     const since = new Date(Date.parse(`${today}T00:00:00+09:00`)).toISOString();

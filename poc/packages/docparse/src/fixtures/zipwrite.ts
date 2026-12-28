@@ -106,7 +106,7 @@ export interface FixtureSheet {
 }
 
 /** 최소 xlsx. 문자열은 공유 문자열, 날짜는 스타일 1(numFmt 14), 수식은 저장 값과 함께. extra로 매크로·외부 연결 같은 항목을 더한다. */
-export async function writeXlsx(sheets: FixtureSheet[], extra: ZipItem[] = [], opts: { sheetXml?: (i: number, xml: string) => string } = {}): Promise<Uint8Array> {
+export async function writeXlsx(sheets: FixtureSheet[], extra: ZipItem[] = [], opts: { sheetXml?: (i: number, xml: string) => string; activeTab?: number } = {}): Promise<Uint8Array> {
   const strings: string[] = [];
   const sid = (s: string) => {
     let k = strings.indexOf(s);
@@ -133,7 +133,7 @@ export async function writeXlsx(sheets: FixtureSheet[], extra: ZipItem[] = [], o
     const xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${rows}</sheetData></worksheet>`;
     return opts.sheetXml ? opts.sheetXml(si, xml) : xml;
   });
-  const wb = `<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheets
+  const wb = `<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">${opts.activeTab === undefined ? '' : `<bookViews><workbookView activeTab="${opts.activeTab}"/></bookViews>`}<sheets>${sheets
     .map((s, i) => `<sheet name="${esc(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"${s.hidden ? ' state="hidden"' : ''}/>`)
     .join('')}</sheets></workbook>`;
   const rels = `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets
