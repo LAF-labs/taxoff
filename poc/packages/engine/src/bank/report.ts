@@ -329,7 +329,7 @@ function comparison(pairs: ReturnType<typeof pairMonths>, side: Side): { compara
   const rest = pairs.filter((p) => !cardless.includes(p));
   return {
     cardless: new Set(cardless.map((p) => p.prev.month)),
-    comparable: pairs.every((p) => !p.prev.holes[side].length && !p.cur.holes[side].length && DAILY_KNOWN[side].every((known) => known(p.cur.accrual) !== null && known(p.prev.accrual) === known(p.cur.accrual))) && rest.every((p) => card.known(p.prev.accrual) === card.known(p.cur.accrual)),
+    comparable: pairs.every((p) => !p.cur.holes[side].length && DAILY_KNOWN[side].every((known) => known(p.cur.accrual) !== null && known(p.prev.accrual) === known(p.cur.accrual))) && rest.every((p) => card.known(p.prev.accrual) === card.known(p.cur.accrual)),
   };
 }
 
@@ -671,6 +671,7 @@ export function analyzeReport(input: ReportInput, month: string, months: ReportW
   const cardSalesCannotBeCut = (cf: (m: string) => CashFlowMonth, cutTo: string) => cutTo < lastDay(cutTo.slice(0, 7)) && !!cf(cutTo.slice(0, 7)).accrual.cardSales;
   const pairs = pairMonths(prevCf, inWin);
   const prevSide = (side: Side) => {
+    if (prevCf.some((m) => m.holes[side].length)) return { total: { amount: null, partial: false }, comparable: false, cardless: false };
     const all = monthLines(prevCf, exempt)[side].total;
     const full = side === 'sales' && sameDays && cardSalesCannotBeCut(prevCfMonth, prevTo) ? { ...all, partial: true } : all;
     const { comparable, cardless } = comparison(pairs, side);

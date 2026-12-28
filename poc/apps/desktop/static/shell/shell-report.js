@@ -555,7 +555,7 @@ export function createReportScreen({ call, toast, rerender, errText, goBank, con
           title,
           null,
           h('div', { class: 'rp-total-l' }, h('span', { class: 'rp-strong rp-figure' }, amountText(total)), h('span', { class: 'rp-trend' }, without[key] ? `${without[key].name}\u00a0빼고` : trendText(d, total, prev, change[key]))),
-          kv([prevRow(d, prev, comparable?.[key], cardless?.[key]), average(d, total, key)].filter(Boolean)),
+          kv([without[key] ? null : prevRow(d, prev, comparable?.[key], cardless?.[key]), average(d, total, key)].filter(Boolean)),
         )
       : cardWith(title, null, h('div', { class: 'rp-total-l' }, h('span', { class: 'rp-strong' }, waitText(d, kinds))), prev.amount === null ? null : kv([[prevName(d), amountText(prev)]]));
   };

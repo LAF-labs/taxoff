@@ -293,13 +293,12 @@ export function copyReport(byWindow: ReadonlyMap<number, ReportResult>, biz?: { 
     total: sure(sw(r.total)),
   });
   const months = year.series.slice(-12).map((m) => {
-    // 폰은 달을 더해 기간 합을 낸다. 합계를 모르는 달은 받은 칸까지 모름으로 실어야 그 일부가 합계에 섞이지 않는다
-    const of = (side: { total: { amount: number | null } }, l: { amount: number | null; partial: boolean }) => line(side.total.amount === null ? UNKNOWN_LINE : l);
+    const onlyIfTotalKnown = (side: { total: { amount: number | null } }, l: { amount: number | null; partial: boolean }) => line(side.total.amount === null ? UNKNOWN_LINE : l);
     const { sales: s, purchase: p } = m;
     const row: CopyReport['months'][number] = {
       month: m.month,
-      sales: { inv: of(s, s.invoices), cr: of(s, s.cashReceipts), card: of(s, s.cardSales), cash: of(s, s.cashSales) },
-      purchase: { inv: of(p, p.invoices), card: of(p, p.card), cr: of(p, p.cashReceipts), rcpt: of(p, p.receipts), pay: of(p, p.payroll) },
+      sales: { inv: onlyIfTotalKnown(s, s.invoices), cr: onlyIfTotalKnown(s, s.cashReceipts), card: onlyIfTotalKnown(s, s.cardSales), cash: onlyIfTotalKnown(s, s.cashSales) },
+      purchase: { inv: onlyIfTotalKnown(p, p.invoices), card: onlyIfTotalKnown(p, p.card), cr: onlyIfTotalKnown(p, p.cashReceipts), rcpt: onlyIfTotalKnown(p, p.receipts), pay: onlyIfTotalKnown(p, p.payroll) },
     };
     const bankIn = rw(m.bank.in);
     const bankOut = rw(m.bank.out);

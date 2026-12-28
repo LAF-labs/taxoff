@@ -675,6 +675,7 @@ describe('월 리포트(ADR-068, 순수 함수)', () => {
 
   it('받지 못한 달은 합계와 순위에서 통째로 빼고 그 달을 말한다. 아직 들어올 때가 아닌 것은 빼지 않는다', async () => {
     const { copyReport } = await import('../apps/desktop/src/phone-copy.ts');
+    const { reportDoc } = await import('../apps/desktop/src/report-pdf.ts');
     const daily = ['sale_invoice', 'purchase_invoice', 'cash_receipt_in', 'cash_receipt_out'] as const;
     const all = (from: string, to: string) => daily.map((kind) => ({ kind: kind as 'sale_invoice' | 'card_sales', from, to }));
     const saleOnly = (...ranges: Array<[string, string]>) => [...all('2026-01-01', '2026-12-27').slice(1), ...ranges.map(([from, to]) => ({ kind: 'sale_invoice' as const, from, to }))];
@@ -705,7 +706,11 @@ describe('월 리포트(ADR-068, 순수 함수)', () => {
 
     const year12 = analyzeReport(input(middle), '2026-12', 12);
     const quarter = analyzeReport(input(middle), '2026-09', 3);
-    assert.deepEqual([year12.change.sales, quarter.change.sales, quarter.sales.total.amount], [null, null, 0], '빠진 달이 든 기간과는 견주지 않는다');
+    assert.deepEqual([year12.change.sales, quarter.change.sales, quarter.sales.total.amount, quarter.prev.sales.amount], [null, null, 0, null], '빠진 달이 든 기간과는 견주지 않는다');
+    const noOctober = analyzeReport(input(saleOnly(['2026-01-01', '2026-09-30'], ['2026-11-01', '2026-12-27'])), '2026-12', 3);
+    const doc = reportDoc(noOctober, { name: '나', bizNo: null, bankTo: null, hometaxTo: null }, Date.parse('2026-12-28T01:00:00Z'));
+    assert.equal(noOctober.prev.sales.amount, 0);
+    assert.deepEqual([doc.salesTrend, doc.headline, doc.salesRows], ['10월\u00a0빼고', '4분기 매출은 10월\u00a0빼고 100만원이에요', [{ label: '한 달 평균', amount: 500_000 }]], '앞 분기 줄은 없다');
     const copy = copyReport(new Map(([1, 3, 6, 12] as const).map((n) => [n, n === 12 ? year12 : analyzeReport(input(middle), '2026-12', n)] as const)), null, true, true)!;
     assert.deepEqual(copy.months.filter((m) => Object.values(m.sales).every((l) => l.a === null)).map((m) => m.month), ['2026-02', '2026-04', '2026-05', '2026-06'], '폰에는 뺀 달을 모름으로 보낸다');
   });
