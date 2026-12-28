@@ -325,6 +325,12 @@ describe('흔한 낱말 "하나"와 띄어 말한 지점 이름, 앱이 셈하�
       script((x) => fc('draft_edit', { draft: 'd1', amount: tok(nowLine(x), 'AMT'), vat: null, item: null, date_month_offset: null, date_day: null, quantity: null, unit_price: null }), () => reply({ kind: 'ask', text: '얼마로 할까요?', ask: 'amount' }));
       assert.deepEqual((await say(b, more)).calls, [], more);
     }
+    for (const text of ['다온상사 의자 4개 5만원씩 케이리뷰 책상 2개 3만원씩 끊어줘', '다온상사 의자 4개 개당 5만원, 케이리뷰 책상 2개 개당 3만원']) {
+      script((b) => [...nowLine(b).matchAll(/(\[NAME_\d+\])[^[]*(\[AMT_\d+\])/g)].flatMap((m) => fc('invoice_draft', { counterparty: m[1], amount: m[2] })), () => reply({ kind: 'did', text: '카드를 만들었어요.' }));
+      assert.deepEqual((await say(agent(), text)).calls.map((c) => c.tool === 'invoice_draft' && [c.amount?.value, c.quantity, c.unitPrice?.value]), [[undefined, '4', 50_000], [undefined, '2', 30_000]], text);
+    }
+    script((b) => (nowLine(b).match(/\[NAME_\d+\]/g) ?? []).flatMap((n) => fc('invoice_draft', { counterparty: n, amount: tok(nowLine(b), 'AMT') })), () => reply({ kind: 'did', text: '카드를 만들었어요.' }));
+    assert.deepEqual((await say(agent(), '다온상사랑 케이리뷰 각각 10만원씩 끊어줘')).calls.map((c) => c.tool === 'invoice_draft' && [c.amount?.value, c.quantity]), [[100_000, undefined], [100_000, undefined]]);
     assert.deepEqual((await drafts('다온상사 5만원짜리 의자 하나')).cards, [[50_000, undefined, undefined]]);
     assert.deepEqual((await drafts('다온상사 12월 5일에 5만원짜리 의자')).cards, [[50_000, undefined, undefined]]);
   });

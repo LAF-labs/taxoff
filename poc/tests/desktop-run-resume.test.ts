@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, it } from 'node:test';
+import { FileCipher, openDatabase } from '@sax/db';
+import { BizVerifier, DataService } from '@sax/engine';
+import { Egress } from '@sax/net';
 import { pendingWork, resumePlan, RunResumeStore } from '../apps/desktop/src/run-resume.ts';
 import { dayOffset, type Counterparty, type RunView } from '../apps/desktop/src/shell-model.ts';
 import { ShellRuns } from '../apps/desktop/src/shell-runs.ts';
@@ -20,10 +27,10 @@ const at = (r: RunView, status: 'waiting' | 'issuing') => Object.assign(r, { sta
 const HOUR = 3_600_000;
 async function reopened(list: RunView[], after = 1_000) {
   let kept: string | null = null;
-  const port = { save: async (v: string | null) => void (kept = v), take: async () => kept };
+  const port = { save: async (v: string | null) => void (kept = v), load: async () => kept };
   const now = Date.now();
   await new RunResumeStore(port).save(pendingWork(list, () => false, () => CP), now);
-  return new RunResumeStore(port).take(now + after);
+  return new RunResumeStore(port).load(now + after);
 }
 
 describe('앱이 꺼졌다 켜진 뒤 이어하기', () => {
@@ -38,6 +45,24 @@ describe('앱이 꺼졌다 켜진 뒤 이어하기', () => {
     const shown = (r: RunView) => [r.status, r.supply, r.tax, r.vatGuessed, r.item, r.email.value, r.remark, r.writeDate, r.info, r.madeAt];
     assert.deepEqual(after.list().map(shown), [shown(d)]);
     assert.deepEqual((await reopened(after.list(), 80 * HOUR)).items, []);
+  });
+
+  it('카드를 되살리다가 저장하기 전에 다시 꺼져도 카드가 남고, 되살린 뒤 남은 카드가 없으면 기록도 비운다', async () => {
+    const dir = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'sax-resume-'));
+    const db = openDatabase(path.join(dir, 'db.sqlite'), new Uint8Array(randomBytes(32)));
+    const data = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));
+    const start = () => new RunResumeStore({ save: async (value) => data.handle('resume.save', { value }), load: async () => data.handle('resume.load', {}) });
+    const run = make();
+    run.createDraft(CP, 400_000, 'separate', null);
+    await start().save(pendingWork(run.list(), () => false, () => CP), Date.now());
+    const amounts = async (s: RunResumeStore) => (await s.load(Date.now())).items.map((it) => it.amount);
+    assert.deepEqual(await amounts(start()), [400_000]);
+    const next = start();
+    assert.deepEqual(await amounts(next), [400_000]);
+    await next.save(pendingWork([], () => false, () => CP), Date.now());
+    assert.deepEqual(await amounts(start()), []);
+    db.close();
+    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it('묶음이 멈춘 뒤에 다시 켜거나 PC 시계가 뒤로 가도 남은 건은 작성 카드로 돌아온다', async () => {
@@ -56,12 +81,12 @@ describe('앱이 꺼졌다 켜진 뒤 이어하기', () => {
     }
   });
 
-  it('승인한 건은 부가세 기본값이 바뀐 뒤에 다시 켜도 승인한 합계 그대로다', async () => {
+  it('승인한 건은 그 뒤 부가세 기본값이나 거래처 이메일이 바뀌어도 승인한 값 그대로 보인다', async () => {
     const run = at(make().createDraft(CP, 100_000, null, null), 'issuing');
     const { unsure } = resumePlan(await reopened([run]), [{ runId: run.id, kind: 'issued', approvalNo: '20261222-10000001-00000001' }]);
-    const after = new ShellRuns(new FakeHost(), { counterparties: () => [CP], auth: () => '공동인증서', vatDefault: () => 'included' });
+    const after = new ShellRuns(new FakeHost(), { counterparties: () => [{ ...CP, email: 'moved@ctech.example' }], auth: () => '공동인증서', vatDefault: () => 'included' });
     after.restoreUnsure(unsure);
-    assert.deepEqual(after.list().map((r) => [r.status, r.supply, r.total]), [['done', 100_000, 110_000]]);
+    assert.deepEqual(after.list().map((r) => [r.status, r.supply, r.tax, r.total, r.email.value]), [['done', 100_000, 10_000, 110_000, CP.email]]);
   });
 
   it('준비를 기다리던 카드와 준비 중이던 건은 이어서 하고, 여섯 시간이 지났으면 작성 카드로만 돌아온다', async () => {

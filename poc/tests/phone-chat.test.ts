@@ -259,7 +259,7 @@ describe('폰 대화: 수정세금계산서 카드는 같은 계산서에 하나
     const t = rig({ copy: { ...COPY, issued }, script: drafting });
     const [fix] = await amended(t, '한빛전자 10만원 더 받기로 했어');
     assert.deepEqual([(await t.chat.drafts()).length, fix!.card.said.supply, fix!.card.said.delta], [0, 100000, 'more']);
-    await t.chat.send('한빛전자 30만원 끊어줘');
+    await t.chat.send('한빛전자 새로 30만원 끊어줘');
     await t.chat.send('한빛전자 10만원 올려줘');
     await t.chat.send('한빛전자 10만원 더 해줘');
     assert.deepEqual((await t.chat.drafts()).map((d) => d.amount), [300000]);
@@ -543,6 +543,33 @@ describe('폰 대화: 도구와 카드', () => {
     assert.deepEqual(reply(await rig({ script: draft('{r1.first.supply}') }).chat.send('한빛전자 지난번처럼 끊어줘')).show.map((x) => x.type), ['card']);
     const open = reply(await rig({ script: (r, n) => (r.replay.length ? say(n, 'did', '아래 단추로 바로 열 수 있어요.') : screen(r, n)) }).chat.send('계산서 발급 화면 열어줘'));
     assert.deepEqual(open.show, [{ type: 'screen', screen: 'issue' }]);
+  });
+
+  it('이번 달에 이미 발급한 거래처에는 마지막 카드 뒤로 그 금액을 말했을 때만 한 장 더 만든다. 앞 카드의 금액이면 얼마인지 묻는다', async () => {
+    const last = (r: PhoneRespondRequest) => r.text.split('사용자: ').at(-1)!;
+    const draft = (n: number, amount: string) => call(n, 'invoice_draft', { counterparty: '[NAME_1]', amount, vat: null, item: '배너' });
+    const run = async (lines: string[], script: Script, copy: PhoneCopy = COPY) => {
+      const t = rig({ copy, script });
+      const got: Array<string[]> = [];
+      for (const line of lines) {
+        const r = reply(await t.chat.send(line));
+        got.push([...r.show.map((x) => (x.type === 'card' ? String(x.draft.amount) : x.type)), ...(r.ask ? [r.ask.kind] : [])]);
+      }
+      return got;
+    };
+    const old: Script = (r, n) => (r.replay.length ? say(n, 'did', '만들었어요.') : /고마워/.test(last(r)) ? say(n, 'answer', '네.') : draft(n, '[AMT_1]'));
+    const order = ['한빛전자 40만원 끊어줘', '고마워', '한빛전자 배너 수정 20만원'];
+    assert.deepEqual(await run(order, old), [['400000'], [], ['amount']]);
+    assert.deepEqual(await run([...order.slice(0, 2), '한빛전자 또 끊어줘'], old), [['400000'], [], ['400000']]);
+    const latest: Script = (r, n) => (r.replay.length ? say(n, 'did', '만들었어요.') : draft(n, last(r).match(/\[AMT_\d+\]/g)?.at(-1) ?? '[AMT_1]'));
+    assert.deepEqual(await run(['한빛전자 40만원 끊어줘', '한빛전자 간판 20만원 끊어줘', '한빛전자 간판도 끊어줘', '30만원'], latest), [['400000'], ['200000'], ['amount'], ['300000']]);
+    const copy: PhoneCopy = { ...COPY, issued: [{ counterpartyId: 'c1', counterparty: '한빛전자', date: '2026-11-03', supply: 3000000, tax: 300000, total: 3300000, approvalNo: '20261103-41000000-00000001' }] };
+    const both: Script = (r, n) => {
+      if (r.replay.length) return say(n, 'did', '카드를 띄웠어요.');
+      const [a, b] = [call(n, 'invoice_amend', { invoice: null, counterparty: '[NAME_1]', amount: '[AMT_1]', item: null, date_month_offset: null, date_day: null }), draft(n + 10, '[AMT_1]')];
+      return { ...a, toolCalls: [...a.toolCalls, ...b.toolCalls], replay: [...a.replay, ...b.replay] };
+    };
+    assert.deepEqual(await run(['한빛전자 300만원 반품됐어', '네 취소요'], both, copy), [['amend'], ['amend']], '고칠 카드를 띄웠으면 새 카드도, 금액 묻기도 없다');
   });
 
   it('수정비나 취소 수수료처럼 고치는 말이 들어 있어도 끊어 달라면 새 카드를 만든다', async () => {
