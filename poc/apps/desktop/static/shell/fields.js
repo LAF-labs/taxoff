@@ -136,7 +136,7 @@ export function accountInput({ value, required = true, ...attrs } = {}) {
 export function dateInput({ value, required, ...attrs } = {}) {
   const input = base('input', { type: 'date', max: '9999-12-31', required, ...attrs });
   input.value = value ?? '';
-  checks.set(input, (v) => (input.validity.badInput ? '날짜를 끝까지 넣어 주세요.' : v ? null : need(required, '날짜를 넣어 주세요.')));
+  checks.set(input, (v) => (input.validity.badInput || (v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) ? '날짜를 끝까지 넣어 주세요.' : v ? null : need(required, '날짜를 넣어 주세요.')));
   return input;
 }
 
