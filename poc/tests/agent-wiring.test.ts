@@ -34,6 +34,7 @@ describe('draftCard', () => {
   it('추정 부가세는 null(모델에 정하지 않았다고 보인다), 빈 품목은 null', () => {
     assert.deepEqual(draftCard(run()), { runId: 'run-1', counterpartyId: 'cpA', amount: 1_000_000, vat: null, item: '컨설팅', status: 'draft' });
     assert.deepEqual(draftCard(run({ vatGuessed: false, vat: 'included', item: ' ' })), { runId: 'run-1', counterpartyId: 'cpA', amount: 1_000_000, vat: 'included', item: null, status: 'draft' });
+    assert.deepEqual(draftCard(run({ batch: { id: 'b1', index: 1, count: 2 } })).row, { batch: 'b1', no: 2, of: 2 });
   });
 });
 

@@ -1,6 +1,6 @@
 import { PICKED } from './rules.ts';
 import { SLOT_MONEY_PATHS, slotPattern } from './tables.ts';
-import type { Vat } from './tables.ts';
+import type { AgentAsk, Vat } from './tables.ts';
 
 /**
  * 수정세금계산서에서 말한 금액의 뜻. new는 고친 뒤의 값("290만원으로 고쳐 줘"), less와 more는 줄이거나 늘린 만큼("10만원 줄여 줘"),
@@ -128,8 +128,13 @@ const TO = /^원? ?(?:으로|로)(?= |$|[가-힣])/u;
 const FIX = /^원? ?(?:으로|로) ?(?:좀 |다시 )?(?:바꿔|바꾸|고쳐|고치|수정|정정|변경|줄여|낮춰|내려|올려|깎아|인상)/u;
 const GIVE = '(?:줘|줘요|주세요|주십시오|줄래|주실래요?|주면 ?돼)';
 const TOTAL = '(?:금액|총액|합계|공급가액?|총)(?:은|는|을|를|만|이|가)?';
+const ONES = ['첫|한', '두|둘', '세|셋', '네|넷', '다섯', '여섯', '일곱', '여덟', '아홉'];
+const TENS = ['열', '스물|스무', '서른'];
+/** 화면에 적힌 번호로 카드를 고르는 말("첫 번째 줄을", "열두 번째", "둘째 줄", "2번 줄") */
+const ROW = String.raw`(?:(?:(?:${TENS.join('|')})(?: ?(?:${ONES.join('|')}))?|${ONES.join('|')}|\d{1,2})(?: ?번째|째(?= ?(?:줄|카드|거)))|\d{1,2}번(?= ?(?:줄|카드|거|은|는|을|를|\[)))`;
+const NOT_THIS = String.raw`(?: ?(?:말고|아니고|아니라))`;
 /** 열린 카드의 금액을 바꾸는 말은 이 꼴뿐이다: "(아니) (금액은) 290만원(으로 고쳐 줘)", "300만원 말고 290만원", "10만원 깎아서 290만원". */
-const LEAD = String.raw`(?:(?:\[NAME_\d+\](?:은|는|거|건|의)?|아니야?|아뇨|아|음|그냥|근데|그럼|그러면|네|응|이거|그거|얘는?|원래|다시|이번엔?|전부|다 ?해서|(?:세금)?계산서(?:는|를)?|\[AMT_\d+\]원?(?:이|은|는)? ?(?:말고|아니고|아니라)|(?:\[AMT_\d+\]원?(?:만|을)? ?)?(?:더 ?)?(?:깎아|빼|더해|할인해|추가해|줄여|올려|내려) ?(?:줘)?서) )`;
+const LEAD = String.raw`(?:(?:\[NAME_\d+\](?:은|는|거|건|의)?|${ROW}(?: ?(?:줄|카드|계산서|거|건))?(?:은|는|이|을|를|의)?${NOT_THIS}?|아니야?|아뇨|아|음|그냥|근데|그럼|그러면|네|응|이거|그거|얘는?|원래|다시|이번엔?|전부|다 ?해서|(?:세금)?계산서(?:는|를)?|\[AMT_\d+\]원?(?:이|은|는)? ?(?:말고|아니고|아니라)|(?:\[AMT_\d+\]원?(?:만|을)? ?)?(?:더 ?)?(?:깎아|빼|더해|할인해|추가해|줄여|올려|내려) ?(?:줘)?서) )`;
 const TOTAL_BEFORE = new RegExp(String.raw`^(?:${LEAD}*(?:${TOTAL} ?)?|(?:.* )?(?:하고|바꾸고|고치고|이고|두고|빼고) ${TOTAL} ?|${LEAD}*품목(?:은|을)? .* 금액[은을] ?)$`, 'u');
 /** "배송비 10만원 더해서 310만원으로"의 앞부분. 더하거나 뺄 것을 부른 말 하나까지만 받고, "개당", "단가"처럼 한 개 값을 부르거나 "볼펜은"처럼 다른 것과 가르는 말은 받지 않는다. */
 const SUM_BEFORE = /^(?:\[NAME_\d+\](?:은|는|거|건)? )?(?!단가)(?:([가-힣]{1,10})(?<![은는이가도당씩]) )?\[AMT_\d+\]원?(?:만|을)? ?(?:더 ?)?(?:더해|추가해|포함해|합쳐|얹어|보태|붙여|넣어|빼|깎아|할인해|줄여) ?(?:줘)?서 $/u;
@@ -189,10 +194,13 @@ function amountsIn(text: string, order: boolean): Array<{ token: string; after: 
   });
 }
 
-/** 열린 카드에 지금 적힌 금액(비었으면 null)과, 금액 토큰을 원으로 읽는 길 */
+/** 고치려는 열린 카드. now는 지금 적힌 금액(비었으면 null), row는 화면에 적힌 번호(없으면 null), others는 열린 다른 카드에 적힌 번호들, mine은 말에 나온 거래처 가운데 이 카드의 거래처가 있는가(나온 거래처가 없으면 null) */
 export interface CardAmount {
   now: number | null;
   valueOf: (token: string) => number | null;
+  row: number | null;
+  others: readonly number[];
+  mine: (said: string) => boolean | null;
 }
 
 const CHANGES = /(\[AMT_\d+\])원?(?:어치)?(?:만|을|를|은|는)? ?(?:더 ?)?(?:(더하|더해|추가|포함|합치|합쳐|얹|보태|붙[이여]|넣|올[리려]|늘[리려])|빼|뺀|뺐|깎|깍|할인|에누리|네고|줄[이여]|내[리려]|낮[추춰]|덜)/gu;
@@ -214,22 +222,56 @@ function sumsUp(said: string, line: string, token: string, card: CardAmount): bo
   return sum === card.valueOf(token);
 }
 
+const ROW_SAID = new RegExp(`(?<![^ ])${ROW}(?: ?(?:줄|카드|계산서|거|건))?(?:은|는|이)?(${NOT_THIS})?`, 'gu');
+const rowNo = (said: string): number => Number.parseInt(said, 10) || Math.max(0, TENS.findIndex((w) => new RegExp(`^(?:${w})`, 'u').test(said)) + 1) * 10 + ONES.findIndex((w) => new RegExp(`(?:${w}) ?(?:번째|째)`, 'u').test(said)) + 1;
+
+/** 번호나 거래처로 부른 카드가 이 카드인가. 부르지 않았으면 null */
+function picksCard(said: string, card: CardAmount): boolean | null {
+  const rows = [...said.matchAll(ROW_SAID)].map((m) => ({ mine: rowNo(m[0]) === card.row, not: m[1] !== undefined }));
+  const mine = card.mine(said);
+  if (rows.some((r) => r.not && r.mine)) return false;
+  const named = rows.filter((r) => !r.not);
+  return named.length ? mine !== false && named.some((r) => r.mine) : mine;
+}
+/** 앱이 물은 카드 가운데 하나를 누른 답("2번째 카드([NAME_1] [AMT_2])"). 단추에 적힌 금액이 이 카드의 금액이어야 이 카드다 */
+const CHIP = /^\d+번째 카드\([^()]*?(\[AMT_\d+\])?\)$/;
+function picksOther(said: string | undefined, card: CardAmount): boolean {
+  if (said === undefined) return false;
+  const chip = CHIP.exec(said.trim());
+  if (chip && (chip[1] ? card.valueOf(chip[1]) : null) !== card.now) return true;
+  if (card.row !== null) return picksCard(said, card) === false;
+  return [...said.matchAll(ROW_SAID)].some((m) => m[1] === undefined && card.others.includes(rowNo(m[0]))) || picksCard(said.replace(ROW_SAID, ''), card) === false;
+}
+
+/** 이 금액을 말하면서 번호나 거래처로 다른 카드를 불렀는가. "1번은 30만원 2번은 50만원"이면 바로 앞에 부른 카드다. 앱이 물은 뒤 금액만 답했으면 바로 앞의 말이 부른 카드로 본다 */
+export function saysOtherCard(lines: readonly string[], token: string, asked: AgentAsk | null, card: CardAmount): boolean {
+  const line = lines.at(-1) ?? '';
+  const all = line.slice(0, line.includes(token) ? line.lastIndexOf(token) : undefined);
+  const near = all.slice(all.lastIndexOf('[AMT_') + 1);
+  const before = picksCard(near, card) === null ? all : near;
+  return picksOther((asked === 'amount' || asked === 'which_card') && picksCard(before, card) === null ? lines.at(-2) : before, card);
+}
+
 /**
  * 열린 새 계산서 카드의 금액을 이 금액으로 바꿔도 되는가. 지금 한 말이 새 금액을 분명히 말할 때만이고, 나머지는 얼마인지 묻는다.
  * 바꿀 만큼도 함께 말했으면("10만원 더해서 310만원으로") 셈이 카드 금액과 맞을 때만이다.
- * asked는 앱이 막 금액을 물었다는 뜻이다. 그때는 줄이거나 늘릴 만큼만 아니면 앞뒤에 품목 이름이 와도 그 금액이다.
+ * asked는 앱이 막 물은 것이다. 금액을 물었으면 줄이거나 늘릴 만큼만 아니면 앞뒤에 품목 이름이 와도 그 금액이다.
+ * 번호나 거래처로 다른 카드를 불렀으면 아니다. 금액만 말했으면 바로 앞의 말이, 어느 카드인지 물었으면 그 답이 부른 카드로 본다.
  */
-export function isDraftAmount(lines: readonly string[], token: string, asked: boolean, card: CardAmount): boolean {
+export function isDraftAmount(lines: readonly string[], token: string, asked: AgentAsk | null, card: CardAmount): boolean {
   if (amountRole(lines, [token]).diff) return false;
   const line = spokenLine((lines.at(-1) ?? '').split(PICKED)[0]!);
   const at = line.lastIndexOf(token);
   if (at < 0) {
     const was = lines.findLastIndex((x) => x.includes(token));
-    return was < 0 || was === lines.length - 1 || card.valueOf(token) === card.now || isDraftAmount(lines.slice(0, was + 1), token, false, card);
+    if (was < 0 || was === lines.length - 1 || card.valueOf(token) === card.now) return true;
+    if (picksOther(lines.at(-1), card) || !isDraftAmount(lines.slice(0, was + 1), token, null, card)) return false;
+    return asked === 'which_card' || picksCard(lines[was]!, card) !== null || !picksOther(lines[was - 1], card);
   }
   if (saysChange(lines, token) && !sumsUp(lines.at(-1)!, line, token, card)) return false;
   const [before, after] = [line.slice(0, at), line.slice(at + token.length)];
-  if (asked) return !PART_BEFORE.test(before);
+  if (asked === 'amount') return !PART_BEFORE.test(before) && !saysOtherCard(lines, token, asked, card);
+  if (picksCard(before, card) === false || saysOtherCard(lines, token, asked, card)) return false;
   const field = /,? ?(?:품목|비고|메일|이메일|날짜|작성일|수량)/u.exec(after);
   return before.length <= LINE_MAX && after.length <= LINE_MAX && (TOTAL_BEFORE.test(before) || (SUM_BEFORE.test(before) && TO.test(after)) || (/^\[AMT_\d+\]원?에서 $/u.test(before) && TO.test(after))) && TOTAL_AFTER.test((field ? after.slice(0, field.index) : after).trimEnd());
 }
@@ -241,7 +283,7 @@ export function summedItem(line: string): string | null {
 }
 
 /** 열린 카드 하나를 두고 새 금액이 아닌 금액을 말했는가("배송비 10만원 넣어줘"). 모델이 금액을 빼고 품목만 넘겨도 카드를 고치지 않고 얼마인지 묻는다. */
-export function leavesOutAmount(lines: readonly string[], asked: boolean, card: CardAmount): boolean {
+export function leavesOutAmount(lines: readonly string[], asked: AgentAsk | null, card: CardAmount): boolean {
   const line = (lines.at(-1) ?? '').split(PICKED)[0]!;
   const token = line.match(/\[AMT_\d+\]/g)?.at(-1);
   return token !== undefined && !OTHER_FIELD.test(line) && !asksNew(line) && !isDraftAmount(lines, token, asked, card);

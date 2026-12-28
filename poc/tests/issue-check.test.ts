@@ -98,7 +98,7 @@ class Pc {
     this.host.removeAllListeners();
     this.boot();
     this.kept = kept;
-    const work = await new RunResumeStore({ save: async () => {}, take: async () => kept }).take(this.now);
+    const work = await new RunResumeStore({ save: async () => {}, load: async () => kept }).load(this.now);
     const ids = work.approved.map((a) => a.from);
     const { items, unsure } = resumePlan(work, ids.map((runId) => ({ runId, kind: this.kind, approvalNo: this.kind === 'issued' ? NO : null })));
     this.phone.restore(work.phone ?? []);
@@ -369,7 +369,7 @@ describe('발급됐는지 확인 중은 반드시 끝난다', () => {
     const x = await certRun();
     await x.pc.reopen();
     await x.pc.reopen();
-    assert.deepEqual(x.pc.runs.list(), []);
+    assert.deepEqual(x.pc.runs.list().map((r) => r.certEnd), [{ kind: 'missing', again: true }]);
     x.pc.connect();
     assert.deepEqual([x.pc.told.map((e) => e.runId), x.pc.left], [[x.runId], ['stopped', 'in_doubt']]);
   });
