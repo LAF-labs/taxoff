@@ -79,7 +79,7 @@ export function goldenRuns() {
       };
       tick();
     });
-  const gateFor = (s: Side, runId: string, nth = 0) => next(() => (s.gateMsgs.filter((m) => m.t === 'gate.request' && m.req.runId === runId)[nth] as { req: GateRequest } | undefined)?.req);
+  const gateFor = (s: Side, runId: string, nth = 0, ms?: number) => next(() => (s.gateMsgs.filter((m) => m.t === 'gate.request' && m.req.runId === runId)[nth] as { req: GateRequest } | undefined)?.req, ms);
   const endOf = (s: Side, runId: string) => next(() => s.events.find((e) => e.runId === runId && e.type === 'end') as Extract<RunEvent, { type: 'end' }> | undefined, 60_000);
   const approval = (req: GateRequest): LocalApproval => ({
     v: 2, runId: req.runId, gateStepId: req.gateStepId, reqId: req.reqId, approvalNonce: req.approvalNonce, actionHash: req.actionHash, exp: Date.now() + 120_000, presence: 'click', mac: 'not-verified-in-phase1',
@@ -155,6 +155,7 @@ export function goldenRuns() {
   interface Opts {
     extra?: Record<string, unknown>;
     noGate?: boolean;
+    firstGateMs?: number;
     deps?: Partial<RunServiceDeps>;
     verifyMaxMs?: number;
     knob?: { set: () => void; reset: () => void };
@@ -173,7 +174,7 @@ export function goldenRuns() {
     let req: GateRequest | null;
     let end: Extract<RunEvent, { type: 'end' }>;
     try {
-      req = o.noGate ? null : await gateFor(s, runId);
+      req = o.noGate ? null : await gateFor(s, runId, 0, o.firstGateMs);
       await drive(req, runId, runs);
       end = await endOf(s, runId);
     } catch (e) {
