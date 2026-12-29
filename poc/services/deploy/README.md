@@ -57,7 +57,7 @@ Phase 1 클라우드 배포 구성이다. 근거는 다음과 같다.
 | 게이트웨이 `GATEWAY__` | `DATABASE_URL` ⚿, `GATEWAY_PUBLIC_ORIGIN`, `RUN_TOKEN_SEED` ⚿, `LIMIT_ID_KEY` ⚿, `CACHE_KEY_SECRET` ⚿, `SAFETY_ID_KEY` ⚿, `REPLAY_TAG_KEY` ⚿, `RUN_SCOPE_KEY` ⚿, `GW_PROVIDER`(`openai+openrouter`), `OPENAI_API_KEY` ⚿, `OPENROUTER_API_KEY` ⚿, `OPENROUTER_ZDR`, `OPENROUTER_DATA_COLLECTION`, `OPENROUTER_PROVIDERS`, `MODEL_DECIDE`, `MODEL_RESPOND`, `MODEL_AGENT`(선택), `GW_RESPOND_PROVIDER`(선택, 시험 중 `anthropic`), `ANTHROPIC_API_KEY` ⚿(`anthropic`일 때), `GW_MONTHLY_TOKENS`, `GW_DAILY_SPEND_USD`(선택), `NTS_PROVIDER`(`odcloud`), `NTS_BIZ_API_KEY` ⚿, `NTS_BIZ_API_BASE` |
 | 릴레이 `RELAY__` | `DATABASE_URL` ⚿, `QUEUE_KEY` ⚿, `LIMIT_ID_KEY` ⚿, `RELAY_PUBLIC_ORIGIN` |
 | 푸시 `PUSH__` | `DATABASE_URL` ⚿, `PUSH_TOKEN_KEY` ⚿, `LIMIT_ID_KEY` ⚿, `PUSH_PUBLIC_ORIGIN`, `PUSH_PROVIDER`(`mock`, 깨우기를 켤 때 `apns`), `APNS_TEAM_ID`·`APNS_KEY_ID`·`APNS_TOPIC`·`APNS_P8` ⚿(`apns`·`sandbox`일 때만, ADR-053) |
-| 백오피스 `ADMIN__` | `INVITES`(비밀번호를 정하는 1회용 링크의 해시, [`admin-invite.sh`](admin-invite.sh)가 넣는다). DB와 결제 값은 `ACCOUNT__`·`GATEWAY__`를 같이 쓴다 |
+| 백오피스 `ADMIN__` | `INVITES`(운영자가 한 명도 못 들어올 때 쓰는 1회용 링크의 해시, [`admin-invite.sh`](admin-invite.sh)가 넣는다. 평소에는 백오피스 [운영자] 화면에서 추가하고 뺀다). DB와 결제 값은 `ACCOUNT__`·`GATEWAY__`를 같이 쓴다 |
 | 레지스트리 `REGISTRY__` | `TRUST_ROOT_JSON`(공개 값, 서명 의식 뒤), `REGISTRY_LOG_SIGNING_KEY` ⚿, `REGISTRY_ADMIN_TOKEN` ⚿, `DATABASE_URL` ⚿(`sax_registry`), `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID` ⚿, `S3_SECRET_ACCESS_KEY` ⚿. 7절 |
 
 **룸 호스트 env**(접두 없음, 그 호스트에만): `DATABASE_URL` ⚿(`sax_relay`), `QUEUE_KEY` ⚿(릴레이 함수와 같은 값), `LIMIT_ID_KEY` ⚿(릴레이 함수와 같은 값), `RELAY_PUBLIC_ORIGIN`(`https://tax.laf-co.com`), `RELAY_WS_ORIGIN`(`https://rooms.tax.laf-co.com`, 라이브 WSS의 DPoP htu), `TOKEN_PUBLIC_KEYS`, `ACCOUNT_INTERNAL_URL`, `INTERNAL_CALL_KEY` ⚿, `RELAY_ROOMS`(**`1` = 룸 켬**), `RELAY_LIVE`(**`1`**, compose 고정·비상시 끄는 법은 [rooms-host/README](rooms-host/README.md)), `MIGRATE_ON_START`(`0`), `TRUST_PROXY`, `PORT`. 비밀이 아닌 역할 고정값은 [`rooms-host/compose.yml`](rooms-host/compose.yml)에 있고, 비밀은 VM의 `relay.env`에만 둔다.
@@ -159,6 +159,7 @@ Phase 1 클라우드 배포 구성이다. 근거는 다음과 같다.
   - `2026122300…`: 게이트웨이 마이그레이션 007(회원·날짜별 AI 사용 표 `usage_by_day`, ADR-067 개정 2026-12-23, `20261223000100_sax_gateway.sql`). 역할 파일 없음. 더하기만 해서 옛 코드도 그대로 돈다. **게이트웨이 코드보다 먼저 적용한다**(새 코드는 모델 호출마다 이 표를 읽고 쓴다). 옛 금액은 옮기지 않아 배포한 주의 대화 사용량과 그달 토큰 수가 0에서 다시 시작한다.
   - `2026122301…`: 계정 마이그레이션 020(회원 정보 ADR-108: `accounts.trial_until`, `pass_checks.name`·`phone_sealed`, 새 표 `member_info`·`member_businesses`·`payer_archive`·`left_phones`, `20261223010100_sax_account.sql`). 역할 파일 없음. 더하고 운영자가 적은 이름을 옮겨 적기만 해서 옛 코드도 그대로 돈다. **계정·백오피스 코드보다 먼저 적용하고 바로 배포한다**(그 사이 옛 백오피스에서 바꾼 이름은 옮겨지지 않는다).
   - `2026122302…`: 계정 마이그레이션 021(무료가 끝난다고 알린 끝 시각 `accounts.free_notice_until`, ADR-109, `20261223020100_sax_account.sql`). 역할 파일 없음. 더하기만 해서 옛 코드도 그대로 돈다. **계정 코드보다 먼저 적용한다**
+  - `2026122900…`: 계정 마이그레이션 022(백오피스 운영자 관리 ADR-102 결정 2: 새 표 `admin_links`, `admin_users.removed_at`, `admin_log.target`, `20261229000100_sax_account.sql`). 역할 파일 없음. 더하기만 해서 옛 코드도 그대로 돈다. 새 백오피스 코드를 배포하기 전에 넣는다.
 - **증분 내보내기**: 적용된 단계의 파일은 바꾸지 않는다(Supabase는 파일 이름으로 적용 여부를 기억한다). 시험이 적용된 단계 파일의 SHA-256을 고정한다. 새 서비스나 새 마이그레이션은 `SUPABASE_PHASES`(`services/shared/src/supabase.ts`)에 새 단계로 더한다.
 
 ```bash

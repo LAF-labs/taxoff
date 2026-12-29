@@ -13,7 +13,7 @@ TOKEN="$(openssl rand 32 | openssl base64 -A | tr '+/' '-_' | tr -d '=')"
 INVITES="$(printf '%s' "$TOKEN" | node -e '
 const token = require("fs").readFileSync(0, "utf8");
 const name = process.argv[1].normalize("NFC");
-if (!/^[\p{L}\p{N} ]{1,20}$/u.test(name)) { console.error("이름은 글자와 숫자 20자까지예요"); process.exit(1); }
+if (!/^[a-z0-9._%+-]{1,64}@[a-z0-9.-]{1,253}\.[a-z]{2,}$/.test(name) && !/^[\p{L}\p{N} ]{1,20}$/u.test(name)) { console.error("이메일을 소문자로 적어 주세요"); process.exit(1); }
 process.stdout.write(JSON.stringify([{ name, hash: require("crypto").createHash("sha256").update(token).digest("hex"), exp: Date.now() + 24 * 3600_000, ...(process.argv[2] ? { remove: true } : {}) }]));
 ' "$NAME" "$REMOVE")"
 vercel env rm ADMIN__INVITES production --yes >/dev/null 2>&1 || true

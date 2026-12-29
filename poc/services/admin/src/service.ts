@@ -3,9 +3,10 @@ import { MERGED, MS, PLAN, addMonthKst, trialSql, type AccountService } from '@s
 import type { SpendCap } from '@sax/svc-gateway';
 import { fail, kstDay, type Param, type Sql } from '@sax/svc-shared';
 import { homeAi, memberAi, monthByMember } from './ai-cost.ts';
+import type { OperatorAct } from './auth.ts';
 
 export type MemberState = 'trial' | 'paid' | 'failed' | 'promo' | 'ended' | 'deleted';
-export type Act = 'login' | 'refund' | 'refund_failed' | 'promo' | 'cancel' | 'delete' | 'restore' | 'add' | 'name' | 'phone' | 'phone_view' | 'phone_find' | 'view' | 'operator_removed';
+export type Act = 'login' | 'refund' | 'refund_failed' | 'promo' | 'cancel' | 'delete' | 'restore' | 'add' | 'name' | 'phone' | 'phone_view' | 'phone_find' | 'view' | 'operator_removed' | OperatorAct;
 
 interface Row {
   id: string;
@@ -96,8 +97,8 @@ export class AdminService {
     this.from = membersSql(o.svc.db.dialect);
   }
 
-  async log(q: Sql, by: string, act: Act, accountId: string | null, val: number | null = null): Promise<void> {
-    await q.run('INSERT INTO admin_log (id, at, name, account_id, act, val) VALUES ($1, $2, $3, $4, $5, $6)', [randomUUID(), this.now(), by, accountId, act, val]);
+  async log(q: Sql, by: string, act: Act, accountId: string | null, val: number | null = null, target: string | null = null): Promise<void> {
+    await q.run('INSERT INTO admin_log (id, at, name, account_id, act, val, target) VALUES ($1, $2, $3, $4, $5, $6, $7)', [randomUUID(), this.now(), by, accountId, act, val, target]);
   }
 
   async operatorRemoved(name: string): Promise<void> {
@@ -310,10 +311,10 @@ export class AdminService {
 
   /** 바꾼 일만 보인다. 회원을 본 기록과 운영자를 뺀 기록은 표에만 남는다. */
   async history(offset: number): Promise<Record<string, unknown>> {
-    const rows = await this.db.all<{ at: number; name: string; account_id: string | null; act: Act; val: number | null; who: string | null }>(
-      "SELECT l.at, l.name, l.account_id, l.act, l.val, i.name AS who FROM admin_log l LEFT JOIN member_info i ON i.account_id = l.account_id WHERE l.act NOT IN ('view', 'phone_find', 'operator_removed') ORDER BY l.at DESC, l.id LIMIT $1 OFFSET $2",
+    const rows = await this.db.all<{ at: number; name: string; account_id: string | null; act: Act; val: number | null; target: string | null; who: string | null }>(
+      "SELECT l.at, l.name, l.account_id, l.act, l.val, l.target, i.name AS who FROM admin_log l LEFT JOIN member_info i ON i.account_id = l.account_id WHERE l.act NOT IN ('view', 'phone_find', 'operator_removed') ORDER BY l.at DESC, l.id LIMIT $1 OFFSET $2",
       [PAGE + 1, offset],
     );
-    return { more: rows.length > PAGE, rows: rows.slice(0, PAGE).map((r) => ({ at: Number(r.at), by: r.name, member: r.account_id && labelOf(r.account_id, r.who), act: r.act, val: num(r.val) })) };
+    return { more: rows.length > PAGE, rows: rows.slice(0, PAGE).map((r) => ({ at: Number(r.at), by: r.name, member: r.account_id && labelOf(r.account_id, r.who), act: r.act, val: num(r.val), target: r.act === 'operator_email' ? null : r.target })) };
   }
 }

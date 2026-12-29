@@ -15,7 +15,7 @@ export async function buildAdmin(env: NodeJS.ProcessEnv = process.env, deps: Acc
   const account = await buildAccount(acc, deps, { migrate: false });
   const gateway = openFromEnv(gw);
   const svc = new AdminService({ svc: account.svc, gateway, spendCap: spendCapFromEnv(gw) });
-  const auth = new AdminAuth({ db: account.db, limits: account.limits, invites: parseInvites(serviceEnv('ADMIN', env).INVITES), now: account.svc.now });
+  const auth = new AdminAuth({ db: account.db, limits: account.limits, invites: parseInvites(serviceEnv('ADMIN', env).INVITES), now: account.svc.now, log: (q, by, act, target) => svc.log(q, by, act, null, null, target) });
   for (const name of await auth.applyRemovals()) await svc.operatorRemoved(name);
   const router = adminRouter({ svc, auth, publicOrigin: acc.ACCOUNT_PUBLIC_ORIGIN!, smsBalance: account.smsBalance, openRouter: () => openRouterAccount(gw) });
   return { account, gateway, svc, auth, router, listener: requestListener(router, { logger: account.logger, trustProxy: acc.TRUST_PROXY === '1' }), close: async () => void (await Promise.all([account.db.close(), gateway.close()])) };

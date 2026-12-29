@@ -73,9 +73,10 @@ export const ACCOUNT_VISIBILITY: Record<string, Record<string, string>> = {
     refund_at: '환불 시각',
     refund_tries: '거절된 환불 수',
   },
-  admin_users: { name: 'ADR-102: 운영자 이름', pw_salt: '운영자 비밀번호 솔트(무작위)', pw_hash: '운영자 비밀번호의 scrypt 값(원문 없음)', invite_hash: '비밀번호를 정한 초대의 해시(한 번만)', set_at: '비밀번호를 정한 시각' },
-  admin_sessions: { token_hash: 'ADR-102: 운영자 세션(토큰 해시)', tab_hash: '그 창에만 있는 두 번째 토큰의 해시', name: '운영자 이름', created_at: '로그인 시각', expires_at: '세션 만료' },
-  admin_log: { id: 'ADR-102: 백오피스 기록(무작위 ID)', at: '한 시각', name: '운영자 이름', account_id: '계정', act: '한 일의 종류(고정 낱말)', val: '금액이나 날짜' },
+  admin_users: { name: 'ADR-102: 운영자 로그인 이메일(옛 운영자는 이름)', pw_salt: '운영자 비밀번호 솔트(무작위)', pw_hash: '운영자 비밀번호의 scrypt 값(원문 없음)', invite_hash: '비밀번호를 정한 초대의 해시(한 번만)', set_at: '비밀번호를 정한 시각', removed_at: '운영자를 뺀 시각' },
+  admin_links: { token_hash: 'ADR-102: 비밀번호를 정하는 1회용 링크의 해시', name: '운영자 로그인 이메일', expires_at: '링크 만료' },
+  admin_sessions: { token_hash: 'ADR-102: 운영자 세션(토큰 해시)', tab_hash: '그 창에만 있는 두 번째 토큰의 해시', name: '운영자 로그인 이메일', created_at: '로그인 시각', expires_at: '세션 만료' },
+  admin_log: { id: 'ADR-102: 백오피스 기록(무작위 ID)', at: '한 시각', name: '운영자 로그인 이메일', account_id: '계정', act: '한 일의 종류(고정 낱말)', val: '금액이나 날짜', target: '추가하거나 뺀 운영자의 로그인 이메일' },
   consents: { account_id: '계정', version: '동의 이력', at: '동의 이력(시각)' },
   doc_heads: { account_id: '계정', next_seq: 'ADR-064: 문서함 다음 변경 순번' },
   docs: {

@@ -82,7 +82,7 @@
     sessionStorage.setItem(NAME, r.name);
     route();
   };
-  const gate = (title, fields, go, submit) => {
+  const gate = (title, fields, go, wrong, submit) => {
     turn += 1;
     const err = h('p', { class: 'err', role: 'alert' });
     const ok = h('button', { class: 'btn pri' }, go);
@@ -94,7 +94,8 @@
         try {
           enter(await submit());
         } catch (x) {
-          err.textContent = x.code === 'account.unauthorized' ? (title === '택스오프 관리' ? '이름이나 비밀번호가 달라요' : '쓸 수 없는 링크예요') : say(x);
+          if (x.status === 401 && sessionStorage.getItem(TAB)) return signedOut();
+          err.textContent = x.code === 'account.unauthorized' || x.code === 'request.param_rejected' ? wrong : say(x);
           ok.disabled = false;
         }
       } }, h('h1', {}, title), ...fields.map((f) => f.el), err, ok),
@@ -102,9 +103,13 @@
     fields.find((f) => !f.input.value)?.input.focus();
   };
   const login = () => {
-    const n = field('n', '이름', { autocomplete: 'username', required: true, maxlength: 20 });
+    const n = field('n', '이메일', { autocomplete: 'username', required: true, maxlength: 254 });
     const p = field('p', '비밀번호', { type: 'password', autocomplete: 'current-password', required: true });
-    gate('택스오프 관리', [n, p], '들어가기', () => call('/login', { name: n.input.value, pw: p.input.value }));
+    gate('택스오프 관리', [n, p], '들어가기', '이메일이나 비밀번호가 달라요', () => call('/login', { name: n.input.value, pw: p.input.value }));
+  };
+  const setEmail = () => {
+    const e = field('e', '이메일', { type: 'email', autocomplete: 'email', required: true, maxlength: 254, placeholder: 'name@example.com' });
+    gate('로그인할 이메일', [e], '정하기', '쓸 수 없는 이메일이에요', async () => ({ name: (await call('/email', { email: e.input.value })).name, tab: sessionStorage.getItem(TAB) }));
   };
   const invited = async (token) => {
     history.replaceState(null, '', '/admin');
@@ -115,12 +120,12 @@
       app.replaceChildren(h('div', { class: 'login' }, h('h1', {}, x.code === 'account.unauthorized' ? '쓸 수 없는 링크예요' : say(x)), btn('들어가기', 'pri', login)));
       return;
     }
-    const n = field('n', '이름', { autocomplete: 'username', readonly: true, value: name });
+    const n = field('n', '이메일', { autocomplete: 'username', readonly: true, value: name });
     const p = field('p', '비밀번호 (10자 이상)', { type: 'password', autocomplete: 'new-password', required: true, minlength: 10 });
-    gate('비밀번호 정하기', [n, p], '정하고 들어가기', () => call('/password', { token, pw: p.input.value }));
+    gate('비밀번호 정하기', [n, p], '정하고 들어가기', '쓸 수 없는 링크예요', () => call('/password', { token, pw: p.input.value }));
   };
 
-  const TABS = [['', '대시보드'], ['members?all', '회원'], ['payments', '결제'], ['log', '기록']];
+  const TABS = [['', '대시보드'], ['members?all', '회원'], ['payments', '결제'], ['log', '기록'], ['operators', '운영자']];
   const frame = (mine, tab, ...kids) =>
     mine === turn && app.replaceChildren(
       h('header', { class: 'top' }, h('strong', {}, '택스오프'), ...TABS.map(([to, text]) => h('a', { href: `#${to}`, 'aria-current': to.split('?')[0] === tab ? 'page' : null }, text)), h('span', { class: 'me' }, sessionStorage.getItem(NAME) ?? ''), h('button', { type: 'button', onclick: () => call('/logout').then(signedOut, signedOut) }, '나가기')),
@@ -319,7 +324,7 @@
 
   const did = (r) => {
     const v = r.val;
-    return { login: '로그인', refund: `환불 ${won(v ?? 0)}`, refund_failed: `환불 실패 ${won(v ?? 0)}`, promo: `프로모션 ${md(v ?? 0)}까지`, cancel: '구독 해지', delete: '삭제', restore: '되돌리기', add: '회원 추가', name: '이름 바꾸기', phone: '번호 바꾸기', phone_view: '번호 보기' }[r.act];
+    return { login: '로그인', refund: `환불 ${won(v ?? 0)}`, refund_failed: `환불 실패 ${won(v ?? 0)}`, promo: `프로모션 ${md(v ?? 0)}까지`, cancel: '구독 해지', delete: '삭제', restore: '되돌리기', add: '회원 추가', name: '이름 바꾸기', phone: '번호 바꾸기', phone_view: '번호 보기', operator_add: `운영자 추가 ${r.target}`, operator_link: `비밀번호 링크 ${r.target}`, operator_remove: `운영자 빼기 ${r.target}`, operator_email: '이메일 정하기' }[r.act];
   };
   const log = async (mine) => {
     let rows = [];
@@ -333,11 +338,33 @@
     frame(mine, 'log', h('h1', {}, '기록'), box);
   };
 
+  const operators = async (mine) => {
+    const d = await call('/operators');
+    const link = (email, r) => {
+      const url = `${location.origin}/admin#invite=${r.token}`;
+      return ask(`${email}에게 이 링크를 보내 주세요`, [h('div', { class: 'link' }, url), h('p', {}, `${time(r.exp)}까지 한 번만 쓸 수 있어요.`)], '복사', 'pri', () => navigator.clipboard.writeText(url));
+    };
+    const made = async (email, r) => {
+      if (!r) return;
+      await link(email, r);
+      route();
+    };
+    const add = () => {
+      const e = field('e', '이메일', { type: 'email', autocomplete: 'off', required: true, maxlength: 254, placeholder: 'name@example.com' });
+      return ask('운영자 추가', [e.el], '추가', 'pri', () => call('/operators/add', { email: e.input.value })).then((r) => made(e.input.value.trim().toLowerCase(), r));
+    };
+    const fresh = async (email) => made(email, await call('/operator/link', { email }).catch((x) => (x.status === 401 ? signedOut() : route())));
+    const remove = async (email) => (await ask(`${eul(email)} 뺄까요?`, [h('p', {}, '지금 바로 로그아웃돼요.')], '빼기', 'red', () => call('/operator/remove', { email }))) && route();
+    frame(mine, 'operators', h('div', { class: 'bar' }, h('h1', {}, '운영자'), btn('운영자 추가', 'pri', add)),
+      table([['이메일'], ['마지막 로그인'], ['', 'r']], d.rows.map((o) => h('tr', {}, h('td', { class: 'wrap' }, o.email, o.me ? h('span', { class: 'dim' }, ' 나') : null), h('td', { class: o.seenAt ? '' : 'dim' }, o.seenAt ? time(o.seenAt) : '아직 안 들어옴'), h('td', { class: 'r' }, h('span', { class: 'row' }, btn('비밀번호 링크', 'sm', () => fresh(o.email)), o.me ? null : btn('빼기', 'sm del', () => remove(o.email))))))));
+  };
+
   let turn = 0;
   const route = async () => {
     const invite = /^#invite=([A-Za-z0-9_-]{43})$/.exec(location.hash);
     if (invite) return invited(invite[1]);
     if (!sessionStorage.getItem(TAB)) return login();
+    if (!(sessionStorage.getItem(NAME) ?? '').includes('@')) return setEmail();
     const mine = ++turn;
     const [path, preset] = location.hash.slice(1).split('?');
     const [tab, arg] = path.split('/');
@@ -345,6 +372,7 @@
       if (tab === 'members') await members(mine, arg, preset);
       else if (tab === 'payments') await payments(mine, arg);
       else if (tab === 'log') await log(mine);
+      else if (tab === 'operators') await operators(mine);
       else await home(mine);
       if (preset && mine === turn) history.replaceState(null, '', `#${path}`);
     } catch (x) {

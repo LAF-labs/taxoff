@@ -101,6 +101,8 @@ dialog h2 { font-size: 21px; line-height: 30px; overflow-wrap: anywhere; }
 dialog p { color: var(--ink-2); }
 dialog p.err { color: var(--late); }
 dialog .acts { justify-content: flex-end; margin: 0; }
+.link { border-radius: 12px; background: var(--tint); padding: 12px 14px; font-size: 14px; color: var(--ink-2); overflow-wrap: anywhere; user-select: all; }
+.row { display: inline-flex; gap: 8px; }
 .seg { display: flex; gap: 8px; }
 .seg button { flex: 1; border-radius: 12px; min-height: 48px; background: var(--tint); }
 .seg button[aria-pressed=true] { background: var(--ink); color: #fff; font-weight: 600; }
@@ -118,6 +120,8 @@ dialog .acts { justify-content: flex-end; margin: 0; }
   table { min-width: 0; font-size: 14px; }
   th, td { padding: 0 5px; }
   td { white-space: normal; }
+  td.wrap { overflow-wrap: anywhere; }
+  .row { flex-direction: column; align-items: flex-end; }
   td.r, td .btn { white-space: nowrap; }
   td .btn.sm { padding: 0 10px; }
   td a { line-height: inherit; padding: 16px 0; }

@@ -47,6 +47,7 @@ const svc = (name: string, from: number, to: number): ExportService => ({ name, 
  * - 2026122300: 게이트웨이 007 회원·날짜별 AI 사용(usage_by_day, 표 추가만이라 새 코드 배포 전에 넣는다)
  * - 2026122301: 계정 020 회원 정보(member_info·member_businesses·payer_archive·left_phones, accounts.trial_until, ADR-108). 칸·표 추가와 이름 옮겨 적기만이라 새 코드 배포 전에 넣는다
  * - 2026122302: 계정 021 무료가 끝난다고 알린 끝 시각·매월 결제하는 날·카드를 저장한 때(accounts.free_notice_until, subscriptions.bill_day·card_at, 칸 추가만이라 새 코드 배포 전에 넣는다)
+ * - 2026122900: 계정 022 백오피스 운영자 관리(admin_links 표, admin_users.removed_at, admin_log.target, ADR-102 결정 2). 칸·표 추가만이라 새 코드 배포 전에 넣는다
  */
 export const SUPABASE_PHASES: readonly ExportPhase[] = [
   { prefix: '2026110600', rolesFile: '20261106000000_sax_roles.sql', limits: true, services: [svc('account', 1, 1), svc('gateway', 1, 1), svc('relay', 1, 1), svc('push', 1, 1)] },
@@ -76,6 +77,7 @@ export const SUPABASE_PHASES: readonly ExportPhase[] = [
   { prefix: '2026122300', rolesFile: null, limits: false, services: [svc('gateway', 7, 7)] },
   { prefix: '2026122301', rolesFile: null, limits: false, services: [svc('account', 20, 20)] },
   { prefix: '2026122302', rolesFile: null, limits: false, services: [svc('account', 21, 21)] },
+  { prefix: '2026122900', rolesFile: null, limits: false, services: [svc('account', 22, 22)] },
 ];
 
 /** 함수·룸 호스트로 올리는 서비스 전부(이름마다 하나, 처음 나온 단계 순서) */
