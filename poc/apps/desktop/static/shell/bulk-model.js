@@ -84,7 +84,9 @@ export function matchParty(row, cps) {
   const hits = partiesNamed(row.name, cps);
   if (own && !row.renamed) {
     const cp = cps.find((c) => c.bizNo === own);
-    if (cp && hits.length && !hits.some((c) => c.bizNo === own)) return { bizNo: null, cpId: null, issue: 'bizno_invalid' };
+    const otherPlace = hits.length > 0 && !hits.some((c) => c.bizNo === own);
+    const nameInItem = !hits.length && cp && partiesNamed(row.item, [cp]).length > 0;
+    if (cp && (otherPlace || nameInItem)) return { bizNo: null, cpId: null, issue: 'bizno_invalid' };
     return { bizNo: own, cpId: cp?.id ?? null, issue: null };
   }
   if (!nameKey(row.name)) return { bizNo: null, cpId: null, issue: 'party_missing' };
@@ -129,9 +131,7 @@ export const totalOf = (r) => (r.supply == null ? null : r.supply + (r.vat ?? 0)
 /** main이 읽은 행(BulkRow) → 화면 행. 확인할 건은 체크가 꺼진 채 맨 위로 모은다(결정 4). */
 export function makeBatch(rows, cps, today, id = `bulk-${Date.now()}`, status = {}) {
   const list = rows.map((r) => {
-    const numbered = cps.filter((c) => r.bizNo && c.bizNo === r.bizNo);
-    const [name, item] = partiesNamed(r.item, numbered).length && !partiesNamed(r.name, cps).length ? [r.item, r.name] : [r.name, r.item];
-    const row = { key: r.key, line: r.line, name, fileName: name, fileBizNo: r.bizNo, bizNo: r.bizNo, cpId: null, date: r.date, item, supply: r.supply, vat: r.vat, taxable: r.taxable, fileIssues: [...r.fileIssues], vatTouched: false, itemOfCp: null, issues: [], on: true, flagged: false };
+    const row = { key: r.key, line: r.line, name: r.name, fileName: r.name, fileBizNo: r.bizNo, bizNo: r.bizNo, cpId: null, date: r.date, item: r.item, supply: r.supply, vat: r.vat, taxable: r.taxable, fileIssues: [...r.fileIssues], vatTouched: false, itemOfCp: null, issues: [], on: true, flagged: false };
     row.issues = rowIssues(row, cps, today, status);
     row.on = row.issues.length === 0;
     row.flagged = !row.on;
