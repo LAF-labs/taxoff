@@ -28,7 +28,7 @@ import {
   type ToolCall,
 } from '@sax/model';
 import type { Egress } from '@sax/net';
-import { CHAT_AGENT_ASK_TEXT, ordersAmongAsks, namedOrder, takesBack, vatTold, asksTwice, ordersOwn, asksNew, ordersFresh, wantedAmounts, fieldToAsk, fixesCard, saidEditDay, tokenCounterparties, excludedRightAfter, wantsAnother, type AskedNew, type CounterpartyAsk, leftOverText, namesCard, newInvoiceAsked, saysOtherCard, PHONE_AMEND_TEXT, PHONE_NUMBER_TEXT, BACKGROUND_STOP, BACKGROUND_TEXT, BOARD_DEADLINES, CHAT_CALL_UNTIL_MS, TAB_SITE_LABEL, INBOX_LABEL, type InboxKind, RUN_STATE_TEXT, stuck, type StopWay, CERT_DOCS, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, isSoleProprietor, needsPersonalLogin, personalLoginText, counterpartiesNamed, partlyNamed, CP_CHOICES_MAX, counterpartyChoiceText, parseKrw, pickCounterparty, routeAck, saidAgain, saidShowDoc, saidBundle, saidTrend, hearAnswer, saidCounterparties, PICKED, refused, takenAsName, onlySwaps, unreadAmount, ownAmountWord, unsaidAmount, meansPastMoney, pricedGoods, type PricedGoods, saidTotal, amendAmountSaid, amountRole, amountToken, answersChange, asksOrder, fillingOrder, fixesDay, fixesIssued, plainFix, correctsIssued, followsChange, leavesOutAmount, itemWithoutCount, summedItem, isDraftAmount, newInvoiceFor, picksInvoice, onlyAmount, otherCertSaid, vatSaid, newCardVatSaid, rememberedVat, asksForAmount, saidInvoiceDay, saidNew, saysChange, type AmendAmountSaid, type CardAmount, type OpenScreen, REMARK_SCOPES, type RemarkScope, CP_INFO_ABOUT, type CpInfoAbout, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, OPEN_SITES, type OpenSite, WEB_BANKS, type WebBank, CARD_KINDS, type CardKind, type CertCode, aheadDate, koDate, dayFromNumber, draftDate, saidOtherDay, saidWriteDate, shortDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed, changeAnswer, quantitySaid, saysTotal, saysUnitPrice, parseQuantity, countThenTotal, amendDay, asksFix } from '@sax/chat-core';
+import { CHAT_AGENT_ASK_TEXT, ordersAnotherAmongAsks, saysSameMoney, namedOrder, takesBack, vatTold, asksTwice, ordersOwn, asksNew, ordersFresh, wantedAmounts, fieldToAsk, fixesCard, saidEditDay, tokenCounterparties, excludedRightAfter, wantsAnother, type AskedNew, type CounterpartyAsk, leftOverText, namesCard, newInvoiceAsked, saysOtherCard, PHONE_AMEND_TEXT, PHONE_NUMBER_TEXT, BACKGROUND_STOP, BACKGROUND_TEXT, BOARD_DEADLINES, CHAT_CALL_UNTIL_MS, TAB_SITE_LABEL, INBOX_LABEL, type InboxKind, RUN_STATE_TEXT, stuck, type StopWay, CERT_DOCS, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, isSoleProprietor, needsPersonalLogin, personalLoginText, counterpartiesNamed, partlyNamed, CP_CHOICES_MAX, counterpartyChoiceText, parseKrw, pickCounterparty, routeAck, saidAgain, saidShowDoc, saidBundle, saidTrend, hearAnswer, saidCounterparties, PICKED, refused, takenAsName, onlySwaps, unreadAmount, ownAmountWord, unsaidAmount, meansPastMoney, pricedGoods, type PricedGoods, saidTotal, amendAmountSaid, amountRole, amountToken, answersChange, asksOrder, fillingOrder, fixesDay, fixesIssued, plainFix, correctsIssued, followsChange, leavesOutAmount, itemWithoutCount, summedItem, isDraftAmount, newInvoiceFor, picksInvoice, onlyAmount, otherCertSaid, vatSaid, newCardVatSaid, rememberedVat, asksForAmount, saidInvoiceDay, saidNew, saysChange, type AmendAmountSaid, type CardAmount, type OpenScreen, REMARK_SCOPES, type RemarkScope, CP_INFO_ABOUT, type CpInfoAbout, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, OPEN_SITES, type OpenSite, WEB_BANKS, type WebBank, CARD_KINDS, type CardKind, type CertCode, aheadDate, koDate, dayFromNumber, draftDate, saidOtherDay, saidWriteDate, shortDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed, changeAnswer, quantitySaid, saysTotal, saysUnitPrice, parseQuantity, countThenTotal, amendDay, asksFix } from '@sax/chat-core';
 import { CHAT_SCOPE_IDLE_MS, ChatTokenMaps, TOKEN_RE, chatDayOf, detokenize, nextChatDayAt, type Redactor } from '@sax/redaction';
 import { ChatError, ChatScope, SCOPE_SPENT, chatSecretShaped, errorOf, thrownErrorOf, type ChatErrorCode } from './chat.ts';
 import { ledgerRecords, registerLedgerRecords } from './ledger-records.ts';
@@ -1081,7 +1081,7 @@ export class ChatAgent {
       return ids.length > 0 && !ids.some((id) => cps.has(id.slice(3))) && (open || !excludedRightAfter(line, tok));
     });
     const sums = wantedAmounts(line).filter((tok) => !amountRole([line], [tok]).diff && !amounts.has(parseKrw(s.red.map.valueOf(tok) ?? '')));
-    const order = ordersAmongAsks(line) && !turn.ran.some((c) => c.tool === 'invoice_draft' || c.tool === 'invoice_again') ? ['order'] : [];
+    const order = ordersAnotherAmongAsks(line) && !turn.ran.some((c) => c.tool === 'invoice_draft' || c.tool === 'invoice_again') ? ['order'] : [];
     return [...[...names, ...sums].filter((tok) => !given.includes(tok)), ...order];
   }
 
@@ -1561,7 +1561,7 @@ export class ChatAgent {
     const strayGoods = s.asked !== 'amount' && counts(this.goodsOf(s, turn, a.unit_price)) && !swapsGoods(turn.user);
     const cardAmount = (ref: string): CardAmount => ({
       now: turn.frameAmounts.get(ref) ?? null,
-      alone: turn.frameRefs.size === 1,
+      alone: turn.frameRefs.size + turn.amends.size === 1,
       valueOf: (tok) => parseKrw(s.red.map.valueOf(tok) ?? ''),
       row: turn.frameRows.get(ref) ?? null,
       others: [...turn.frameRows].filter(([r]) => r !== ref).map(([, no]) => no),
@@ -1990,6 +1990,9 @@ export class ChatAgent {
 
   private amountOfOthersCardFix(s: Session, turn: Turn, v: unknown, cpId: string, recs: ReturnType<typeof ledgerRecords>): boolean {
     const tok = amountToken(v);
+    const won = tok === null ? null : parseKrw(s.red.map.valueOf(tok) ?? '');
+    const fixedOwn = won !== null && turn.ran.some((c) => c.tool === 'draft_edit' && this.cardCounterparty(s, turn, c.draft) === cpId && c.amount !== null && 'value' in c.amount && c.amount.value === won);
+    if (fixedOwn) return saidNew(turn.user) && !saysSameMoney(turn.user);
     const fixesOther = tok !== null && turn.calls?.some((x) => {
       const a = x.arguments as Record<string, unknown>;
       const card = this.cardCounterparty(s, turn, String(a.draft));

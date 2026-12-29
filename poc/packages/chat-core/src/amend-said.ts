@@ -398,11 +398,13 @@ function ownAsk(line: string, token: string): string {
   if (own === undefined || more.length || !ENDS_ASKED.test(own) || asksOrder(own)) return line;
   return parts.every((part) => part === own || HAS_NAME.test(part) || asksOrder(part)) ? own : line;
 }
-/** 여러 부탁으로 나뉜 말에 끊어 달라는 부탁이 있다 */
-export const ordersAmongAsks = (line: string): boolean => {
+/** 여러 부탁으로 나뉜 말에 한 장을 더 끊어 달라는 부탁이 있다. 고친 카드를 끊어 달라는 말("고쳐주고 끊어줘")은 아니다 */
+export const ordersAnotherAmongAsks = (line: string): boolean => {
   const parts = line.split(AFTER_ASK).filter((part) => part.trim());
-  return parts.length > 1 && parts.some(asksOrder);
+  return parts.length > 1 && parts.some((part) => asksOrder(part) && saidNew(part));
 };
+/** 앞의 금액과 같게 하라는 말 */
+export const saysSameMoney = (line: string): boolean => /같은|똑같|동일|그대로/u.test(spokenLine(line.split(PICKED)[0]!));
 const WHOLE_ASK = new RegExp(`${ASK_END}[ .,!~]*$`, 'u');
 const SAYS_VALUE = /포함|별도|(?<!제대|새)로 ?(?:좀 |다시 )?(?:바꿔|바꾸|고쳐|고치|수정|정정|변경)/u;
 const JOINED = /(?:서|로|된|한|포함|별도) $/u;
