@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { MERGED, MS, PLAN, addMonthKst, freeUntil, type AccountService } from '@sax/svc-account';
 import { fail, kstDay, kstMonth, type Sql } from '@sax/svc-shared';
+import type { OperatorAct } from './auth.ts';
 
 export type MemberState = 'trial' | 'paid' | 'failed' | 'promo' | 'ended' | 'deleted';
-export type Act = 'login' | 'refund' | 'refund_failed' | 'promo' | 'cancel' | 'delete' | 'restore' | 'add' | 'name' | 'view' | 'operator_removed';
+export type Act = 'login' | 'refund' | 'refund_failed' | 'promo' | 'cancel' | 'delete' | 'restore' | 'add' | 'name' | 'view' | 'operator_removed' | OperatorAct;
 
 interface Row {
   id: string;
@@ -76,8 +77,8 @@ export class AdminService {
     this.now = o.svc.now;
   }
 
-  async log(q: Sql, by: string, act: Act, accountId: string | null, val: number | null = null): Promise<void> {
-    await q.run('INSERT INTO admin_log (id, at, name, account_id, act, val) VALUES ($1, $2, $3, $4, $5, $6)', [randomUUID(), this.now(), by, accountId, act, val]);
+  async log(q: Sql, by: string, act: Act, accountId: string | null, val: number | null = null, target: string | null = null): Promise<void> {
+    await q.run('INSERT INTO admin_log (id, at, name, account_id, act, val, target) VALUES ($1, $2, $3, $4, $5, $6, $7)', [randomUUID(), this.now(), by, accountId, act, val, target]);
   }
 
   async operatorRemoved(name: string): Promise<void> {
@@ -248,11 +249,11 @@ export class AdminService {
 
   /** 바꾼 일만 보인다. 회원을 본 기록과 운영자를 뺀 기록은 표에만 남는다. */
   async history(offset: number): Promise<Record<string, unknown>> {
-    const rows = await this.db.all<{ at: number; name: string; account_id: string | null; act: Act; val: number | null; admin_name: string | null }>(
-      "SELECT l.at, l.name, l.account_id, l.act, l.val, a.admin_name FROM admin_log l LEFT JOIN accounts a ON a.id = l.account_id WHERE l.act NOT IN ('view', 'operator_removed') ORDER BY l.at DESC, l.id LIMIT $1 OFFSET $2",
+    const rows = await this.db.all<{ at: number; name: string; account_id: string | null; act: Act; val: number | null; target: string | null; admin_name: string | null }>(
+      "SELECT l.at, l.name, l.account_id, l.act, l.val, l.target, a.admin_name FROM admin_log l LEFT JOIN accounts a ON a.id = l.account_id WHERE l.act NOT IN ('view', 'operator_removed') ORDER BY l.at DESC, l.id LIMIT $1 OFFSET $2",
       [PAGE + 1, offset],
     );
-    return { more: rows.length > PAGE, rows: rows.slice(0, PAGE).map((r) => ({ at: Number(r.at), by: r.name, member: r.account_id && labelOf(r.account_id, r.admin_name), act: r.act, val: num(r.val) })) };
+    return { more: rows.length > PAGE, rows: rows.slice(0, PAGE).map((r) => ({ at: Number(r.at), by: r.name, member: r.account_id && labelOf(r.account_id, r.admin_name), act: r.act, val: num(r.val), target: r.act === 'operator_email' ? null : r.target })) };
   }
 }
 

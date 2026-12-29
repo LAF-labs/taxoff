@@ -69,7 +69,7 @@ describe('백오피스 API(ADR-102)', () => {
         ACCOUNT__MAIL_PROVIDER: 'mock',
         ACCOUNT__TRUST_PROXY: '1',
         ADMIN__INVITES: JSON.stringify([
-          { name: '대표', hash: sha256hex(invite), exp: Date.now() + D },
+          { name: 'ceo@example.com', hash: sha256hex(invite), exp: Date.now() + D },
           { name: '늦음', hash: sha256hex('x'.repeat(43)), exp: Date.now() - 1 },
         ]),
       },
@@ -88,7 +88,7 @@ describe('백오피스 API(ADR-102)', () => {
   it('초대 링크는 한 번만, 비밀번호는 해시로만 남는다', async () => {
     const h = from();
     assert.equal((await post('/invite', { token: 'x'.repeat(43) }, h)).status, 401);
-    assert.deepEqual((await post('/invite', { token: invite }, h)).json, { name: '대표' });
+    assert.deepEqual((await post('/invite', { token: invite }, h)).json, { name: 'ceo@example.com' });
     assert.equal((await post('/password', { token: invite, pw: 'short' }, h)).status, 400);
     const r = await post('/password', { token: invite, pw: PW }, h);
     assert.equal(r.status, 200, r.text);
@@ -115,19 +115,19 @@ describe('백오피스 API(ADR-102)', () => {
 
   it('틀린 비밀번호는 정한 횟수 뒤에 잠기고, 다른 주소로 바꿔도 그 이름은 잠겨 있다', async () => {
     ip = 2;
-    for (let i = 0; i < ADMIN.triesPer; i++) assert.equal((await post('/login', { name: '대표', pw: 'nope' }, from())).status, 401);
-    assert.equal((await post('/login', { name: '대표', pw: PW }, from())).status, 429);
+    for (let i = 0; i < ADMIN.triesPer; i++) assert.equal((await post('/login', { name: 'ceo@example.com', pw: 'nope' }, from())).status, 401);
+    assert.equal((await post('/login', { name: 'ceo@example.com', pw: PW }, from())).status, 429);
     ip = 3;
-    assert.equal((await post('/login', { name: '대표', pw: PW }, from())).status, 429);
+    assert.equal((await post('/login', { name: 'ceo@example.com', pw: PW }, from())).status, 429);
     await a.account.db.run('DELETE FROM lim_windows');
-    const ok = await post('/login', { name: '대표', pw: PW }, from());
+    const ok = await post('/login', { name: 'ceo@example.com', pw: PW }, from());
     assert.equal(ok.status, 200, ok.text);
     const mine = session(ok);
     assert.equal((await post('/logout', {}, mine)).status, 200);
     assert.equal((await post('/home', {}, mine)).status, 401);
     await a.account.db.run('UPDATE admin_sessions SET expires_at = $1', [Date.now() - 1]);
     assert.equal((await post('/home')).status, 401);
-    auth = session(await post('/login', { name: '대표', pw: PW }, from()));
+    auth = session(await post('/login', { name: 'ceo@example.com', pw: PW }, from()));
   });
 
   it('회원 추가는 번호를 남기지 않고, 친 번호로 찾는다', async () => {
@@ -150,7 +150,7 @@ describe('백오피스 API(ADR-102)', () => {
     assert.equal(new Set(pg.refunds.map((r) => r.idempotencyKey)).size, 1);
     assert.equal((await one<{ status: string }>('SELECT status FROM subscriptions WHERE account_id = $1', [m.id]))!.status, 'canceled');
     const logged = async (id: string) => (await a.account.db.all<{ act: string; name: string }>("SELECT act, name FROM admin_log WHERE account_id = $1 AND act LIKE 'refund%' ORDER BY at", [id])).map((r) => `${r.name} ${r.act}`);
-    assert.deepEqual(await logged(m.id), ['대표 refund']);
+    assert.deepEqual(await logged(m.id), ['ceo@example.com refund']);
 
     const u = await paying();
     pg.refunds.length = 0;
@@ -160,14 +160,14 @@ describe('백오피스 API(ADR-102)', () => {
     pg.nextRefunded.push(true);
     assert.deepEqual((await post(`/payment/${u.order}/refund`)).json, { state: 'refunded' });
     assert.equal(pg.refunds.length, 1);
-    assert.deepEqual(await logged(u.id), ['대표 refund']);
+    assert.deepEqual(await logged(u.id), ['ceo@example.com refund']);
 
     const f = await paying();
     pg.nextRefund.push({ ok: false, uncertain: false, code: 'NOT_CANCELABLE_PAYMENT' });
     assert.equal((await post(`/payment/${f.order}/refund`)).json.error, 'account.refund_failed');
     assert.deepEqual({ ...(await one('SELECT status, refund_amount FROM payments WHERE order_id = $1', [f.order])) }, { status: 'paid', refund_amount: null });
     assert.equal((await one<{ status: string }>('SELECT status FROM subscriptions WHERE account_id = $1', [f.id]))!.status, 'active');
-    assert.deepEqual((await logged(f.id)).sort(), ['대표 refund', '대표 refund_failed']);
+    assert.deepEqual((await logged(f.id)).sort(), ['ceo@example.com refund', 'ceo@example.com refund_failed']);
   });
 
   it('프로모션은 다음 결제를 미루고, 줄여도 이미 낸 기간은 그대로다', async () => {
@@ -253,7 +253,7 @@ describe('백오피스 API(ADR-102)', () => {
   it('회원을 본 일은 기록 표에 남고 [기록] 화면에는 바꾼 일만 보인다', async () => {
     const m = await member();
     assert.equal((await post(`/member/${m.id}`)).status, 200);
-    assert.deepEqual({ ...(await one("SELECT name, act FROM admin_log WHERE account_id = $1 AND act = 'view'", [m.id])) }, { name: '대표', act: 'view' });
+    assert.deepEqual({ ...(await one("SELECT name, act FROM admin_log WHERE account_id = $1 AND act = 'view'", [m.id])) }, { name: 'ceo@example.com', act: 'view' });
     assert.ok(!((await post('/log', { offset: 0 })).json.rows as Array<{ act: string }>).some((r) => r.act === 'view'));
   });
 
@@ -265,7 +265,7 @@ describe('백오피스 API(ADR-102)', () => {
     const gone = entry('c'.repeat(43), now + 60_000 + D, true);
     const back = entry('d'.repeat(43), now + 180_000 + D);
     let t = now;
-    const at = (invites: Array<ReturnType<typeof entry>>) => new AdminAuth({ db: a.account.db, limits: a.account.limits, invites, now: () => t });
+    const at = (invites: Array<ReturnType<typeof entry>>) => new AdminAuth({ db: a.account.db, limits: a.account.limits, invites, now: () => t, log: async () => undefined });
     const first = at([old, spare]);
     const s = await first.setPassword('a'.repeat(43), PW, '10.9.0.1');
     const cookie = `__Secure-sax_admin=${s.token}`;
