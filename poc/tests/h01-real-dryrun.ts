@@ -94,11 +94,14 @@ export interface Scenario {
   human?: (fx: HometaxFake) => void;
   /** 시작 전부터 홈택스 발급 목록에 있는 계산서. */
   listed?: FakeInvoice[];
+  onStart?: (x: { fx: HometaxFake; runs: RunService }) => void;
   approve?: boolean;
+  approvals?: number;
   /** 승인 카드가 뜬 뒤 승인하기 직전에 한 번 부른다. */
   onGate?: (fx: HometaxFake) => void;
   maxMs?: number;
   verifyMaxMs?: number;
+  verifyMinMs?: number;
   secret?: IrPackage['secret'];
   patchIssue?: (files: PackageFiles) => void;
   ladder?: LadderScenario;
@@ -181,7 +184,7 @@ export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
     let targetId = '';
     const base = fixturePortal(fx.origin);
     const portal = { ...base, verify: { ...base.verify, maxMs: sc.verifyMaxMs ?? 25_000, intervalMs: 300 } };
-    const ir: IrPackage = { pkg, lookupPackages: lookups, fixtureGrant: fixtureOriginGrant(pkg), verifyTiming: { minElapsedMs: 600, lookups: 2, maxMs: sc.verifyMaxMs ?? 25_000 }, pdf: PDF, ...(sc.amend ? { report: new VaultReportPort({ vault: h.client, targetId: () => targetId }) } : {}), ...(sc.secret ? { secret: sc.secret } : {}), ...(sc.locate ? { locate: sc.locate } : {}), ...(sc.bulk ? { bulk: new VaultBulkPort({ vault: h.client, targetId: () => targetId }) } : {}), ...(sc.report ? { report: new VaultReportPort({ vault: h.client, targetId: () => targetId }) } : {}) };
+    const ir: IrPackage = { pkg, lookupPackages: lookups, fixtureGrant: fixtureOriginGrant(pkg), verifyTiming: { minElapsedMs: sc.verifyMinMs ?? 600, lookups: 2, maxMs: sc.verifyMaxMs ?? 25_000 }, pdf: PDF, ...(sc.amend ? { report: new VaultReportPort({ vault: h.client, targetId: () => targetId }) } : {}), ...(sc.secret ? { secret: sc.secret } : {}), ...(sc.locate ? { locate: sc.locate } : {}), ...(sc.bulk ? { bulk: new VaultBulkPort({ vault: h.client, targetId: () => targetId }) } : {}), ...(sc.report ? { report: new VaultReportPort({ vault: h.client, targetId: () => targetId }) } : {}) };
     const issue = sc.amend || sc.report ? loadReal(fx.origin, teetHost) : null;
     const issueIr: IrPackage = issue ? { ...ir, pkg: issue.pkg, lookupPackages: issue.lookups, fixtureGrant: fixtureOriginGrant(issue.pkg) } : ir;
     sc.beforeRun?.(db);
@@ -235,8 +238,9 @@ export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
       runs.start({ runId: 'r1', ...draft } as never);
       recordRunInputs(db, INPUTS, 'r1', { counterpartyId: cp, supply: draft.supply, tax: draft.tax, issueDate: kstToday(), item: draft.itemName });
     }
+    sc.onStart?.({ fx, runs });
     const t0 = Date.now();
-    let approved = false;
+    let approved = 0;
     const human = sc.human ?? defaultHuman;
     const answersTurns = sc.human === undefined || sc.answerTurns === true;
     let answered = 0;
@@ -266,9 +270,9 @@ export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
         answered = turns.length;
         await sc.onTurn({ fx, runs, n: ++formTurns, db, restart, page: rb.page, phase: turn.phase });
       }
-      const g = gm.find((m) => m.t === 'gate.request');
-      if (g && !approved && sc.approve !== false && g.t === 'gate.request') {
-        approved = true;
+      const g = gm.filter((m) => m.t === 'gate.request')[approved];
+      if (g && approved < (sc.approvals ?? 1) && sc.approve !== false) {
+        approved++;
         sc.onGate?.(fx);
         const q = g.req;
         runs.answer({ v: 2, runId: q.runId, gateStepId: q.gateStepId, reqId: q.reqId, approvalNonce: q.approvalNonce, actionHash: q.actionHash, exp: Date.now() + 120_000, presence: 'click', mac: 'not-verified-in-phase1' });

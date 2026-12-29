@@ -375,6 +375,23 @@ describe('H-01 실행(가짜 페이지, 금고 중계 위 Playwright)', () => {
     assert.equal((await endOf(again)).status, 'stopped');
   });
 
+  it('디스크가 가득 차 끝을 적지 못한 실행은 다음 실행을 시작할 때 먼저 정리한다', async () => {
+    const runId = start(cpC, 185_000);
+    const req = await gateFor(runId);
+    db.exec(`CREATE TRIGGER disk_full BEFORE UPDATE ON irreversible_log BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`);
+    try {
+      assert.deepEqual(runs.answer(approval(req)), { ok: true });
+      assert.equal((await endOf(runId)).status, 'in_doubt');
+    } finally {
+      db.exec('DROP TRIGGER disk_full');
+    }
+    const again = start(cpC, 195_000);
+    assert.equal(runs.inspect(runId).ledger, 'in_doubt');
+    await gateFor(again);
+    runs.stop(again);
+    assert.equal((await endOf(again)).status, 'stopped');
+  });
+
   it('한 건이 나가는 동안 거래처를 지우고 맞는 번호로 다시 넣으면, 그 거래처의 다음 건은 지운 번호로 나가지 않는다', async () => {
     const posts = fx.posts();
     const first = start(cpC, 200_000);

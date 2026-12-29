@@ -861,7 +861,7 @@ export class IrRun {
         const wait = handedBackAt === null ? 0 : handedBackAt + settleMs - clock.now();
         if (wait > 0) {
           await pause(clock, wait, signal);
-          const later = await readList(signal, claim);
+          const later = await readAgain(signal, () => readList(signal, claim));
           if (!later.ok) return later;
         }
         if (kind === 'cert') {
@@ -1190,7 +1190,7 @@ export class IrRun {
   }
 
   private result(out: RunOutcome, approvalNo: string | undefined, ir: PlaybookIR, kind: 'invoice' | 'cert' | 'report'): IrRunResult {
-    const halted = this.halted;
+    const halted = this.stopRequested && this.halted === 'portal.maintenance' ? null : this.halted;
     let status = out.state === 'Aborted' ? abortedStatus(out.code) : (STATUS_OF[out.state] ?? 'failed');
     let code = out.code ?? undefined;
     if (code === 'gate.expired') status = 'expired';

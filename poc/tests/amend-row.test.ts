@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { describe, it } from 'node:test';
 import { amendCardNew, amendCardPlan, amendCardSay, amendCardToday, amendCardUpdate, amendDay, amendStart, saysMany, saysWhy, type AmendSaid, type AmendSource } from '@sax/chat-core';
+import { normalizeFieldValue } from '@sax/engine/core';
 import { buildGateRequest, type GateRequest } from '@sax/engine/gate';
 import { pendingWork, resumePlan, RunResumeStore } from '../apps/desktop/src/run-resume.ts';
 import { dayOffset, type Counterparty, type RunView } from '../apps/desktop/src/shell-model.ts';
@@ -21,7 +22,7 @@ class FakeHost extends EventEmitter {
     return {};
   }
 }
-const make = (host = new FakeHost()) => ({ host, runs: new ShellRuns(host as never, { counterparties: () => [CP], auth: () => '공동인증서' }) });
+const make = (cp = CP, host = new FakeHost()) => ({ host, runs: new ShellRuns(host as never, { counterparties: () => [cp], auth: () => '공동인증서' }) });
 
 /** 세 장을 고르고 [3건 취소]까지 눌러 첫 장의 준비를 시작한 상태 */
 async function three(said: AmendSaid = { many: 3, what: 'deal_cancelled' }) {
@@ -76,6 +77,21 @@ describe('여러 장을 한 번에 취소하기: 카드 줄과 승인', () => {
     assert.deepEqual(await next((r) => gate(r, {}, [{ fieldKey: '$dup.businessKey', value: 'committed' }])), [false, false]);
     assert.deepEqual(await next((r) => gate({ ...r, amend: { ...r.amend!, originals: [src(3)] } })), [false, false]);
     assert.deepEqual(await next((r) => gate({ ...r, amend: { ...r.amend!, what: 'duplicate' } })), [false, false]);
+  });
+
+  it('엔진이 품목의 특수 문자와 이메일의 대문자를 바꿔 읽어도 승인한 값이면 다시 묻지 않는다', async () => {
+    const [item, email] = ['1차ㆍ2차 용역(50㎡)', 'Tax@Example.COM'];
+    const { host, runs } = make({ ...CP, email });
+    const first = runs.createAmend([src(1, 100, { item }), src(2, 100, { item })], { many: 2, what: 'deal_cancelled' });
+    runs.updateAmend(first.id, { set: true });
+    await runs.prepare(first.id);
+    approveAll(runs, first);
+    ended(host, first, 'success');
+    await settle();
+    const second = runs.list()[1]!;
+    const read = { itemName: normalizeFieldValue({ fieldKey: 'itemName' }, item), counterpartEmail: normalizeFieldValue({ inputType: 'email' }, email) };
+    assert.deepEqual([read, second.item, second.email.value], [{ itemName: '1차\u119e2차 용역(50m2)', counterpartEmail: 'Tax@example.com' }, item, email]);
+    assert.equal(runs.batchAutoApprove(second.id, gate(second, read)), true);
   });
 
   it('승인하기 전에 나머지 카드를 바꾸면 그 승인은 첫 장에만 쓴다', async () => {

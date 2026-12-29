@@ -59,6 +59,14 @@ describe('H-01 실화면 패키지: 가짜 홈택스 건조 실행', { concurren
     assert.deepEqual(o.steps.slice(0, 3), ['s0', 's2', 's10']);
   });
 
+  it('홈택스 점검 안내가 뜨는 동안 중지하면 중지로 끝난다. 점검으로 끝나면 앱이 점검 뒤에 스스로 다시 시작한다', async () => {
+    const o = await realDryRun({
+      loggedIn: true,
+      onStart: ({ fx, runs }) => void Object.defineProperty(fx.knobs, 'maintenance', { get: () => (setImmediate(() => runs.stop('r1')), true) }),
+    });
+    assert.deepEqual([o.end?.status, o.end?.code], ['stopped', 'run.stopped'], show(o));
+  });
+
   it('비정상 사업자번호: [확인] alert 문구가 "정상적인…"이 아니면 게이트 전에 failed counterpart.bizno_rejected(커밋 요청 0)', async () => {
     const o = await realDryRun({ loggedIn: true, bizNo: '1208100002', knobs: { registry: { '1208100002': '휴업자 사업자번호입니다.' } } });
     assert.deepEqual([o.end?.status, o.end?.code, o.gate], ['failed', 'counterpart.bizno_rejected', false], show(o));
