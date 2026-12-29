@@ -43,8 +43,19 @@ const FILE_KEEP = new Set(['bizno_invalid', 'bizno_not_business', 'duplicate_in_
 const LEGAL_FORMS = /주식회사|유한책임회사|유한회사|합자회사|합명회사|영농조합법인|농업회사법인|영어조합법인|어업회사법인|사회적협동조합|협동조합|사회복지법인|의료법인|사단법인|재단법인|\((?:주|유|합|사|재)\)/gu;
 const FORM_SHORT = { 주식회사: '(주)', 유한회사: '(유)', 합자회사: '(합)', 사단법인: '(사)', 재단법인: '(재)' };
 const plain = (s) => String(s ?? '').normalize('NFKC').replace(/[\p{Default_Ignorable_Code_Point}\p{Cf}]/gu, '').replace(/[‐-―−﹘﹣－]/g, '-');
-const nameKey = (s) => plain(s).replace(LEGAL_FORMS, ' ').replace(/\s+/g, '').toLowerCase();
-const formsOf = (s) => (plain(s).replace(/\s/g, '').match(LEGAL_FORMS) ?? []).map((f) => FORM_SHORT[f] ?? f).sort().join();
+const perName = (read) => {
+  const known = new Map();
+  return (s) => {
+    const name = String(s ?? '');
+    if (!known.has(name)) {
+      if (known.size >= 20000) known.clear();
+      known.set(name, read(plain(name)));
+    }
+    return known.get(name);
+  };
+};
+const nameKey = perName((s) => s.replace(LEGAL_FORMS, ' ').replace(/\s+/g, '').toLowerCase());
+const formsOf = perName((s) => (s.replace(/\s/g, '').match(LEGAL_FORMS) ?? []).map((f) => FORM_SHORT[f] ?? f).sort().join());
 const sameName = (a, b) => nameKey(a) === nameKey(b) && (!formsOf(a) || !formsOf(b) || formsOf(a) === formsOf(b));
 export function partiesNamed(said, cps) {
   const hits = nameKey(said) ? cps.filter((c) => sameName(c.name, said)) : [];
@@ -73,7 +84,9 @@ export function matchParty(row, cps) {
   const hits = partiesNamed(row.name, cps);
   if (own && !row.renamed) {
     const cp = cps.find((c) => c.bizNo === own);
-    if (cp && hits.length && !hits.some((c) => c.bizNo === own)) return { bizNo: null, cpId: null, issue: 'bizno_invalid' };
+    const otherPlace = hits.length > 0 && !hits.some((c) => c.bizNo === own);
+    const nameInItem = !hits.length && cp && partiesNamed(row.item, [cp]).length > 0;
+    if (cp && (otherPlace || nameInItem)) return { bizNo: null, cpId: null, issue: 'bizno_invalid' };
     return { bizNo: own, cpId: cp?.id ?? null, issue: null };
   }
   if (!nameKey(row.name)) return { bizNo: null, cpId: null, issue: 'party_missing' };

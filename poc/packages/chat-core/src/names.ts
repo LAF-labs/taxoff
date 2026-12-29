@@ -8,10 +8,23 @@ export const LEGAL_FORMS = /주식회사|유한책임회사|유한회사|합자�
 /** 사장님이 흔히 부르는 상호: 법인 표기를 빼고 공백을 하나로 줄인 이름("주식회사 케이리뷰" → "케이리뷰"). */
 export const nameCore = (name: string): string => normalizeForRedaction(name).replace(LEGAL_FORMS, ' ').replace(/\s+/g, ' ').trim();
 
-export const nameKey = (name: string): string => nameCore(name).replace(/ /g, '').toLowerCase();
+function perName(read: (name: string) => string): (name: string) => string {
+  const known = new Map<string, string>();
+  return (name) => {
+    let v = known.get(name);
+    if (v === undefined) {
+      if (known.size >= 20000) known.clear();
+      v = read(name);
+      known.set(name, v);
+    }
+    return v;
+  };
+}
+
+export const nameKey = perName((name) => nameCore(name).replace(/ /g, '').toLowerCase());
 
 const FORM_SHORT: Record<string, string> = { 주식회사: '(주)', 유한회사: '(유)', 합자회사: '(합)', 사단법인: '(사)', 재단법인: '(재)' };
-const formsOf = (name: string): string => (normalizeForRedaction(name).replace(/\s/g, '').match(LEGAL_FORMS) ?? []).map((f) => FORM_SHORT[f] ?? f).sort().join();
+const formsOf = perName((name) => (normalizeForRedaction(name).replace(/\s/g, '').match(LEGAL_FORMS) ?? []).map((f) => FORM_SHORT[f] ?? f).sort().join());
 
 /** 법인 표기가 어긋나지 않는다. 한쪽에 표기가 없으면 맞고, (주)와 유한회사는 어긋난다 */
 export const sameForms = (a: string, b: string): boolean => !formsOf(a) || !formsOf(b) || formsOf(a) === formsOf(b);
