@@ -28,7 +28,7 @@ import {
   type ToolCall,
 } from '@sax/model';
 import type { Egress } from '@sax/net';
-import { CHAT_AGENT_ASK_TEXT, namedOrder, takesBack, vatTold, asksTwice, ordersOwn, asksNew, ordersFresh, wantedAmounts, fieldToAsk, fixesCard, saidEditDay, tokenCounterparties, wantsAnother, type AskedNew, type CounterpartyAsk, leftOverText, namesCard, newInvoiceAsked, saysOtherCard, PHONE_AMEND_TEXT, PHONE_NUMBER_TEXT, BACKGROUND_STOP, BACKGROUND_TEXT, BOARD_DEADLINES, CHAT_CALL_UNTIL_MS, TAB_SITE_LABEL, INBOX_LABEL, type InboxKind, RUN_STATE_TEXT, stuck, type StopWay, CERT_DOCS, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, isSoleProprietor, needsPersonalLogin, personalLoginText, counterpartiesNamed, partlyNamed, CP_CHOICES_MAX, counterpartyChoiceText, parseKrw, pickCounterparty, routeAck, saidAgain, saidShowDoc, saidBundle, saidTrend, hearAnswer, saidCounterparties, PICKED, refused, takenAsName, onlySwaps, unreadAmount, ownAmountWord, unsaidAmount, meansPastMoney, pricedGoods, type PricedGoods, saidTotal, amendAmountSaid, amountRole, amountToken, answersChange, asksOrder, fillingOrder, fixesDay, fixesIssued, plainFix, correctsIssued, followsChange, leavesOutAmount, itemWithoutCount, summedItem, isDraftAmount, newInvoiceFor, picksInvoice, onlyAmount, otherCertSaid, vatSaid, newCardVatSaid, rememberedVat, asksForAmount, saidInvoiceDay, saidNew, saysChange, type AmendAmountSaid, type CardAmount, type OpenScreen, REMARK_SCOPES, type RemarkScope, CP_INFO_ABOUT, type CpInfoAbout, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, OPEN_SITES, type OpenSite, WEB_BANKS, type WebBank, CARD_KINDS, type CardKind, type CertCode, aheadDate, koDate, dayFromNumber, draftDate, saidOtherDay, saidWriteDate, shortDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed, changeAnswer, quantitySaid, saysTotal, saysUnitPrice, parseQuantity, countThenTotal, amendDay, asksFix } from '@sax/chat-core';
+import { CHAT_AGENT_ASK_TEXT, namedOrder, takesBack, vatTold, asksTwice, ordersOwn, asksNew, ordersFresh, wantedAmounts, fieldToAsk, fixesCard, saidEditDay, tokenCounterparties, excludedRightAfter, wantsAnother, type AskedNew, type CounterpartyAsk, leftOverText, namesCard, newInvoiceAsked, saysOtherCard, PHONE_AMEND_TEXT, PHONE_NUMBER_TEXT, BACKGROUND_STOP, BACKGROUND_TEXT, BOARD_DEADLINES, CHAT_CALL_UNTIL_MS, TAB_SITE_LABEL, INBOX_LABEL, type InboxKind, RUN_STATE_TEXT, stuck, type StopWay, CERT_DOCS, certDocByCode, deadlineText, taxDeadlines, validBoard, type BizKind, type ChatBoard, CHAT_SECRET_HELP_TEXT, certDocOf, type CannotReason, fixJosa, kstDate, splitVat, won, AGENT_SHOW_MAX, OPEN_SCREENS, ACK_REPLY_HINT, CHAT_ROUTE_BUNDLE, REACTIONS, REACTION_GTE, CHAT_TEXT_MAX, capStreak, reactedLine, ReplyShapeError, TOOL_NEEDS, bandOf, braceTokens, checkAgentReply, chatInput, contactShaped, OFFICIAL_ORGS, type OfficialOrg, choicesNote, isSoleProprietor, needsPersonalLogin, personalLoginText, counterpartiesNamed, partlyNamed, CP_CHOICES_MAX, counterpartyChoiceText, parseKrw, pickCounterparty, routeAck, saidAgain, saidShowDoc, saidBundle, saidTrend, hearAnswer, saidCounterparties, PICKED, refused, takenAsName, onlySwaps, unreadAmount, ownAmountWord, unsaidAmount, meansPastMoney, pricedGoods, type PricedGoods, saidTotal, amendAmountSaid, amountRole, amountToken, answersChange, asksOrder, fillingOrder, fixesDay, fixesIssued, plainFix, correctsIssued, followsChange, leavesOutAmount, itemWithoutCount, summedItem, isDraftAmount, newInvoiceFor, picksInvoice, onlyAmount, otherCertSaid, vatSaid, newCardVatSaid, rememberedVat, asksForAmount, saidInvoiceDay, saidNew, saysChange, type AmendAmountSaid, type CardAmount, type OpenScreen, REMARK_SCOPES, type RemarkScope, CP_INFO_ABOUT, type CpInfoAbout, SUMMARY_PERIODS, type SummaryPeriod, AGENT_MEMORY_BODY_MAX, AGENT_MEMORY_MAX, MEMORY_LAYERS, type MemoryLayer, SETTING_KEYS, SETTING_VALUES, type SettingKey, type SettingValue, OPEN_SITES, type OpenSite, WEB_BANKS, type WebBank, CARD_KINDS, type CardKind, type CertCode, aheadDate, koDate, dayFromNumber, draftDate, saidOtherDay, saidWriteDate, shortDate, memorySecret, INVOICE_COPIES_MAX, type ProbBand, type ReactionId, type ReplyMode, type RouteAnswer, type ToolNeed, changeAnswer, quantitySaid, saysTotal, saysUnitPrice, parseQuantity, countThenTotal, amendDay, asksFix } from '@sax/chat-core';
 import { CHAT_SCOPE_IDLE_MS, ChatTokenMaps, TOKEN_RE, chatDayOf, detokenize, nextChatDayAt, type Redactor } from '@sax/redaction';
 import { ChatError, ChatScope, SCOPE_SPENT, chatSecretShaped, errorOf, thrownErrorOf, type ChatErrorCode } from './chat.ts';
 import { ledgerRecords, registerLedgerRecords } from './ledger-records.ts';
@@ -706,7 +706,7 @@ interface Turn {
   /** 이번 달에 이미 발급했거나 지난달 발급이 없어 만들지 않은 거래처 */
   told: Set<string>;
   /** 부탁한 계산서 가운데 카드가 없는 것이 남아 모델을 더 부른 자리의 답 */
-  unfinished?: { reply: AgentReply; left: string | null; rest: string; calls: number };
+  unfinished?: { reply: AgentReply; left: string | null; rest: string; done: number };
 }
 
 type Parsed = DomainCall | ToolOutput;
@@ -1039,7 +1039,7 @@ export class ChatAgent {
     try {
       return await f();
     } catch (e) {
-      if (s.turn?.unfinished) return this.finish(s, this.closeUnfinished(s.turn.unfinished));
+      if (s.turn?.unfinished && s.turn.unfinished.left !== null) return this.finish(s, this.closeUnfinished(s.turn.unfinished));
       const code = e instanceof ChatError ? e.code : 'chat.unavailable';
       if (s.turn && (code === 'chat.bad_response' || s.turn.cutOff) && !invoiceCarded(s.turn) && asksForAmount([...s.transcript.map((t) => t.user), s.turn.user], s.turn.frameRefs.size === 1)) {
         return this.finish(s, { kind: 'ask', text: CHAT_AGENT_ASK_TEXT.amount, show: [], ask: 'amount', filtered: 'closed' });
@@ -1055,14 +1055,18 @@ export class ChatAgent {
     return turn.carded.size && !correctsIssued(turn.user) ? leftOverText(s.red, turn.user, ledgerRecords(this.db), turn.carded, turn.told) : null;
   }
 
+  private cardCounterparty(s: Session, turn: Turn, ref: string): string | undefined {
+    return turn.frameRefs.get(ref) ?? turn.amends.get(ref) ?? s.drafts.get(ref)?.counterpartyId;
+  }
+
   private saidButUnused(s: Session, turn: Turn): string[] {
+    if (!turn.ran.some((c) => c.tool === 'invoice_draft' || c.tool === 'invoice_again' || c.tool === 'draft_edit' || c.tool === 'draft_discard')) return [];
     const given = JSON.stringify((turn.calls ?? []).map((c) => c.arguments));
-    const cardOf = (ref: string) => turn.frameRefs.get(ref) ?? turn.amends.get(ref) ?? s.drafts.get(ref)?.counterpartyId;
     const cps = new Set(turn.ran.flatMap((c) => [
       ...('counterpartyId' in c && c.counterpartyId ? [c.counterpartyId] : []),
       ...('counterpartyIds' in c ? c.counterpartyIds : []),
-      ...('draft' in c ? [cardOf(c.draft)] : []),
-      ...('card' in c && c.card ? [cardOf(c.card)] : []),
+      ...('draft' in c ? [this.cardCounterparty(s, turn, c.draft)] : []),
+      ...('card' in c && c.card ? [this.cardCounterparty(s, turn, c.card)] : []),
     ]));
     const amounts = new Set([
       ...turn.frameAmounts.values(),
@@ -1071,8 +1075,13 @@ export class ChatAgent {
     ]);
     const recs = ledgerRecords(this.db);
     const line = turn.user.split(PICKED)[0]!;
-    const said = [...new Set(line.match(/\[(?:NAME|BIZNO)_\d+\]/g) ?? []), ...wantedAmounts(line).filter((tok) => !amountRole([line], [tok]).diff)];
-    return said.filter((tok) => !given.includes(tok) && !(tok.startsWith('[AMT_') ? amounts.has(parseKrw(s.red.map.valueOf(tok) ?? '')) : tokenCounterparties(s.red, tok, recs).some((id) => cps.has(id.slice(3)))));
+    const names = [...new Set(line.match(/\[(?:NAME|BIZNO)_\d+\]/g) ?? [])].filter((tok) => {
+      const ids = tokenCounterparties(s.red, tok, recs);
+      const open = ids.some((id) => [...turn.frameRefs.values()].includes(id.slice(3)));
+      return ids.length > 0 && !ids.some((id) => cps.has(id.slice(3))) && (open || !excludedRightAfter(line, tok));
+    });
+    const sums = wantedAmounts(line).filter((tok) => !amountRole([line], [tok]).diff && !amounts.has(parseKrw(s.red.map.valueOf(tok) ?? '')));
+    return [...names, ...sums].filter((tok) => !given.includes(tok));
   }
 
   /** 앱 문장으로 턴을 닫기 전에, 부탁한 계산서가 남았거나 말한 거래처나 금액이 어디에도 쓰이지 않았으면 모델을 더 부른다('more'). 더 불러도 줄지 않으면 남은 계산서를 말하고 끝낸다 */
@@ -1081,7 +1090,7 @@ export class ChatAgent {
     const left = this.leftOver(s, turn);
     const rest = [left ?? '', ...this.saidButUnused(s, turn)].join();
     if (!rest || turn.unfinished?.rest === rest) return this.closeUnfinished({ reply, left });
-    turn.unfinished = { reply, left, rest, calls: turn.calls?.length ?? 0 };
+    turn.unfinished = { reply, left, rest, done: turn.done.size };
     return 'more';
   }
 
@@ -1093,6 +1102,7 @@ export class ChatAgent {
   private enough(s: Session, turn: Turn): StepResult {
     const last = [...turn.done.values()].at(-1);
     const left = this.leftOver(s, turn);
+    if (!left && turn.unfinished?.done === turn.done.size) return this.finish(s, turn.unfinished.reply);
     const r = last && this.settle(turn, last, true);
     if (r && left && r.ask === null) return this.finish(s, { ...r, text: `${CHAT_AGENT_DONE_TEXT.card_shown} ${left}`, filtered: 'closed' });
     return this.finish(s, r ? r : { kind: 'answer', text: CHAT_AGENT_TOO_MANY_TEXT, show: [], ask: null, filtered: 'closed' });
@@ -1293,7 +1303,7 @@ export class ChatAgent {
     if (r.kind === 'ask' && r.ask === 'amount' && this.unread(s, turn)) return { ...r, text: CHAT_AGENT_ASK_TEXT.amount, filtered: 'closed' };
     const left = r.ask === null ? this.leftOver(s, turn) : null;
     const before = turn.unfinished;
-    if (r.ask === null && before && before.calls === turn.calls?.length) return this.closeUnfinished({ reply: before.reply, left });
+    if (r.ask === null && before && before.done === turn.done.size) return this.closeUnfinished({ reply: before.reply, left });
     if (left) return this.closeUnfinished({ reply: before?.reply ?? r, left });
     if (r.kind !== 'ask' && r.kind !== 'answer') return r;
     return turn.done.size ? this.trend(turn, r) : this.askPartName(s, turn, r);
@@ -1980,7 +1990,7 @@ export class ChatAgent {
     const tok = amountToken(v);
     const fixesOther = tok !== null && turn.calls?.some((x) => {
       const a = x.arguments as Record<string, unknown>;
-      const card = turn.frameRefs.get(String(a.draft));
+      const card = this.cardCounterparty(s, turn, String(a.draft));
       return card !== undefined && card !== cpId && [a.amount, a.unit_price].some((used) => amountToken(used) === tok);
     });
     if (!fixesOther) return false;
