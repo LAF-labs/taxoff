@@ -200,6 +200,7 @@ export const SHELL_METHODS = {
   'devices.leave': {},
   'billing.view': {},
   'billing.ask': {},
+  'terms.notice': {},
   'chat.usage': {},
   'billing.subscribe': {},
   'billing.cancel': {},

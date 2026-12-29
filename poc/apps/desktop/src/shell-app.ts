@@ -41,6 +41,7 @@ import { APPROVAL_SCHEME, ApprovalBar } from './approval-bar.ts';
 import { nativeSurfaces, NOTHING_REPORTED, type PanelKind, type SecretSlot } from './native-surfaces.ts';
 import { startDaemonHost, type DaemonHost, type ShowNotification } from './daemon-host.ts';
 import { billingAsk } from './billing-ask.ts';
+import { termsNotice } from './terms-notice.ts';
 import { loadTheme, saveTheme, type Theme } from './theme-pref.ts';
 import { startUpdateHost, updatePolicy, type UpdateHost } from './update-host.ts';
 import type { AppUpdaterLike, ProviderBase } from './update-electron.ts';
@@ -3505,6 +3506,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     },
     'billing.view': async () => billingCall((c, a) => c.billing(a)),
     'billing.ask': async () => ({ ask: billingAsk(path.join(paths.userData, 'billing-ask'), await billingCall((c, a) => c.billing(a))) }),
+    'terms.notice': async () => ({ from: termsNotice(path.join(paths.userData, 'terms-notice'), kstToday(Date.now())) }),
     'chat.usage': async () => chatUsage(),
     'billing.subscribe': async () => {
       needGesture(3_000);

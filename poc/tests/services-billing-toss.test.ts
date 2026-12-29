@@ -7,7 +7,7 @@ import { AccountService, type AccountDeps, BILLING, MIGRATIONS_DIR, MockBillingG
 import { kstDateLabel } from '../services/account/src/pg-toss.ts';
 import { Clock, D, H, client, edKey, internalAuth } from './services-kit.ts';
 import { MockPassProvider, type PassProvider } from '../services/account/src/pass.ts';
-import { SmsPassProvider, reviewLoginHash } from '../services/account/src/pass-sms.ts';
+import { SmsPassProvider } from '../services/account/src/pass-sms.ts';
 import { SolapiSms } from '../services/account/src/sms-solapi.ts';
 import { MemberInfo } from '../services/account/src/member-info.ts';
 import { MemoryLimiter } from '../services/shared/src/limits.ts';
@@ -104,7 +104,7 @@ describe('카드 정기결제(빌링키 PG)', () => {
     assert.deepEqual((await sub(e, s)), { plan: 'standard', status: 'active', renewAt: addMonthKst(t0), amountKrw: 19900, period: 'month', refund: { amountKrw: 19900, refundableUntil: t0 + 7 * D } });
     assert.equal(e.pg.charges.length, 1);
     assert.equal(e.pg.charges[0]!.amountKrw, 19900);
-    assert.deepEqual((await e.req('GET', '/v1/me', { headers: bearer(s) })).json.consents, ['terms-2026-12-21']);
+    assert.deepEqual((await e.req('GET', '/v1/me', { headers: bearer(s) })).json.consents, ['terms-2027-01-12']);
     assert.equal(e.pg.charges[0]!.customerKey, ref);
     assert.match(e.pg.charges[0]!.orderId, /^[A-Za-z0-9_-]{6,64}$/);
     const row = await e.db.one<{ billing_key_sealed: Buffer }>('SELECT billing_key_sealed FROM subscriptions WHERE pg_customer_ref = $1', [ref]);
@@ -636,7 +636,7 @@ describe('청약철회 환불·유료 기능 권리(체험 1달)', () => {
     assert.ok(done.text.includes('카드를 등록했어요'));
     assert.equal(e.pg.charges.length, 0);
     assert.deepEqual(await st(e, ref), { status: 'active', renewAt: trialEnd });
-    assert.deepEqual((await e.req('GET', '/v1/me', { headers: bearer(s) })).json.consents, ['terms-2026-12-21']);
+    assert.deepEqual((await e.req('GET', '/v1/me', { headers: bearer(s) })).json.consents, ['terms-2027-01-12']);
     e.clock.t = trialEnd + H;
     assert.equal((await e.svc.chargeDue()).paid, 1);
     assert.equal(e.pg.charges[0]!.amountKrw, 19900);
@@ -996,7 +996,7 @@ describe('토스페이먼츠 어댑터(가짜 fetch)', () => {
 describe('요금 페이지 구독(웹)', () => {
   let e: Env;
   const sent: string[] = [];
-  const smsPass = (reviewLogin?: string) => new SmsPassProvider({ signupsToday: async () => 0, sms: { send: async (_to, text) => void sent.push(text) }, limiter: new MemoryLimiter(Date.now), ciKey: randomBytes(32), ...(reviewLogin ? { reviewLogin } : {}) });
+  const smsPass = () => new SmsPassProvider({ signupsToday: async () => 0, sms: { send: async (_to, text) => void sent.push(text) }, limiter: new MemoryLimiter(Date.now), ciKey: randomBytes(32) });
   beforeEach(async () => {
     e = await start({ pass: smsPass() });
   });
@@ -1005,7 +1005,7 @@ describe('요금 페이지 구독(웹)', () => {
   it('사이트 가입: 창 키는 HttpOnly 쿠키로만, 그 쿠키 없이는 문자도 확인도 못 한다. 확인하면 가입·동의 기록·카드 등록까지 한 세션으로', async () => {
     const ws = await e.req('POST', '/v1/pass/start-web');
     assert.equal(ws.status, 200);
-    assert.deepEqual(Object.keys(ws.json).sort(), ['expiresInSec', 'passId', 'txn']);
+    assert.deepEqual(Object.keys(ws.json).sort(), ['ask', 'expiresInSec', 'passId', 'txn']);
     const cookie = ws.headers.get('set-cookie')!;
     assert.match(cookie, /^sax_pass_window=[0-9a-f]{64}; Path=\/v1\/pass\/; Max-Age=600; HttpOnly; SameSite=Strict; Secure$/);
     const jar = { cookie: cookie.split(';')[0]! };
@@ -1027,12 +1027,12 @@ describe('요금 페이지 구독(웹)', () => {
     assert.equal(v.status, 200);
     assert.equal(v.json.created, true);
     const s = v.json.session as string;
-    for (const version of ['terms-2026-12-21', 'privacy-2026-12-21']) assert.equal((await e.req('POST', '/v1/consents', { headers: bearer(s), body: { version } })).status, 204);
+    for (const version of ['terms-2027-01-12', 'privacy-2027-01-12']) assert.equal((await e.req('POST', '/v1/consents', { headers: bearer(s), body: { version } })).status, 204);
     const { ref, done } = await subscribe(e, s);
     assert.equal(done.status, 200);
     assert.equal(e.pg.charges.length, 0);
     assert.equal((await st(e, ref)).status, 'active');
-    assert.deepEqual((await e.req('GET', '/v1/me', { headers: bearer(s) })).json.consents, ['privacy-2026-12-21', 'terms-2026-12-21']);
+    assert.deepEqual((await e.req('GET', '/v1/me', { headers: bearer(s) })).json.consents, ['privacy-2027-01-12', 'terms-2027-01-12']);
     const again = await e.req('POST', '/v1/billing/checkout', { headers: bearer(s) });
     assert.deepEqual([again.status, again.json], [400, { error: 'request.param_rejected' }]);
   });
@@ -1055,37 +1055,5 @@ describe('요금 페이지 구독(웹)', () => {
     const up = await e.req('POST', '/v1/pass/redeem', { body: { passId: await byPhone('010-1234-5678') } });
     const back = await e.req('POST', '/v1/pass/redeem', { body: { passId: await byPhone('01012345678'), login: true } });
     assert.deepEqual([back.status, back.json.accountId, back.json.created], [200, up.json.accountId, false]);
-  });
-
-  it('심사용 아이디: 값이 없으면 404, 있으면 맞는 아이디와 비밀번호만 늘 같은 계정 하나로. 그 PC에 맡긴 옛 계정은 그대로', async () => {
-    const off = await webPass();
-    assert.equal((await e.req('POST', '/v1/pass/web/id', { headers: off.jar, body: { txn: off.txn, id: 'review', password: 'right-one' } })).status, 404);
-    assert.ok(!(await e.req('GET', `/v1/pass/page/${off.txn}`, { headers: off.jar })).text.includes('name="password"'));
-    e.server.close();
-    e = await start({ pass: smsPass(reviewLoginHash('review', 'right-one')) });
-    const app = await e.req('POST', '/v1/pass/start', { body: { tag: randomBytes(32).toString('base64') } });
-    const { tag_hash } = (await e.db.one<{ tag_hash: string }>('SELECT tag_hash FROM pass_checks'))!;
-    await e.db.run("INSERT INTO accounts (id, status, created_at, pass_ci_hmac, pass_at) VALUES ('owner', 'active', 1, 'mock-id', 1)");
-    await e.db.run("INSERT INTO devices (device_id, account_id, role, platform, name, sx, vx, registered_at, state) VALUES ('pc', 'owner', 'desktop', 'windows', 'PC', 'x', 'v', 1, 'active')");
-    await e.db.run("INSERT INTO unlock_pass_shares (device_id, account_id, sp, set_at, tag_hash) VALUES ('pc', 'owner', 'sp', 1, $1)", [tag_hash]);
-    const jar = { cookie: `sax_pass_window=${app.json.windowKey as string}` };
-    const txn = (app.json.url as string).split('/').at(-1)!;
-    const form = (password: string) => fetch(`${e.url}/v1/pass/return`, { method: 'POST', headers: { ...jar, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ txn, step: 'id', id: 'review', password }) }).then((r) => r.text());
-    assert.match(await form('wrong'), /아이디나 비밀번호가 달라요/);
-    await form('right-one');
-    const inApp = await e.req('POST', '/v1/pass/redeem', { body: { passId: app.json.passId } });
-    assert.equal(inApp.json.created, true);
-    assert.equal((await e.db.one<{ pass_ci_hmac: string }>("SELECT pass_ci_hmac FROM accounts WHERE id = 'owner'"))!.pass_ci_hmac, 'mock-id');
-    const ids: string[] = [];
-    for (let i = 0; i < 2; i++) {
-      const w = await webPass();
-      const id = (headers: Record<string, string>, password: string, name = 'review') => e.req('POST', '/v1/pass/web/id', { headers, body: { txn: w.txn, id: name, password } });
-      assert.equal((await id({}, 'right-one')).json.error, 'account.unauthorized');
-      for (const [password, name] of [['wrong', 'review'], ['right-one', 'other'], ['eview\u0000right-one', 'r']] as const) assert.deepEqual((await id(w.jar, password, name)).json, { warn: '아이디나 비밀번호가 달라요' });
-      assert.equal((await e.req('POST', '/v1/pass/redeem', { body: { passId: w.passId } })).json.error, 'account.pass_pending');
-      assert.deepEqual((await id(w.jar, 'right-one')).json, {});
-      ids.push((await e.req('POST', '/v1/pass/redeem', { body: { passId: w.passId } })).json.accountId as string);
-    }
-    assert.deepEqual(ids, [inApp.json.accountId, inApp.json.accountId]);
   });
 });

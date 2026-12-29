@@ -9,7 +9,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="택스오프">
 <meta property="og:title" content="택스오프 가입">
-<meta property="og:description" content="휴대폰으로 가입하고 구독해요.">
+<meta property="og:description" content="휴대폰으로 가입해요.">
 <meta property="og:url" content="https://tax.laf-co.com/signup">
 <meta property="og:image" content="https://tax.laf-co.com/og.png">
 <meta property="og:image:width" content="1200">
@@ -35,13 +35,19 @@
       <label class="chk"><input type="checkbox" data-agree="terms"><span><b>[필수]</b> 이용약관 동의</span><a href="/terms" target="_blank" rel="noopener">보기</a></label>
       <label class="chk"><input type="checkbox" data-agree="privacy"><span><b>[필수]</b> 개인정보 수집·이용 동의</span><a href="/privacy" target="_blank" rel="noopener">보기</a></label>
     </div>
+    <input class="field join-name" data-name autocomplete="name" maxlength="40" placeholder="이름" aria-label="이름" hidden>
     <div class="field-row">
       <input class="field" data-phone inputmode="numeric" autocomplete="tel" maxlength="13" placeholder="휴대폰 번호" aria-label="휴대폰 번호">
       <button class="ghost" type="button" data-send disabled>인증번호 받기</button>
     </div>
     <input class="field" data-code inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="인증번호 6자리" aria-label="인증번호" hidden>
+    <p class="note" data-member hidden>이름, 휴대폰 번호, 사업자번호는 회원 확인과 연락에 써요. 탈퇴하면 지우고, 결제한 분 것만 5년 보관해요.</p>
     <p class="warn" data-warn role="alert"></p>
     <button class="dl join-go" type="button" data-go disabled>가입하기</button>
+  </section>
+  <section class="join join-done" data-done hidden>
+    <h1>가입했어요<br><span data-free></span></h1>
+    <a class="dl join-go" href="/">PC에 내려받기</a>
   </section>
 </main>
 <footer class="foot">

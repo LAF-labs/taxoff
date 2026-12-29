@@ -1,6 +1,6 @@
-
 import { EMAIL_SHAPE, isValidBizNo, type TaxKind } from '@sax/db';
 import { certDocByCode } from '@sax/chat-core';
+import { TERMS_VERSION } from './terms-notice.ts';
 
 export const ONB_STEPS = ['terms', 'welcome', 'biz-number', 'biz-find', 'biz-confirm', 'auth', 'model', 'telemetry', 'tasks', 'counterparties', 'summary', 'customers', 'phone', 'first', 'done'] as const;
 export type OnbStep = (typeof ONB_STEPS)[number];
@@ -52,7 +52,7 @@ export const CONSENT_NOTICES: Readonly<Record<ConsentKind, ConsentNotice>> = {
   terms: {
     kind: 'terms',
     key: 'consent.terms',
-    version: 'terms-2026-12-21',
+    version: TERMS_VERSION,
     title: '내 정보는 이 PC에만 둬요',
     rows: TERMS_ROWS,
     lines: TERMS_ROWS.map((r) => `${r.title}. ${r.text}`),

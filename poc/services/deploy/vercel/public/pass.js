@@ -13,16 +13,13 @@ export const openCardPage = (checkout) => {
 
 export const LATER = '잠시 뒤 다시 해 주세요';
 
-export function passForm({ ready = () => true, idMode = () => false, onVerified }) {
+export function passForm({ ready = () => true, onStart = () => {}, extra = () => ({}), onVerified }) {
   const $ = (s) => document.querySelector(s);
   const phone = $('[data-phone]');
   const send = $('[data-send]');
   const code = $('[data-code]');
-  const id = $('[data-id]');
-  const pw = $('[data-pw]');
   const warn = $('[data-warn]');
   const go = $('[data-go]');
-  const swap = $('[data-swap]');
   const tucked = code.hidden;
   let pass = null;
   let sent = null;
@@ -31,11 +28,10 @@ export function passForm({ ready = () => true, idMode = () => false, onVerified 
   const say = (text) => {
     warn.textContent = text;
   };
-  const filled = () => (idMode() ? id.value.trim() && pw.value : sent && /^[0-9]{6}$/.test(code.value));
+  const filled = () => sent && /^[0-9]{6}$/.test(code.value);
   const sync = () => {
     send.disabled = busy || !ready() || !phone.value.trim();
     go.disabled = busy || !ready() || !filled();
-    if (swap) swap.disabled = busy;
   };
   const fail = (text = LATER) => {
     busy = false;
@@ -55,7 +51,7 @@ export function passForm({ ready = () => true, idMode = () => false, onVerified 
   const start = async () => {
     if (pass) return true;
     const s = await post('/v1/pass/start-web');
-    if (s.status === 200) pass = s.body;
+    if (s.status === 200) onStart((pass = s.body));
     return !!pass;
   };
   const clearCode = () => {
@@ -70,7 +66,7 @@ export function passForm({ ready = () => true, idMode = () => false, onVerified 
     clearCode();
   };
 
-  for (const el of [phone, code, id, pw]) el?.addEventListener('input', sync);
+  for (const el of [phone, code]) el.addEventListener('input', sync);
 
   send.addEventListener('click', () =>
     run(async () => {
@@ -94,11 +90,8 @@ export function passForm({ ready = () => true, idMode = () => false, onVerified 
 
   go.addEventListener('click', () =>
     run(async () => {
-      const byId = idMode();
       if (!(await start())) return fail();
-      const v = byId
-        ? await post('/v1/pass/web/id', { txn: pass.txn, id: id.value.trim(), password: pw.value })
-        : await post('/v1/pass/web/verify', { txn: pass.txn, phone: sent.phone, st: sent.st, exp: sent.exp, code: code.value });
+      const v = await post('/v1/pass/web/verify', { txn: pass.txn, phone: sent.phone, st: sent.st, exp: sent.exp, code: code.value, ...extra() });
       if (v.status !== 200) {
         restart();
         return fail();
@@ -109,10 +102,10 @@ export function passForm({ ready = () => true, idMode = () => false, onVerified 
       }
       const { passId } = pass;
       restart();
-      await onVerified(passId, byId);
+      await onVerified(passId);
     }),
   );
 
   sync();
-  return { sync, say, fail };
+  return { sync, say, fail, start: () => start().catch(() => false) };
 }
