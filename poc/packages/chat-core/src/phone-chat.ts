@@ -997,7 +997,7 @@ export class PhoneChat {
       const card = cardAmount(open ?? undefined);
       const other = said !== null && card.now !== null && card.valueOf(said) !== card.now && (asksNew(turn.user) || s.askedNew !== null || !(followsChange(turn.said) || takesBack(turn.user) || correctsIssued(turn.user) || (s.asked === null && (card.mine(turn.user) === null || saysJustMade(turn.user)) && isDraftAmount(turn.said, said, null, card))));
       const fills = open !== null && left.length > 0 && !other && !(asksNew(turn.user) && turn.calls?.some((x) => { const ref = x.arguments.draft as string; return ref !== open && (turn.frameRefs.has(ref) || turn.open.has(ref)); })) && !wantsAnother(s.red, s, turn.user, recs, p.counterpartyId, itemsOn(open));
-      if (open !== null && card.now !== null && card.valueOf(said ?? '') === card.now && turn.calls?.some((x) => x.name === 'draft_edit' && x.arguments.draft === open && x.arguments.amount === a.amount)) return out('card_shown', open);
+      if (open !== null && card.now !== null && card.valueOf(said ?? '') === card.now && turn.calls?.some((x) => x.name === 'draft_edit' && x.arguments.draft === open && x.arguments.amount === a.amount) && !wantsAnother(s.red, s, turn.user, recs, p.counterpartyId, itemsOn(open))) return out('card_shown', open);
       if (fills && left.length > 1) return out('no_such_draft');
       if ((fills || (other && !asksNew(turn.user))) && ((said && !isDraftAmount(turn.said, said, s.asked, card)) || leftOut)) return out('needs_input', open, ['amount']);
       if (fills && said && !/\[AMT_\d+\]/.test(turn.user) && card.valueOf(said) === card.now) {
