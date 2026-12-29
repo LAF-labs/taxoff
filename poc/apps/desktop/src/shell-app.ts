@@ -3506,7 +3506,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     },
     'billing.view': async () => billingCall((c, a) => c.billing(a)),
     'billing.ask': async () => ({ ask: billingAsk(path.join(paths.userData, 'billing-ask'), await billingCall((c, a) => c.billing(a))) }),
-    'terms.notice': async () => ({ from: termsNotice(path.join(paths.userData, 'terms-notice'), kstToday(Date.now())) }),
+    'terms.notice': async () => ({ from: termsNotice(kstToday(Date.now())) }),
     'chat.usage': async () => chatUsage(),
     'billing.subscribe': async () => {
       needGesture(3_000);

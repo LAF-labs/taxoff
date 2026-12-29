@@ -299,8 +299,9 @@ export function accountRouter(o: AccountAppOpts): Router {
     await limit(`pass:s:${await ipKey(ctx)}`, PASS.startsPerIpHour, MS.H);
     const { windowKey, url, passId, expiresInSec } = await svc.startPass();
     const secure = o.publicOrigin.startsWith('https:') ? '; Secure' : '';
-    return json(200, { passId, txn: url.slice(url.lastIndexOf('/') + 1), expiresInSec, ask: svc.collectsMemberInfo }, { 'set-cookie': `${PASS_WINDOW_COOKIE}=${windowKey}; Path=/v1/pass/; Max-Age=${expiresInSec}; HttpOnly; SameSite=Strict${secure}` });
+    return json(200, { passId, txn: url.slice(url.lastIndexOf('/') + 1), expiresInSec }, { 'set-cookie': `${PASS_WINDOW_COOKIE}=${windowKey}; Path=/v1/pass/; Max-Age=${expiresInSec}; HttpOnly; SameSite=Strict${secure}` });
   });
+  r.add('GET', '/v1/pass/web/ask', async () => json(200, { ask: svc.collectsMemberInfo }));
   r.add('POST', '/v1/pass/web/send', async (ctx) => {
     await limit(`pass:t:${await ipKey(ctx)}`, PASS.returnsPerIpHour, MS.H);
     const b = V.passWebSend(ctx.body);

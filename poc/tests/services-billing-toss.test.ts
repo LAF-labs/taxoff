@@ -1005,7 +1005,7 @@ describe('요금 페이지 구독(웹)', () => {
   it('사이트 가입: 창 키는 HttpOnly 쿠키로만, 그 쿠키 없이는 문자도 확인도 못 한다. 확인하면 가입·동의 기록·카드 등록까지 한 세션으로', async () => {
     const ws = await e.req('POST', '/v1/pass/start-web');
     assert.equal(ws.status, 200);
-    assert.deepEqual(Object.keys(ws.json).sort(), ['ask', 'expiresInSec', 'passId', 'txn']);
+    assert.deepEqual(Object.keys(ws.json).sort(), ['expiresInSec', 'passId', 'txn']);
     const cookie = ws.headers.get('set-cookie')!;
     assert.match(cookie, /^sax_pass_window=[0-9a-f]{64}; Path=\/v1\/pass\/; Max-Age=600; HttpOnly; SameSite=Strict; Secure$/);
     const jar = { cookie: cookie.split(';')[0]! };

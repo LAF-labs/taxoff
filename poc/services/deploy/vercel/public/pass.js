@@ -13,7 +13,7 @@ export const openCardPage = (checkout) => {
 
 export const LATER = '잠시 뒤 다시 해 주세요';
 
-export function passForm({ ready = () => true, onStart = () => {}, extra = () => ({}), onVerified }) {
+export function passForm({ ready = () => true, extra = () => ({}), onVerified }) {
   const $ = (s) => document.querySelector(s);
   const phone = $('[data-phone]');
   const send = $('[data-send]');
@@ -51,7 +51,7 @@ export function passForm({ ready = () => true, onStart = () => {}, extra = () =>
   const start = async () => {
     if (pass) return true;
     const s = await post('/v1/pass/start-web');
-    if (s.status === 200) onStart((pass = s.body));
+    if (s.status === 200) pass = s.body;
     return !!pass;
   };
   const clearCode = () => {
@@ -107,5 +107,5 @@ export function passForm({ ready = () => true, onStart = () => {}, extra = () =>
   );
 
   sync();
-  return { sync, say, fail, start: () => start().catch(() => false) };
+  return { sync, say, fail };
 }
