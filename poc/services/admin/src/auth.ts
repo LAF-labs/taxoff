@@ -121,11 +121,11 @@ export class AdminAuth {
 
   /** 초대받은 이름. 운영자를 빼는 요청이면 정말 뺐을 때만 그 이름을 준다(admin-invite.sh가 확인한다). */
   async inviteName(token: string, ip: string): Promise<string> {
-    return (await this.linked(this.db, token, ''))?.name ?? (await this.invite(token, ip, true)).name;
+    return (await this.linked(this.db, token))?.name ?? (await this.invite(token, ip, true)).name;
   }
 
-  private linked(q: Sql, token: string, lock: string): Promise<{ name: string } | undefined> {
-    return q.one<{ name: string }>(`SELECT l.name FROM admin_links l JOIN admin_users u ON u.name = l.name WHERE l.token_hash = $1 AND l.expires_at > $2 AND u.removed_at IS NULL${lock}`, [sha256hex(token), this.now()]);
+  private linked(q: Sql, token: string): Promise<{ name: string } | undefined> {
+    return q.one<{ name: string }>('SELECT l.name FROM admin_links l JOIN admin_users u ON u.name = l.name WHERE l.token_hash = $1 AND l.expires_at > $2 AND u.removed_at IS NULL', [sha256hex(token), this.now()]);
   }
 
   private async signOut(q: Sql, name: string): Promise<void> {
@@ -134,13 +134,14 @@ export class AdminAuth {
   }
 
   async setPassword(token: string, pw: string, ip: string): Promise<Opened> {
-    const inv = (await this.linked(this.db, token, '')) ? undefined : await this.invite(token, ip);
+    const inv = (await this.linked(this.db, token)) ? undefined : await this.invite(token, ip);
     const salt = randomBytes(16);
     const hash = await derive(pw, salt);
     if (!inv) {
       const name = await this.db.tx(async (q) => {
-        const l = await this.linked(q, token, q.forUpdate);
-        if (!l) return fail('account.unauthorized');
+        const l = await this.linked(q, token);
+        if (!l || !(await this.active(q, [l.name])).has(l.name)) return fail('account.unauthorized');
+        if ((await q.run('DELETE FROM admin_links WHERE token_hash = $1 AND expires_at > $2', [sha256hex(token), this.now()])) !== 1) return fail('account.unauthorized');
         await q.run('UPDATE admin_users SET pw_salt = $2, pw_hash = $3, set_at = $4 WHERE name = $1', [l.name, salt, hash, this.now()]);
         await this.signOut(q, l.name);
         return l.name;
@@ -209,6 +210,7 @@ export class AdminAuth {
   async setEmail(s: AdminSession, email: string): Promise<void> {
     if (hasEmail(s.name)) fail('request.param_rejected');
     await this.db.tx(async (q) => {
+      if (!(await this.active(q, [s.name])).has(s.name)) fail('request.param_rejected');
       const n = await q.run('INSERT INTO admin_users (name, pw_salt, pw_hash, invite_hash, set_at) SELECT $2, pw_salt, pw_hash, invite_hash, set_at FROM admin_users WHERE name = $1 AND removed_at IS NULL ON CONFLICT (name) DO NOTHING', [s.name, email]);
       if (n !== 1) fail('request.param_rejected');
       await q.run('UPDATE admin_sessions SET name = $2 WHERE name = $1', [s.name, email]);
@@ -230,7 +232,7 @@ export class AdminAuth {
     const token = (cookie ?? '').split(';').map((c) => c.trim()).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1) ?? '';
     const now = this.now();
     const tokenHash = sha256hex(token);
-    const s = token && tab ? await this.db.one<{ name: string; tab_hash: string; created_at: number; expires_at: number }>('SELECT name, tab_hash, created_at, expires_at FROM admin_sessions WHERE token_hash = $1', [tokenHash]) : undefined;
+    const s = token && tab ? await this.db.one<{ name: string; tab_hash: string; created_at: number; expires_at: number }>('SELECT s.name, s.tab_hash, s.created_at, s.expires_at FROM admin_sessions s JOIN admin_users u ON u.name = s.name WHERE s.token_hash = $1 AND u.removed_at IS NULL', [tokenHash]) : undefined;
     if (!s || Number(s.expires_at) <= now || !safeEqual(s.tab_hash, sha256hex(tab!))) return fail('account.unauthorized');
     const until = Math.min(now + ADMIN.idleMs, Number(s.created_at) + ADMIN.maxMs);
     if (until - Number(s.expires_at) > 60_000) await this.db.run('UPDATE admin_sessions SET expires_at = $1 WHERE token_hash = $2', [until, tokenHash]);

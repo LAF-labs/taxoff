@@ -153,7 +153,7 @@ describe('shared: 마이그레이션', () => {
   it('같은 마이그레이션을 두 번 돌려도 한 번만 적용된다', async () => {
     const { MIGRATIONS_DIR } = await import('../services/account/src/main.ts');
     const db = openSqlite();
-    assert.deepEqual(await migrate(db, 'account', MIGRATIONS_DIR), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
+    assert.deepEqual(await migrate(db, 'account', MIGRATIONS_DIR), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 22]);
     assert.deepEqual(await migrate(db, 'account', MIGRATIONS_DIR), []);
     await db.close();
   });
