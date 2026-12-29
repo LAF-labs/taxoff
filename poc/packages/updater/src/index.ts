@@ -39,7 +39,6 @@ export {
   installGate,
   installerFile,
   needsStaleNotice,
-  renderLatestYml,
   rolloutBucket,
   rolloutId,
   type Decision,
@@ -50,5 +49,5 @@ export {
   type UpdatePolicy,
   type UpdaterState,
 } from './decide.ts';
-export { checkBytes, matchFeed, verifyDownloadedFile, type FeedInfo } from './download.ts';
+export { matchFeed, verifyDownloadedFile, type FeedInfo } from './download.ts';
 export { checkReleaseLogged, type LogHeadMark, type LoggedRelease, type LogReader } from './transparency.ts';

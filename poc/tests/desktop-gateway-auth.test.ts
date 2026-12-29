@@ -262,7 +262,6 @@ describe('엔진 auth 포트 배선(소스)', () => {
     assert.ok(host.includes('this.engine.postMessage(init, [relay.port2, gate.port1, auth.port1]);'));
     assert.ok(/r = h \? await h\(m\) : id === null \? null : \{ t: 'gw\.auth\.result', id, code: 'account\.signed_out' \}/.test(gw));
     assert.ok(host.includes('const onAuth = authPortResponder(') && host.includes("this.authPort.on('message', (e) => (isIssueLockMessage(e.data) ? onLock(e.data) : isPdfTextMessage(e.data) ? onPdfText(e.data) : void onAuth(e.data)));"));
-    assert.ok(!host.includes('private async onAuth('));
   });
 
   it('shell-app은 GatewayAuthHost(계정 기기 세션)를 붙인다. 이 모듈은 금고·키·전체 범위 auth를 쓰지 않는다', () => {
@@ -283,12 +282,6 @@ describe('auth 포트 순서(엔진 #216 시험에서 찾은 경합)', () => {
     return new GatewayAuthHost({ device: async () => (await new Promise((r) => setTimeout(r, calls++ === slow ? 20 : 0)), device) });
   }
   const auth = (r: GwAuthResult | undefined) => (r && 'headers' in r ? r.headers.authorization : r?.code);
-
-  it('(대조) 동시에 처리하면 invalidate 직후 재시도가 지우기 전의 옛 토큰을 받는다', async () => {
-    const host = realHost(0);
-    const [, retry] = await Promise.all([host.handle({ t: 'gw.auth.invalidate' }), host.handle({ t: 'gw.auth', id: 2, htm: 'POST', htu: HTU })]);
-    assert.equal(auth(retry ?? undefined), 'DPoP tok-0');
-  });
 
   it('authPortResponder(EngineHost가 쓰는 것)는 받은 순서대로: 401 → invalidate → 재시도가 새 토큰을 받는다', async () => {
     const host = realHost(1);

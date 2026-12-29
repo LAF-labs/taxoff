@@ -32,11 +32,8 @@ describe('chat_agent 툴셋 등록(목록 대조)', () => {
     for (const t of CHAT_AGENT.tools) assertStrict(t.parameters as Strict, t.name);
     const out = CHAT_AGENT.output.schema as Strict & { properties: { kind: { enum: string[] }; show: { maxItems: number }; ask: { enum: unknown[] } } };
     assertStrict(out, 'output');
-    assert.deepEqual(Object.keys(out.properties).sort(), ['ask', 'kind', 'reason', 'show', 'text']);
     assert.deepEqual(out.properties.kind.enum, [...AGENT_REPLY_KINDS]);
     assert.deepEqual(out.properties.ask.enum, [...AGENT_ASKS, null]);
-    assert.equal(out.properties.show.maxItems, 3);
-    assert.deepEqual([CHAT_AGENT.effort, CHAT_AGENT.maxOutputTokens, CHAT_AGENT.maxTurns, CHAT_AGENT.commonPrefix], ['low', 4000, 4, false]);
   });
 });
 

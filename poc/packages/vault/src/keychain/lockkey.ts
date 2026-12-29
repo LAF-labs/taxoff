@@ -83,7 +83,6 @@ export class LockKeyStore {
   private readonly b: KeychainBackend;
   private readonly log: EventLog;
   private lk: Uint8Array | null = null;
-  private scope: UnlockScope = 'screen';
 
   private guardedNow = false;
 
@@ -99,11 +98,6 @@ export class LockKeyStore {
 
   get isOpen(): boolean {
     return this.lk !== null;
-  }
-
-  /** 열려 있을 때 무엇으로 열렸는지. */
-  get openScope(): UnlockScope | null {
-    return this.lk ? this.scope : null;
   }
 
   private async meta(): Promise<Meta> {
@@ -148,7 +142,6 @@ export class LockKeyStore {
     await this.b.items.set(ITEM_DEVICE, await this.b.wrapper.wrap(lk, 'lk|device'));
     await this.saveMeta({ v: 1 });
     this.lk = lk;
-    this.scope = 'screen';
     this.guardedNow = false;
     this.log.event('vault.lock_key_created');
   }
@@ -258,7 +251,6 @@ export class LockKeyStore {
       this.lk?.fill(0);
       this.lk = lk;
     }
-    this.scope = scope;
     this.log.event('vault.unlocked', { via, scope });
     return { ok: true, via, scope };
   }

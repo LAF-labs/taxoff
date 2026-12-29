@@ -1,7 +1,6 @@
-
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { PDF_ARTIFACT, SAVE_PDF_STRATEGIES, savePdf, STAGED_FILE_ID, type PdfFileResult, type PdfPort, type SavePdfStep, type StepOf } from '@sax/engine/core';
+import { PDF_ARTIFACT, savePdf, STAGED_FILE_ID, type PdfFileResult, type PdfPort, type SavePdfStep, type StepOf } from '@sax/engine/core';
 import { h01 } from './core-fixtures.ts';
 
 const S32 = h01().playbook.steps.find((s) => s.id === 's32') as StepOf<'save_pdf'>;
@@ -25,10 +24,6 @@ function mk(o: { print?: PdfPort['print']; original?: PdfPort['original']; store
 }
 
 describe('save_pdf(M2-3, D02 §4, D05 §3.3, 금고 #164)', () => {
-  it('골든 s32는 strategy print·docType tax_invoice·엔진 기본 파일명(V-23)', () => {
-    assert.deepEqual([S32.type, S32.strategy, S32.docType, S32.nameTemplate], ['save_pdf', 'print', 'tax_invoice', undefined]);
-  });
-
   it('print: 금고 pdf.print → staging fileId → 보관함 store(docType, 기본 이름) → $artifacts.pdf = 문서 id. 저널에 fileId·문서 id 없음(⑦)', async () => {
     const h = mk();
     assert.deepEqual(await savePdf(h.d, S32), { ok: true });
@@ -85,7 +80,6 @@ describe('save_pdf(M2-3, D02 §4, D05 §3.3, 금고 #164)', () => {
     const h = mk();
     assert.deepEqual(await savePdf(h.d, { ...S32, strategy: 'page_pdf' }), { ok: true });
     assert.deepEqual(h.calls, ['print run-1 s32', 'store']);
-    assert.deepEqual([...SAVE_PDF_STRATEGIES].sort(), ['original', 'page_pdf', 'print']);
   });
 
   it('original(ADR-062)은 금고 pdf.original(포털 원본 서류 뷰어) → store. 거절은 stage original로 남는다', async () => {

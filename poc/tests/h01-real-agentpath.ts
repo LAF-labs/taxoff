@@ -8,6 +8,7 @@ export const REAL_ID = 'mf_txppWframe_genEtxivLsatTop_0_edtLsatNmTop';
 export const show = (o: Outcome) => `${o.end?.status}/${o.end?.code} steps=${o.steps.join(',')} journal=${o.journal.join(',')}`;
 export const drift = (files: PackageFiles) => {
   files.selectors.entries[KEY]!.candidates = [{ kind: 'css', value: '#mf_txppWframe_genEtxivLsatTop_0_edtLsatNmTopOld' }];
+  for (const s of files.playbook.steps) if (s.type === 'fill' && s.target === KEY) s.timeoutMs = 1_000;
 };
 
 function idOf(): (key: string) => string | null {

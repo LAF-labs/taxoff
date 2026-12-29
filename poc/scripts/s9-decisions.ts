@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import {
   BundleCatalog,
   DefaultModelLayer,
@@ -188,7 +189,7 @@ async function main() {
     replay,
     errors,
   };
-  const file = outArg ? new URL(`file://${outArg}`) : new URL(`../reports/raw/s9-${mode}.json`, import.meta.url);
+  const file = outArg ? path.resolve(outArg) : new URL(`../reports/raw/s9-${mode}.json`, import.meta.url);
   fs.writeFileSync(file, `${JSON.stringify(out, null, 2)}\n`);
   console.log(JSON.stringify({ mode, http: audit.length, costUsd: out.calls.costUsd, cache: cache.map((c) => ('cachedTokens' in c ? [c.cachedTokens, c.cacheWriteTokens] : 'err')), refusalByQuestion, latency, full: `${out.choiceDistribution.fullCount}/${out.choiceDistribution.observations}`, replay: turns.map((t) => `${t.status}${(t.toolCalls as unknown[] | undefined)?.length ? '+tool' : ''}`), errors: errors.length }, null, 1));
   await mock?.close();

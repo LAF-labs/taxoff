@@ -209,6 +209,7 @@ describe('ShellRuns: 작성일자 카드', () => {
     t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-31T23:50:00+09:00') });
     const runs = new ShellRuns(new Host() as never, { counterparties: () => [CP], auth: () => '', issueDateFill: () => true });
     const open = runs.createDraft(CP, 120_000, null, '원두');
+    const fromTable = runs.createDraft(CP, 150_000, null, '원두', { writeDate: '2026-12-31' });
     const picked = runs.createDraft(CP, 130_000, null, '원두', { writeDate: '2026-12-30' });
     const started = runs.createDraft(CP, 140_000, null, '원두');
     t.mock.timers.setTime(Date.parse('2027-01-01T00:01:00+09:00'));
@@ -216,6 +217,6 @@ describe('ShellRuns: 작성일자 카드', () => {
     assert.equal(started.writeDate, '2027-01-01');
     assert.equal(open.writeDate, '2026-12-31');
     runs.syncDay();
-    assert.deepEqual([open.writeDate, picked.writeDate], ['2027-01-01', '2026-12-30']);
+    assert.deepEqual([open.writeDate, fromTable.writeDate, picked.writeDate], ['2027-01-01', '2027-01-01', '2026-12-30']);
   });
 });

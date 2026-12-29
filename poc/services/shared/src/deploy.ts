@@ -1,5 +1,6 @@
 import type http from 'node:http';
 import { safeEqual } from './crypto.ts';
+import { requestUrl } from './http.ts';
 
 /** `ACCOUNT__DATABASE_URL` → 계정 서비스의 `DATABASE_URL`. 접두 붙은 값이 접두 없는 공통 값보다 앞선다. 다른 서비스 접두 값은 넘기지 않는다. */
 export function serviceEnv(prefix: string, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
@@ -25,7 +26,7 @@ export const REWRITE_PARAMS = ['path', 'id'] as const;
  * 재작성 매개변수(REWRITE_PARAMS)는 값이 모두 `__p`의 끝 구간(또는 빈 값)일 때만 뺀다. 그 밖의 값이면 원래 요청에서 온 것으로 보고 남긴다(라우터가 거부한다).
  */
 export function restorePath(url: string | undefined): string | null {
-  const u = new URL(url ?? '/', 'http://fn.invalid');
+  const u = requestUrl(url);
   const p = u.searchParams.get(PATH_PARAM);
   if (!p || !p.startsWith('/') || p.startsWith('//')) return null;
   u.searchParams.delete(PATH_PARAM);
@@ -59,7 +60,7 @@ export function functionEntry(o: FunctionEntryOpts): (req: http.IncomingMessage,
   return async (req, res) => {
     const restored = restorePath(req.url);
     if (!restored) return reply(res, 404, { error: 'request.not_found' });
-    const u = new URL(restored, 'http://fn.invalid');
+    const u = requestUrl(restored);
     const allowed = o.internal ? isInternal(u.pathname) && o.internal(req.method ?? 'GET', u.pathname) : !isInternal(u.pathname);
     if (!allowed) return reply(res, 404, { error: 'request.not_found' });
     req.url = u.pathname + u.search;

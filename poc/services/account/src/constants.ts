@@ -109,8 +109,7 @@ export const BILLING = {
   askBeforeMs: 7 * D,
   refundWindowMs: 7 * D,
   pastDueGraceMs: 3 * D,
-  refundSettleAfterMs: 5 * 60_000,
-  refundSettleForMs: 14 * D,
+  refundLeaseMs: 5 * 60_000,
 } as const;
 
 /** 회원 정보(ADR-108) */

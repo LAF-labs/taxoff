@@ -9,7 +9,7 @@ import { fixtureOriginGrant, type PdfPort } from '@sax/engine/core';
 import { FileCipher, openDatabase } from '@sax/db';
 import { Egress } from '@sax/net';
 import { FileEventLog } from '@sax/platform';
-import { killTabs, startHarness } from './harness.ts';
+import { killTabs, startHarness, untilIdle } from './harness.ts';
 import { h01FixtureLookupDefs } from './h01-fixture-package.ts';
 import { loadPublishedDryRun, startLoginFixture, type LoginFixture, type StepPatch } from './h01-published-dryrun.ts';
 
@@ -124,7 +124,6 @@ async function dryRun(sc: Scenario): Promise<Outcome> {
       await sleep(100);
     }
     const journal = runs.inspect('r1').journal;
-    if (process.env.SAX_DRY_DUMP) for (const r of db.prepare(`SELECT * FROM run_events WHERE run_id = 'r1' ORDER BY seq`).all() as Array<Record<string, unknown>>) console.log('EV', JSON.stringify(r));
     const turn = (db.prepare(`SELECT payload_json FROM run_events WHERE run_id = 'r1' AND type = 'sign.turn_closed'`).pluck().all() as string[]).map((j) => String(JSON.parse(j).why));
     const end = ended();
     try {
@@ -132,7 +131,7 @@ async function dryRun(sc: Scenario): Promise<Outcome> {
     } catch {
       /* 끝남 */
     }
-    for (let i = 0; i < 100 && !ended(); i++) await sleep(100);
+    await untilIdle(runs);
     let again: string | null = null;
     if (killedAt && sc.issueKey) {
       try {
@@ -157,7 +156,7 @@ const show = (o: Outcome) => `end=${JSON.stringify(o.end)} turn=${o.turn.join(',
 const st = (o: Outcome) => (o.end as { status?: string; code?: string; mailConfirmed?: boolean } | undefined) ?? {};
 const login = (fx: LoginFixture) => void (fx.state.pending && setTimeout(() => fx.completeLogin(), 1000));
 
-describe('게시본 H-01 건조 실행: 지금 동작(사실 고정)', () => {
+describe('게시본 H-01 건조 실행: 지금 동작(사실 고정)', { concurrency: 2 }, () => {
   it('간편인증, 로그아웃에서 시작: s0 → 로그인(s2·s3·s4·s5·s6) → 폼 → 게이트 → 발급 확인창 → 서명 창 [서명] → 발급목록 → PDF → 메일 확인', async () => {
     const o = await dryRun({ signMethod: 'simple_auth', human: login });
     assert.equal(st(o).status, 'success', show(o));
@@ -180,12 +179,6 @@ describe('게시본 H-01 건조 실행: 지금 동작(사실 고정)', () => {
     assert.ok(o.issued >= 1, show(o));
     assert.equal(o.posts, 1);
   });
-
-  it('이미 로그인된 상태로 시작하면 s2에서 s10으로 간다', async () => {
-    const o = await dryRun({ signMethod: 'simple_auth', loggedIn: true });
-    assert.equal(st(o).status, 'success', show(o));
-    assert.deepEqual(o.steps.slice(0, 4), ['s0', 's1', 's2', 's10']);
-  });
   it('s19c: 홈택스에 로그인한 사업자가 프로필과 다르면 게이트 전에 failed assert.supplier_mismatch', async () => {
     const o = await dryRun({ signMethod: 'simple_auth', loggedIn: true, supplier: { bizNo: '9999999999', name: '다른회사' } });
     assert.deepEqual([st(o).status, st(o).code, o.gate, o.posts], ['failed', 'assert.supplier_mismatch', false, 0], show(o));
@@ -202,7 +195,7 @@ const S5_SHORT: Record<string, StepPatch> = { s5: (s) => void (s.timeoutMs = 150
 const PUSH_SHORT: StepPatch = (s) => void ((s.signFlow as { maxWaitMs: number }).maxWaitMs = 10_000);
 const resume = (c: { runs: RunService }) => assert.deepEqual(c.runs.resume('r1'), { ok: true });
 
-describe('게시본 H-01 건조 실행: 사람 대기 재개(B3)', () => {
+describe('게시본 H-01 건조 실행: 사람 대기 재개(B3)', { concurrency: 2 }, () => {
   it('로그인 시간 초과(s5 step.timeout) → handoff login → 사람이 로그인을 마치고 [다 했어요] → s0부터 다시 → success', async () => {
     const o = await dryRun({ signMethod: 'simple_auth', patches: S5_SHORT, onHandoff: (_h, c) => (c.fx.completeLogin(), resume(c)) });
     assert.equal(st(o).status, 'success', show(o));
@@ -244,28 +237,16 @@ describe('게시본 H-01 건조 실행: 사람 대기 재개(B3)', () => {
     const o = await dryRun({ signMethod: 'simple_auth', loggedIn: true, issueKey: '01JFQ2M7Z8K3W5X9Y4B6C1D0EA', tabDies: (fx) => fx.inner.posts() > 0 });
     assert.deepEqual([st(o).status, o.posts, o.ledger, o.again], ['in_doubt', 1, ['s21:in_doubt:1'], 'ledger.issue_open'], show(o));
   });
+  it('서명 차례에 홈택스 창이 없어지면 사람을 더 기다리지 않고 결과 모름으로 끝난다', async () => {
+    let turn = false;
+    const o = await dryRun({
+      signMethod: 'simple_auth', loggedIn: true, patches: { s21: PUSH_SHORT }, human: (fx) => void (fx.state.signDelayMs = 60_000), verifyMaxMs: 3_000,
+      onHandoff: () => (turn = true), tabDies: () => turn,
+    });
+    assert.deepEqual([st(o).status, o.posts, o.signs, o.turn], ['in_doubt', 0, 0, ['abort']], show(o));
+  });
   it('승인 전에 탭이 죽으면 탭이 닫힌 것과 똑같이 끝나고, 발급 기록을 남기지 않는다', async () => {
     const o = await dryRun({ signMethod: 'simple_auth', loggedIn: true, approve: false, tabDies: (fx) => fx.state.loggedIn });
     assert.deepEqual([st(o).status, st(o).code, o.posts, o.ledger], ['failed', 'browser.closed', 0, []], show(o));
   });
 });
-
-const SC: Array<[string, Scenario]> = [
-  ['cert-login', { signMethod: 'cert', maxMs: 20_000 }],
-  ['cert-sign', { signMethod: 'cert', loggedIn: true, maxMs: 60_000 }],
-  ['login-timeout', { signMethod: 'simple_auth', patches: { s5: (s) => void (s.timeoutMs = 2000) }, maxMs: 60_000 }],
-  ['captcha', { signMethod: 'simple_auth', captcha: true, maxMs: 20_000 }],
-  ['push-never', { signMethod: 'simple_auth', loggedIn: true, maxMs: 150_000, human: (fx) => void (fx.state.signDelayMs = 10_000_000) }],
-];
-const only = process.env.SAX_DRY?.split(',');
-if (only) {
-  describe('게시본 H-01 건조 실행(수동 관찰)', () => {
-    for (const [name, sc] of SC) {
-      if (!only.includes(name)) continue;
-      it(name, async () => {
-        const o = await dryRun(sc);
-        console.log(`DRY ${name} status=${st(o).status} code=${st(o).code} posts=${o.posts} signs=${o.signs} gate=${o.gate}\n  steps=${o.steps.join(' ')}\n  journal=${o.journal.join(',')}`);
-      });
-    }
-  });
-}

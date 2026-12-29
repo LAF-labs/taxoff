@@ -5,7 +5,6 @@ import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import {
   FORBIDDEN_COLUMN,
   Logger,
-  PROPOSED_D16,
   TokenIssuer,
   TokenVerifier,
   createServer,
@@ -469,7 +468,7 @@ describe('M4-5 계정: 긴급 정지·삭제 유예', () => {
   });
 
   it('발급 잠금: 잡고 있던 PC가 끊기거나 정지되면 잠금도 바로 풀린다', async () => {
-    const { s, pc, d2, ps } = await fleet(e, 'lock2@example.com', 1);
+    const { s, pc, d2 } = await fleet(e, 'lock2@example.com', 1);
     const pc2 = caller(e, d2);
     assert.equal((await pc2('POST', '/v1/issue-lock/acquire')).status, 200);
     assert.equal((await e.req('POST', `/v1/devices/${d2.id}/suspend`, { headers: bearer(s) })).status, 204);
@@ -477,7 +476,6 @@ describe('M4-5 계정: 긴급 정지·삭제 유예', () => {
     assert.equal((await pc.call('POST', '/v1/issue-lock/acquire')).status, 200);
     const other = await desktop(e, await login(e, 'lock3@example.com'));
     assert.equal((await other.call('POST', '/v1/issue-lock/acquire')).status, 200);
-    assert.ok(ps.length === 1);
   });
 
   it('데스크톱이 정지되면 그 데스크톱의 기존 토큰도 즉시 거부된다', async () => {
@@ -606,6 +604,23 @@ describe('M4-5 계정: 구독(19,900원 한 플랜, 모의 PG)', () => {
     assert.ok(e.events.includes('account.deleted'));
   });
 
+  it('지우는 순간에 탈퇴를 취소하면 계정도 기기도 그대로다', async () => {
+    const s = await login(e, 'stay@example.com');
+    const { accountId } = await e.svc.session(`Bearer ${s}`);
+    const pc = await desktop(e, s);
+    await e.svc.requestAccountDelete(accountId);
+    e.clock.advance(7 * D);
+    const tx = e.db.tx.bind(e.db);
+    e.db.tx = async (fn) => {
+      e.db.tx = tx;
+      await e.svc.cancelAccountDelete(accountId);
+      return tx(fn);
+    };
+    await e.svc.sweep();
+    assert.equal((await e.svc.accountDeletion(accountId)).deleteAfter, null);
+    assert.ok(!e.stopped.includes(pc.d.id));
+  });
+
   it('웹훅 순서는 PG 이벤트 시각: 늦은·재전송 이벤트 무시, 결제 실패 뒤 같은 기간 재결제는 active, 해지는 끝 상태', async () => {
     const s = await login(e, 'order@example.com');
     const t0 = e.clock.now();
@@ -730,7 +745,4 @@ describe('M4-5 계정: 내부 API·로그·저장 컬럼(D09 §1.1)', () => {
     }
   });
 
-  it('D16 추가 제안 코드는 형식 <영역>.<코드>', () => {
-    for (const c of PROPOSED_D16) assert.match(c, /^[a-z_]+\.[a-z_]+$/);
-  });
 });

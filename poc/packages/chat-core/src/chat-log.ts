@@ -53,4 +53,6 @@ export interface ChatMessage {
   replyTo?: string;
   /** 모델 맥락에만 남기는 기록. 화면은 말풍선으로 내지 않는다. */
   hidden?: true;
+  /** 이 답에서 세금계산서 카드를 보였거나 고친 거래처 */
+  carded?: string[];
 }

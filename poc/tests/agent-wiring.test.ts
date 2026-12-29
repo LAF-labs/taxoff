@@ -34,6 +34,7 @@ describe('draftCard', () => {
   it('추정 부가세는 null(모델에 정하지 않았다고 보인다), 빈 품목은 null', () => {
     assert.deepEqual(draftCard(run()), { runId: 'run-1', counterpartyId: 'cpA', amount: 1_000_000, vat: null, item: '컨설팅', status: 'draft' });
     assert.deepEqual(draftCard(run({ vatGuessed: false, vat: 'included', item: ' ' })), { runId: 'run-1', counterpartyId: 'cpA', amount: 1_000_000, vat: 'included', item: null, status: 'draft' });
+    assert.deepEqual(draftCard(run({ batch: { id: 'b1', index: 1, count: 2 } })).row, { batch: 'b1', no: 2, of: 2 });
   });
 });
 
@@ -134,6 +135,8 @@ describe('agentPorts 상황판', () => {
       run({ id: 'run-11', status: 'stopped', redo: true, endedAt: Date.parse('2026-11-10T02:00:00Z') }),
       run({ id: 'run-12', status: 'stopped', endedAt: Date.parse('2026-11-12T02:00:00Z') }),
       run({ id: 'run-13', status: 'stopped', redo: true, inDoubt: true, endedAt: Date.parse('2026-11-12T02:00:00Z') }),
+      run({ id: 'run-14', status: 'attention', redo: true, restartedAs: 'run-15', endedAt: Date.parse('2026-11-12T02:00:00Z') }),
+      run({ id: 'run-15', status: 'stopped', redo: true, replaced: true, endedAt: Date.parse('2026-11-12T02:00:00Z') }),
     ];
     const today = { playbookId: 'hometax.invoice.issue', approvalNo: '20261112-1', counterpartyId: 'cpA', counterpartyName: 'A상사', supply: 1, tax: 0, startedAt: '2026-11-12T01:00:00Z', finishedAt: '2026-11-12T01:05:00Z' };
     const ports = (runs: RunView[], issued: unknown[]) =>
@@ -276,8 +279,59 @@ describe('agentPorts redraft(준비 중 카드 고치기)', () => {
     );
     assert.equal(runs.get(old.id)!.status, 'preparing');
     assert.deepEqual(created.map((x) => x.id), [r.runId]);
+    const near = runs.createDraft(CP, 100_010, 'included', '사무용품');
+    runs.get(near.id)!.status = 'preparing';
+    const won = ports.drafts.redraft(near.id, { amount: 100_011 });
+    assert.deepEqual([won.runId !== near.id, runs.get(won.runId)!.supply + runs.get(won.runId)!.tax], [true, 100_011], '공급가액이 같아도 세액이 다르면 다른 계산서다');
     runs.get(old.id)!.approvedPending = true;
     assert.throws(() => ports.drafts.redraft(old.id, { vat: 'separate' }), /not_draft/);
+  });
+
+  it('묶음에서 승인을 기다리는 카드를 고치면 새 초안이 묶음의 그 자리를 이어받고 앞 카드는 바로 멈춘다. 바뀐 값이 없으면 그대로 둔다', () => {
+    const runs = new ShellRuns(new FakeHost() as never, { counterparties: () => [CP], auth: () => '' });
+    const replaced: string[][] = [];
+    const ports = agentPorts({ rpc: async () => ({}), profileId: () => 'pf-1', runs, setupMissing: () => false, onCreated: () => {}, onReplaced: (id, by) => replaced.push([id, by]), onProgress: () => {} });
+    const [first, second] = [500_000, 300_000].map((n) => runs.createDraft(CP, n, 'separate', '컨설팅'));
+    const batch = runs.makeBatch([first!.id, second!.id])!;
+    first!.status = 'waiting';
+    const offer = runs.batchOffer(first!.id)!;
+    const cards = () => runs.list().filter((r) => r.status !== 'discarded').map((r) => r.id);
+    const before = cards();
+    assert.equal(ports.drafts.redraft(first!.id, { amount: 500_000 }).runId, first!.id);
+    assert.deepEqual([replaced, runs.batchRuns(batch).map((r) => r.id), cards()], [[], [first!.id, second!.id], before]);
+    const copy = ports.drafts.redraft(first!.id, { amount: 600_000 }).runId;
+    assert.deepEqual(replaced, [[first!.id, copy]]);
+    assert.equal(runs.batchApproved(first!.id, offer), false);
+    assert.deepEqual(runs.batchRuns(batch).map((r) => [r.id, r.supply, r.batch!.index]), [[copy, 600_000, 0], [second!.id, 300_000, 1]]);
+  });
+
+  it('이미 누른 묶음 취소에서 차례를 기다리는 건은 열린 수정 카드로 세지 않는다', async () => {
+    const runs = new ShellRuns(Object.assign(new FakeHost(), { rpc: async () => ({}) }) as never, { counterparties: () => [CP], auth: () => '' });
+    const ports = agentPorts({ rpc: async () => ({}), profileId: () => 'pf-1', runs, setupMissing: () => false, onCreated: () => {}, onProgress: () => {} });
+    const source = (n: number) => ({ approvalNo: `20261105-41000012-0000000${n}`, issueDate: '2026-11-05', issuedOn: '2026-11-05', counterpartyId: 'cpA', counterpartName: 'A상사', counterpartBizNo: CP.bizNo, item: '컨설팅', supply: 1_000_000, tax: 100_000, adjusted: null, cancelled: false, replaced: false });
+    const card = runs.createAmend([source(1), source(2)], { many: 2, what: 'deal_cancelled' });
+    assert.equal(ports.drafts.openAmends!().length, 1);
+    runs.updateAmend(card.id, { set: true });
+    await runs.prepare(card.id);
+    assert.equal(runs.list().filter((r) => r.status === 'draft').length, 1);
+    assert.deepEqual(ports.drafts.openAmends!(), []);
+  });
+
+  it('고쳐서 생긴 카드가 아직 시작 전이면, 앞 카드를 또 고치자는 말은 카드를 더 만들지 않고 그 카드를 고친다', () => {
+    const runs = new ShellRuns(new FakeHost() as never, { counterparties: () => [CP], auth: () => '' });
+    const created: string[] = [];
+    const replaced: string[][] = [];
+    const ports = agentPorts({ rpc: async () => ({}), profileId: () => 'pf-1', runs, setupMissing: () => false, onCreated: (r) => created.push(r.id), onReplaced: (id, by) => replaced.push([id, by]), onProgress: () => {} });
+    const old = runs.createDraft(CP, 100_000, 'separate', '용역');
+    runs.get(old.id)!.status = 'preparing';
+    const first = ports.drafts.redraft(old.id, { amount: 120_000 }).runId;
+    const again = [ports.drafts.redraft(old.id, { item: '교재비' }), ports.drafts.redraft(old.id, { amount: 150_000 })];
+    assert.deepEqual(again.map((r) => [r.runId, r.replaced]), [[first, true], [first, true]]);
+    assert.deepEqual(runs.list().filter((r) => r.status === 'draft').map((r) => [r.id, r.supply, r.item]), [[first, 150_000, '교재비']]);
+    assert.deepEqual([created, replaced], [[first], [[old.id, first], [old.id, first], [old.id, first]]]);
+    runs.discardDraft(first);
+    const fresh = ports.drafts.redraft(old.id, { amount: 130_000 }).runId;
+    assert.deepEqual([fresh !== first, runs.get(fresh)!.supply, runs.get(fresh)!.item], [true, 130_000, '용역']);
   });
 
   it('같은 계산서를 고치자는 말이 이어지면 열린 수정 카드 하나에 새로 말한 값만 더한다. 고른 사유와 카드에서 고친 날은 그대로고, 다른 계산서나 이미 시작한 카드에는 새 카드를 만든다', () => {
@@ -286,6 +340,7 @@ describe('agentPorts redraft(준비 중 카드 고치기)', () => {
     const source = (n: number) => ({ approvalNo: `20261105-41000012-0000000${n}`, issueDate: '2026-11-05', issuedOn: '2026-11-05', counterpartyId: 'cpA', counterpartName: 'A상사', counterpartBizNo: CP.bizNo, item: '컨설팅', supply: 1_000_000, tax: 100_000, adjusted: null, cancelled: false, replaced: false });
     const amend = (n: number, said: object) => ports.drafts.amend!([source(n)], said) as { runId: string; open?: true };
     const first = amend(1, { supply: 100_000, tax: 10_000, delta: 'less' });
+    runs.updateAmend(first.runId, { pick: 0 });
     runs.updateAmend(first.runId, { what: 'amount_changed' });
     runs.updateAmend(first.runId, { field: 'issueDate', value: '2026-11-10' });
     assert.equal(runs.get(first.runId)!.amend!.values!.supply, 900_000);

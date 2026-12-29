@@ -9,7 +9,7 @@ import { BILLING, MS, SMS } from './constants.ts';
 import { TossPaymentGateway } from './pg-toss.ts';
 import { accountRouter } from './app.ts';
 import { MemberInfo } from './member-info.ts';
-import { AccountService, signupsSince } from './service.ts';
+import { AccountService, signupsSince, type UsedDays } from './service.ts';
 
 export const MIGRATIONS_DIR = fileURLToPath(new URL('../migrations/', import.meta.url));
 
@@ -39,6 +39,7 @@ export interface AccountBuildDeps {
   payments?: PaymentGateway;
   pass?: PassProvider;
   stopHooks?: DeviceStopHook[];
+  usedDays?: UsedDays;
   logger?: Logger;
 }
 
@@ -59,13 +60,15 @@ export async function buildAccount(env: NodeJS.ProcessEnv = process.env, deps: A
   const internalKey = key32(env.INTERNAL_CALL_KEY, 'INTERNAL_CALL_KEY');
   if (env.INTERNAL_CALL_KEY === env.TOKEN_SIGNING_SEED) fail('INTERNAL_CALL_KEY');
   if (env.PASS_PROVIDER !== undefined && env.PASS_PROVIDER !== 'mock' && env.PASS_PROVIDER !== 'sms') fail('PASS_PROVIDER');
+  const reviewLogin = env.REVIEW_LOGIN_SHA256 || undefined;
+  if (reviewLogin && (env.PASS_PROVIDER !== 'sms' || !/^[0-9a-f]{64}$/.test(reviewLogin))) fail('REVIEW_LOGIN_SHA256');
   const limits = sqlLimits(db, Date.now, key32(env.LIMIT_ID_KEY, 'LIMIT_ID_KEY'));
   const sms = env.PASS_PROVIDER === 'sms' && !deps.pass ? SolapiSms.fromEnv(env, internalKey, { onEvent: (n) => logger.event(n) }) : undefined;
   let pass: { provider: PassProvider; ciKey: Buffer } | undefined;
   if (deps.pass || env.PASS_PROVIDER) {
     const ciKey = key32(env.PASS_CI_KEY, 'PASS_CI_KEY');
     if ([env.TOKEN_SIGNING_SEED, env.INTERNAL_CALL_KEY, env.LIMIT_ID_KEY, env.BILLING_KEY_SEAL_KEY].includes(env.PASS_CI_KEY)) fail('PASS_CI_KEY');
-    const provider = deps.pass ?? (sms ? new SmsPassProvider({ sms, limiter: limits.limiter, ciKey, signupsToday: () => signupsSince(db, Date.now() - MS.D), onEvent: (n) => logger.event(n) }) : new MockPassProvider());
+    const provider = deps.pass ?? (sms ? new SmsPassProvider({ sms, limiter: limits.limiter, ciKey, signupsToday: () => signupsSince(db, Date.now() - MS.D), ...(reviewLogin ? { reviewLogin } : {}), onEvent: (n) => logger.event(n) }) : new MockPassProvider());
     pass = { provider, ciKey };
     logger.event(`account.pass_mode.${provider.mode}`);
   }
@@ -89,6 +92,7 @@ export async function buildAccount(env: NodeJS.ProcessEnv = process.env, deps: A
     mail,
     payments,
     billingKeySealKey,
+    usedDays: deps.usedDays,
     tokens: new TokenIssuer(kid, signKey),
     publicOrigin,
     billingReturnUrl: env.BILLING_RETURN_URL ?? fail('BILLING_RETURN_URL'),

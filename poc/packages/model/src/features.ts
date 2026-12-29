@@ -10,7 +10,6 @@ const HEAD: Record<FeatureUse, string> = {
   agent: '# 앱 안 화면 (open_screen의 screen과 그 화면에서 할 수 있는 일)',
   reply: '# 앱 안 화면 (이 화면들에서 할 수 있는 일, 말로 안내만 한다)',
 };
-export const FEATURE_SECTION_HEAD = HEAD.agent;
 
 export function featureSection(where: AppFeature['where'], use: FeatureUse = 'agent'): string {
   const chatOnly = use === 'agent' ? '대화창에서 하는 일이라 열 화면이 없다. open_screen을 붙이지 않는다' : '대화창에서 하는 일이라 열 화면이 없다';

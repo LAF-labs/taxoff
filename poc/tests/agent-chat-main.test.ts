@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
-import { CHAT_ADVICE_TEXT, type DomainCall, type ShownReply, type StepParams, type StepResult, type ToolOutput } from '@sax/engine';
+import { CHAT_ADVICE_TEXT, type DomainCall, type LeftOut, type ShownReply, type StepParams, type StepResult, type ToolOutput } from '@sax/engine';
 import { finalOf, fixJosa, SLOT_FIELDS, type AmendSource } from '@sax/chat-core';
 import { CHAT_SCOPE_IDLE_MS, nextChatDayAt } from '@sax/redaction';
 import {
@@ -63,8 +63,8 @@ class FakeDrafts {
   list() {
     return this.cards.map((c) => ({ ...c }));
   }
-  create(counterpartyId: string, amount: number, vat: DraftCard['vat'], item: string | null) {
-    this.creates.push([counterpartyId, amount, vat, item]);
+  create(counterpartyId: string, amount: number, vat: DraftCard['vat'], item: string | null, extra?: { writeDate?: string | null }) {
+    this.creates.push([counterpartyId, amount, vat, item, ...(extra?.writeDate ? [extra.writeDate] : [])]);
     if (this.setupGap) return { setup: true as const };
     const runId = `run-${this.cards.length + 1}`;
     this.cards.push({ runId, counterpartyId, amount, vat, item: item ?? BOOK.find((c) => c.id === counterpartyId)!.item, status: 'draft' });
@@ -79,7 +79,7 @@ class FakeDrafts {
     this.redrafts.push([runId, patch]);
     const id = `run-${this.cards.length + 1}`;
     this.cards.push({ ...this.cards.find((c) => c.runId === runId)!, ...patch, runId: id, status: 'draft' });
-    return { runId: id };
+    return { runId: id, replaced: true };
   }
   discard(runId: string) {
     this.discards.push(runId);
@@ -126,7 +126,8 @@ let payable: ReceivableRow[] | null;
 let cash: CashFlowValues | null;
 let cashMonths: string[];
 let issued: IssuedRow[];
-let invoiceMonths: string[];
+let invoiceAsks: Array<[string, number, boolean]>;
+let without: LeftOut | null;
 let local: unknown[][];
 let promised: ReceivableRow[] | null;
 let settingResult: SettingResult | void;
@@ -136,7 +137,7 @@ let depositOf: Record<string, DepositMatch | DepositPaid | 'none' | null>;
 let pinOn: boolean;
 let pairOn: boolean;
 let authNow: Awaited<ReturnType<NonNullable<AgentChatPorts['authChoices']>>>;
-let retried: ReturnType<NonNullable<AgentChatPorts['retry']>>;
+let retried: Awaited<ReturnType<NonNullable<AgentChatPorts['retry']>>>;
 let bizNow: Record<string, Partial<AgentCounterparty>>;
 let reportFile: { name: string; pages: number | null } | null;
 let bookTotal: number | null;
@@ -155,11 +156,13 @@ function chat(): AgentChat {
     profileId: () => profile,
     drafts: guarded(drafts, DRAFT_KEYS, strays),
     issued: () => issued,
-    invoices: async (kind, month) => {
-      invoiceMonths.push(month);
-      const rows = kind === 'sale' ? issued.filter((x) => x.date.startsWith(`${month}-`)) : [];
+    invoices: async (kind, month, months, ofPartner) => {
+      invoiceAsks.push([month, months, ofPartner]);
+      const at = (ym: string) => Number(ym.slice(0, 4)) * 12 + Number(ym.slice(5, 7));
+      const end = Math.ceil(at(month) / months) * months;
+      const rows = kind === 'sale' ? issued.filter((x) => at(x.date) > end - months && at(x.date) <= end && !without?.months.includes(x.date.slice(0, 7))) : [];
       const line = { amount: rows.reduce((t, x) => t + (x.total ?? 0), 0), partial: false };
-      return { line, rows, ...(bookTotal !== null && kind === 'sale' ? { book: { total: { amount: bookTotal, partial: false }, parts: [{ name: '세금계산서', line }] } } : {}) };
+      return { line, rows, without, ...(bookTotal !== null && kind === 'sale' ? { book: { total: { amount: bookTotal, partial: !!without }, parts: [{ name: '세금계산서', line }] } } : {}) };
     },
     receivables: async () => receivable,
     payables: async () => payable,
@@ -183,7 +186,7 @@ function chat(): AgentChat {
     reportSync: async () => (local.push(['reportSync']), syncStart),
     lockAfterTurn: () => void local.push(['lock']),
     again: async (id) => (local.push(['again', id]), againOf[id] ?? 'none'),
-    retry: (id) => (local.push(['retry', id]), retried),
+    retry: async (id) => (local.push(['retry', id]), retried),
     checkBiz: async (ids) => {
       local.push(['checkBiz', ...ids]);
       for (const id of ids) Object.assign(BOOK.find((c) => c.id === id)!, bizNow[id]);
@@ -208,7 +211,8 @@ beforeEach(() => {
   phases = [];
   strays = [];
   issued = ISSUED;
-  invoiceMonths = [];
+  invoiceAsks = [];
+  without = null;
   clock = 1_000_000;
   profile = 'pf-1';
   receivable = null;
@@ -225,13 +229,14 @@ beforeEach(() => {
   bizNow = {};
   reportFile = null;
   bookTotal = null;
-  reportNow = { change: { sales: null, purchase: null, lastYearSales: null }, prev: { sales: { amount: null, partial: false }, purchase: { amount: null, partial: false }, comparable: { sales: false, purchase: false }, sameDays: null } };
+  reportNow = { change: { sales: null, purchase: null, lastYearSales: null }, prev: { sales: { amount: null, partial: false }, purchase: { amount: null, partial: false }, comparable: { sales: false, purchase: false }, cardless: { sales: false, purchase: false }, sameDays: null } };
   bizOf = {};
 });
 
-async function say(a: AgentChat, text: string, ...steps: Handler[]) {
+async function say(a: AgentChat, said: string | [text: string, counterpartyId: string], ...steps: Handler[]) {
   plan = steps;
-  const r = await a.turn(text);
+  const [text, counterpartyId] = typeof said === 'string' ? [said, null] : said;
+  const r = await a.turn(text, counterpartyId);
   assert.equal(plan.length, 0, `${text}: 각본을 다 썼다`);
   return r;
 }
@@ -306,8 +311,8 @@ describe('AgentChat 11턴', () => {
 
     await say(
       a,
-      'A상쓰에 50만 세계 ㄱㄱ',
-      () => tools({ tool: 'invoice_draft', counterpartyId: 'cpA', amount: null, vat: null, item: null, sameMonthOk: true }),
+      ['A상쓰에 50만 세계 ㄱㄱ', 'cpA'],
+      (p) => (assert.equal(p.start?.counterpartyId, 'cpA', '단추로 고른 거래처를 엔진에 넘긴다'), tools({ tool: 'invoice_draft', counterpartyId: 'cpA', amount: null, vat: null, item: null, sameMonthOk: true })),
       (p) => {
         assert.deepEqual(outputs(p), [{ ref: null, status: 'needs_input', fields: null, needs: ['amount'] }]);
         return reply({ kind: 'ask', text: '금액을 알려 주세요.', ask: 'amount' });
@@ -397,11 +402,11 @@ describe('AgentChat 11턴', () => {
 });
 
 describe('AgentChat 기간·거래처 매출과 앱 밖 발급', () => {
-  it('한 거래처의 한 해 매출은 그해 달을 다 읽어 그 거래처 세금계산서만 싣고, 장부 전체 합계 칸은 채우지 않는다', async () => {
+  it('한 거래처의 한 해 매출은 그해를 한 번에 읽어 그 거래처 세금계산서만 싣고, 장부 전체 합계 칸은 채우지 않는다', async () => {
     const a = chat();
     let ref = '';
     const t = agent(await say(a, 'A상사 올해 매출 얼마야', () => tools({ tool: 'sales_summary', monthOffset: 0, period: 'year', counterpartyId: 'cpA', compareTo: null }), (p) => ((ref = outputs(p)[0]!.ref!), reply({ text: `{${ref}.count}건 {${ref}.sum.total}이에요.`, show: [ref] }))));
-    assert.deepEqual(invoiceMonths, Array.from({ length: 11 }, (_, i) => `2026-${String(i + 1).padStart(2, '0')}`));
+    assert.deepEqual(invoiceAsks, [['2026-11', 12, true]]);
     assert.equal(t.text, '2건 3,300,000원이에요.');
     assert.deepEqual(t.show.map((x) => x.type === 'table' && x.title), ['A상사 2026년 매출 2건, 공급가 3,000,000원, 합계 3,300,000원']);
     const whole = agent(await say(a, '전체 합계는?', () => reply({ text: `{${ref}.book.total}이에요.` })));
@@ -427,10 +432,35 @@ describe('AgentChat 기간·거래처 매출과 앱 밖 발급', () => {
     assert.deepEqual(local, [['report', '2026-11', 1], ['report', '2026-10', 1], ['report', '2026-11', 3], ['report', '2026-11', 12]]);
   });
 
-  it('이번 분기는 그 분기에서 오늘까지의 달만 읽는다', async () => {
+  it('받지 못한 달을 뺀 합계는 말할 때마다 뺀 달을 같이 말하고, 다른 금액과 견주거나 더하지 않는다', async () => {
     const a = chat();
-    agent(await say(a, '이번 분기 매출', () => tools({ tool: 'sales_summary', monthOffset: 0, period: 'quarter', counterpartyId: null, compareTo: null }), () => reply({})));
-    assert.deepEqual(invoiceMonths, ['2026-10', '2026-11']);
+    bookTotal = 1_430_000;
+    without = { months: ['2026-10'], name: '10월' };
+    let ref = '';
+    const t = agent(await say(a, '올해 매출 200만원 넘었나', () => tools({ tool: 'sales_summary', monthOffset: 0, period: 'year', counterpartyId: null, compareTo: 2_000_000 }), (p) => {
+      assert.equal(outputs(p)[0]!.status, 'partial');
+      ref = outputs(p)[0]!.ref!;
+      return reply({ text: `{${ref}.book.total}이에요. {${ref}.book.compare}.`, show: [ref] });
+    }));
+    assert.equal(t.text, '10월\u00a0빼고 1,430,000원이에요. 비교할 10월 자료가 없어요.');
+    assert.deepEqual(t.show.map((x) => x.type === 'table' && x.title), ['2026년 매출(10월\u00a0빼고) 1,430,000원(확인된 것만)']);
+    const sum = agent(await say(a, '두 배면 얼마야', () => reply({ text: `{${ref}.book.total+${ref}.book.total}이에요.` })));
+    assert.equal(sum.text, AGENT_SLOT_MISSING_TEXT);
+    const ofA = () => tools({ tool: 'sales_summary', monthOffset: 0, period: 'year', counterpartyId: 'cpA', compareTo: null });
+    const cut = agent(await say(a, 'A상사 올해 몇 건', ofA, (p) => {
+      ref = outputs(p)[0]!.ref!;
+      return reply({ text: `{${ref}.count}건, {${ref}.sum.total}이에요.` });
+    }));
+    assert.equal(cut.text, '10월\u00a0빼고 1건, 2,200,000원이에요.');
+    await say(a, '그 합계로 하나 끊어줘', () => tools({ tool: 'invoice_draft', counterpartyId: 'cpA', amount: { slot: `{${ref}.sum.total}` }, vat: null, item: '용역', sameMonthOk: true }), (p) => {
+      assert.deepEqual(outputs(p)[0]!.needs, ['amount'], '달이 빠진 합계는 발급 금액이 되지 않는다');
+      return reply({});
+    });
+
+    without = { months: [], name: '카드' };
+    const noCard = agent(await say(a, '올해 매출', () => tools({ tool: 'sales_summary', monthOffset: 0, period: 'year', counterpartyId: null, compareTo: null }), (p) => reply({ show: [outputs(p)[0]!.ref!] })));
+    assert.deepEqual(noCard.show.map((x) => x.type === 'table' && x.title), ['2026년 매출(카드\u00a0빼고) 1,430,000원(확인된 것만)']);
+    assert.deepEqual(invoiceAsks.map((x) => x[2]), [false, true, false], '거래처 하나를 물으면 세금계산서만 보게 한다');
   });
 
   it('홈택스에서 직접 낸 계산서도 앱에서 낸 것처럼 수정 카드를 띄운다. 승인번호가 없는 종이 계산서는 issued_outside로 알린다', async () => {
@@ -665,6 +695,19 @@ describe('지난달처럼(invoice_again)', () => {
     assert.deepEqual(strays, []);
   });
 
+  it('지난달처럼 끊으면서 말한 작성일은 카드에 들어가고, 없는 날이나 오지 않은 날이면 만들지 않는다', async () => {
+    const a = chat();
+    againOf = { cpA: { amount: 1_000_000, vat: 'separate', item: '컨설팅' } };
+    const run = async (date: { monthOffset: number | null; day: string | null }) => {
+      let o: ToolOutput | undefined;
+      await say(a, '지난달처럼 끊어 줘', () => tools({ tool: 'invoice_again', counterpartyId: 'cpA', date }), (p) => ((o = outputs(p)[0]), reply({ kind: 'did' })));
+      return o!.status;
+    };
+    assert.deepEqual([await run({ monthOffset: 0, day: '32' }), await run({ monthOffset: 1, day: '1' }), drafts.creates], ['needs_input', 'needs_input', []]);
+    assert.equal(await run({ monthOffset: 0, day: '1' }), 'card_shown');
+    assert.match(String(drafts.creates[0]![4]), /-01$/);
+  });
+
   it('이번 달에 이미 발급한 곳은 사장님이 금액을 말하거나 "또"라고 하지 않은 invoice_draft로도 만들지 않는다', async () => {
     const a = chat();
     againOf = { cpA: { amount: 1_000_000, vat: 'separate', item: '컨설팅' }, cpC: 'this_month' };
@@ -706,7 +749,7 @@ describe('다시 하기(task_retry)', () => {
       const r = agent(await say(a, '다시 해', () => tools({ tool: 'task_retry', id: 'run-old' }), (p) => ((o = outputs(p)[0]), reply({ kind: 'did' }))));
       return [o!.status, o!.ref?.[0] ?? null, r.show.map((x) => (x.type === 'card' ? x.runId : x.type))];
     };
-    retried = { runId: 'run-new' };
+    retried = { runId: 'run-new', open: false };
     assert.deepEqual(await run(), ['task_retried', 'd', ['run-new']]);
     retried = 'not_redoable';
     assert.deepEqual(await run(), ['not_redoable', null, []]);
@@ -743,21 +786,6 @@ describe('조사 맞추기', () => {
       ['"월말에 한꺼번에 정산"', '예요.', '이에요.'],
     ];
     for (const [v, rest, want] of cases) assert.equal(fixJosa(v, rest), want, `${v}+${rest}`);
-  });
-  it('AgentChat: 슬롯 합계와 거래처 토큰 뒤 조사가 값에 맞는다', async () => {
-    const a = chat();
-    const t = agent(
-      await say(
-        a,
-        '지난달 매출 얼마야',
-        () => tools({ tool: 'sales_summary', monthOffset: -1, period: 'month', counterpartyId: null }),
-        (p) => {
-          const r = outputs(p)[0]!.ref!;
-          return reply({ text: `공급가 합계는 {${r}.sum.supply}예요. [NAME_2]은 이번에 없어요.`, values: { '[NAME_2]': 'C테크' } });
-        },
-      ),
-    );
-    assert.equal(t.text, '공급가 합계는 1,500,000원이에요. C테크는 이번에 없어요.');
   });
 });
 
@@ -920,7 +948,6 @@ describe('AgentChat 초안 도구', () => {
   });
 
   it('초안 포트에는 목록 다섯 메서드뿐이고(준비·발급 없음) AgentChat은 그 밖의 포트 이름을 읽지 않는다', async () => {
-    assert.deepEqual(Object.getOwnPropertyNames(FakeDrafts.prototype).filter((k) => k !== 'constructor').sort(), [...DRAFT_KEYS].sort());
     const a = chat();
     await say(
       a,
@@ -1023,7 +1050,7 @@ describe('AgentChat 화면 결과', () => {
   it('되묻기 칩: 거래처는 장부 이름, 부가세는 별도·포함, 카드 고르기는 열린 카드마다', async () => {
     const a = chat();
     const ask = async (k: NonNullable<ShownReply['ask']>) => agent(await say(a, '음', () => reply({ kind: 'ask', ask: k }))).ask;
-    assert.deepEqual(await ask('counterparty'), { kind: 'counterparty', chips: BOOK.map((c) => ({ label: c.name, text: c.name })) });
+    assert.deepEqual(await ask('counterparty'), { kind: 'counterparty', chips: BOOK.map((c) => ({ label: c.name, text: c.name, counterpartyId: c.id })) });
     assert.deepEqual(await ask('vat'), { kind: 'vat', chips: [{ label: '별도', text: '부가세 별도로' }, { label: '포함', text: '부가세 포함으로' }] });
     drafts.create('cpA', 1_100_000, null, null);
     drafts.create('cpC', 50_000, null, null);
@@ -1043,6 +1070,27 @@ describe('AgentChat 화면 결과', () => {
     assert.deepEqual(r, { kind: 'agent', text: AGENT_SETUP_TEXT, show: [], ask: null, filtered: null, setup: true });
     assert.deepEqual(sent, []);
     assert.deepEqual(phases, []);
+  });
+
+  it('묶음 카드는 화면에 적힌 줄 번호를 함께 보내고, 열린 묶음이 둘이면 어느 묶음인지 모르므로 보내지 않는다', async () => {
+    const a = chat();
+    const rows = async () => {
+      let got: Array<number | undefined> = [];
+      await say(a, '카드', (p) => ((got = frame(p).cards.map((c) => c.row)), reply({})));
+      return got;
+    };
+    for (const [batch, no] of [['b1', 1], ['b1', 2]] as const) {
+      drafts.create('cpA', 10_000, null, null);
+      drafts.cards.at(-1)!.row = { batch, no, of: 3 };
+    }
+    drafts.create('cpB', 10_000, null, '용역');
+    assert.deepEqual(await rows(), [1, 2, undefined]);
+    drafts.cards[0]!.status = 'done';
+    assert.deepEqual(await rows(), [2, undefined]);
+    const asked = agent(await say(a, '음', () => reply({ kind: 'ask', ask: 'which_card' }))).ask;
+    assert.deepEqual(asked?.chips.map((c) => c.text), ['2번째 카드(A상사 10,000원)', '4번째 카드(B상사 10,000원)'], '고르는 단추도 화면에 적힌 번호로 부르고, 묶음 밖 카드는 묶음에 없는 번호로 부른다');
+    drafts.cards[2]!.row = { batch: 'b2', no: 1, of: 2 };
+    assert.deepEqual(await rows(), [undefined, undefined]);
   });
 
   it('한국 날짜가 바뀌거나 프로필이 바뀌면 앞 결과·카드 ref를 버리고 번호는 이어 가며, 같은 날은 쉬어도 잇는다', async () => {
@@ -1098,6 +1146,20 @@ describe('AgentChat 진행 표시·오류', () => {
       assert.equal(AGENT_ERROR_TEXT[c]!.retry, true, c);
     }
     assert.ok(!/인터넷|연결/.test(AGENT_UNAVAILABLE_TEXT));
+  });
+
+  it('승인 카드를 고친 뒤 답을 받지 못해도 앞 카드를 대신한 새 카드는 남는다', async () => {
+    const a = chat();
+    drafts.cards.push({ runId: 'run-1', counterpartyId: 'cpA', amount: 100_000, vat: 'separate', item: '원두', status: 'waiting' });
+    const r = await say(
+      a,
+      '20만원으로 고쳐 줘',
+      (p) => tools({ tool: 'draft_edit', draft: frame(p).cards[0]!.ref, amount: { value: 200_000 }, vat: null, item: null }, { tool: 'invoice_draft', counterpartyId: 'cpA', amount: { value: 10_000 }, vat: null, item: null, sameMonthOk: true }),
+      () => {
+        throw new Error('chat.unavailable');
+      },
+    );
+    assert.deepEqual([r.kind, drafts.redrafts.length, drafts.discards], ['unavailable', 1, ['run-3']]);
   });
 
   it('엔진이 계속 도구를 불러도 한 턴의 chat.step은 상한까지만', async () => {

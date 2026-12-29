@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { COUNTERPARTY_ITEMS_MAX, CounterpartyRepo, FileCipher, MIGRATIONS, openDatabase, syntheticBizNo, type Db } from '@sax/db';
+import { CounterpartyRepo, FileCipher, MIGRATIONS, openDatabase, syntheticBizNo, type Db } from '@sax/db';
 import { BizVerifier, DataService } from '@sax/engine';
 import { COMMANDS, MAIN_ONLY } from '@sax/engine/protocol';
 import { Egress } from '@sax/net';
@@ -72,7 +72,6 @@ describe('거래처 저장 품목', () => {
   it('상한: 20개까지 받고 21개는 too_many_items, 저장된 목록은 그대로', async () => {
     const cp = (await svc.handle('counterparty.create', { bizNo: syntheticBizNo(43), name: '다라테크' })) as { id: string };
     const many = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `품목${i + 1}`, unitPrice: 1000 * (i + 1), unit: '개' }));
-    assert.equal(COUNTERPARTY_ITEMS_MAX, 20);
     assert.equal(((await svc.handle('counterparty.setItems', { id: cp.id, items: many(20) })) as unknown[]).length, 20);
     await code(svc.handle('counterparty.setItems', { id: cp.id, items: many(21) }), 'too_many_items');
     assert.equal(((await svc.handle('counterparty.getItems', { id: cp.id })) as unknown[]).length, 20);

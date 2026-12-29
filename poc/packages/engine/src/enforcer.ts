@@ -149,10 +149,6 @@ export class RunEnforcer implements ActionPolicy {
     return this.latch?.kind === 'maintenance' ? this.until : null;
   }
 
-  get actuationCount(): number {
-    return this.actuations;
-  }
-
   /**
    * 스텝 지연은 요청 사이 간격이다(ADR-036 "속도가 아니라 요청률 상한"): 포털에 닿은 마지막 동작에서 이미 흐른 시간은 빼고 남은 만큼만 쉰다.
    * 그 사이에 칸 입력이나 화면 읽기로 시간이 흘렀으면 더 쉬지 않는다. 동작이 연달아 이어지면 예전처럼 간격을 다 채운다.

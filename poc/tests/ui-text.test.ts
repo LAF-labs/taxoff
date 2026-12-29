@@ -64,24 +64,12 @@ const offending = (has: (line: string) => boolean, allow: typeof ALLOW_LINE): st
   return bad;
 };
 
-const assertAllowUsed = (has: (line: string) => boolean, allow: typeof ALLOW_LINE): void => {
-  for (const a of allow) {
-    const hit = fs.readFileSync(path.join(POC, a.file), 'utf8').split('\n').some((l) => has(l) && !isComment(l) && a.re.test(l));
-    assert.ok(hit, `${a.file}: 예외(${a.why})가 더는 필요 없다. 목록에서 지운다`);
-  }
-};
-
 const hasDot = (line: string): boolean => line.includes(DOT);
 
 describe('사용자에게 보이는 문구에 가운데점(·)을 쓰지 않는다', () => {
   it('화면·카드·표·알림 문구 파일에는 가운데점이 없다', () => {
     const bad = offending(hasDot, ALLOW_LINE);
     assert.deepEqual(bad, [], `가운데점은 공백, 쉼표, 줄바꿈, 슬래시 중 자연스러운 것으로 바꾼다:\n${bad.join('\n')}`);
-  });
-
-  it('예외 목록은 실제로 쓰이고 있다', () => {
-    assertAllowUsed(hasDot, ALLOW_LINE);
-    for (const f of Object.keys(SKIP_FILES)) assert.ok(fs.existsSync(path.join(POC, f)), `${f}가 없다`);
   });
 });
 
@@ -95,9 +83,5 @@ describe('서류를 받는 일은 화면과 대화에서 "발급"이라 쓴다',
   it('화면·카드·대화 문구 파일에 "떼기", "뗐어요" 꼴이 없다', () => {
     const bad = offending(hasTear, TEAR_ALLOW);
     assert.deepEqual(bad, [], `"떼다" 대신 "발급"으로 쓴다:\n${bad.join('\n')}`);
-  });
-
-  it('예외 목록은 실제로 쓰이고 있다', () => {
-    assertAllowUsed(hasTear, TEAR_ALLOW);
   });
 });

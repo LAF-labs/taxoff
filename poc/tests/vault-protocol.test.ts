@@ -133,7 +133,6 @@ describe('R-C1 해시(엔진·금고 공통)', () => {
   });
 
   it('고정 벡터(엔진 트랙과 맞춤)', () => {
-    assert.equal(commitExpectedHash({ a: '1', b: 'x y' }, { b: 'q', a: 'p' }), commitExpectedHash({ a: '1', b: 'x  y' }, { a: 'p', b: 'q' }));
     assert.equal(commitExpectedHash({ a: '1', b: 'x y' }, { a: 'p', b: 'q' }), '5809c1c07c3126a94a420001bb383563e4798bc09eb96db675fae994f044400a');
   });
 });

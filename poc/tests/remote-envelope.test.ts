@@ -1,14 +1,12 @@
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
-  ALL_MESSAGE_TYPES, DOC_CHUNK, MESSAGE_TYPES, RECEIPT_CHUNK, b64, decodeCbor, decodeEnvelope, encodeCbor, encodeEnvelope, ulid, uuid4, validateEnvelope, type Envelope,
+  DOC_CHUNK, MESSAGE_TYPES, RECEIPT_CHUNK, b64, decodeCbor, decodeEnvelope, encodeCbor, encodeEnvelope, ulid, uuid4, validateEnvelope, type Envelope,
 } from '@sax/remote';
 import { k32 } from './remote-support.ts';
 
-const require = createRequire(path.join(import.meta.dirname, '../packages/remote/package.json'));
 const schemaPath = path.join(import.meta.dirname, '../../sovereign-ax/design/schemas/remote-envelope.schema.json');
 const schema = JSON.parse(fs.readFileSync(schemaPath, 'utf8'));
 
@@ -141,15 +139,7 @@ describe('스키마와 생성 검증기', () => {
   });
   it('메시지 종류 목록이 스키마 enum·표본과 같다', () => {
     assert.deepEqual([...MESSAGE_TYPES], schema.properties.type.enum);
-    assert.deepEqual([...ALL_MESSAGE_TYPES].sort(), Object.keys(SAMPLES).sort());
-  });
-  it('생성 검증기와 Ajv 직접 컴파일이 표본마다 같은 판정', () => {
-    const Ajv2020 = require('ajv/dist/2020').default;
-    const v = new Ajv2020({ strict: false }).compile(schema);
-    for (const [t, s] of Object.entries(SAMPLES)) {
-      assert.equal(v(env(t, s.from, s.body)), true, `${t} valid`);
-      assert.equal(v(env(t, s.from, s.bad)), false, `${t} bad`);
-    }
+    assert.deepEqual([...MESSAGE_TYPES].sort(), Object.keys(SAMPLES).sort());
   });
 });
 

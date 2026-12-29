@@ -55,6 +55,27 @@ describe('공동인증서 로그인 실패 뒤 다시 시도', () => {
     assert.equal(restarts.length, 2);
     assert.equal(runs.get(restarts[1]!.to)!.certRetryOf, b.id);
   });
+  for (const first of ['지우기', '로그인 실패']) it(`거래처가 지워져 멈춘 카드는 다시 로그인하지 않고 [다시 준비]를 남긴다(${first} 먼저)`, async () => {
+    const host = new FakeHost();
+    const cps = [...CPS];
+    const prepared: string[] = [];
+    const runs = new ShellRuns(host, { counterparties: () => cps, auth: () => '공동인증서', prepare: async (id: string) => (prepared.push(id), runs.prepare(id)) } as never);
+    const a = interpret('A상사에 16만원 세금계산서', null, 'business', runs);
+    assert.ok(a.kind === 'draft');
+    await runs.prepare(a.run.id);
+    const gone = () => (cps.splice(0), runs.counterpartyGone('cp-a'));
+    if (first === '지우기') gone();
+    host.emit('run', { runId: a.run.id, type: 'handoff', phase: 'login', code: 'login.simple_auth' });
+    if (first !== '지우기') gone();
+    host.emit('run', { runId: a.run.id, type: 'end', status: 'stopped', code: 'run.stopped' });
+    await tick();
+    await tick();
+    const r = runs.get(a.run.id)!;
+    assert.deepEqual([r.status, r.replaced ?? false, r.redo, prepared], ['attention', false, true, []]);
+    assert.match(r.stoppedNote ?? '', /^거래처 정보를 찾지 못해/);
+    cps.push(...CPS);
+    assert.equal(runs.redraft(r.id).amount, 160_000);
+  });
   it('[인증서로 다시 시도]는 공동인증서 실패 차례에서만', async () => {
     const host = new FakeHost();
     const runs = new ShellRuns(host, { counterparties: () => CPS, auth: () => '공동인증서' });

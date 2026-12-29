@@ -192,7 +192,7 @@ describe('백오피스 API(ADR-102)', () => {
     await a.account.db.run('DELETE FROM accounts WHERE created_at = 1');
   });
 
-  it('환불은 동시에 두 번 눌러도 한 번, 모르면 같은 열쇠로 다시, 거절이면 돈이 그대로고 기록에 남는다', async () => {
+  it('환불은 동시에 두 번 눌러도 한 번, 모르면 돌려줬는지 묻고, 거절이면 돈이 그대로고 기록에 남는다', async () => {
     const m = await paying();
     const [x, y] = await Promise.all([post(`/payment/${m.order}/refund`), post(`/payment/${m.order}/refund`)]);
     assert.deepEqual([x.status, y.status], [200, 200]);
@@ -205,9 +205,10 @@ describe('백오피스 API(ADR-102)', () => {
     pg.refunds.length = 0;
     pg.nextRefund.push({ ok: false, uncertain: true, code: 'network' });
     assert.deepEqual((await post(`/payment/${u.order}/refund`)).json, { state: 'refunding' });
+    assert.deepEqual((await post(`/payment/${u.order}/refund`)).json, { state: 'refunding' });
+    pg.nextRefunded.push(true);
     assert.deepEqual((await post(`/payment/${u.order}/refund`)).json, { state: 'refunded' });
-    assert.equal(pg.refunds.length, 2);
-    assert.equal(pg.refunds[0]!.idempotencyKey, pg.refunds[1]!.idempotencyKey);
+    assert.equal(pg.refunds.length, 1);
     assert.deepEqual(await logged(u.id), ['대표 refund']);
 
     const f = await paying();

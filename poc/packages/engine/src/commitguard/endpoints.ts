@@ -52,10 +52,6 @@ export class EndpointClassifier {
     this.domains = domains;
   }
 
-  get size(): number {
-    return this.commits.length;
-  }
-
   classify(r: GuardRequest): Classified {
     let u: URL;
     try {

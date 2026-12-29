@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { describe, it } from 'node:test';
 import { buildGateRequest } from '@sax/engine/gate';
 import { eventOf } from '../apps/desktop/src/phone-issue.ts';
-import { interpret, type Counterparty } from '../apps/desktop/src/shell-model.ts';
+import { interpret, lastDocDay, type Counterparty, type Doc } from '../apps/desktop/src/shell-model.ts';
 import { ShellRuns } from '../apps/desktop/src/shell-runs.ts';
 
 const CPS: Counterparty[] = [{ id: 'cp-c', name: 'C테크', bizNo: '4182577343', rep: '최다라', email: 'billing@ctech.example', item: '교육 용역', status: '계속사업자', checkedOn: '', lastIssuedOn: null }];
@@ -18,11 +18,12 @@ class FakeHost extends EventEmitter {
   }
 }
 
-async function approvedRun() {
+async function approvedRun(next?: number) {
   const host = new FakeHost();
   const runs = new ShellRuns(host, { counterparties: () => CPS, auth: () => '공동인증서' });
   const d = interpret('C테크에 40만원 세금계산서', null, 'business', runs);
   assert.ok(d.kind === 'draft');
+  if (next) runs.makeBatch([d.run.id, runs.createDraft(CPS[0]!, next, 'separate').id]);
   await runs.prepare(d.run.id);
   const readback = {
     supplierBizNo: '1234567891', supplierName: '가나다컴퍼니', counterpartBizNo: '4182577343', counterpartName: 'C테크', counterpartEmail: 'billing@ctech.example',
@@ -59,14 +60,33 @@ describe('발급 확정 즉시 완료: PDF·메일 확인을 기다리지 않는
     assert.equal(runs.anyActive(), false);
   });
 
+  it('마지막 발급일은 계산서를 받은 거래처에만 붙는다. 이름이 같은 다른 거래처에는 붙지 않는다', async () => {
+    const { host, runs, id } = await approvedRun();
+    const docs: Doc[] = [];
+    runs.on('doc', (d: Doc) => docs.push(d));
+    host.emit('run', { runId: id, type: 'issued', approvalNo: APPROVAL });
+    host.emit('run', { runId: id, type: 'end', status: 'success', approvalNo: APPROVAL, mailConfirmed: true });
+    assert.deepEqual([docs.length, lastDocDay(docs, 'cp-c'), lastDocDay(docs, 'cp-c2')], [1, docs[0]!.issuedOn, null]);
+  });
+
   it('확정 뒤 뒷정리가 실패로 끝나도 완료는 그대로다', async () => {
     const { host, runs, id } = await approvedRun();
+    const docs: string[] = [];
+    runs.on('doc', (d: { id: string }) => docs.push(d.id));
     host.emit('run', { runId: id, type: 'issued', approvalNo: APPROVAL });
     host.emit('run', { runId: id, type: 'end', status: 'failed', code: 'engine.error' });
     const r = runs.get(id)!;
     assert.equal(r.status, 'done');
     assert.equal(r.result?.approvalNo, APPROVAL);
     assert.equal(runs.anyActive(), false);
+    assert.deepEqual(docs, [r.result?.docId], '발급된 건은 문서함에 들어가고 앱이 PDF와 메일을 만든다');
+  });
+
+  it('묶음의 앞 건이 발급된 뒤 목록에서 찾지 못하고 끝나면 묶음이 멈췄다고 알린다', async () => {
+    const { host, runs, id } = await approvedRun(500_000);
+    host.emit('run', { runId: id, type: 'issued', approvalNo: APPROVAL });
+    host.emit('run', { runId: id, type: 'end', status: 'failed', code: 'verify.unknown' });
+    assert.deepEqual(runs.batchRuns(runs.get(id)!.batch!.id).map((r) => [r.status, r.batch!.halted]), [['done', true], ['draft', true]]);
   });
 
   it('issued 없이 끝나면 예전과 같다', async () => {

@@ -10,10 +10,11 @@ export type PaymentEvent =
   | { type: 'payment.failed'; pgCustomerRef: string; at: number }
   | { type: 'subscription.canceled'; pgCustomerRef: string; at: number };
 
-/** 청구 결과. uncertain = 결제됐는지 모름(네트워크·5xx·처리 중·우리 설정 문제): 같은 주문번호로 다시 물어야 하고 카드 실패로 세지 않는다 */
+/** 청구 결과. uncertain = 결제됐는지 모름(네트워크·5xx·처리 중·중복 주문번호·우리 설정 문제): 주문번호로 조회해 답을 알기 전에는 다시 청구하지 않고 카드 실패로 세지 않는다 */
 export type ChargeResult = { ok: true; paymentKey?: string } | { ok: false; uncertain: boolean; code: string };
 
-export type LookupResult = { state: 'paid'; paymentKey: string } | { state: 'none' } | { state: 'uncertain'; code: string };
+/** none = PG에 없는 주문, declined = PG에 있지만 승인되지 않았거나 취소된 주문 */
+export type LookupResult = { state: 'paid'; paymentKey: string } | { state: 'none' } | { state: 'declined'; code: string } | { state: 'uncertain'; code: string };
 
 /** 빌링키 방식 PG(토스페이먼츠 자동결제). PG가 매달 스스로 청구하지 않아서 우리가 갱신일에 청구한다(정리 cron). */
 /** [계속 쓰기] 카드 창에 적는 날. 첫 결제 시각(null이면 오늘)과 매월 결제일을 세는 시각 */
@@ -27,10 +28,12 @@ export interface BillingKeyGateway {
   readonly mode: 'test' | 'live';
   cardPage(o: { customerKey: string; successUrl: string; failUrl: string; amountKrw: number; nonce: string; trialEndsAt?: number; start?: CardStart }): string;
   issueBillingKey(o: { authKey: string; customerKey: string }): Promise<{ billingKey: string } | null>;
-  charge(o: { billingKey: string; customerKey: string; orderId: string; amountKrw: number; orderName: string }): Promise<ChargeResult>;
+  charge(o: { billingKey: string; customerKey: string; orderId: string; idempotencyKey: string; amountKrw: number; orderName: string }): Promise<ChargeResult>;
   /** 주문번호로 그 청구가 됐는지 묻는다. 돈은 움직이지 않는다. */
   lookup(o: { orderId: string; amountKrw: number }): Promise<LookupResult>;
   refund(o: { paymentKey: string; amountKrw: number; reason: string; idempotencyKey: string }): Promise<{ ok: true } | { ok: false; uncertain: boolean; code: string }>;
+  /** 그 결제에서 이미 그 금액을 돌려줬는지 묻는다. 모르면 null. 돈은 움직이지 않는다. */
+  refunded(o: { paymentKey: string; amountKrw: number }): Promise<boolean | null>;
 }
 
 export interface PaymentGateway {
@@ -75,9 +78,10 @@ export class MockPaymentGateway implements PaymentGateway {
 
 /** 모의 빌링키 PG(시험용). 청구 결과를 차례로 정할 수 있다(기본 성공) */
 export class MockBillingGateway implements PaymentGateway {
-  readonly charges: Array<{ billingKey: string; customerKey: string; orderId: string; amountKrw: number }> = [];
+  readonly charges: Array<{ billingKey: string; customerKey: string; orderId: string; idempotencyKey: string; amountKrw: number }> = [];
   readonly refunds: Array<{ paymentKey: string; amountKrw: number; idempotencyKey: string }> = [];
   readonly nextRefund: Array<{ ok: true } | { ok: false; uncertain: boolean; code: string }> = [];
+  readonly nextRefunded: Array<boolean | null> = [];
   readonly issued: string[] = [];
   readonly next: ChargeResult[] = [];
   readonly nextLookup: LookupResult[] = [];
@@ -97,7 +101,7 @@ export class MockBillingGateway implements PaymentGateway {
         return { billingKey };
       },
       charge: async (o) => {
-        this.charges.push({ billingKey: o.billingKey, customerKey: o.customerKey, orderId: o.orderId, amountKrw: o.amountKrw });
+        this.charges.push({ billingKey: o.billingKey, customerKey: o.customerKey, orderId: o.orderId, idempotencyKey: o.idempotencyKey, amountKrw: o.amountKrw });
         return this.next.shift() ?? { ok: true, paymentKey: `pay_${o.orderId}` };
       },
       lookup: async (o) => {
@@ -107,6 +111,10 @@ export class MockBillingGateway implements PaymentGateway {
       refund: async (o) => {
         this.refunds.push({ paymentKey: o.paymentKey, amountKrw: o.amountKrw, idempotencyKey: o.idempotencyKey });
         return this.nextRefund.shift() ?? { ok: true };
+      },
+      refunded: async () => {
+        const next = this.nextRefunded.shift();
+        return next === undefined ? false : next;
       },
     };
   }

@@ -14,8 +14,6 @@ export interface KeyRecord {
   publicKey: string;
   holder: string;
   backend: 'macos-se' | 'yubikey-piv' | 'server-env';
-  slot?: string | null;
-  serial?: number | null;
   attested?: boolean;
 }
 

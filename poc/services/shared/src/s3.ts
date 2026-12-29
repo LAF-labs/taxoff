@@ -107,11 +107,4 @@ export class S3Client {
     await r.body?.cancel();
     if (r.status !== 200) throw new Error(`store_s3_put_${r.status}`);
   }
-
-  /** 없는 객체도 성공이다(S3는 204, Supabase는 200). */
-  async deleteKey(key: string): Promise<void> {
-    const r = await this.send('DELETE', key);
-    await r.body?.cancel();
-    if (r.status !== 204 && r.status !== 200 && r.status !== 404) throw new Error(`store_s3_delete_${r.status}`);
-  }
 }

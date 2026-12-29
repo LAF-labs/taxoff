@@ -161,8 +161,13 @@ async function flow(): Promise<void> {
   await shot('01-home');
   check('대기 화면: 많이 쓴 요청 칩 2개(누르면 바로 보냄)', (await js<number>(`document.querySelectorAll('#quick [data-prompt]').length`)) === 2);
 
-  const inbox = await js<{ open: boolean; pressed: string | null; tab: string; approve: boolean }>(`(() => { const b = document.querySelector('#panel > [data-board-panel]'); return { open: !!b, pressed: document.querySelector('[data-act=inbox-toggle]')?.getAttribute('aria-pressed') ?? null, tab: b?.querySelector('.bp-tab')?.textContent ?? '', approve: !!b && [...b.querySelectorAll('button')].some((x) => /승인|발급하기/.test(x.textContent)) }; })()`);
-  check('앱을 켜면 알림함이 열려 있다: [알림함] 눌림, 승인·발급 버튼 없음', inbox.open && inbox.pressed === 'true' && inbox.tab === '알림함' && !inbox.approve, inbox);
+  const bell = () => js<{ open: boolean; pressed: string | null; dot: boolean; tab: string; approve: boolean }>(`(() => { const b = document.querySelector('#panel > [data-board-panel]'); const t = document.querySelector('[data-act=inbox-toggle]'); return { open: !!b, pressed: t?.getAttribute('aria-pressed') ?? null, dot: !!t?.querySelector('.tb-inbox-dot'), tab: b?.querySelector('.bp-tab')?.textContent ?? '', approve: !!b && [...b.querySelectorAll('button')].some((x) => /승인|발급하기/.test(x.textContent)) }; })()`);
+  const atStart = await bell();
+  check('앱을 켜면 알림함은 닫혀 있다', !atStart.open && atStart.pressed === 'false', atStart);
+  await click('[data-act=inbox-toggle]');
+  const inbox = await bell();
+  check('벨을 누르면 알림함이 열린다: [알림함] 눌림, 승인·발급 버튼 없음', inbox.open && inbox.pressed === 'true' && inbox.tab === '알림함' && !inbox.approve, inbox);
+  await click('[data-act=inbox-toggle]');
   check('"지난달처럼" 알림: 매출 장부에 지난달 발급이 없으면 없다', !(await js<boolean>(`!!document.querySelector('[data-board-item^="cp:"]')`)));
   const me = ((await S.host.rpc('db.query.profiles.list')) as Array<{ id: string; kind: string; bizNo: string }>).find((p) => p.kind === 'business')!;
   const ct = S.runs.counterparties.find((c) => c.name === 'C테크')!;
@@ -171,6 +176,13 @@ async function flow(): Promise<void> {
   await S.host.rpc('bank.importInvoices', { profileId: me.id, rows: [{ approvalNo: '202610114100001200000444', writtenOn: lastMonthDay, supplierBizNo: me.bizNo, buyerBizNo: ct.bizNo, buyerName: ct.name, total: 440_000 }] });
   const cpKey = `cp:${kstToday(Date.now()).slice(0, 7)}:C테크`;
   const cpSel = `[data-board-item=${JSON.stringify(cpKey)}]`;
+  check('새 알림이 오면 알림함은 닫힌 채 벨에 빨간 점이 켜진다', await until('bell dot', async () => (await bell()).dot && !(await bell()).open), await bell());
+  await click('[data-act=inbox-toggle]');
+  await until('read', async () => Object.values((await S.host.rpc('boardSeen.load', {})) as Record<string, { read?: true }>).some((x) => x.read));
+  await click('[data-act=inbox-toggle]');
+  await sleep(300);
+  check('열어 본 알림은 닫아도 빨간 점이 다시 켜지지 않는다', !(await bell()).open && !(await bell()).dot, await bell());
+  await click('[data-act=inbox-toggle]');
   const cpItem = () => js<string>(`document.querySelector(${JSON.stringify(cpSel)})?.textContent ?? ''`);
   check('홈택스에서 받은 지난달 매출(앱 밖 발급)로 "지난달처럼" 알림이 생긴다: 세금계산서, 방금, 한 문장', await until('board cp item', async () => (await cpItem()) === '세금계산서방금C테크에 지난달처럼 44만원 발급할까요?'), await cpItem());
   const saidBefore = await js<number>(`document.querySelectorAll('.sx-me').length`);
@@ -520,7 +532,7 @@ async function flow(): Promise<void> {
   S.host.emit('vault-event', 'secret.needed', { runId: id2, targetId: 'T2', kind: 'cert_password', scope: 'business' });
   await until('vault field window', () => !!fieldWin(), 5000).catch(() => {});
   const c1 = await cardOf(a1.reqId);
-  check('비밀 입력: 활성 실행 요청만, 대화 안 카드 하나, 칸은 금고 칸 창 하나가 그린다(본체 칸은 읽기 전용 자리)', noAsk && a1.kind === 'portal_password' && c1?.type === 'password' && c1.value === '' && c1.text.includes('홈택스 비밀번호를 입력해 주세요') && winCount() === childBefore + 1 && !!fieldWin() && S.secretAsk()!.reqId === a1.reqId, { noAsk, a1, c1, childBefore, after: winCount() });
+  check('비밀 입력: 활성 실행 요청만, 대화 안 카드 하나, 칸은 금고 칸 창 하나가 그린다(본체 칸은 읽기 전용 자리)', noAsk && a1.kind === 'portal_password' && c1?.type === 'password' && c1.value === '' && c1.text.includes('홈택스 비밀번호를 넣어 주세요') && winCount() === childBefore + 1 && !!fieldWin() && S.secretAsk()!.reqId === a1.reqId, { noAsk, a1, c1, childBefore, after: winCount() });
   await fs.writeFile(path.join(OUT, '18b-secret-card.png'), (await capture(S.win.webContents)).toPNG());
   await typeInField('e2e-portal-pw');
   const leaked = await js<boolean>(`document.documentElement.outerHTML.includes('e2e-portal-pw') || [...document.querySelectorAll('input')].some((i) => i.value.includes('e2e-portal-pw'))`);

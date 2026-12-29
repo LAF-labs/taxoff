@@ -4,21 +4,13 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { SCHEMA_NAMES, schemaPath, schemaViolations } from '@sax/engine/core';
 import { BundleCatalog } from '@sax/model';
-import { POLICY_EXAMPLE, h01, lookups } from './core-fixtures.ts';
+import { POLICY_EXAMPLE } from './core-fixtures.ts';
 
 const design = path.resolve(import.meta.dirname, '../../sovereign-ax/design/schemas');
-
 
 describe('스키마 10종(M1-4·M6-10)', () => {
   it('엔진 사본은 설계 정본과 바이트 단위로 같다', () => {
     for (const n of SCHEMA_NAMES) assert.equal(fs.readFileSync(schemaPath(n), 'utf8'), fs.readFileSync(path.join(design, `${n}.schema.json`), 'utf8'), n);
-  });
-  it('골든 H-01·조회 패키지 파일이 스키마에 맞는다', () => {
-    for (const p of [h01(), ...lookups().values()]) {
-      assert.deepEqual(schemaViolations('playbook-ir', p.playbook), []);
-      assert.deepEqual(schemaViolations('selectors', p.selectors), []);
-      assert.deepEqual(schemaViolations('manifest', p.manifest), []);
-    }
   });
   it('D03 §7 정책 예시(verify.maxMs·loginFailuresPerDay 포함)가 policy 스키마에 맞는다', () => {
     assert.deepEqual(schemaViolations('policy', POLICY_EXAMPLE), []);

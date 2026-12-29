@@ -13,7 +13,7 @@ const certThen = (a: 'confirm' | 'cancel') => (fx: HometaxFake) => {
 };
 const noChrome = () => () => Promise.reject(new RunEnd('failed', 'chrome.not_installed'));
 
-describe('발급 사다리 × H-01 2.2.0 실화면 패키지(가짜 홈택스)', () => {
+describe('발급 사다리 × H-01 2.2.0 실화면 패키지(가짜 홈택스)', { concurrency: 2 }, () => {
   it('첫째 칸으로 발급: issued, s21 행에 발급 키, 커밋 요청 각 1번. 같은 키 재요청은 홈택스에 아무 요청도 보내지 않는다', async () => {
     const api = new FakeIssueApi('ok');
     const o = await realDryRun({ ladder: { api, again: true } });

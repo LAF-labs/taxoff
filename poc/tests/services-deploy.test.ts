@@ -87,7 +87,7 @@ describe('함수 진입점 공용(serviceEnv·restorePath·functionEntry·cronEn
     assert.match(all['strict-transport-security'] ?? '', /^max-age=\d{8,}/);
     assert.equal(all['x-content-type-options'], 'nosniff');
     assert.equal(all['x-frame-options'], 'DENY');
-    for (const source of ['/', '/(download|guide|pricing|signup|terms|privacy)(.*)']) {
+    for (const source of ['/', '/(download|guide|pricing|signup|login|terms|privacy)(.*)']) {
       const page = of(source);
       assert.equal(page['referrer-policy'], 'no-referrer', source);
       assert.match(page['permissions-policy'] ?? '', /camera=\(\), microphone=\(\), geolocation=\(\)/, source);
@@ -172,7 +172,6 @@ async function cloudEnv() {
     TOKEN_PUBLIC_KEYS: `k1:${ed25519RawPublic(ed25519Private(Buffer.from(seed, 'hex'))).toString('base64')}`,
     ACCOUNT__SAX_SQLITE_FILE: file('account'),
     ACCOUNT__TOKEN_SIGNING_SEED: seed,
-    ACCOUNT__CODE_MAC_KEY: hex(),
     ACCOUNT__LIMIT_ID_KEY: hex(),
     ACCOUNT__ACCOUNT_PUBLIC_ORIGIN: origin,
     ACCOUNT__BILLING_RETURN_URL: `${origin}/done`,

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { addMonths, againFor, buildBoard, daysBetween, dismissSeen, issuedFromSales, lastMonthIssued, stampSeen, type Board, type BoardInput, type BoardItem, type BoardSeen, type IssuedInvoice } from '../apps/desktop/src/board.ts';
+import { addMonths, againFor, buildBoard, daysBetween, dismissSeen, issuedFromSales, lastMonthIssued, readSeen, stampSeen, type Board, type BoardInput, type BoardItem, type BoardSeen, type IssuedInvoice } from '../apps/desktop/src/board.ts';
 
 const base = (o: Partial<BoardInput> = {}): BoardInput => ({ today: '2026-11-05', issued: [], runs: [], docs: [], ...o });
 const sold = (who: string, date: string, total: number): IssuedInvoice => ({ cpId: `id-${who}`, who, date, total, supply: null, item: null });
@@ -134,6 +134,21 @@ describe('알림함 시각과 지우기', () => {
     assert.deepEqual(fewer.board.items, []);
     assert.deepEqual(stampSeen(board(dep(2, ['b', 'c'])), fewer.seen, 'business', T3).board.items.map((i) => i.at), [T3]);
     assert.deepEqual(stampSeen(board(dep(2, ['b', 'c'])), gone, 'business', T3).board.items.map((i) => i.at), [T3]);
+  });
+
+  it('열어 본 알림은 읽음으로 남고, 새 알림과 내용이 바뀐 알림, 새로 생긴 덜 끝난 설정만 안 읽음이다', () => {
+    const chrome = { id: 'chrome', label: '크롬 설치', view: 'chrome' as const };
+    const withSetup = (...items: BoardItem[]): Board => ({ ...board(...items), setup: [chrome] });
+    const unread = (b: Board) => [...b.items, ...b.setup].filter((x) => x.unread).map((x) => x.id);
+    const one = stampSeen(withSetup(inv(), dep(1)), {}, 'business', T1);
+    assert.deepEqual(unread(one.board), ['cp:2026-11:A상사', 'bank-review', 'chrome']);
+    const read = readSeen(one.seen, 'business', one.board.items, one.board.setup);
+    assert.deepEqual(unread(stampSeen(withSetup(inv(), dep(1)), read, 'business', T2).board), []);
+    assert.deepEqual(unread(stampSeen(withSetup(inv(), dep(2)), read, 'business', T2).board), ['bank-review']);
+    const away = stampSeen(board(inv()), read, 'business', T2);
+    assert.deepEqual(unread(stampSeen(withSetup(inv()), away.seen, 'business', T3).board), ['chrome']);
+    const part = readSeen(one.seen, 'business', one.board.items.slice(0, 1), []);
+    assert.deepEqual(unread(stampSeen(withSetup(inv(), dep(1)), part, 'business', T2).board), ['bank-review', 'chrome'], '보이지 않은 것은 읽음이 아니다');
   });
 
   it('모두 지우기는 보인 것만 지우고, 그 뒤에 생긴 알림은 보인다. 개인·사업자 기록은 섞이지 않는다', () => {
