@@ -291,7 +291,7 @@ export function isDraftAmount(lines: readonly string[], token: string, asked: Ag
   }
   if (saysChange(lines, token) && !sumsUp(lines.at(-1)!, line, token, card)) return false;
   if (asked === 'amount') return !PART_BEFORE.test(line.slice(0, at)) && !saysOtherCard(lines, token, asked, card);
-  const own = ownAsk(line, token);
+  const own = SAYS_VAT.test(lines.at(-1)!) ? line : ownAsk(line, token);
   if (picksCard(line.slice(0, at), card) === false || saysOtherCard(lines, token, asked, card) || ordersOwn(own, HAS_NAME.test(own))) return false;
   const [before, after] = [own.slice(0, own.lastIndexOf(token)), own.slice(own.lastIndexOf(token) + token.length)];
   if (!card.alone && JUST_MADE_SAID.test(before)) return false;
@@ -386,11 +386,23 @@ const ASK_END = '[가-힣] ?(?:줘요?|주세요|주고|주시고)';
 const ASKED = `(?:${ASK_END}|(?:바꾸|고치|수정하|변경하|정정하|지우|취소하)고)`;
 const AFTER_ASK = new RegExp(`(?<=${ASKED}[ .,!~]+)`, 'u');
 const ENDS_ASKED = new RegExp(`${ASKED}[ .,!~]*$`, 'u');
-/** 한 번에 두 가지를 시킨 말("A상사 300원으로 고쳐주고 B상사도 끊어줘")에서 이 금액을 부른 부탁. 그 금액이 한 부탁에만 있고 그 마디가 부탁으로 끝날 때만이고, 아니면 말 전체다("계산서 끊어줘 300원으로") */
+const SAYS_VAT = /부가세|세금(?!계산서)|vat|포함|별도/iu;
+/**
+ * 한 번에 두 가지를 시킨 말("A상사 300원으로 고쳐주고 B상사도 끊어줘")에서 이 금액으로 카드를 고치라는 부탁. 아니면 말 전체다.
+ * 금액이 그 부탁에만 있고, 나머지 부탁은 다른 거래처를 부르거나 새로 끊으라는 딴 일이어야 한다. 같은 카드의 다른 칸을 함께 바꾸는 말("15만원으로 바꾸고 부가세 포함으로 해줘"),
+ * 끊어 달라는 말이 이어진 말("25만원 끊어주고 B상사도 끊어줘"), 덧붙인 금액("계산서 끊어줘 300원으로")은 말 전체로 본다.
+ */
 function ownAsk(line: string, token: string): string {
-  const holding = line.split(AFTER_ASK).filter((part) => part.includes(token));
-  return holding.length === 1 && ENDS_ASKED.test(holding[0]!) ? holding[0]! : line;
+  const parts = line.split(AFTER_ASK).filter((part) => part.trim());
+  const [own, ...more] = parts.filter((part) => part.includes(token));
+  if (own === undefined || more.length || !ENDS_ASKED.test(own) || asksOrder(own)) return line;
+  return parts.every((part) => part === own || HAS_NAME.test(part) || asksOrder(part)) ? own : line;
 }
+/** 여러 부탁으로 나뉜 말에 끊어 달라는 부탁이 있다 */
+export const ordersAmongAsks = (line: string): boolean => {
+  const parts = line.split(AFTER_ASK).filter((part) => part.trim());
+  return parts.length > 1 && parts.some(asksOrder);
+};
 const WHOLE_ASK = new RegExp(`${ASK_END}[ .,!~]*$`, 'u');
 const SAYS_VALUE = /포함|별도|(?<!제대|새)로 ?(?:좀 |다시 )?(?:바꿔|바꾸|고쳐|고치|수정|정정|변경)/u;
 const JOINED = /(?:서|로|된|한|포함|별도) $/u;
