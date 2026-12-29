@@ -238,6 +238,8 @@ const numberBeside = (user: string, name: string): string[] => {
   return [...user.matchAll(new RegExp(`(?:(\\[BIZNO_\\d+\\])[ (]*)?${n}(?:[ (]*(\\[BIZNO_\\d+\\]))?`, 'g'))].flatMap((m) => [m[1], m[2]].flatMap((x) => x ?? []));
 };
 
+export const excludedRightAfter = (user: string, tok: string): boolean => user.split(tok).slice(1).every((after) => /^(?:은|는|이|가)? ?(?:말고|빼고|아니|대신|됐고)/u.test(after));
+
 /** 이 이름과 금액 사이에 다른 말이 없는가. 있으면("A상사 10만원, 새상사 20만원") 장부에 없는 다른 거래처를 부른 말일 수 있다 */
 function soleName(user: string, name: string): boolean {
   const at = user.lastIndexOf(name);
@@ -276,6 +278,7 @@ export function pickCounterparty(red: Redactor, turn: CounterpartyTurn, v: unkno
   }
   const parts: string[] = t.match(/\[(?:NAME|BIZNO)_\d+\]/g) ?? [];
   if (parts.length === 2 && parts.some((tok) => tok.startsWith('[BIZNO_'))) t = parts.find((tok) => tok.startsWith('[BIZNO_') && ids(tok).length === 1) ?? parts.find((tok) => tok.startsWith('[NAME_')) ?? t;
+  if (turn.drafting && !picked && here.includes(t) && excludedRightAfter(turn.user, t)) return null;
   let old = false;
   if (/^\[BIZNO_\d+\]$/.test(t)) {
     const [owner] = ids(t);

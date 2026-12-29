@@ -1905,6 +1905,28 @@ describe('PR #296 r3 판정 반영', () => {
     assert.deepEqual([await cardsAfter(['A상사'], 'A상사 300원으로 하고 하나 더 끊어줘', total('d1'), fresh(0)), asked], [[['A상사', 200, null, '원두'], ['A상사', 300, null, null]], 'amount']);
   });
 
+  it('한 말에 두 가지를 부탁하면 모델이 한 번에 하나씩만 불러도 둘째 부탁까지 한다. 다른 거래처 카드를 고친 금액은 새 계산서 금액으로 받지 않고 묻고, "말고"로 물리친 거래처는 모델이 넘겨도 끊지 않는다', async () => {
+    const blank = { amount: null, vat: null, item: null };
+    const fresh = (name: number) => (b: Item) => fc('invoice_draft', { ...blank, item: '원두', counterparty: toks(nowLine(b), 'NAME')[name], amount: toks(nowLine(b), 'AMT')[0] });
+    const fix = (args: object, amount: boolean) => (b: Item) => fc('draft_edit', { ...blank, draft: 'd1', ...args, ...(amount ? { amount: toks(nowLine(b), 'AMT')[0] } : {}) });
+    const after = async (open: boolean, line: string, ...steps: Array<(b: Item) => Item[]>) => {
+      const a = closing();
+      const pc = new FakePc();
+      if (open) {
+        script(fresh(0));
+        await say(a, pc, 'A상사 200원 계산서 끊어줘');
+      }
+      script(...steps, () => reply({ kind: 'did', text: '했어요.' }));
+      const said = await say(a, pc, line);
+      const name = (id: string) => Object.entries(cpId).find(([, x]) => x === id)![0];
+      return [said.calls.map((c) => (c.tool === 'invoice_draft' ? `${name(c.counterpartyId)} ${c.amount && 'value' in c.amount ? c.amount.value : '빈칸'}` : c.tool)), said.reply.ask];
+    };
+    assert.deepEqual(await after(true, 'A상사는 부가세 포함으로 고쳐주고 B상사 300원 끊어줘', fix({ vat: 'included' }, false), fresh(1)), [['draft_edit', 'B상사 300'], null]);
+    assert.deepEqual(await after(true, 'A상사는 부가세 포함으로 고쳐주고 B상사 300원 끊어줘', fresh(1), fix({ vat: 'included' }, false)), [['B상사 300', 'draft_edit'], null]);
+    assert.deepEqual(await after(true, 'A상사 300원으로 고쳐주고 B상사도 끊어줘', (b) => [...fix({}, true)(b), ...fresh(1)(b)]), [[], 'amount']);
+    assert.deepEqual(await after(false, 'A상사 말고 B상사 300원 끊어줘', fresh(0), fresh(1)), [['B상사 300'], null]);
+  });
+
   it('"A상사 말고 B상사"에 모델이 A상사 카드만 취소해도 앱이 같은 내용의 B상사 카드를 만든다. A상사에 댄 금액이라 B상사가 이번 달에 이미 발급한 곳이면 막히게 sameMonthOk는 넘기지 않는다. 금액도 새로 말했거나 이름 뒤에 다른 말이 붙었으면 앱이 만들지 않는다', async () => {
     const draft = (n: number) => (b: Item) => fc('invoice_draft', { counterparty: toks(nowLine(b), 'NAME')[n], amount: toks(userText(b), 'AMT')[0], vat: null, item: '컨설팅' });
     const after = async (text: string, step: (b: Item) => Item[], ...more: Array<(b: Item) => Item[]>) => {
@@ -2082,7 +2104,7 @@ describe('PR #296 r3 판정 반영', () => {
   it('열린 카드에 "배송비 10만원 더해서 310만원으로"는 310만원이고 품목은 그대로다. 금액을 빼고 넘기거나 틀린 답이면 얼마인지 묻는다', async () => {
     const edit = async (text: string, args: (b: Item) => Item, won: number | null = 3_000_000) => {
       const pc = Object.assign(new FakePc(), { n: 1, drafts: [{ ref: 'd1', cp: cpId['A상사']!, amount: true, won, vat: null, item: true, open: true }] });
-      script((b) => fc('draft_edit', { draft: 'd1', amount: null, vat: null, item: null, date_month_offset: null, date_day: null, quantity: null, unit_price: null, ...args(b) }));
+      script((b) => fc('draft_edit', { draft: 'd1', amount: null, vat: null, item: null, date_month_offset: null, date_day: null, quantity: null, unit_price: null, ...args(b) }), () => reply({ kind: 'did', text: '고쳤어요.' }));
       const { calls, reply: r } = await say(closing(), pc, text);
       assert.doesNotMatch(JSON.stringify(responds().map((x) => x.body)), /3,?000,?000/);
       return [calls.map((c) => c.tool === 'draft_edit' && [c.amount && 'value' in c.amount ? c.amount.value : null, c.item]), r.ask];
