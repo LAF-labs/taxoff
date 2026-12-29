@@ -806,7 +806,7 @@ export function taskCard(run, act) {
           : [moreBtn(run.id, act, () => act.open(run.id), '', 'done-more')]),
       ),
     );
-  } else if (((st === 'stopped' || (st === 'attention' && !run.inDoubt)) && run.replaced) || ((st === 'stopped' || st === 'attention') && run.restartedAs)) {
+  } else if (((st === 'stopped' || (st === 'attention' && run.redo)) && run.replaced) || ((st === 'stopped' || st === 'attention') && run.restartedAs)) {
     card.replaceChildren(h('div', { class: 'sx-replaced-line', 'data-replaced': '' }, h('span', {}, runTitle(run)), h('span', {}, run.cert || run.restartedAs ? '새로 다시 시작했어요' : joinShown(won(run.total), '고친 값으로 바꿨어요'))));
     card.classList.add('is-folded', 'is-replaced');
     return card;

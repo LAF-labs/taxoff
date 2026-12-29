@@ -848,6 +848,10 @@ export class IrRun {
       for (let again = 0; again < BASELINE_RETRIES && !result.ok && result.code === 'verify.baseline_missing' && !signal.aborted; again++) result = await read();
       return result;
     };
+    const readListAgain = async (signal: AbortSignal, claim = true): Promise<ActResult> => {
+      const r = await readAgain(signal, () => readList(signal, false));
+      return r.ok && claim ? claimListed() : r;
+    };
     const gateBaseline = async (g: StepOf<'gate'>, signal: AbortSignal): Promise<ActResult> => {
       const result = await readAgain(signal, () => takeBaseline(verifyDeps, ir, g, signal));
       if (!result.ok) return result;
@@ -861,7 +865,7 @@ export class IrRun {
         const wait = handedBackAt === null ? 0 : handedBackAt + settleMs - clock.now();
         if (wait > 0) {
           await pause(clock, wait, signal);
-          const later = await readAgain(signal, () => readList(signal, claim));
+          const later = await readListAgain(signal, claim);
           if (!later.ok) return later;
         }
         if (kind === 'cert') {
@@ -969,7 +973,7 @@ export class IrRun {
       baselineAfterApproval: !!i.issuedElsewhere,
       baselineDiagnosticFailed: i.baselineDiagnosticFailed,
       ...(lock ? { beforeCommit: async (): Promise<ActResult> => (this.lockAsked ? lock.renew().catch((): ActResult => ({ ok: false, code: ISSUE_LOCK_LOST })) : { ok: false, code: ISSUE_LOCK_LOST }) } : {}),
-      ...(kind === 'cert' && soleVerify && soleGate ? { beforeCommit: () => readAgain(this.stopAbort.signal, () => readList(this.stopAbort.signal)) } : {}),
+      ...(kind === 'cert' && soleVerify && soleGate ? { beforeCommit: () => readListAgain(this.stopAbort.signal) } : {}),
       wmaxMs: (x) => wmaxMs(analysis, x, 30_000),
       commitWindowMs: 600_000,
       gate: {
@@ -1190,17 +1194,18 @@ export class IrRun {
   }
 
   private result(out: RunOutcome, approvalNo: string | undefined, ir: PlaybookIR, kind: 'invoice' | 'cert' | 'report'): IrRunResult {
-    const halted = this.stopRequested && this.halted === 'portal.maintenance' ? null : this.halted;
+    const halted = this.halted;
     let status = out.state === 'Aborted' ? abortedStatus(out.code) : (STATUS_OF[out.state] ?? 'failed');
     let code = out.code ?? undefined;
     if (code === 'gate.expired') status = 'expired';
     if (this.closeAs === 'stopped' && (code === 'gate.denied' || code === 'run.aborted')) code = 'gate.stopped';
     else if (this.stopRequested && code === 'run.aborted') code = 'run.stopped';
     if (halted && status !== 'success' && status !== 'completed_with_issues' && status !== 'in_doubt') {
-      code = halted;
-      status = halted === 'portal.maintenance' ? 'failed' : halted.startsWith('portal.') && halted !== 'portal.blocked' ? 'handoff' : 'failed';
+      const stopped = this.stopRequested && halted === 'portal.maintenance';
+      code = stopped ? 'run.stopped' : halted;
+      status = stopped ? 'stopped' : halted === 'portal.maintenance' ? 'failed' : halted.startsWith('portal.') && halted !== 'portal.blocked' ? 'handoff' : 'failed';
     }
-    const until = halted === 'portal.maintenance' ? this.enforcer?.maintenanceUntil : null;
+    const until = code === 'portal.maintenance' ? this.enforcer?.maintenanceUntil : null;
     if (this.denied && (status === 'handoff' || status === 'completed_with_issues') && (!code || code === 'run.state_stop')) code = this.denied.code;
     if (status === 'completed_with_issues' && this.mail === false && !code) code = 'mail.not_confirmed';
     const stoppedAt = status === 'success' ? undefined : stoppedAtOf(ir, out.at);

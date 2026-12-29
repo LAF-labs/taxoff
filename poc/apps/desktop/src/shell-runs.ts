@@ -1221,7 +1221,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
   }
 
   private restartsBy(r: RunView, code: string | undefined): 'wake_restart' | 'auto_retry' | null {
-    if (r.status !== 'attention' || !r.redo || r.replaced || r.stopAsked || r.inDoubt || r.batch || r.rehearsal || r.maintenance) return null;
+    if (r.status !== 'attention' || !r.redo || r.replaced || r.stopAsked || r.inDoubt || r.batch || r.rehearsal || r.maintenance || code === 'counterparty_missing') return null;
     if (this.clock() - this.wokeAt <= WAKE_RESUME_MS) return RUN_HALT.test(code ?? '') || r.wakeRestart ? null : 'wake_restart';
     return this.retriesOnce(r, code) ? 'auto_retry' : null;
   }
@@ -1964,7 +1964,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       r.inDoubt = e.status === 'in_doubt';
       r.check = undefined;
       r.redo = !r.inDoubt && (!past || !!r.cert) && !settled;
-      if (code === MAINTENANCE_CODE && !r.inDoubt && !past) this.maintenanceEnd(r, approved ? undefined : (e.maintenanceUntil ?? e.until));
+      if (code === MAINTENANCE_CODE && !r.inDoubt && !past) this.maintenanceEnd(r, approved || r.stopAsked ? undefined : (e.maintenanceUntil ?? e.until));
       else if (e.status === 'handoff' && !past) {
         r.handoffEnd = true;
         const base = code && NOTE[code] ? NOTE[code]! : HANDOFF_END_NOTE;
