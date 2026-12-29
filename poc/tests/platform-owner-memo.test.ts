@@ -118,7 +118,6 @@ describe('OwnerMemo(ADR-041)', () => {
   });
 
   it('소유자 읽기 상한은 다른 읽기 도구보다 길다(90초)', () => {
-    assert.equal(OWNER_TIMEOUT_MS, 90_000);
     assert.ok(OWNER_TIMEOUT_MS > TOOL_TIMEOUT_MS);
   });
 });

@@ -35,7 +35,7 @@ describe('docparse 자기 점검: 코드', () => {
 
   it('모델·송신 패키지를 의존하지 않는다(급여·꾸러미 파일 읽기는 모델을 부르지 않는다, ADR-031·032)', () => {
     const pkg = JSON.parse(read('packages/docparse/package.json')) as { dependencies: Record<string, string> };
-    assert.deepEqual(Object.keys(pkg.dependencies).sort(), ['@sax/engine', 'ajv']);
+    assert.deepEqual(Object.keys(pkg.dependencies).sort(), ['@sax/chat-core', '@sax/engine', 'ajv']);
     for (const f of [...MAIN, ...SANDBOX]) assert.ok(!/@sax\/(model|net)/.test(read(f)), f);
   });
 });
@@ -75,11 +75,5 @@ describe('docparse 자기 점검: 샌드박스 창 설정(ADR-014 결정 1)', ()
     assert.match(script, /workerBlobURL: false/);
     assert.match(script, /langPath: model === 'best_int' \? `\$\{BASE\}lang-best-int` : `\$\{BASE\}lang`/);
     assert.ok(!/https?:\/\//.test(strip(script)), '샌드박스 페이지에 외부 주소가 없다');
-  });
-
-  it('샌드박스 순수 모듈은 패키지 dist/sandbox를 자기 스킴 /lib/로 싣는다(정적 파일 복사본 없음)', () => {
-    assert.match(src, /dist\/sandbox/);
-    assert.match(script, /sax-docparse:\/\/app\/lib\/index\.js/);
-    assert.ok(!fs.existsSync(path.join(ROOT, 'apps/desktop/static/docparse-text.mjs')));
   });
 });

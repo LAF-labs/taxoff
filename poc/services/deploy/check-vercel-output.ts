@@ -86,7 +86,6 @@ async function testEnv(dbDir: string): Promise<Record<string, string>> {
     TOKEN_PUBLIC_KEYS: `k1:${ed25519RawPublic(ed25519Private(Buffer.from(seed, 'hex'))).toString('base64')}`,
     ACCOUNT__SAX_SQLITE_FILE: file('account'),
     ACCOUNT__TOKEN_SIGNING_SEED: seed,
-    ACCOUNT__CODE_MAC_KEY: hex(),
     ACCOUNT__LIMIT_ID_KEY: hex(),
     ACCOUNT__ACCOUNT_PUBLIC_ORIGIN: origin,
     ACCOUNT__BILLING_RETURN_URL: `${origin}/done`,
@@ -198,6 +197,10 @@ export async function checkVercelOutput(root: string): Promise<{ name: string; e
         { method: 'GET', path: '/api/cron', headers: cron, status: 200 },
         { method: 'GET', path: '/api/cron', status: 401 },
       ]],
+      'charge-cron': ['charge-cron', {}, [
+        { method: 'GET', path: '/api/charge-cron', headers: cron, status: 200 },
+        { method: 'GET', path: '/api/charge-cron', status: 401 },
+      ]],
       admin: ['admin', {}, [
         { method: 'POST', public: '/admin/api/home', body: {}, headers: { origin: env.ACCOUNT__ACCOUNT_PUBLIC_ORIGIN! }, status: 401 },
         { method: 'POST', public: '/admin/api/members', body: {}, status: 401 },
@@ -244,7 +247,7 @@ export async function checkVercelOutput(root: string): Promise<{ name: string; e
       }
       out.push({ name, error: bad ?? runFunction(m.dir, m.handler, { ...env, ...extra }, resolved) });
     }
-    for (const func of ['sax', 'internal', 'cron', 'admin']) {
+    for (const func of ['sax', 'internal', 'cron', 'charge-cron', 'admin']) {
       const cfgFile = path.join(fnRoot, `${func}.func`, '.vc-config.json');
       if (!fs.existsSync(cfgFile)) continue;
       const runtime = String((JSON.parse(fs.readFileSync(cfgFile, 'utf8')) as { runtime?: string }).runtime ?? '');

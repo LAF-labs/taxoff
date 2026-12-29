@@ -69,7 +69,6 @@ export interface Counterparty {
   source: 'manual' | 'ocr' | 'hometax';
   lastUsedAt: string | null;
   useCount: number;
-  localApprovedAt: string | null;
   /** 연결된 폰이 장부에 넣은 때(ADR-066). 이 거래처는 처음 발급도 폰에서 승인한다. */
   phoneAddedAt: string | null;
   phone: string | null;
@@ -139,7 +138,6 @@ const toCounterparty = (r: Row): Counterparty => ({
   source: r.source as Counterparty['source'],
   lastUsedAt: (r.last_used_at as string) ?? null,
   useCount: Number(r.use_count),
-  localApprovedAt: (r.local_approved_at as string) ?? null,
   phoneAddedAt: (r.phone_added_at as string) ?? null,
   phone: (r.phone as string) ?? null,
   remark: (r.remark as string) ?? null,
@@ -481,7 +479,7 @@ export class CounterpartyRepo {
     this.db.prepare('UPDATE counterparties SET use_count = use_count + 1, last_used_at = ? WHERE id = ?').run(now(), id);
   }
 
-  /** 이 번호로 계산서를 냈으면 삭제한 거래처도 목록으로 돌아온다 */
+  /** 이 번호가 든 표를 발급했으면 삭제한 거래처도 목록으로 돌아온다 */
   restore(bizNos: readonly string[]): void {
     const put = this.db.prepare('UPDATE counterparties SET deleted_at = NULL WHERE biz_no = ? AND deleted_at IS NOT NULL');
     for (const b of bizNos) put.run(normalizeBizNo(b));

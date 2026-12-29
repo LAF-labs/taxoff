@@ -65,7 +65,7 @@ async function flow() {
   check('처음 받을 돈: 홈택스 자료 전 빈 화면', await until('empty', async () => (await count('[data-bank-empty="unfetched"]')) === 1));
   await click('[data-act="bank-go-accounts"]');
   await until('auto consent', async () => (await count('[data-bank-auto="consent"]')) === 1);
-  await js(`[...document.querySelectorAll('[data-bank-auto="consent"] button')].find((b) => b.textContent === '그만두기').click()`);
+  await js(`[...document.querySelectorAll('[data-bank-auto="consent"] button')].find((b) => b.textContent === '취소').click()`);
   await until('auto idle', async () => (await count('[data-bank-file]')) === 1);
   await click('[data-bank-file]');
   check('은행 연결 대신 거래내역 파일 → 계좌 추가 동의 카드', await until('consent', async () => (await count('article[data-bank-consent]')) === 1 && (await count('[data-bank-auto]')) === 0));
@@ -110,7 +110,7 @@ async function flow() {
   await js(`[...document.querySelectorAll('[data-bank-review] [data-bank-match]')].find((e) => e.textContent.includes(${JSON.stringify(a.name)})).click()`);
   await until('cands', async () => (await count('[data-bank-txn] [data-bank-cands]')) === 1);
   const candText = await text('[data-bank-txn] [data-bank-cands]');
-  check('김철수 입금의 후보는 a 건', (await text('[data-bank-txn] .bank-pane-name')) === '김철수' && candText.includes(a.name) && !candText.includes(b.name), candText.slice(0, 300));
+  check('김철수 입금의 후보는 a 건', (await text('[data-bank-txn] .pg-detail-hd > h2')) === '김철수' && candText.includes(a.name) && !candText.includes(b.name), candText.slice(0, 300));
   await click('[data-bank-txn] [data-act="bank-accept"]');
   check('[맞아요] → 별칭 제안', await until('offer', async () => (await text('[data-bank-offer]')).includes('김철수')));
   check('[맞아요] 뒤 되돌리기 띠', (await count('[data-bank-undo]')) === 1);
@@ -150,7 +150,7 @@ async function flow() {
   await click('[data-act="bank-invoices"]');
   await until('third', async () => (await text('.bank-items [data-bank-cust]')).includes('55만원'));
   await js(`[...document.querySelectorAll('.bank-items [data-bank-cust]')].find((e) => e.textContent.includes(${JSON.stringify(a.name)})).click()`);
-  await until('mark btn', async () => (await count('[data-bank-detail] [data-act="bank-mark"]')) === 1 && (await text('[data-bank-detail] .bank-pane-amt')) === '550,000원');
+  await until('mark btn', async () => (await count('[data-bank-detail] [data-act="bank-mark"]')) === 1 && (await text('[data-bank-detail] .pg-detail-hd > b')) === '550,000원');
   await click('[data-act="bank-mark"]');
   await click('[data-act="bank-mark-save"]');
   await until('marked', async () => (await count('.bank-items [data-bank-cust]')) === 0);

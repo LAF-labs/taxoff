@@ -12,7 +12,7 @@ export interface ReportPlanItem {
   from: string;
   to: string;
 }
-/** 한 번의 받기 구간 상한. 처음 받기(지난 12개월)는 세금계산서 4+4, 현금영수증 13+13, 사업용 카드 13, 카드 매출 5, 거래처 목록 1로 53개다. */
+/** 한 번의 받기 구간 상한. 처음 받기(지난 12개월)는 세금계산서 5+5, 현금영수증 13+13, 사업용 카드 13, 카드 매출 5, 거래처 목록 1로 55개다. */
 export const REPORT_PLAN_MAX = 80;
 
 export interface ReportPort {
@@ -70,7 +70,7 @@ export async function readWhole(port: ReportPort, r: Parameters<ReportPort['read
 }
 
 /** login: 받는 사업자와, 지금 로그인된 사업자 번호를 읽는 길(읽지 못하면 null). 없으면(사업자번호 찾기) 보지 않는다. */
-export function reportHandlers(port: ReportPort, sink: ReportSink, runId: string, login?: { bizNo: string; read(): Promise<string | null> }): Handlers {
+export function reportHandlers(port: ReportPort, sink: ReportSink, runId: string, login?: { bizNo: string; read(): Promise<string | null> }, stop?: AbortSignal): Handlers {
   const sync: Handler<'report_sync'> = async (s, env) => {
     const plan = readRef(env.scope, s.plan);
     if (!isReportPlan(plan)) return { t: 'fail', code: 'report.bad_plan' } satisfies Outcome;
@@ -99,7 +99,7 @@ export function reportHandlers(port: ReportPort, sink: ReportSink, runId: string
       let itemCode: string | null = null;
       let count = 0;
       while (parts.length) {
-        if (env.stopRequested?.()) {
+        if (env.stopRequested?.() || stop?.aborted) {
           await done();
           return { t: 'fail', code: 'run.aborted' };
         }

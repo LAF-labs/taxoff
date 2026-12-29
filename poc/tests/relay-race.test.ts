@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 import { describe, it } from 'node:test';
 import { FileEventLog } from '@sax/platform';
 import { Relay, urlShape } from '@sax/vault';
+import { PipeConnection } from '../packages/vault/src/cdp/connection.ts';
 import { testPolicy } from './harness.ts';
 
 type Json = Record<string, unknown>;
@@ -118,4 +120,14 @@ describe('relay 경쟁: expose 중 originLeft', () => {
       assert.deepEqual(attachedTo(), ['RUN']);
     }
   });
+});
+
+it('창이 사라지면 그 창에 보낸 명령은 끝없이 기다리지 않고 실패한다', async () => {
+  const chrome = new PassThrough();
+  const conn = new PipeConnection(new PassThrough(), chrome);
+  const gone = assert.rejects(conn.send('Runtime.evaluate', {}, 's1'), /target closed/);
+  const other = conn.send('Runtime.evaluate', {}, 's2');
+  chrome.write(`${JSON.stringify({ method: 'Target.detachedFromTarget', params: { sessionId: 's1' } })}\0${JSON.stringify({ id: 2, result: { ok: true } })}\0`);
+  await gone;
+  assert.deepEqual(await other, { ok: true });
 });

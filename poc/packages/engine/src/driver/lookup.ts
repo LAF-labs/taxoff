@@ -6,6 +6,7 @@ import type { ActResult } from '../core/page.ts';
 import { LOOKUP_POPUP_EXPOSE_FAILED, type LookupPort, type LookupRequest, type LookupResult, type LookupRow } from '../core/verify.ts';
 import { hostAllowed } from '../core/validate.ts';
 import type { LookupDef } from '../portal.ts';
+import { pageBody } from './reader.ts';
 
 /** 집행기에서 조회 포트가 쓰는 부분(RunEnforcer). */
 export interface LookupPolicy {
@@ -199,7 +200,7 @@ export class PopupLookupPort implements LookupPort {
     try {
       this.i.policy.observe({ url: popup.url() });
       await popup.waitForLoadState('domcontentloaded', { timeout });
-      const text = await popup.locator('body').innerText({ timeout }).catch(() => '');
+      const text = await pageBody(popup).innerText({ timeout }).catch(() => '');
       signal?.throwIfAborted();
       this.i.policy.observe({ text });
       const s = await this.i.policy.settled(signal);

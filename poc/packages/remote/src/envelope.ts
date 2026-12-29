@@ -2,15 +2,12 @@
 import { b64, fromB64 } from './bytes.ts';
 import { decodeCbor, encodeCbor, type CborValue } from './cbor.ts';
 import { MAX_INNER } from './frame.ts';
-import { BINARY_KEYS, MESSAGE_TYPES, validate as schemaValidate } from './schema.gen.ts';
+import { BINARY_KEYS, validate as schemaValidate } from './schema.gen.ts';
 import { ulid } from './ulid.ts';
 import { DOC_CHUNK, type DocChunkBody, type DocListBody, type DocWantBody } from './docbox.ts';
 
 export type Role = 'desktop' | 'mobile';
-/** 스키마 type enum과 같아야 한다(tests/remote-envelope.test.ts가 대조). */
-export type MessageType = 'hello' | 'pair.ok' | 'kek.grant' | 'devlist.push' | 'mbx.reissue' | 'close' | 'ping' | 'pong' | 'receipt.offer' | 'receipt.chunk' | 'receipt.ack' | 'cash.entry' | 'cash.ack' | 'cmd.run' | 'cmd.abort' | 'cmd.resume' | 'run.event' | 'gate.request' | 'gate.response' | 'consent.request' | 'consent.response' | 'human.request' | 'human.response' | 'file.offer' | 'query.documents' | 'query.result' | 'rotate.static' | 'cmd.ack' | 'phone.copy' | 'share.key' | 'px.enroll' | 'px.ack' | 'gate.refresh' | 'gate.resolved' | 'ux.enroll' | 'ux.ack' | 'unlock.request' | 'unlock.grant' | 'doc.list' | 'doc.want' | 'doc.chunk';
 
-export const ALL_MESSAGE_TYPES: readonly string[] = MESSAGE_TYPES as readonly string[];
 const BIN = new Set<string>(BINARY_KEYS as readonly string[]);
 
 export interface DeviceListEntryJson {
@@ -49,17 +46,6 @@ export interface PairOkBody {
   tokWrite: string;
   mbxEpoch: number;
   desktopName?: string;
-}
-export interface KekGrantBody {
-  kek: string;
-  kekVer: number;
-  kekRecord: { n: number; salt: string; createdAt: number; aikSig: string };
-}
-export interface MbxReissueBody {
-  mbxId: string;
-  tokRead: string;
-  tokWrite: string;
-  mbxEpoch: number;
 }
 export interface ReceiptCandidates {
   amount?: number;
@@ -288,14 +274,6 @@ export interface CopyCounterparty {
   phoneApprovable?: boolean;
   last?: { supply: number; vatMode: 'excl' | 'incl'; item: string; day: string };
 }
-/**
- * 계정 공유 기록 열쇠(v1.9, ADR-048 결정 5, D07 §10). PC→폰, 라이브 세션 전용. 폰이 hello에서 share.v1을 알렸을 때만 보낸다.
- * shareKeys는 세대 0부터 지금 세대까지 빠짐없이 오름차순이다. 폰은 RK를 받지 않는다.
- */
-export interface ShareKeyBody {
-  shareSignPub: string;
-  shareKeys: { epoch: number; shareKey: string }[];
-}
 export interface CopyIssued {
   ref?: string;
   name: string;
@@ -403,9 +381,6 @@ type Empty = Record<string, never>;
 export interface Bodies {
   hello: HelloBody;
   'pair.ok': PairOkBody;
-  'kek.grant': KekGrantBody;
-  'devlist.push': { deviceList: DeviceListJson };
-  'mbx.reissue': MbxReissueBody;
   close: Empty;
   ping: Empty;
   pong: Empty;
@@ -420,7 +395,6 @@ export interface Bodies {
   'gate.request': GateRequestBody;
   'gate.response': GateResponseBody;
   'phone.copy': PhoneCopyBody;
-  'share.key': ShareKeyBody;
   'px.enroll': PxEnrollBody;
   'px.ack': PxAckBody;
   'gate.refresh': GateRefreshBody;
@@ -494,10 +468,6 @@ export function validateEnvelope(x: unknown): x is Envelope {
   if (!schemaValidate(x)) return false;
   if (!canonicalB64(x)) return false;
   return semanticOk(x as Envelope);
-}
-
-export function lastSchemaErrors(): unknown {
-  return (schemaValidate as unknown as { errors?: unknown }).errors ?? null;
 }
 
 function canonicalB64(v: unknown, key?: string): boolean {

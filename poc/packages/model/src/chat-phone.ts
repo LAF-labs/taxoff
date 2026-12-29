@@ -3,7 +3,6 @@ import type { ToolDef, ToolsetDef } from './toolsets.ts';
 
 export {
   CHAT_DIGEST_MAX_CHARS,
-  CHAT_PHONE_MAX_TURNS,
   CHAT_PHONE_TOOLS,
   PHONE_COPY_STATES,
   PHONE_OMITTED_TOOLS,
@@ -11,10 +10,6 @@ export {
   PHONE_REPLY_KINDS,
   PHONE_TOOLSETS,
   PHONE_TOOL_STATUSES,
-  type ChatPhoneToolName,
-  type PhoneCopyState,
-  type PhoneReplyKind,
-  type PhoneToolStatus,
 } from '@sax/chat-core';
 
 const obj = (properties: Record<string, unknown>) => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });

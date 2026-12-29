@@ -25,7 +25,7 @@ const withSecret = (files: PackageFiles) => {
   s21.signFlow.steps.cert = ['human:secret'];
 };
 
-describe('H-01 실화면 패키지 + 공동인증서 비밀번호 포트(B1·B2)', () => {
+describe('H-01 실화면 패키지 + 공동인증서 비밀번호 포트(B1·B2)', { concurrency: 2 }, () => {
   it('게시본 그대로: 금고에 인증서 창 칸을 한 번 묻고, 못 찾으면(not_found) 사람이 인증서 창에서 직접 → 서명 차례 → success', async () => {
     const vault = new FakeVault();
     const o = await realDryRun({ loggedIn: true, secret: { vault, targetId: () => 'T1' } });

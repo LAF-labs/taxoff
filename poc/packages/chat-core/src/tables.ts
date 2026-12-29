@@ -163,6 +163,15 @@ export function calcParts(expr: string): { unit: 'money' | 'count'; parts: Array
 
 export type AgentReplyKind = (typeof AGENT_REPLY_KINDS)[number];
 export type AgentAsk = (typeof AGENT_ASKS)[number];
+/** 앱이 직접 되묻는 고정 문장(되묻기 칸별) */
+export const CHAT_AGENT_ASK_TEXT: Record<AgentAsk, string> = {
+  amount: '얼마로 할까요? 부가세 포함이면 같이 알려 주세요.',
+  item: '품목은 뭐라고 적을까요? 디자인 용역처럼 짧게 주시면 돼요.',
+  counterparty: '어느 거래처로 할까요? 아래에서 골라 주셔도 돼요.',
+  vat: '부가세는 별도예요, 포함이에요?',
+  which_card: '어느 건 말씀이세요? 아래에서 골라 주세요.',
+  date: '작성일은 며칠로 할까요?',
+};
 /** 답과 같이 보일 ref 상한 */
 export const AGENT_SHOW_MAX = 3;
 /** 답 문장 글자 상한(chat_reply·chat_agent·chat_phone 공통) */

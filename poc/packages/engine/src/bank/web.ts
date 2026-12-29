@@ -92,7 +92,6 @@ export interface BankWebPorts {
   /** 실행 브라우저 탭을 연다. 다른 실행이 돌고 있으면 열지 않는다(busy) */
   open(): Promise<{ targetId: string }>;
   vault: { rpc<T>(method: string, params: Record<string, unknown>): Promise<T> };
-  /** 빠른조회 본인 확인 칸에 넣는 사업자등록번호 */
   /** 빠른조회 1단계 본인 확인 칸: 법인은 사업자등록번호 10자리, 개인사업자는 'birth'(대표 생년월일, 금고가 묻는다). 모르면 null */
   ownerNo(profileId: string): string | null;
   busy(): boolean;

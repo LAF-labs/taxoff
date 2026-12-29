@@ -21,7 +21,6 @@ describe('H-01 승인 경계(ADR-021)', () => {
     assert.equal(lines.length, 1, lines.join('\n'));
     assert.match(lines[0]!, /return parentPort\.postMessage\(\{ t: 'fatal', code: 'engine\.vault_port_unsupported' \}\)/);
     assert.ok(entry.includes("msg?.t === 'init' && e.ports[0]"));
-    assert.ok(!entry.includes("portal: { kind: 'hometax' } }"), '옛 기동용 기본 초기화가 없다');
     assert.match(entry.split('\n').find((l) => l.startsWith('import '))!, /from '\.\/env-guard\.ts'/);
     assert.ok(entry.includes("vault.on('secret_window.leak_suspected', () => runs?.leakSuspected())"));
   });

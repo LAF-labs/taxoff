@@ -120,8 +120,14 @@ export function clientIp(req: http.IncomingMessage, trustProxy: boolean): string
   return req.socket.remoteAddress ?? '';
 }
 
+export function requestUrl(target: string | undefined): URL {
+  const url = new URL(`http://x${target?.startsWith('/') ? target : '/'}`);
+  url.pathname = url.pathname.replace(/\/{2,}/g, '/');
+  return url;
+}
+
 export async function dispatch(router: Router, req: http.IncomingMessage, opts: ServeOpts, signal: AbortSignal = new AbortController().signal): Promise<{ reply: Reply; route: string; bytesIn: number; code: string; aid?: string }> {
-  const url = new URL(req.url ?? '/', 'http://x');
+  const url = requestUrl(req.url);
   const m = router.match(req.method ?? 'GET', url.pathname);
   if (m === null) return { reply: errorReply('request.not_found'), route: '-', bytesIn: 0, code: 'request.not_found' };
   if (m === 'method') return { reply: errorReply('request.method_not_allowed'), route: '-', bytesIn: 0, code: 'request.method_not_allowed' };

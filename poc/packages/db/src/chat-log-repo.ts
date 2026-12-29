@@ -4,10 +4,13 @@ import { ValidationError } from './repo.ts';
 
 export type ChatSide = 'me' | 'app';
 
+export const CHAT_CARD_STATUSES = ['done', 'stopped', 'failed', 'refused'] as const;
+export type ChatCardStatus = (typeof CHAT_CARD_STATUSES)[number];
+
 /** 끝난 발급 카드 한 장(ADR-075 결정 2, 2026-12-15 고침): 다시 켠 뒤 대화 기록에 한 줄로 그릴 만큼만. */
 export interface ChatCard {
   id: string;
-  status: 'done' | 'stopped';
+  status: ChatCardStatus;
   total: number | null;
   cert: { name: string | null; portal: string | null } | null;
   amend: { view: { title: string | null; icon: string | null } } | null;
@@ -31,9 +34,10 @@ export const CHAT_LOG_PAGE_MAX = 100;
 const CHAT_CARD_MAX = 2000;
 
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+const isCardStatus = (v: unknown): v is ChatCardStatus => CHAT_CARD_STATUSES.includes(v as ChatCardStatus);
 function chatCard(v: unknown): ChatCard {
   const c = v as Partial<Record<keyof ChatCard, unknown>> | null;
-  if (!c || typeof c !== 'object' || typeof c.id !== 'string' || !c.id || (c.status !== 'done' && c.status !== 'stopped')) throw new ValidationError('bad_chat_card');
+  if (!c || typeof c !== 'object' || typeof c.id !== 'string' || !c.id || !isCardStatus(c.status)) throw new ValidationError('bad_chat_card');
   if (c.total !== null && c.total !== undefined && !Number.isFinite(c.total)) throw new ValidationError('bad_chat_card');
   const cert = c.cert as { name?: unknown; portal?: unknown } | null | undefined;
   const amend = c.amend as { view?: { title?: unknown; icon?: unknown } } | null | undefined;

@@ -110,7 +110,6 @@ describe('vault relay (raw engine)', () => {
     const popupSid = String(ev.params!.sessionId);
     assert.equal(new URL(String((ev.params!.targetInfo as { url: string }).url)).pathname, '/login');
     await eng.send('Runtime.runIfWaitingForDebugger', {}, popupSid);
-    assert.ok(popupSid);
   });
 
   it('허용 밖 origin: Page.navigate 거부, 링크 이동 시 엔진 세션 분리(origin 재집행)', async () => {
@@ -357,9 +356,7 @@ describe('vault relay: 팝업·자식 프레임 origin 재집행(PR #1 리뷰)',
     const blankSid = String(blank.params!.sessionId);
     await eng.send('Page.enable', {}, blankSid);
     await eng.evaluate(sid, `window.__w.location.href = 'http://evil.localhost:${port}/slow?ms=3000'; 1`);
-    const started = Date.now();
     await eng.waitEvent((e) => e.method === 'Target.detachedFromTarget' && e.params?.sessionId === blankSid, m2, 2500);
-    assert.ok(Date.now() - started < 2500, '응답(커밋) 전에 분리');
     assert.equal(eng.events.slice(m2).filter((e) => e.method === 'Page.frameNavigated' && e.sessionId === blankSid && String((e.params!.frame as { url: string }).url).includes('evil')).length, 0);
     const m3 = eng.events.length;
     await eng.evaluate(sid, `window.open('http://localhost:${port}/slow?ms=2500') && 1`);

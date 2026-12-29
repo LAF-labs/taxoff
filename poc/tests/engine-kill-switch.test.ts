@@ -53,9 +53,6 @@ describe('runPermit: 실효 수준(내장 상한 ∧ status 상한)과 killPlayb
     it('kill은 정책과 무관하게 policy.playbook_killed', () => {
       assert.equal((runPermit(st({ killPlaybooks: ['x.y'] }), 'hometax', 'x.y', { freshness: 'none', policy: null }) as { code: string }).code, 'policy.playbook_killed');
     });
-    it('정책을 넘기지 않으면(fixture 개발 포털) 정책은 보지 않는다', () => {
-      assert.deepEqual(runPermit(st(), 'hometax', 'x.y'), { ok: true, mode: 'auto' });
-    });
   });
   it('kill은 그 플레이북 id만, 수준과 무관하게 거부·hardStop', () => {
     assert.deepEqual(runPermit(st({ killPlaybooks: ['hometax.invoice.issue'] }), 'hometax', 'hometax.invoice.issue'), { ok: false, code: 'policy.playbook_killed', mode: 'auto', hardStop: true });
@@ -63,10 +60,9 @@ describe('runPermit: 실효 수준(내장 상한 ∧ status 상한)과 killPlayb
   });
 });
 
-type Engine = 'h01' | 'ir';
-const PLAYBOOK: Record<Engine, string> = { h01: 'hometax.invoice.issue', ir: 'fixture.invoice.issue' };
+const PLAYBOOK = 'fixture.invoice.issue';
 
-describe('긴급 정지 배선: RunService(H01·IR) 시작 거부·실행 중 정지·커밋 구간 (팀장 결정 2026-11-09 ④)', () => {
+describe('긴급 정지 배선: RunService(IR) 시작 거부·실행 중 정지·커밋 구간 (팀장 결정 2026-11-09 ④)', () => {
   let fx: H01Fixture;
   let h: Harness;
   let page: Page | null = null;
@@ -87,7 +83,7 @@ describe('긴급 정지 배선: RunService(H01·IR) 시작 거부·실행 중 �
     pages: number;
     closes: number;
   }
-  const sides = {} as Record<Engine, Side>;
+  let side: Side;
   const CLEAR: PermitStatus = { portalModeCeiling: {}, killPlaybooks: [] };
 
   const next = <T>(pred: () => T | undefined, ms = 30_000): Promise<T> =>
@@ -116,8 +112,8 @@ describe('긴급 정지 배선: RunService(H01·IR) 시작 거부·실행 중 �
     return opening;
   };
 
-  async function setup(engine: Engine): Promise<Side> {
-    const dir = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), `sax-kill-${engine}-`));
+  async function setup(): Promise<Side> {
+    const dir = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'sax-kill-'));
     const db = openDatabase(path.join(dir, 'db.sqlite'), new Uint8Array(randomBytes(32)));
     const data = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));
     data.profiles.upsert({ kind: 'business', displayName: SUPPLIER.name, bizNo: SUPPLIER.bizNo, corpNo: null, repName: '김가나', bizType: null, bizItem: null, address: null, email: null, signMethod: 'simple_auth' });
@@ -129,7 +125,7 @@ describe('긴급 정지 배선: RunService(H01·IR) 시작 거부·실행 중 �
         return openPage();
       },
       postGate: (m) => s.gateMsgs.push(m),
-      ...(engine === 'ir' ? { engine: 'ir' as const, ir } : { engine: 'h01' as const }),
+      engine: 'ir', ir,
       permit: (id) => runPermit(s.status, 'hometax', id),
       closeBrowser: async () => void s.closes++,
       trace: (runId, e) => {
@@ -162,8 +158,7 @@ describe('긴급 정지 배선: RunService(H01·IR) 시작 거부·실행 중 �
       verifyTiming: { minElapsedMs: p.verify.minElapsedMs, lookups: p.verify.lookups, maxMs: p.verify.maxMs },
       judge: { decide: async () => ({ outcome: 'no_visible_error', confidence: 1, raw: {}, usage: { input_tokens: 0, output_tokens: 0 }, refusals: [], rule: 3, provider: 'openai', model: 'fixture', l0Only: true, injectionHit: false, shadow: [] }) as never },
     };
-    sides.h01 = await setup('h01');
-    sides.ir = await setup('ir');
+    side = await setup();
     // Windows 러너에서 처음 Chrome을 띄우는 데 30초를 넘긴 적이 있다. 첫 시험의 대기 시간에 넣지 않고 여기서 연다.
     const t0 = Date.now();
     await openPage();
@@ -171,30 +166,26 @@ describe('긴급 정지 배선: RunService(H01·IR) 시작 거부·실행 중 �
   });
 
   after(async () => {
-    for (const s of Object.values(sides)) {
-      const id = s.runs.activeRunId;
-      if (id) {
-        try {
-          s.runs.stop(id);
-        } catch { /* 커밋 구간 */ }
-        await endOf(s, id).catch(() => {});
-      }
+    const id = side.runs.activeRunId;
+    if (id) {
+      try {
+        side.runs.stop(id);
+      } catch { /* 커밋 구간 */ }
+      await endOf(side, id).catch(() => {});
     }
     await page?.context().browser()?.close().catch(() => {});
     await h.close();
     await fx.close();
-    for (const s of Object.values(sides)) {
-      s.db.close();
-      await fs.rm(s.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-    }
+    side.db.close();
+    await fs.rm(side.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
-  async function scenario(e: Engine, drive: ((req: GateRequest, runId: string, s: Side) => Promise<void>) | null, prep: (s: Side) => void = () => {}) {
-    const s = sides[e];
+  async function scenario(drive: ((req: GateRequest, runId: string, s: Side) => Promise<void>) | null, prep: (s: Side) => void = () => {}) {
+    const s = side;
     s.status = CLEAR;
     s.onStep = null;
     prep(s);
-    const runId = `${e}-kill-${++n}`;
+    const runId = `kill-${++n}`;
     const posts = fx.posts();
     const closes = s.closes;
     try {
@@ -209,73 +200,70 @@ describe('긴급 정지 배선: RunService(H01·IR) 시작 거부·실행 중 �
     }
   }
 
-  for (const e of ['h01', 'ir'] as const) {
-    it(`[${e}] 시작 전 kill·postprocess 상한이면 브라우저를 열기 전에 거부한다(요청률 카운터·실행 행 없음)`, () => {
-      const s = sides[e];
-      const pages = s.pages;
-      for (const [status, code] of [
-        [{ portalModeCeiling: {}, killPlaybooks: [PLAYBOOK[e]] }, 'policy.playbook_killed'],
-        [{ portalModeCeiling: { hometax: 'postprocess' }, killPlaybooks: [] }, 'policy.portal_mode_denied'],
-        [{ portalModeCeiling: { hometax: 'assisted' }, killPlaybooks: [] }, 'policy.portal_mode_denied'],
-      ] as const) {
-        s.status = status;
-        const runId = `${e}-refused-${++n}`;
-        assert.throws(() => s.runs.start({ runId, counterpartyId: s.cp, supply: 1_000, tax: 100, itemName: '경영 컨설팅' }), (x: unknown) => x instanceof RunEnd && x.code === code);
-        assert.equal(s.runs.activeRunId, null);
-        assert.equal(s.db.prepare('SELECT count(*) AS n FROM runs WHERE id = ?').get(runId)?.n, 0, '실행 행 없음');
-      }
-      s.status = CLEAR;
-      assert.equal(s.pages, pages, '브라우저를 열지 않았다');
-    });
+  it('시작 전 kill·postprocess 상한이면 브라우저를 열기 전에 거부한다(요청률 카운터·실행 행 없음)', () => {
+    const s = side;
+    const pages = s.pages;
+    for (const [status, code] of [
+      [{ portalModeCeiling: {}, killPlaybooks: [PLAYBOOK] }, 'policy.playbook_killed'],
+      [{ portalModeCeiling: { hometax: 'postprocess' }, killPlaybooks: [] }, 'policy.portal_mode_denied'],
+      [{ portalModeCeiling: { hometax: 'assisted' }, killPlaybooks: [] }, 'policy.portal_mode_denied'],
+    ] as const) {
+      s.status = status;
+      const runId = `refused-${++n}`;
+      assert.throws(() => s.runs.start({ runId, counterpartyId: s.cp, supply: 1_000, tax: 100, itemName: '경영 컨설팅' }), (x: unknown) => x instanceof RunEnd && x.code === code);
+      assert.equal(s.runs.activeRunId, null);
+      assert.equal(s.db.prepare('SELECT count(*) AS n FROM runs WHERE id = ?').get(runId)?.n, 0, '실행 행 없음');
+    }
+    s.status = CLEAR;
+    assert.equal(s.pages, pages, '브라우저를 열지 않았다');
+  });
 
-    it(`[${e}] 승인 대기 중 kill(동기화 뒤 recheckPermit): 게이트를 닫고 제출 0, 원장 없음, handoff·policy.playbook_killed, 자동화 Chrome을 닫는다`, async () => {
-      const o = await scenario(e, async (_req, _runId, s) => {
-        s.status = { portalModeCeiling: {}, killPlaybooks: [PLAYBOOK[e]] };
-        s.runs.recheckPermit();
-      });
-      assert.equal(o.end.status, 'handoff');
-      assert.equal(o.end.code, 'policy.playbook_killed');
-      assert.equal(o.posts, 0);
-      assert.equal(o.ledger, null);
-      assert.equal(o.closed.length, 1);
-      assert.equal(o.closes, 1);
-      assert.ok(o.journal.includes('run.downgraded'));
+  it('승인 대기 중 kill(동기화 뒤 recheckPermit): 게이트를 닫고 제출 0, 원장 없음, handoff·policy.playbook_killed, 자동화 Chrome을 닫는다', async () => {
+    const o = await scenario(async (_req, _runId, s) => {
+      s.status = { portalModeCeiling: {}, killPlaybooks: [PLAYBOOK] };
+      s.runs.recheckPermit();
     });
+    assert.equal(o.end.status, 'handoff');
+    assert.equal(o.end.code, 'policy.playbook_killed');
+    assert.equal(o.posts, 0);
+    assert.equal(o.ledger, null);
+    assert.equal(o.closed.length, 1);
+    assert.equal(o.closes, 1);
+    assert.ok(o.journal.includes('run.downgraded'));
+  });
 
-    it(`[${e}] 실행 중 kill(알림 없이 status만 바뀜): 다음 스텝 전에 멈춘다. 게이트를 열지 않는다`, async () => {
-      const o = await scenario(e, null, (s) => {
-        s.onStep = (id) => {
-          if (id === 's12') s.status = { portalModeCeiling: {}, killPlaybooks: [PLAYBOOK[e]] };
-        };
-      });
-      assert.equal(o.end.status, 'handoff');
-      assert.equal(o.end.code, 'policy.playbook_killed');
-      assert.equal(o.steps.at(-1), 's12', `s12 다음 스텝은 시작하지 않는다: ${o.steps.join(',')}`);
-      assert.equal(o.posts, 0);
-      assert.equal(o.ledger, null);
-      assert.equal(o.closes, 1);
-      if (e === 'ir') assert.ok(o.end.stoppedAt?.stepId && o.end.stoppedAt.type, JSON.stringify(o.end.stoppedAt));
-      else assert.equal(o.end.stoppedAt, undefined);
+  it('실행 중 kill(알림 없이 status만 바뀜): 다음 스텝 전에 멈춘다. 게이트를 열지 않는다', async () => {
+    const o = await scenario(null, (s) => {
+      s.onStep = (id) => {
+        if (id === 's12') s.status = { portalModeCeiling: {}, killPlaybooks: [PLAYBOOK] };
+      };
     });
+    assert.equal(o.end.status, 'handoff');
+    assert.equal(o.end.code, 'policy.playbook_killed');
+    assert.equal(o.steps.at(-1), 's12', `s12 다음 스텝은 시작하지 않는다: ${o.steps.join(',')}`);
+    assert.equal(o.posts, 0);
+    assert.equal(o.ledger, null);
+    assert.equal(o.closes, 1);
+    assert.ok(o.end.stoppedAt?.stepId && o.end.stoppedAt.type, JSON.stringify(o.end.stoppedAt));
+  });
 
-    it(`[${e}] 실행 중 assisted 하향: 멈추지만 Chrome은 닫지 않는다(hardStop 아님)`, async () => {
-      const o = await scenario(e, null, (s) => {
-        s.onStep = (id) => {
-          if (id === 's12') s.status = { portalModeCeiling: { hometax: 'assisted' }, killPlaybooks: [] };
-        };
-      });
-      assert.equal(o.end.status, 'handoff');
-      assert.equal(o.end.code, 'policy.portal_mode_denied');
-      assert.equal(o.posts, 0);
-      assert.equal(o.closes, 0);
+  it('실행 중 assisted 하향: 멈추지만 Chrome은 닫지 않는다(hardStop 아님)', async () => {
+    const o = await scenario(null, (s) => {
+      s.onStep = (id) => {
+        if (id === 's12') s.status = { portalModeCeiling: { hometax: 'assisted' }, killPlaybooks: [] };
+      };
     });
-  }
+    assert.equal(o.end.status, 'handoff');
+    assert.equal(o.end.code, 'policy.portal_mode_denied');
+    assert.equal(o.posts, 0);
+    assert.equal(o.closes, 0);
+  });
 
-  it('[ir] 커밋 구간(verify 스텝) 중 kill: verify까지 마치고 원장 committed, 그 뒤 사후 스텝(PDF·메일)은 하지 않는다 → completed_with_issues·policy.playbook_killed', async () => {
-    const o = await scenario('ir', async (req, _runId, s) => {
+  it('커밋 구간(verify 스텝) 중 kill: verify까지 마치고 원장 committed, 그 뒤 사후 스텝(PDF·메일)은 하지 않는다 → completed_with_issues·policy.playbook_killed', async () => {
+    const o = await scenario(async (req, _runId, s) => {
       s.onStep = (id) => {
         if (id === 's30') {
-          s.status = { portalModeCeiling: {}, killPlaybooks: [PLAYBOOK.ir] };
+          s.status = { portalModeCeiling: {}, killPlaybooks: [PLAYBOOK] };
           s.runs.recheckPermit();
         }
       };
@@ -289,23 +277,6 @@ describe('긴급 정지 배선: RunService(H01·IR) 시작 거부·실행 중 �
     assert.ok(o.steps.includes('s30'), 'verify는 했다');
     for (const id of ['s32', 's33', 's34', 's35']) assert.ok(!o.steps.includes(id), `${id}는 하지 않는다: ${o.steps.join(',')}`);
     assert.equal(o.closes, 1);
-  });
-
-  it('[h01] 커밋 구간 중 kill: 무장 뒤라 기록만 하고 verify·메일 확인까지 끝낸다(H01은 PR-D2에서 빠진다)', async () => {
-    const o = await scenario('h01', async (req, _runId, s) => {
-      s.onStep = (id) => {
-        if (id === 's30') {
-          s.status = { portalModeCeiling: {}, killPlaybooks: [PLAYBOOK.h01] };
-          s.runs.recheckPermit();
-        }
-      };
-      assert.deepEqual(s.runs.answer(approval(req)), { ok: true });
-    });
-    assert.equal(o.posts, 1);
-    assert.equal(o.ledger, 'committed');
-    assert.equal(o.end.status, 'success');
-    assert.ok(o.journal.includes('run.downgrade_deferred'));
-    assert.equal(o.closes, 1, '실행이 끝난 뒤 자동화 Chrome을 닫는다');
   });
 });
 

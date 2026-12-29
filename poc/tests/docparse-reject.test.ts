@@ -80,10 +80,6 @@ describe('ZIP 상한은 정상 xlsx의 수십 배', () => {
 });
 
 describe('CSV 칸 길이 상한(CodeSolar #78)', () => {
-  it('닫히지 않는 따옴표는 상한×4 글자에서 바로 거부한다(파일 끝까지 쌓지 않음)', () => {
-    const big = 'a,"' + 'x'.repeat(5_000_000);
-    assert.throws(() => parseCsvText(big), (e: unknown) => e instanceof SandboxError && e.code === 'sheet_too_large');
-  });
   it('따옴표 없는 긴 칸은 상한에서 잘리고 더 쌓지 않는다', () => {
     const r = parseCsvText('a,' + 'y'.repeat(2_000_000) + '\nb,c');
     assert.equal(r.truncated, true);

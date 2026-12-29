@@ -265,14 +265,13 @@ export class PlaywrightActuator implements Actuator {
   }
 
   async press(key: PressStep['key'], t: Resolved | null): Promise<ActResult> {
-    const k: string = key;
     const before = this.navCount();
     try {
       if (t) {
         const h = this.i.reader.handle(t.el);
         if (!h) return { ok: false, code: 'step.selector_miss' };
-        await h.press(k, { timeout: this.timeoutMs });
-      } else await this.i.page.keyboard.press(k);
+        await h.press(key, { timeout: this.timeoutMs });
+      } else await this.i.page.keyboard.press(key);
     } catch (e) {
       return this.fail('press', e);
     }

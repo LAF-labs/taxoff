@@ -40,7 +40,8 @@ button{font:inherit;font-size:17px;font-weight:600;padding:16px;border:0;border-
 .row:focus-within{border-color:#4e5968}
 .row input{flex:1;min-width:0;border:0;padding:14px 0}
 .row button{font-size:15px;padding:8px 10px;border-radius:8px;background:#f3f4f5;color:#4e5968}
-.warn{color:#8a5a0b;font-size:14px;margin:-8px 0 0 4px}`;
+.warn{color:#8a5a0b;font-size:14px;margin:-8px 0 0 4px}
+summary{padding:12px 0;list-style:none;text-align:center;color:#4e5968;font-size:15px;cursor:pointer}summary::-webkit-details-marker{display:none}`;
 
 export const passPageCsp = (nonce: string, extra = '') => `default-src 'none'; style-src 'nonce-${nonce}'${extra}; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`;
 

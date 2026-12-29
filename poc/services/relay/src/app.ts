@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { IncomingMessage, Server } from 'node:http';
 import type { Duplex } from 'node:stream';
-import { DeviceAuth, RateLimiter, Router, ServiceError, clientIp, fail, json, memoryLimits, safeEqual, sha256hex, validator, type Ctx, type DeviceClaims, type DeviceDirectory, type InternalCheck, type KeySalt, type Limits, type Logger, type TokenVerifier } from '@sax/svc-shared';
+import { DeviceAuth, RateLimiter, Router, ServiceError, clientIp, fail, json, memoryLimits, requestUrl, safeEqual, sha256hex, validator, type Ctx, type DeviceClaims, type DeviceDirectory, type InternalCheck, type KeySalt, type Limits, type Logger, type TokenVerifier } from '@sax/svc-shared';
 import { OUTER, RELAY } from './constants.ts';
 import { RelayService, raw32, type OuterEnvelope } from './service.ts';
 import { CLOSE, WsConn, acceptUpgrade, rejectUpgrade } from './ws.ts';
@@ -299,7 +299,7 @@ export class RelayHub {
   attach(server: Server): void {
     server.on('upgrade', (req: IncomingMessage, socket: Duplex) => {
       const started = this.o.svc.now();
-      const url = new URL(req.url ?? '/', 'http://relay.invalid');
+      const url = requestUrl(req.url);
       const done = (route: string, status: number, code = '') => this.o.logger.access({ m: 'GET', route, status, code, bytesIn: 0, bytesOut: 0, ms: this.o.svc.now() - started });
       const ip = clientIp(req, this.o.trustProxy ?? false);
       const mbx = /^\/v1\/mailboxes\/([A-Za-z0-9_-]{43})\/live$/.exec(url.pathname);

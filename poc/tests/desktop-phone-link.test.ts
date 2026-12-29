@@ -9,7 +9,7 @@ import {
   queueOutbox, sealOutboxFile, sha256Hash, toHex, verifyQBundle, x25519Keygen,
   type Link, type OuterEnv, type OutboxItem, type OutboxStore, type RelayLink,
 } from '@sax/remote';
-import { LIVE_BACKOFF, PhoneLink, PhoneStore, packTok, unpackTok, type PhoneLinkOptions, type TokenSeal } from '../apps/desktop/src/phone-link.ts';
+import { PhoneLink, PhoneStore, packTok, unpackTok, type PhoneLinkOptions, type TokenSeal } from '../apps/desktop/src/phone-link.ts';
 import { closeAction, shouldStartPhones, shouldStayAwake, StayAwake } from '../apps/desktop/src/phone-presence.ts';
 import { phoneReceiver } from '../apps/desktop/src/phone-receive.ts';
 import { phoneSession } from '../apps/desktop/src/phone-session.ts';
@@ -149,7 +149,6 @@ describe('PC 폰 수신(phone-link)', () => {
     const bundle = verifyQBundle(x.queueOf(x.pc.mbxId).bundle!, x.w.desk.keys.vd.publicKey, { now: Date.now() });
     assert.ok(bundle && toHex(bundle.Qx) === toHex(x.qd.publicKey));
 
-    await until(() => x.relay.observed.length >= 0 && link.list().length === 1);
     await new Promise((r) => setTimeout(r, 20));
     const phLink = await x.relay.joinMailbox(fromB64(x.phone.mbxId), { read: fromB64(x.phone.tokRead), write: fromB64(x.phone.tokWrite) }, 'mobile');
     const sess = await openMobileSession(phLink, {
@@ -373,7 +372,6 @@ describe('PC 폰 수신(phone-link)', () => {
     await link.add(x.pc);
     await until(() => joins >= 9);
     assert.deepEqual(waits.slice(0, 8), [1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000]);
-    assert.equal(LIVE_BACKOFF.maxMs, 30_000);
     link.stop();
   });
 

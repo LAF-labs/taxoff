@@ -58,7 +58,7 @@
 
 ```bash
 cd poc && pnpm build
-SAX_SQLITE_FILE=/tmp/account.db TOKEN_SIGNING_SEED=… CODE_MAC_KEY=… LIMIT_ID_KEY=… … node services/account/dist/main.js
+SAX_SQLITE_FILE=/tmp/account.db TOKEN_SIGNING_SEED=… LIMIT_ID_KEY=… … node services/account/dist/main.js
 ```
 
 컨테이너: `docker build -f services/account/Dockerfile .`(빌드 컨텍스트는 `poc/`). 실제 배포는 Phase 1 범위 밖이다.

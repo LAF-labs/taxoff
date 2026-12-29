@@ -91,7 +91,7 @@ export function createPackScreen({ call, toast, rerender, errText, today, openDo
     }
   }
 
-  // 고치기: 칸은 상세의 값 자리에 열린다. 단추 줄은 같은 자리에서 [저장하기] [그만두기]로 바뀐다
+  // 고치기: 칸은 상세의 값 자리에 열린다. 단추 줄은 같은 자리에서 [저장하기] [취소]로 바뀐다
   function startEdit(x) {
     const other = x.direction === 'sales' ? x.buyer : x.supplier;
     s.edit = {
@@ -227,9 +227,9 @@ export function createPackScreen({ call, toast, rerender, errText, today, openDo
       h(
         'section',
         { class: 'pg-rows', 'aria-label': '꾸러미에 든 것', 'data-pack-files': String(d.files.length) },
-        listGroup('엑셀 파일', `${rows.filed}개`, true),
+        listGroup('엑셀 파일', true),
         rows.excel.length ? rows.excel.map(row) : h('p', { class: 'pg-none' }, '없어요'),
-        listGroup('종이 증빙', `${rows.paper.length}장`),
+        listGroup('종이 증빙'),
         rows.paper.length ? rows.paper.map(row) : h('p', { class: 'pg-none' }, '없어요'),
       ),
     );
@@ -241,12 +241,12 @@ export function createPackScreen({ call, toast, rerender, errText, today, openDo
     if (r.kind === 'bank') {
       const sub = bankSub(r.b, d.month);
       return [
-        detailHead(r.name, r.end, sub[1] ? sub[1][0] : r.b.full ? null : sub[0][0], !r.b.full),
+        detailHead(r.name, r.end, sub[1] ?? (r.b.full ? null : sub[0])),
         kv([['받은 기간', r.b.coverTo ? sub[0] : null], ['파일', r.b.txns ? fileOf(d, r.b.who.replace(/[\\/:*?"<>|]/g, ' ')) : null]]),
       ];
     }
-    if (r.kind === 'payroll') return [detailHead(r.name, r.end, null), kv([['사람', `${d.payroll.people}명`], ['파일', fileOf(d, '급여대장')]])];
-    return [detailHead(r.name, r.end, null), kv([['적은 날', `${d.cash.days}일`], ['파일', fileOf(d, '현금 매출')]])];
+    if (r.kind === 'payroll') return [detailHead(r.name, r.end), kv([['사람', `${d.payroll.people}명`], ['파일', fileOf(d, '급여대장')]])];
+    return [detailHead(r.name, r.end), kv([['적은 날', `${d.cash.days}일`], ['파일', fileOf(d, '현금 매출')]])];
   }
 
   function field(label, input, attrs = {}) {
@@ -306,8 +306,8 @@ export function createPackScreen({ call, toast, rerender, errText, today, openDo
     const label = x.check ? CHECK[x.check][1] : '고치기';
     const other = x.direction === 'sales' ? '공급받는자' : '공급자';
     const acts = editing
-      ? h('div', { class: 'pg-acts' }, btn(s.saving ? '저장하는 중' : '저장하기', () => void saveEdit(), 'sx-btn-primary', { 'data-act': 'pack-edit-save', disabled: s.saving }), btn('그만두기', () => ((s.edit = null), rerender()), 'sx-btn-quiet', { 'data-act': 'pack-edit-cancel' }))
-      : h('div', { class: 'pg-acts' }, btn(label, () => startEdit(x), x.check ? 'sx-btn-primary' : '', { 'data-act': 'pack-edit' }), btn('꾸러미에서 빼기', () => ((s.ask = x.docId), rerender()), 'sx-btn-quiet', { 'data-act': 'pack-remove' }));
+      ? h('div', { class: 'sx-actions' }, btn(s.saving ? '저장하는 중' : '저장하기', () => void saveEdit(), 'sx-btn-primary', { 'data-act': 'pack-edit-save', disabled: s.saving }), btn('취소', () => ((s.edit = null), rerender()), 'sx-btn-quiet', { 'data-act': 'pack-edit-cancel' }))
+      : h('div', { class: 'sx-actions' }, btn(label, () => startEdit(x), x.check ? 'sx-btn-primary' : '', { 'data-act': 'pack-edit' }), btn('꾸러미에서 빼기', () => ((s.ask = x.docId), rerender()), 'sx-btn-quiet', { 'data-act': 'pack-remove' }));
     const values =
       x.kind === 'receipt'
         ? kv([['날짜', dayText(x.day)], ['가게', x.name], ['금액', x.amount === null ? null : bigWon(x.amount), { state: x.check ? 'attention' : null }]])
@@ -318,7 +318,7 @@ export function createPackScreen({ call, toast, rerender, errText, today, openDo
             ['세액', x.kind === 'tax_invoice' && x.vat !== null ? bigWon(x.vat) : null],
             ['합계', x.amount === null ? null : bigWon(x.amount), { state: x.check === 'amount' ? 'attention' : null }],
           ]);
-    return [detailHead(evName(x), x.amount === null ? null : bigWon(x.amount), x.check ? CHECK[x.check][0] : null, !!x.check), acts, thumb(x), editing ? editForm(x) : values];
+    return [detailHead(evName(x), x.amount === null ? null : bigWon(x.amount), x.check ? [CHECK[x.check][0], 'attention'] : null), acts, thumb(x), editing ? editForm(x) : values];
   }
 
   function body(d) {
@@ -379,7 +379,7 @@ export function createPackScreen({ call, toast, rerender, errText, today, openDo
       id: 'pack-remove',
       title: '꾸러미에서 뺄까요?',
       body: ['원본 사진도 이 PC에서 지워요.'],
-      acts: actions(btn('빼기', () => void remove(), 'sx-btn-primary sx-btn-lg', { 'data-act': 'pack-remove-confirm' }), btn('그대로 두기', () => ((s.ask = null), rerender()), 'sx-btn-lg', { 'data-act': 'pack-remove-cancel' })),
+      acts: actions(btn('빼기', () => void remove(), 'sx-btn-primary', { 'data-act': 'pack-remove-confirm' }), btn('그대로 두기', () => ((s.ask = null), rerender()), '', { 'data-act': 'pack-remove-cancel' })),
       onClose: () => ((s.ask = null), rerender()),
       attrs: { 'data-pack-remove': x.docId },
     });

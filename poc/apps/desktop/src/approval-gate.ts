@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { domainToASCII } from 'node:url';
 import { APPROVAL_NO_RE } from '@sax/db';
-import { AMEND_LABEL, isAmendWhat, type AmendWhat } from '@sax/chat-core';
+import { AMEND_FULL_CANCEL, AMEND_LABEL, isAmendWhat, type AmendWhat } from '@sax/chat-core';
 import { cbor, LOCAL_APPROVAL_TTL_MS, LOCAL_ATTEST_CONTEXT, LOCAL_ATTEST_TTL_MS, type AttestRequest, type GateRequest, type LocalApproval, type LocalAttestation, type Presence } from '@sax/engine/gate';
 
 
@@ -74,22 +74,31 @@ export interface BatchLine {
   supply: number;
   tax: number;
   total: number;
+  /** 취소할 당초분의 승인번호. 새 발급이면 없다 */
+  cancels?: string;
 }
 
-export const batchAllowed = (req: Pick<GateRequest, 'fields'>): boolean => !amendOf(req) && !req.fields.some((x) => x.fieldKey.startsWith('$dup.'));
+/** 이 승인 요청과 나머지 줄을 한 번에 승인할 수 있는가. 취소는 취소끼리만이다(ADR-059). */
+export const batchAllowed = (req: Pick<GateRequest, 'fields'>, rest: readonly BatchLine[]): boolean => {
+  const amend = amendOf(req);
+  return (!amend || AMEND_FULL_CANCEL.has(amend.what)) && rest.every((x) => !!x.cancels === !!amend) && !req.fields.some((x) => x.fieldKey.startsWith('$dup.'));
+};
 
 export function batchSummary(first: SummaryLine[], req: Pick<GateRequest, 'fields'>, rest: readonly BatchLine[]): SummaryLine[] {
   const f = new Map<string, string>(req.fields.map((x) => [x.fieldKey, x.value]));
   const sum = (field: string, k: 'supply' | 'tax' | 'total') => String(rest.reduce((n, x) => n + x[k], Number(f.get(field))));
+  const own = first.filter((l) => l.label === '원래 계산서');
   return [
-    ...first.map((l) =>
+    ...[...first.filter((l) => !own.includes(l)), ...own].map((l) =>
       l.amount
         ? { ...l, pieces: amounts(sum('totalAmount', 'total'), sum('supplyAmount', 'supply'), sum('taxAmount', 'tax')) }
-        : l.label === '거래처'
+        : l.label === '원래 계산서'
+          ? { ...l, label: '1번째', pieces: [...l.pieces, { text: `, ${won(f.get('totalAmount')!)}` }] }
+        : l.label === '거래처' && !f.has('$amend.what')
           ? { ...l, label: '1번째', pieces: [...l.pieces, { text: `, ${won(f.get('totalAmount')!)}` }] }
           : l,
     ),
-    ...rest.map((x, i) => ({ label: `${i + 2}번째`, pieces: [{ text: x.name, shrink: true }, { text: `, ${won(String(x.total))}` }] })),
+    ...rest.map((x, i) => ({ label: `${i + 2}번째`, pieces: [x.cancels ? { text: x.cancels } : { text: x.name, shrink: true }, { text: `, ${won(String(x.total))}` }] })),
   ];
 }
 
@@ -186,27 +195,30 @@ export function summarizeAttest(req: Pick<AttestRequest, 'fields' | 'manualCheck
 }
 
 export const CARD = {
-  padX: 20,
+  padX: 24,
   padY: 16,
   head: 24,
   headGap: 8,
-  total: 30,
-  sub: 22,
+  total: 28,
+  sub: 24,
   amountGap: 8,
-  row: 22,
-  label: 76,
+  row: 24,
+  label: 88,
   gap: 12,
   flagPad: 16,
   unit: 8.5,
-  irrGap: 10,
+  textUnit: 7.5,
+  irrGap: 12,
   irr: 20,
-  btnGap: 14,
-  btn: 44,
+  btnGap: 12,
+  btn: 48,
   stop: 112,
   apart: 48,
   btnUnit: 10,
   btnPadX: 20,
 } as const;
+
+const unitAt = (size: 'title' | 'body' | 'sub') => (CARD.unit * { title: 20, body: 16, sub: 14 }[size]) / 14;
 
 const wide = /[ᄀ-ᅟ⺀-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦]/u;
 export const cells = (s: string) => [...s].reduce((n, c) => n + (wide.test(c) ? 2 : 1), 0);
@@ -240,18 +252,18 @@ export function overflowLine(lines: SummaryLine[], cardWidth: number, text: Card
   const inner = cardWidth - CARD.padX * 2;
   const valueWidth = inner - CARD.label - CARD.gap * 2;
   for (const l of lines) {
-    const flag = l.flag ? cells(l.flag) * CARD.unit * (12 / 14) + CARD.flagPad : 0;
+    const flag = l.flag ? cells(l.flag) * unitAt('sub') + CARD.flagPad : 0;
     if (l.amount) {
       const [total, ...rest] = l.pieces;
-      if (cells(total?.text ?? '') * CARD.unit * (24 / 14) + flag + CARD.gap > inner) return l.label;
-      if (rest.reduce((n, p) => n + cells(p.text), 0) * CARD.unit > inner) return l.label;
+      if (cells(total?.text ?? '') * unitAt('title') + flag + CARD.gap > inner) return l.label;
+      if (rest.reduce((n, p) => n + cells(p.text), 0) * unitAt('body') > inner) return l.label;
       continue;
     }
-    const keep = l.pieces.filter((p) => !p.shrink).reduce((n, p) => n + cells(p.text), 0) * CARD.unit;
-    const shrinkMin = l.pieces.some((p) => p.shrink) ? 2 * CARD.unit : 0;
+    const keep = l.pieces.filter((p) => !p.shrink).reduce((n, p) => n + cells(p.text), 0) * unitAt('body');
+    const shrinkMin = l.pieces.some((p) => p.shrink) ? 2 * unitAt('body') : 0;
     if (keep + flag + shrinkMin > valueWidth) return l.label || '안내';
   }
-  if (cells(text.irreversible) * CARD.unit * (13 / 14) > inner) return '안내';
+  if (cells(text.irreversible) * CARD.textUnit > inner) return '안내';
   if (approveWidth(text.action) > cardTargets(cardWidth, 0).approve.width) return '버튼';
   return null;
 }
@@ -265,7 +277,7 @@ export const BAR_MESSAGES = {
   cursor: '마우스 커서가 보이게 한 뒤 눌러 주세요',
 } as const;
 export const ACTION_TEXT = '승인하고 발급';
-export const batchActionText = (n: number) => `${n}건 차례로 승인하고 발급`;
+export const batchActionText = (n: number, cancel = false) => `${n}건 차례로 승인하고 ${cancel ? '취소' : '발급'}`;
 export const ACTION_TEXT_DUP = '같은 건 기록을 확인했고 발급';
 export const IRREVERSIBLE_TEXT = '승인하면 바로 발급되고 메일로 가요. 되돌릴 수 없어요.';
 export const IRREVERSIBLE_TEXT_NO_MAIL = '승인하면 바로 발급돼요. 메일은 보내지 않아요. 되돌릴 수 없어요.';
@@ -320,7 +332,7 @@ export function buildCardHtml(lines: SummaryLine[], mode: BarMode, msg?: string,
     .filter((l) => !l.amount)
     .map((l) => {
       const v = l.pieces.map((p) => `<span class="${p.shrink ? 'sh' : 'kp'}">${esc(p.text)}</span>`).join('');
-      return `<div class="ln${l.note ? ' nt' : ''}"><span class="lb">${esc(l.label)}</span><span class="v">${v}</span>${flag(l) || '<span></span>'}</div>`;
+      return `<div class="ln${l.note ? ' nt' : ''}">${l.note ? '' : `<span class="lb">${esc(l.label)}</span>`}<span class="v">${v}</span>${flag(l)}</div>`;
     })
     .join('');
   const act =
@@ -396,30 +408,29 @@ body .ap.rf{background:${c.canvas};color:${c['ink-2']}}`;
   const bottomIrr = CARD.padY + CARD.btn + CARD.btnGap;
   return `html,body{margin:0;height:100%;overflow:hidden}
 body{position:relative;box-sizing:border-box;padding:${CARD.padY}px ${CARD.padX}px;border-radius:16px;
-font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;font-size:14px;line-height:${CARD.row}px;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;user-select:none;cursor:default}
+font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;font-size:16px;line-height:${CARD.row}px;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;user-select:none;cursor:default}
 .hd{display:flex;align-items:center;column-gap:${CARD.gap}px;height:${CARD.head}px;margin-bottom:${CARD.headGap}px}
-.ic{flex:none;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.ic{flex:none;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .tt{flex:1;min-width:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.cp{flex:none;display:inline-flex;align-items:center;gap:6px;height:${CARD.head}px;font-size:13px;line-height:20px;font-weight:500}
+.cp{flex:none;display:inline-flex;align-items:center;gap:8px;height:${CARD.head}px;font-size:14px;line-height:20px;font-weight:600}
 .cp::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
 .am{display:flex;align-items:center;column-gap:${CARD.gap}px;height:${CARD.total}px}
-.tot{font-size:22px;line-height:${CARD.total}px;font-weight:600;letter-spacing:-0.015em;white-space:pre}
+.tot{font-size:20px;line-height:${CARD.total}px;font-weight:700;letter-spacing:-0.01em;white-space:pre}
 .am .fl{margin-left:auto}
 .sub{height:${CARD.sub}px;margin-bottom:${CARD.amountGap}px;white-space:pre;overflow:hidden}
-.ln{display:grid;grid-template-columns:${CARD.label}px minmax(0,1fr) auto;column-gap:${CARD.gap}px;align-items:center;white-space:nowrap;height:${CARD.row}px}
-.lb{font-size:12px;line-height:${CARD.row}px;font-weight:500}
-.v{display:flex;min-width:0}
+.ln{display:flex;column-gap:${CARD.gap}px;align-items:center;white-space:nowrap;height:${CARD.row}px}
+.lb{flex:none;width:${CARD.label}px;line-height:${CARD.row}px}
+.v{flex:1;display:flex;justify-content:flex-end;min-width:0}
 .sh{overflow:hidden;text-overflow:ellipsis;min-width:2ch}
 .kp{flex:none;white-space:pre}
-.fl{font-size:12px;line-height:18px;font-weight:500}
-.nt{font-size:12px}
-.irr{position:absolute;left:${CARD.padX}px;right:${CARD.padX}px;bottom:${bottomIrr}px;height:${CARD.irr}px;font-size:13px;line-height:${CARD.irr}px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.btn{position:absolute;bottom:${CARD.padY}px;height:${CARD.btn}px;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:999px;font-size:15px;line-height:22px;font-weight:600;white-space:nowrap;overflow:hidden}
-.btn small{font-size:12px;line-height:14px;font-weight:500}
-.st{font-weight:500}
+.fl{font-size:14px;line-height:20px;font-weight:600}
+.nt .v{justify-content:flex-start}
+.irr{position:absolute;left:${CARD.padX}px;right:${CARD.padX}px;bottom:${bottomIrr}px;height:${CARD.irr}px;font-size:14px;line-height:${CARD.irr}px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.btn{position:absolute;bottom:${CARD.padY}px;height:${CARD.btn}px;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:999px;font-size:16px;line-height:24px;font-weight:600;white-space:nowrap;overflow:hidden}
+.btn small{font-size:14px;line-height:20px;font-weight:400}
 .st{left:${CARD.padX}px;width:${CARD.stop}px}
 .ap{left:${CARD.padX + CARD.stop + CARD.apart}px;right:${CARD.padX}px}
-.ap.rf{font-size:13px;font-weight:600}
+.ap.rf{font-size:14px}
 ${theme(t.light)}
 @media (prefers-color-scheme: dark){${theme(t.dark)}}`;
 }

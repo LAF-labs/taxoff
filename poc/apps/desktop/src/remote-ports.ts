@@ -11,7 +11,7 @@ export interface AccountLogin {
 
 export interface BillingView {
   entitlement: { state: 'trial' | 'paid' | 'none'; until: number | null };
-  subscription: { status: 'pending' | 'active' | 'past_due' | 'canceled'; renewAt: number | null; amountKrw: number; refund: { refundableUntil: number; amountKrw: number } | null } | null;
+  subscription: { status: 'pending' | 'active' | 'past_due' | 'canceled'; renewAt: number | null; amountKrw: number; refund: { refundableUntil: number; amountKrw: number; state: 'refunding' | 'refused' | null } | null } | null;
 }
 
 /** 거래처에 보내는 세금계산서 PDF 메일(대표 결정 2026-11-24, services/account/API.md). pdf는 PDF 바이트. */

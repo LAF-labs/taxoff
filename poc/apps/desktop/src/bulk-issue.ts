@@ -1,7 +1,7 @@
-import { isIsoDay, splitVat } from '@sax/chat-core';
+import { isIsoDay, partiesNamed, splitOf, splitVat } from '@sax/chat-core';
 import { isValidBizNo } from '@sax/db';
 import { againDraft, type IssuedInvoice } from './board.ts';
-import { INVOICE_ROLES, parseInvoiceBatch, parseInvoiceText, sniffFormat, type InvoiceBatchParse, type InvoiceDraftRow, type InvoiceMapping, type SheetOutput } from '@sax/docparse';
+import { INVOICE_ROLES, parseAmountKo, parseInvoiceBatch, parseInvoiceText, sniffFormat, type InvoiceBatchParse, type InvoiceDraftRow, type InvoiceMapping, type SheetOutput } from '@sax/docparse';
 
 /** 여러 건 발급(ADR-059 결정 2): 입력창에 붙인 파일이나 붙여 넣은 표를 읽어 묶음 카드의 행으로 바꾼다. 발급은 하지 않는다. */
 
@@ -30,13 +30,16 @@ export type BizStatusCode = '01' | '02' | '03' | '';
 
 export type BulkRead =
   | { kind: 'rows'; source: 'file' | 'text' | 'again'; rows: BulkRow[]; assumed: 'supply' | 'total' | null; status?: Record<string, BizStatusCode> }
-  /** 거래처나 금액 칸을 못 찾았다(결정 2). 앞 몇 줄을 보여 사람이 칸을 고른다. */
-  | { kind: 'pick'; sheet: string; headers: string[]; sample: string[][] }
+  /** 거래처나 금액 칸을 못 찾았다(결정 2). 앞 몇 줄을 보여 사람이 칸을 고른다. party는 이미 찾은 거래처나 사업자번호 칸이다. */
+  | { kind: 'pick'; sheet: string; party: { role: 'name' | 'biz_no'; index: number } | null; headers: string[]; sample: string[][] }
   | { kind: 'none'; reason: 'header_not_found' | 'no_rows' | 'not_sheet' | 'too_big' };
 
-export function bulkRows(p: InvoiceBatchParse, source: 'file' | 'text', sheet?: string | null): BulkRead {
+export function bulkRows(p: InvoiceBatchParse, source: 'file' | 'text', ask: boolean): BulkRead {
   if (p.warnings.includes('header_not_found')) {
-    if (sheet && p.sample.length >= 1 && p.sample.some((r) => r.length >= 2)) return { kind: 'pick', sheet, headers: p.headers.slice(0, 40), sample: p.sample.map((r) => r.slice(0, 40)) };
+    const [name, bizNo] = (['name', 'biz_no'] as const).map((role) => p.columns.find((c) => c.role === role)?.index);
+    const nameElsewhere = p.sample.slice(1).some((r) => r.some((c, i) => /\p{L}/u.test(c) && parseAmountKo(c) === null && !p.columns.some((x) => x.index === i)));
+    const party = name !== undefined ? { role: 'name' as const, index: name } : bizNo !== undefined && !nameElsewhere ? { role: 'biz_no' as const, index: bizNo } : null;
+    if (ask && p.sheet && (source === 'file' || name !== undefined || bizNo !== undefined) && p.sample.some((r) => r.length >= 2)) return { kind: 'pick', sheet: p.sheet, party, headers: p.headers.slice(0, 40), sample: p.sample.map((r) => r.slice(0, 40)) };
     return { kind: 'none', reason: 'header_not_found' };
   }
   if (!p.rows.length) return { kind: 'none', reason: 'no_rows' };
@@ -46,7 +49,7 @@ export function bulkRows(p: InvoiceBatchParse, source: 'file' | 'text', sheet?: 
     name: r.name ?? '',
     bizNo: r.bizNo,
     date: r.date,
-    item: r.lines[0]?.item ?? r.memo ?? '',
+    item: r.lines[0]?.item ?? (r.issues.includes('item_missing') ? '' : (r.memo ?? '')),
     supply: r.supply,
     vat: r.vat,
     taxable: r.taxType === 'taxable',
@@ -75,8 +78,7 @@ export async function readBulkFile(data: string, ports: BulkPorts, mapping: Invo
   if (!('format' in f) || !SHEET_FORMATS.has(f.format)) return { kind: 'none', reason: 'not_sheet' };
   const out = await ports.readSheet(bytes);
   const p = parseInvoiceBatch(out, { today: ports.today(), mapping, looseAmount });
-  if (mapping && p.warnings.includes('header_not_found')) return { kind: 'none', reason: 'header_not_found' };
-  return bulkRows(p, 'file', mapping ? null : (out.sheets.find((x) => !x.hidden)?.name ?? null));
+  return bulkRows(p, 'file', !mapping);
 }
 
 /**
@@ -120,6 +122,8 @@ export interface IssueRow {
 export const EACH_MAX = 10;
 export const ISSUE_ROWS_MAX = 5000;
 export const BULK_ROWS_MAX = 4_000_000;
+export const BULK_LIST_MAX = 16_000_000;
+export const BULK_KEEP_MS = 3 * 24 * 3_600_000;
 const ISSUE_JSON_MAX = BULK_ROWS_MAX;
 
 const bizOk = (b: string) => isValidBizNo(b);
@@ -162,14 +166,12 @@ export function issueRowsFrom(json: string, today: string): { ok: true; rows: Is
 
 /**
  * 홈택스 길 고르기(결정 1). 사장님은 고르지 않는다. 건별 화면은 작성일이 오늘이고(건별 플레이북이 작성일을 바꾸지 않는다),
- * 과세이며 부가세가 공급가액의 10%(원 아래 버림)인 건만 낼 수 있다. 10건 이하이고 모두 그러면 건별 묶음 승인, 아니면 홈택스 일괄발급이다.
+ * 과세이며 부가세가 공급가액의 10%(원 아래 버림)이거나 부가세 포함 금액을 나눈 값(splitOf)인 건만 낼 수 있다. 10건 이하이고 모두 그러면 건별 묶음 승인, 아니면 홈택스 일괄발급이다.
  */
 export function bulkRoute(rows: readonly IssueRow[], today: string): 'each' | 'sheet' {
   if (rows.length > EACH_MAX) return 'sheet';
-  return rows.every((r) => r.date === today && r.taxable && r.vat === Math.floor(r.supply / 10)) ? 'each' : 'sheet';
+  return rows.every((r) => r.date === today && r.taxable && splitOf(r.supply, r.vat) !== null) ? 'each' : 'sheet';
 }
-
-const compactName = (s: string) => s.replace(/\s+/g, '').replace(/\(주\)|㈜|주식회사/g, '').toLowerCase();
 
 /** 휴폐업 조회할 번호: 파일에 있는 번호와, 이름으로 거래처 목록에 맞는 곳의 번호(렌더러의 matchParty와 같은 규칙). */
 export function statusTargets(rows: readonly BulkRow[], cps: ReadonlyArray<{ name: string; bizNo: string }>): string[] {
@@ -177,9 +179,8 @@ export function statusTargets(rows: readonly BulkRow[], cps: ReadonlyArray<{ nam
   for (const r of rows) {
     if (r.bizNo) out.add(r.bizNo);
     else {
-      const k = compactName(r.name);
-      const hits = k ? cps.filter((c) => compactName(c.name) === k && c.bizNo) : [];
-      if (hits.length === 1) out.add(hits[0]!.bizNo);
+      const [hit, more] = partiesNamed(r.name, cps);
+      if (hit?.bizNo && !more) out.add(hit.bizNo);
     }
   }
   return [...out].filter(bizOk);
@@ -198,6 +199,6 @@ export function statusMap(r: unknown): Record<string, BizStatusCode> {
   return out;
 }
 
-export function readBulkText(text: string, today: string, looseAmount: 'supply' | 'total' = 'supply'): BulkRead {
-  return bulkRows(parseInvoiceText(text, { today, looseAmount }), 'text');
+export function readBulkText(text: string, today: string, looseAmount: 'supply' | 'total' = 'supply', mapping: InvoiceMapping | null = null): BulkRead {
+  return bulkRows(parseInvoiceText(text, { today, looseAmount, mapping }), 'text', !mapping);
 }

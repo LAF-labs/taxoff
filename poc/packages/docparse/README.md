@@ -16,8 +16,6 @@ parse(bytes: Uint8Array, kind: 'certificate' | 'receipt' | 'settlement' | 'insur
 - `kind`는 사장님이 넣은 칸이다(꾸러미 항목·보관함). 내용으로 종류를 추측하지 않는다. 칸과 형식이 안 맞으면 `wrong_kind`.
 - 형식은 바이트 머리로 고른다(확장자·MIME은 믿지 않는다): PDF, JPEG, PNG, xlsx, CSV. `.xls`(BIFF)·암호 xlsx·HEIC·WebP·HTML 표는 `unsupported_format`(+`detail`로 알아본 형식)으로 거부하고 화면이 "xlsx(또는 JPEG)로 다시 저장"을 안내한다.
 - 실패는 `DocparseError.code`로만 알린다(파일 내용·경로 없음).
-- 수동 입력 폴백: `needsManual`이면 화면이 바로 폼을 띄운다. 사장님이 확인·수정한 값은 `checkManual(raw)`로 검사해 엔진에 넘긴다(`ManualInput`).
-- 원본 보관 이름: `storedFileName({docType, date, shortId, format})` → `paper_receipt_20261031_7K3P.jpg`(D07 §4, PII 없음). 옮기기·`documents` 행은 엔진이 한다.
 
 ## 스키마(`schema/`)
 

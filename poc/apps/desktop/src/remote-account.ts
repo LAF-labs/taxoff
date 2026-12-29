@@ -177,10 +177,8 @@ export class DesktopAccount {
           if (!bound || keep || codeOf(e) !== 'request.param_rejected') throw e;
           return this.#enroll(client, session, accountId, null);
         });
-        if (id) {
-          this.#id = id;
-          this.#log('main.account_enroll', { result: 'ok' });
-        }
+        this.#id = id;
+        this.#log('main.account_enroll', { result: 'ok' });
       } finally {
         if (!keep) await client.logout(session).catch(() => {});
       }

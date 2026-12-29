@@ -24,12 +24,6 @@ describe('제품 entry 배선(PR-D2)', () => {
     assert.match(entry, /devPackages \? devIrSource\(registry!, \{ \.\.\.o, dir: devPackages, unsignedBaseline: o\.portal\.kind === 'gov24' \? GOV24_SIGNED_BASELINE : PRODUCT_PACKAGES\.h01 \}\) : installedIrSource\(registry!, o\)/);
     assert.doesNotMatch(entry, /engine: 'h01'/, '제품 entry에 고정 h01 실행기가 남지 않는다');
   });
-  it('decide 판정기는 게이트웨이로만(gatewayRunJudge), 실행마다 run 토큰(runTokenFor)', () => {
-    assert.match(entry, /const runJudge = ir \? gatewayRunJudge\(egress\) : null;/);
-    assert.match(entry, /judge: runJudge\.judge, runTokenFor: runJudge\.runTokenFor/);
-    const intent = src('packages/engine/src/intent.ts');
-    assert.match(intent, /export function gatewayRunJudge[\s\S]*?if \(!egress\.gatewayGuard\) return null;[\s\S]*?runTokenFor: \(runId\) => gatewayRunToken\(egress, \{ runId \}\)/);
-  });
 });
 
 describe('DecideRunner 실행 토큰(함수형, PR-D2)', () => {
@@ -146,7 +140,7 @@ describe('멈춘 스텝·셀렉터 키(stoppedAtOf, 팀장 지시 2026-11-09 4)'
   });
   it('셀렉터를 기다리는 wait는 그 셀렉터 키가 대상', () => {
     const w = all.find((x) => x.type === 'wait' && (x as { for?: string }).for === 'selector') as (Step & { value: string }) | undefined;
-    if (!w) return;
+    assert.ok(w);
     assert.deepEqual(stoppedAtOf(ir, w.id), { stepId: w.id, type: 'wait', target: w.value });
   });
   it('대상 없는 스텝은 target 없음, 모르는 id는 unknown, 스텝 없음은 undefined', () => {

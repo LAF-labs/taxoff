@@ -19,7 +19,7 @@ import { type AddressTurn, CERT_CARDS, type CertAddress, certBusinessKey, certBy
 import { certByYear, readCertPaper, type CertPaperPort, type FiledBy } from './run/cert-paper.ts';
 import type { HumanPort } from './run/controller.ts';
 import type { SimpleAuthIdentity } from '@sax/platform';
-import { amendStates } from './amend-state.ts';
+import { amendChain, amendLinks, amendStates, amendmentOf, withLinks } from './amend-state.ts';
 import { amendedOnHometax, readSaleList, type AmendedOriginal } from './run/amend-check.ts';
 import type { ActResult } from './core/page.ts';
 import { ratePolicyFrom, runSignalDict, type RunEnforcer } from './enforcer.ts';
@@ -264,6 +264,7 @@ export class RunService extends EventEmitter {
   private prewarming: Promise<unknown> | null = null;
   private fresh: { url: string; landed: string; at: number } | null = null;
   private reverifying = false;
+  private endUnwritten = false;
 
   private readonly engine: 'h01' | 'ir';
 
@@ -285,12 +286,22 @@ export class RunService extends EventEmitter {
       [d.portal.kind, { portal: d.portal, rate: this.rate }],
       ...(d.packagePortals ?? []).map((portal) => [portal.kind, { portal, rate: guard(portal.kind, policyFor(portal.kind)) }] as const),
     ]);
+    this.recover();
+    this.deviceId = deviceId(d.db);
+  }
+
+  private recover(): void {
     const promoted = this.ledger.promoteInDoubt();
     const expired = this.gates.expireOpen();
     const interrupted = this.runs.interruptRunning();
     const settled = this.settleInterruptedInvoiceRows();
-    if (promoted || expired || interrupted || settled) d.log.event('engine.recovered', { inDoubt: promoted, gatesExpired: expired, interrupted, invoiceRowsSettled: settled });
-    this.deviceId = deviceId(d.db);
+    if (promoted || expired || interrupted || settled) this.d.log.event('engine.recovered', { inDoubt: promoted, gatesExpired: expired, interrupted, invoiceRowsSettled: settled });
+    this.endUnwritten = false;
+  }
+
+  private free(): void {
+    if (this.active || this.reverifying) throw new RunEnd('failed', 'busy');
+    if (this.endUnwritten) this.recover();
   }
 
   private settleInterruptedInvoiceRows(): number {
@@ -302,7 +313,7 @@ export class RunService extends EventEmitter {
     const bulk = new BulkRepo(this.d.db);
     const amendRuns = amends.runningRunIds();
     const bulkRuns = bulk.runningRunIds();
-    for (const runId of amendRuns) amends.finish(runId, stateOf(runId), null);
+    for (const runId of amendRuns) amends.finish(runId, stateOf(runId), this.ledger.committedRefOf(runId));
     for (const runId of bulkRuns) bulk.finish(runId, stateOf(runId), null);
     return amendRuns.length + bulkRuns.length;
   }
@@ -325,7 +336,7 @@ export class RunService extends EventEmitter {
   }
 
   start(p: StartParams): { runId: string; intentId: string } {
-    if (this.active || this.reverifying) throw new RunEnd('failed', 'busy');
+    this.free();
     const problems = this.engine === 'ir' ? portalProblems(this.d.portal).filter((x) => x === 'verify_below_floor') : portalProblems(this.d.portal);
     if (problems.length) {
       this.d.log.event('run.portal_not_ready', { kind: this.d.portal.kind, problems: problems.length });
@@ -335,6 +346,7 @@ export class RunService extends EventEmitter {
     const issueKey = p.issueKey === undefined ? null : parseIssueKey(p.issueKey);
     if (p.issueKey !== undefined && !issueKey) throw new RunEnd('failed', 'issue.bad_key');
     const { profile, inputs } = this.draft(p);
+    if (!this.d.data.counterparties.listed(inputs.counterpart.id)) throw new RunEnd('failed', 'counterparty_missing');
     if (inputs.remark && this.engine !== 'ir') throw new RunEnd('failed', 'remark.unsupported');
     if (issueKey) this.refuseIssued(issueKey);
     const intentId = ulid();
@@ -353,7 +365,8 @@ export class RunService extends EventEmitter {
    * (사람 차례가 나면 바로 멈춘다). 로그인 횟수·실행 횟수 정책은 보통 실행과 같이 센다.
    */
   startWarm(p: { runId: string }): { runId: string } {
-    if (this.active || this.reverifying || this.prewarming) throw new RunEnd('failed', 'busy');
+    if (this.prewarming) throw new RunEnd('failed', 'busy');
+    this.free();
     if (this.engine !== 'ir') throw new Error('warm.unsupported');
     if (typeof p.runId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(p.runId)) throw new RunEnd('failed', 'bad_run_id');
     const profile = this.d.data.profiles.byKind('business');
@@ -376,7 +389,7 @@ export class RunService extends EventEmitter {
   }
 
   startCert(p: CertStartParams): { runId: string; intentId: string } {
-    if (this.active) throw new RunEnd('failed', 'busy');
+    this.free();
     if (this.engine !== 'ir') throw new RunEnd('failed', 'package.not_loaded');
     if (typeof p?.runId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(p.runId)) throw new RunEnd('failed', 'bad_run_id');
     if (typeof p.playbookId !== 'string' || !/^[a-z0-9_.]{1,80}$/.test(p.playbookId)) throw new RunEnd('failed', 'package.not_loaded');
@@ -417,7 +430,7 @@ export class RunService extends EventEmitter {
   }
 
   startAmend(p: AmendStartParams): { runId: string; intentId: string } {
-    if (this.active || this.reverifying) throw new RunEnd('failed', 'busy');
+    this.free();
     if (this.engine !== 'ir') throw new RunEnd('failed', 'package.not_loaded');
     if (portalProblems(this.d.portal).includes('verify_below_floor')) throw new RunEnd('failed', 'selector_placeholder');
     if (typeof p?.runId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(p.runId)) throw new RunEnd('failed', 'bad_run_id');
@@ -430,6 +443,8 @@ export class RunService extends EventEmitter {
     const cp = this.d.data.counterparties.get(String(o.counterpartyId));
     if (!cp) throw new RunEnd('failed', 'counterparty_missing');
     const repo = new AmendRepo(this.d.db);
+    const from = amendmentOf(this.d.db, o.approvalNo);
+    if (from && !from.reissued) throw new RunEnd('failed', 'amend.not_amendable');
     const state = amendStates(this.d.db).get(o.approvalNo) ?? null;
     const original: AmendOriginal = {
       approvalNo: o.approvalNo, issueDate: o.issueDate, issuedOn: o.issuedOn ?? null, counterpartBizNo: cp.bizNo, counterpartName: cp.name, item: String(o.item ?? ''),
@@ -474,7 +489,7 @@ export class RunService extends EventEmitter {
       if (!rehearsal) repo.finish(p.runId, 'failed', null);
       throw e;
     }
-    a.amend = { what, originalApprovalNo: o.approvalNo, original: { approvalNo: o.approvalNo, issueDate: o.issueDate, bizNo: cp.bizNo, supply: o.supply, tax: o.tax, adjusted: state?.adjusted ?? { supply: 0, tax: 0 } }, extra, sheet: { counterpartyId: cp.id, supply: main.supply, tax: main.tax, issueDate: main.issueDate, item: inputs.items[0]!.name, amendOf: o.approvalNo } };
+    a.amend = { what, originalApprovalNo: o.approvalNo, original: { approvalNo: o.approvalNo, issueDate: o.issueDate, bizNo: cp.bizNo, supply: o.supply, tax: o.tax, amendOf: from?.of ?? null, adjusted: state?.adjusted ?? { supply: 0, tax: 0 } }, extra, sheet: { counterpartyId: cp.id, supply: main.supply, tax: main.tax, issueDate: main.issueDate, item: inputs.items[0]!.name, amendOf: o.approvalNo } };
     void this.execute(a, inputs, profile);
     return { runId: p.runId, intentId };
   }
@@ -484,7 +499,7 @@ export class RunService extends EventEmitter {
    * 결과를 모르면 시작하지 않는다(`bulk.duplicate:<줄>`). 승인 카드는 bulk.confirm 하나이고 PC 승인 바에서만 받는다.
    */
   startBulk(p: BulkStartParams): { runId: string; intentId: string } {
-    if (this.active || this.reverifying) throw new RunEnd('failed', 'busy');
+    this.free();
     if (this.engine !== 'ir') throw new RunEnd('failed', 'package.not_loaded');
     if (portalProblems(this.d.portal).includes('verify_below_floor')) throw new RunEnd('failed', 'selector_placeholder');
     if (typeof p?.runId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(p.runId)) throw new RunEnd('failed', 'bad_run_id');
@@ -528,7 +543,7 @@ export class RunService extends EventEmitter {
    * 받는 곳(reportSink)에 넘긴다. 승인 카드와 커밋이 없어 발급 한도를 쓰지 않고 발급 잠금도 잡지 않는다.
    */
   startReport(p: { runId: string; plan: unknown }): { runId: string; intentId: string } {
-    if (this.active || this.reverifying) throw new RunEnd('failed', 'busy');
+    this.free();
     if (this.engine !== 'ir') throw new RunEnd('failed', 'package.not_loaded');
     if (typeof p?.runId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(p.runId)) throw new RunEnd('failed', 'bad_run_id');
     if (!this.d.reportSink) throw new RunEnd('failed', 'report.no_sink');
@@ -551,7 +566,7 @@ export class RunService extends EventEmitter {
   }
 
   startFind(p: { runId: string; certName: string }): { runId: string; intentId: string } {
-    if (this.active || this.reverifying) throw new RunEnd('failed', 'busy');
+    this.free();
     if (this.engine !== 'ir') throw new RunEnd('failed', 'package.not_loaded');
     if (typeof p?.runId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(p.runId)) throw new RunEnd('failed', 'bad_run_id');
     if (typeof p.certName !== 'string' || !p.certName.trim() || p.certName.length > 200) throw new RunEnd('failed', 'find.bad_cert');
@@ -807,7 +822,6 @@ export class RunService extends EventEmitter {
       if (this.d.portal.login && this.engine !== 'ir') throw new RunEnd('failed', 'login.not_implemented');
       if (this.engine !== 'ir') this.ev({ runId: a.runId, type: 'phase', phase: 'login', state: 'done', code: 'login.session_assumed' });
       if (this.engine === 'ir') {
-        a.policy = null;
         result = await this.executeIr(a, page, inputs, profile, freshUrl);
       } else result = await new H01Runner(page, a.portal, inputs!, { bizNo: profile.bizNo! }, this.hooks(a), a.policy!).run();
     } catch (e) {
@@ -830,7 +844,6 @@ export class RunService extends EventEmitter {
       return !r || (byHand && (r.state === 'committed' || r.state === 'not_committed')) ? [] : [r];
     });
     const unresolved = rows.filter((r) => r.state === 'armed' || r.state === 'dispatched' || r.state === 'observed_manual');
-    for (const r of unresolved) this.ledger.resolve(a.intentId, r.stepId, 'in_doubt');
     const committed = rows.find((r) => r.state === 'committed');
     if (unresolved.length) result = { status: 'in_doubt', code: result.code ?? 'engine.error' };
     else if (rows.some((r) => r.state === 'in_doubt')) result = { ...result, status: 'in_doubt' };
@@ -853,6 +866,7 @@ export class RunService extends EventEmitter {
     if (a.rehearsal) this.d.log.event('run.rehearsal_report', a.rehearsal.fields(a.runId, { status: result.status, code: result.code, stepId: result.stoppedAt?.stepId }));
     if ((a.downgraded ?? a.ir?.downgraded)?.hardStop) await this.d.closeBrowser?.().catch(() => {});
     try {
+      for (const r of unresolved) this.ledger.resolve(a.intentId, r.stepId, 'in_doubt');
       this.closeGate(a, 'run_ended');
       if (a.token && !a.armed && this.gates.withdraw(a.token.reqId, 'run_ended')) this.journal.append(a.runId, 'gate.withdrawn', { reqId: a.token.reqId });
       a.rate.unpinRun();
@@ -868,12 +882,13 @@ export class RunService extends EventEmitter {
         const done = result.status === 'success' || result.status === 'completed_with_issues';
         new AmendRepo(this.d.db).finish(a.runId, done ? 'committed' : result.status === 'in_doubt' ? 'in_doubt' : 'failed', done ? (result.approvalNo ?? null) : null);
       }
-      if (!a.amend && !a.rehearsal && ['success', 'completed_with_issues', 'in_doubt'].includes(result.status)) this.d.data.counterparties.restore(a.bulk ? a.bulk.plan.rows.map((r) => r.buyer.bizNo) : inputs ? [inputs.counterpart.bizNo] : []);
+      if (a.bulk && !a.rehearsal && ['success', 'completed_with_issues', 'in_doubt'].includes(result.status)) this.d.data.counterparties.restore(a.bulk.plan.rows.map((r) => r.buyer.bizNo));
       if (inputs && (result.status === 'success' || result.status === 'completed_with_issues')) {
         this.d.data.counterparties.markUsed(inputs.counterpart.id);
-        if (a.kind === 'invoice' && !a.amend && !a.bulk && !a.rehearsal) this.d.data.counterparties.setRemark([inputs.counterpart.id], inputs.remark ?? null);
+        if (a.kind === 'invoice' && !a.amend && !a.bulk && !a.rehearsal && this.d.data.counterparties.listed(inputs.counterpart.id)) this.d.data.counterparties.setRemark([inputs.counterpart.id], inputs.remark ?? null);
       }
     } catch (e) {
+      this.endUnwritten = true;
       this.d.log.event('run.finish_failed', { runId: a.runId, err: (e as Error)?.name ?? 'unknown' });
     } finally {
       this.active = null;
@@ -939,6 +954,7 @@ export class RunService extends EventEmitter {
     const ir = a.pkg!;
     const playbookId = ir.pkg.files.manifest.id;
     const cert = a.cert;
+    const takesBack = !!a.amend && a.amend.sheet.supply + a.amend.sheet.tax < 0;
     const runInputs = inputs ? { ...irInputs(inputs), ...(a.amend?.extra ?? {}) } : a.bulk ? a.bulk.inputs : a.report ? a.report.inputs : { ...a.cert?.inputs };
     if (this.d.record && !a.rec && !a.warm && a.portal.kind !== 'gov24') {
       a.rec = new RunRecorder({
@@ -986,7 +1002,7 @@ export class RunService extends EventEmitter {
           return [...listed].filter((n) => !known.has(portalApprovalNo(n)));
         },
       } : {}),
-      ...(a.amend ? { beforeFiling: (p, policy, signal) => this.amendStillSame(a, a.amend!.original, p, policy, signal) } : {}),
+      ...(a.amend ? { takesBack, beforeFiling: (p, policy, signal) => this.amendStillSame(a, a.amend!.original, p, policy, signal), ownSheet: (no, p, policy) => this.ownSheet(a, no, p, policy) } : {}),
       history: (rb, card, listed) => {
         if (a.kind === 'cert') return CERT_CARDS.has(card) ? this.certHistory(a, profile, playbookId) : null;
         if (a.bulk || card === BULK_CARD) return a.bulk && card === BULK_CARD ? this.bulkHistory(a, playbookId) : null;
@@ -997,7 +1013,7 @@ export class RunService extends EventEmitter {
           recipientEmailHmac: h01.counterpartEmail ? this.hmac('email', canonicalEmail(h01.counterpartEmail)) : null,
           businessKey: businessKey(h01),
         };
-        const h = this.ledger.history({ ...history, intentId: a.intentId });
+        const h = this.ledger.history({ ...history, intentId: a.intentId, ...(takesBack ? { amends: a.amend!.originalApprovalNo } : {}) });
         const reserved: GateField[] = [{ fieldKey: '$first.bizNo', value: String(h.firstBizNo) }, { fieldKey: '$first.email', value: String(h.firstEmail) }];
         // 일괄발급 줄(ADR-063)도 같은 사업 키로 본다. 일괄 줄의 running은 결과를 아직 모르는 것이라 in_doubt로 보인다.
         const dupStates = [...h.businessKeyStates, ...new BulkRepo(this.d.db).states(history.businessKey).map((st) => (st === 'running' ? 'in_doubt' : st))];
@@ -1588,6 +1604,7 @@ export class RunService extends EventEmitter {
   }
 
   async reverify(again = false): Promise<ReverifyResult & { older: SyncStep[]; open: SyncStep[] }> {
+    if (this.endUnwritten && !this.active) this.recover();
     const ports = this.salePorts();
     const today = kstDay(ports.now);
     const since = new Date(Date.parse(`${today}T00:00:00+09:00`)).toISOString();
@@ -1599,6 +1616,7 @@ export class RunService extends EventEmitter {
 
   private async reverifyToday(again: boolean): Promise<ReverifyResult> {
     const none = { checked: 0, committed: 0, notCommitted: 0, unknown: 0, skipped: 0 };
+    if (this.prewarming) await this.prewarming;
     if (this.active || this.reverifying) return { ok: false, code: 'busy', ...none };
     if (this.engine !== 'ir') return { ok: false, code: 'reverify.unsupported', ...none };
     const page = this.d.currentPage?.() ?? null;
@@ -1670,6 +1688,13 @@ export class RunService extends EventEmitter {
     return r;
   }
 
+  private async ownSheet(a: ActiveRun, approvalNo: string, page: Page, policy: RunEnforcer): Promise<boolean> {
+    const { originalApprovalNo, sheet } = a.amend!;
+    const read = await readSaleList({ page, ir: a.pkg!, policy, runId: a.runId, from: sheet.issueDate, today: sheet.issueDate, signal: new AbortController().signal });
+    const rows = (read ?? []).flatMap((x) => x.rows ?? []).map((r) => ({ approvalNo: String(r.approvalNo), amendOf: r.amendOf as string | null | undefined, total: Number(r.total) }));
+    return amendChain(approvalNo, withLinks(amendLinks(this.d.db), rows)).up.includes(originalApprovalNo.replace(/-/g, ''));
+  }
+
   private async readLogin(page: Page, policy: RunEnforcer): Promise<string | null> {
     const r = this.d.irSource?.();
     return r?.ok ? loggedInBizNo(page, r.ir, policy) : null;
@@ -1678,8 +1703,8 @@ export class RunService extends EventEmitter {
   private settlingSink(sink: ReportSink): ReportSink {
     return {
       put: async (runId, item) => {
-        await sink.put(runId, item);
         if (item.kind === 'sale_invoice' && item.rows) this.settleFromSaleList(item.from, item.to, item.rows, !!item.mine);
+        await sink.put(runId, item);
       },
       ...(sink.done ? { done: (runId: string) => sink.done!(runId) } : {}),
     };
@@ -1691,10 +1716,10 @@ export class RunService extends EventEmitter {
     if (suppliers.some((x) => x !== me)) return;
     const list = rows.flatMap((r): SaleListRow[] =>
       typeof r.approvalNo === 'string' && typeof r.writtenOn === 'string' && typeof r.buyerBizNo === 'string' && Number.isSafeInteger(r.supply) && Number.isSafeInteger(r.tax)
-        ? [{ approvalNo: r.approvalNo, writtenOn: r.writtenOn, buyerBizNo: r.buyerBizNo, supply: r.supply as number, tax: r.tax as number }]
+        ? [{ approvalNo: r.approvalNo, writtenOn: r.writtenOn, buyerBizNo: r.buyerBizNo, supply: r.supply as number, tax: r.tax as number, amendOf: r.amendOf === null || typeof r.amendOf === 'string' ? r.amendOf : undefined }]
         : [],
     );
-    settleInDoubtFromSaleList({ ...this.salePorts(), settle: (row, s) => this.settle(row, s), log: this.d.log, list: { from, to, rows: list, mine: mine || suppliers.length > 0 } });
+    settleInDoubtFromSaleList({ ...this.salePorts(), settle: (row, s) => this.settle(row, s), log: this.d.log, links: amendLinks(this.d.db), list: { from, to, rows: list, mine: mine || suppliers.length > 0 } });
   }
 
   get activeRunId(): string | null {
@@ -1713,7 +1738,7 @@ export class RunService extends EventEmitter {
   prewarm(o: { force?: boolean } = {}): Promise<{ result: string }> {
     const done = (result: string) => Promise.resolve({ result });
     if (this.engine !== 'ir' || this.d.portal.kind !== 'hometax') return done('unsupported');
-    if (this.active || this.prewarming) return done('busy');
+    if (this.active || this.prewarming || this.reverifying) return done('busy');
     const page = this.d.openPage?.() ?? null;
     if (!page || page.isClosed()) return done('no_page');
     let files: IrPackage['pkg']['files'];
@@ -1758,12 +1783,13 @@ export class RunService extends EventEmitter {
 
 /**
  * IR 실행 입력. 실화면 H-01은 이메일이 아이디·도메인 두 칸이고 품목 행의 일(日)을 따로 넣는다. 그래서 이메일 두 조각과 작성일자의 일을 더 준다
- * (값이 없으면 키를 넣지 않는다). 공급받는자 성명·사업장 주소는 홈택스가 등록번호 [확인]으로 채운 값을 그대로 쓰므로 넘기지 않는다. 비고는 있을 때만 넘긴다.
+ * (값이 없으면 키를 넣지 않는다). 홈택스는 세액을 공급가액의 10%(원 미만 버림)로 채운다. 부가세 포함 금액을 나눈 값과 그 차액은 이와 1원 다를 수 있어, 그때만 `tax`로 넘겨 세액 칸에 넣게 한다. 더 다른 세액은 넘기지 않으므로 미리보기 대조에서 멈춘다. 공급받는자 성명·사업장 주소는 홈택스가 등록번호 [확인]으로 채운 값을 그대로 쓰므로 넘기지 않는다. 비고는 있을 때만 넘긴다.
  */
 export function irInputs(inputs: RunInputs): Record<string, unknown> {
   const at = inputs.email ? inputs.email.lastIndexOf('@') : -1;
   return {
     counterpart: inputs.counterpart, amounts: inputs.amounts, items: inputs.items, issueDate: inputs.issueDate, issueDay: inputs.issueDate.slice(8, 10),
+    ...(Math.abs(Number(inputs.amounts.tax) - Math.trunc(Number(inputs.amounts.supply) / 10)) === 1 ? { tax: inputs.amounts.tax } : {}),
     ...(inputs.email ? { email: inputs.email } : {}),
     ...(inputs.remark ? { remark: inputs.remark } : {}),
     ...(inputs.email && at > 0 ? { emailLocal: inputs.email.slice(0, at), emailDomain: inputs.email.slice(at + 1) } : {}),

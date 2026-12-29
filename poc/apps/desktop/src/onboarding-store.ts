@@ -4,8 +4,6 @@ import { bizCheckOf, parseOnbState, type AppConsentRecord, type BizCheck, type B
 
 export type EngineRpc = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 
-export const ONB_STORE_METHODS = ['consent.record', 'consent.attach', 'onboarding.load', 'onboarding.save', 'profile.upsert', 'profile.setSignMethod', 'profile.setCertName'] as const;
-
 const PROFILE_KIND = 'business';
 
 export class EngineOnboardingStore {

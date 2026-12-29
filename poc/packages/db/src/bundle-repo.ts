@@ -125,14 +125,6 @@ export class BundleRepo {
     need(this.db.prepare('UPDATE bundle_items SET enabled = ? WHERE id = ?').run(enabled ? 1 : 0, id).changes > 0, 'not_found');
   }
 
-  rename(id: string, name: string, cadence?: BundleCadence): void {
-    need(!!name.trim() && name.length <= 100, 'invalid_name');
-    const cur = this.item(id);
-    need(!!cur, 'not_found');
-    need(cur!.tier === 3, 'builtin_item_fixed');
-    this.db.prepare('UPDATE bundle_items SET name = ?, cadence = ? WHERE id = ?').run(name.trim(), cadence ?? cur!.cadence, id);
-  }
-
   removeItem(id: string): 'deleted' | 'disabled' {
     const cur = this.item(id);
     need(!!cur, 'not_found');

@@ -1,6 +1,7 @@
-import type { AmendCard } from '@sax/chat-core';
-import { BIZNO_OK_STATUS } from '@sax/db';
+import { amendCardOriginal, type AmendCard } from '@sax/chat-core';
+import { BIZNO_OK_STATUS, type ChatCard, type ChatCardStatus } from '@sax/db';
 import { cleanItem, fixJosa, type Vat } from '@sax/chat-core';
+import { normalizeForRedaction } from '@sax/redaction';
 import type { DraftExtraValues } from './agent-chat.ts';
 import { kstToday } from './approval-gate.ts';
 import type { IssueCheckState } from './issue-check.ts';
@@ -78,6 +79,8 @@ export interface Doc {
   id: string;
   name: string;
   kind: '세금계산서' | '증명서' | '직접 추가';
+  /** 세금계산서를 받은 거래처. 이름이 같은 곳이 있어 이름으로 찾지 않는다. */
+  counterpartyId?: string;
   docName: string;
   profile: 'business' | 'personal';
   issuedOn: string | null;
@@ -332,7 +335,7 @@ export const pastGate = (r: Pick<RunView, 'status' | 'approvedPending' | 'handof
 export const maybeIssued = (r: Pick<RunView, 'status' | 'approvedPending' | 'handoff' | 'handUnchecked'>): boolean => pastGate(r) || r.handUnchecked === true;
 export type StepState = 'todo' | 'now' | 'done' | 'attention';
 
-export type SentTo = 'openrouter_demo' | 'gateway.decide' | 'gateway.run_tokens' | 'gateway.respond';
+export type SentTo = 'gateway.decide' | 'gateway.run_tokens' | 'gateway.respond';
 
 export function sentFromGateway(paths: readonly string[]): SentTo[] {
   const m: Record<string, SentTo> = { '/v1/run-tokens': 'gateway.run_tokens', '/v1/decide': 'gateway.decide', '/v1/respond': 'gateway.respond' };
@@ -373,10 +376,13 @@ export interface RunViewBase {
   redo?: boolean;
   endCode?: string;
   browserClosed?: boolean;
+  /** 사장님이 멈추라고 했고 엔진이 아직 멈추는 중이다. 그사이 앱이 꺼져도 다시 켜서 이어 하지 않는다. */
+  stopAsked?: boolean;
   endedAt?: number;
   discarded?: boolean;
   handoffEnd?: boolean;
-  maintenance?: { until: string | null; restartedAs?: string };
+  maintenance?: { until: string | null };
+  restartedAs?: string;
   dupToday?: boolean;
   /** 이 사업자의 평소 매출보다 훨씬 큰 금액(shell-runs bigAmount). 막지 않고 한 번 더 보게 한다 */
   bigAmount?: boolean;
@@ -405,7 +411,6 @@ export interface RunViewBase {
   /** PDF 없이 끝난 증명서(ADR-104). refused: 홈택스가 발급하지 않았다. reason은 카드에만 쓴다. missing: 받지 못했다. again이면 다시 해도 두 번 신청하지 않는다. */
   certEnd?: { kind: 'refused'; reason: string } | { kind: 'missing'; again: boolean };
   warnings: string[];
-  action?: string;
   /** 사장님이 알아야 할 문제(주의 면). 진행 알림은 여기에 넣지 않고 info에 넣는다. */
   notices?: string[];
   /** 앱이 이 건으로 지금 하는 일이나 방금 한 일 한 줄. 카드에 주의 면이 아니라 조용한 줄로 보인다. */
@@ -415,13 +420,12 @@ export interface RunViewBase {
   /** 맥이나 PC가 잠들었다 깨어나 앱이 스스로 다시 시작한 실행. 여기서 또 멈추면 다시 하지 않는다. */
   wakeRestart?: boolean;
   replaced?: boolean;
+  restarting?: boolean;
   portalChecks?: Array<{ step: number; text: string; ok: boolean }>;
   retry?: 'extension';
-  readbackDiffers?: boolean;
   approvedPending?: boolean;
   /** 발급은 확정돼 완료로 보이지만 엔진이 PDF 저장·메일 확인을 마저 하는 중. 그동안 새 실행을 시작하지 않는다. */
   settling?: boolean;
-  interp?: 'model' | 'offline';
   sent?: SentTo[];
   inDoubt?: boolean;
   check?: IssueCheckState;
@@ -445,6 +449,51 @@ export const draftExtraOf = (r: Pick<RunViewBase, 'writeDate' | 'writeDateSet' |
   ...(r.quantity && r.unitPrice ? { quantity: r.quantity, unitPrice: r.unitPrice } : {}),
 });
 
+export function partyOf(book: readonly Counterparty[], was: RunView['counterparty']): Counterparty | undefined {
+  const same = book.find((c) => c.id === was.id);
+  const name = normalizeForRedaction(was.name);
+  const named = same ? [same] : book.filter((c) => normalizeForRedaction(c.name) === name);
+  return named.length === 1 ? named[0] : undefined;
+}
+
+function keptEnd(r: RunView): ChatCardStatus | null {
+  if (r.replaced || r.discarded) return null;
+  if (r.status === 'done' || r.status === 'stopped') return r.status;
+  if (r.status !== 'attention' || r.endedAt === undefined || r.restarting || r.restartedAs) return null;
+  if (r.certEnd) return r.certEnd.kind === 'refused' ? 'refused' : null;
+  return r.redo && !r.maintenance?.until ? 'failed' : null;
+}
+
+export function chatCardOf(r: RunView): { text: string; card: ChatCard } | null {
+  const status = keptEnd(r);
+  if (!status) return null;
+  const title = r.cert ? r.cert.name : r.amend ? r.amend.view.title : `${r.counterparty.name} 세금계산서`;
+  const end = { done: '발급 완료', stopped: '중지함', failed: '발급 안 됨', refused: `${PORTAL_NAME[r.cert?.portal ?? 'hometax']}에서 발급할 수 없대요` }[status];
+  return {
+    text: `${title} ${end}`,
+    card: {
+      id: r.id,
+      status,
+      total: r.cert ? null : r.total,
+      cert: r.cert ? { name: r.cert.name, portal: r.cert.portal } : null,
+      amend: r.amend ? { view: { title: r.amend.view.title, icon: r.amend.view.icon } } : null,
+      counterparty: { name: r.counterparty.name },
+    },
+  };
+}
+
+export const originalOf = (r: RunView) => r.amend && amendCardOriginal(r.amend)?.approvalNo;
+export const sameInvoice = (a: RunView, b: RunView): boolean =>
+  !a.cert && !b.cert && a.counterparty.id === b.counterparty.id && a.supply === b.supply && a.tax === b.tax && a.item === b.item && a.vat === b.vat && a.email.value === b.email.value && originalOf(a) === originalOf(b);
+
+export const sameDetail = (a: RunView, b: RunView): boolean => {
+  if (a.amend || b.amend) {
+    const of = (c: AmendCard | undefined) => c && JSON.stringify([amendCardOriginal(c)?.approvalNo, c.what, c.values]);
+    return of(a.amend) === of(b.amend);
+  }
+  return a.writeDate === b.writeDate && a.quantity === b.quantity && a.unitPrice === b.unitPrice && (a.remark ?? '') === (b.remark ?? '');
+};
+
 export interface DocStore {
   readonly docs: Doc[];
 }
@@ -452,3 +501,7 @@ export interface DocStore {
 export function emptyDocStore(): DocStore {
   return { docs: [] };
 }
+
+/** 이 거래처에 마지막으로 발급한 날. 지금 켜진 앱이 발급한 것만 본다 */
+export const lastDocDay = (docs: readonly Doc[], counterpartyId: string): string | null =>
+  docs.reduce<string | null>((day, d) => (d.counterpartyId === counterpartyId && d.issuedOn && (!day || d.issuedOn > day) ? d.issuedOn : day), null);

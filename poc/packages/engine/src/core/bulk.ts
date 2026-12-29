@@ -17,7 +17,6 @@ export interface BulkRow {
   supply: number;
   tax: number;
   receipt: '01' | '02';
-  remark?: string;
 }
 
 /** 금고 bulk.readGrid 한 줄(열 id는 홈택스 실측). */

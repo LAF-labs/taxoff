@@ -8,7 +8,7 @@ import { describe, it } from 'node:test';
 import { buildGateRequest } from '@sax/engine/gate';
 import { interpret, type Counterparty } from '../apps/desktop/src/shell-model.ts';
 import { NOTE, ShellRuns } from '../apps/desktop/src/shell-runs.ts';
-import { shownText, type FakeNode } from './fake-dom.ts';
+import { FakeEl, shownText, type FakeNode } from './fake-dom.ts';
 
 const V = await import('../apps/desktop/static/shell/shell-views.js');
 
@@ -99,15 +99,18 @@ function emptied(run: unknown, path: string, v: null | undefined): unknown | nul
 }
 
 describe('발급 카드 글자에 빈 값이 새지 않는다', () => {
+  let made: ReturnType<typeof samples> | null = null;
+  const flows = () => (made ??= samples());
+
   it('작성부터 중지, 실패, 완료까지 실제 흐름의 카드와 패널', async () => {
-    const all = await samples();
+    const all = await flows();
     assert.ok(all.length > 40);
     const found = all.flatMap((r, i) => leaks(`#${i} ${(r as { status: string }).status}`, r));
     assert.deepEqual(found, []);
   });
 
   it('값 하나가 비어 들어와도 그 줄이나 조각만 빠진다(이름, 금액, 날짜, 시각, 안내)', async () => {
-    const all = await samples();
+    const all = await flows();
     const found: string[] = [];
     for (const s of all)
       for (const p of EMPTIABLE)
@@ -134,5 +137,45 @@ describe('발급 카드 글자에 빈 값이 새지 않는다', () => {
     const dl = V.kv([['품목', null], ['공급가', '400,000원']]) as FakeNode;
     assert.deepEqual(shownText(dl), ['공급가', '400,000원']);
     assert.equal(V.runTitle({ cert: null, amend: null, counterparty: { name: null } }), '세금계산서');
+  });
+});
+
+describe('묶음 카드', () => {
+  it('남은 줄을 모두 취소해도 줄은 그대로 보이고, 발급한 것이 없으면 완료 표시를 하지 않는다', async () => {
+    const runs = new ShellRuns(new FakeHost(), { counterparties: () => CPS, auth: () => '공동인증서' });
+    const drafts = [100_000, 200_000, 300_000].map((n) => runs.createDraft(CPS[0]!, n, 'separate'));
+    runs.makeBatch(drafts.map((d) => d.id));
+    await runs.stop(drafts[0]!.id);
+    const rows = [runs.get(drafts[0]!.id)!, runs.discardDraft(drafts[1]!.id), runs.discardDraft(drafts[2]!.id)];
+    const card = V.batchCard(rows, act) as FakeEl;
+    const svg = (n: FakeNode): FakeEl | undefined => (n instanceof FakeEl ? (n.tagName === 'svg' ? n : n.children.map(svg).find(Boolean)) : undefined);
+    const mark = (n: FakeEl): string => JSON.stringify(svg(n)!.children.map((c) => (c as FakeEl).attrs));
+    const text = shownText(card).join(' ');
+    assert.match(text, /세금계산서 3건.*3건 중 0건 발급했어요.*2\. C테크.*취소함.*3\. C테크.*취소함/);
+    assert.notEqual(mark(card), mark(V.batchCard([{ ...rows[0]!, status: 'done' }, rows[1]!, rows[2]!], act) as FakeEl));
+  });
+
+  it('승인했던 묶음에서 한 줄을 취소한 뒤 새 승인을 기다리게 되면, 발급하고 있다고 말하지 않는다', async () => {
+    const runs = new ShellRuns(new FakeHost(), { counterparties: () => CPS, auth: () => '공동인증서' });
+    const drafts = [100_000, 200_000, 300_000].map((n) => runs.createDraft(CPS[0]!, n, 'separate'));
+    runs.makeBatch(drafts.map((d) => d.id));
+    const gone = runs.discardDraft(drafts[1]!.id);
+    const rows = [runs.get(drafts[0]!.id)!, { ...gone, batch: { ...gone.batch!, approved: true } }, runs.get(drafts[2]!.id)!];
+    const text = shownText(V.batchCard(rows, act) as FakeEl).join(' ');
+    assert.match(text, /한 번 승인하면 차례로 발급해요/);
+    assert.doesNotMatch(text, /차례로 발급하고 있어요/);
+  });
+
+  it('취소한 줄은 눌러도 열리지 않는다. 열 카드가 없기 때문이다. [취소]로 멈춘 줄도 합계에서 빠진다', async () => {
+    const runs = new ShellRuns(new FakeHost(), { counterparties: () => CPS, auth: () => '공동인증서' });
+    const drafts = [100_000, 200_000, 300_000].map((n) => runs.createDraft(CPS[0]!, n, 'separate'));
+    runs.makeBatch(drafts.map((d) => d.id));
+    await runs.stop(drafts[0]!.id);
+    const opened: string[] = [];
+    const card = V.batchCard([runs.get(drafts[0]!.id)!, runs.discardDraft(drafts[1]!.id), runs.get(drafts[2]!.id)!], { ...act, open: (id: string) => opened.push(id) }) as FakeEl;
+    const rows = (n: FakeNode): FakeEl[] => (n instanceof FakeEl ? [...(n.attrs['data-batch-row'] ? [n] : []), ...n.children.flatMap(rows)] : []);
+    assert.match(shownText(card).join(' '), /모두 330,000원\./);
+    for (const row of rows(card)) row.on.click?.({});
+    assert.deepEqual(opened, [drafts[0]!.id, drafts[2]!.id]);
   });
 });

@@ -236,6 +236,7 @@ export class RunController {
   private gateWake: ((w: GateWait) => boolean) | null = null;
   private humanWait: { reqId: string; step: StepOf<'human'>; wake: (w: HumanWait) => void } | null = null;
   private signWake: ((w: Exclude<SignTurnEnd, 'clicked'>) => void) | null = null;
+  private gone = false;
   private confirmClicked = false;
   private typedSecret: StepOf<'human'> | null = null;
   private loginConfirm: { at: string; secret: StepOf<'human'> } | null = null;
@@ -286,7 +287,7 @@ export class RunController {
       ...(i.verifyStep ? { verify: this.verifyStep } : {}),
       ...(i.pdf ? { save_pdf: this.savePdfStep } : {}),
     } as Handlers;
-    i.env.stopRequested ??= () => this.pending === 'abort';
+    i.env.stopRequested ??= () => this.pending === 'abort' || this.gone;
     const forcedStops = new Map([...(i.interp.forcedStops ?? []), ...CONTROL_STOPS]);
     this.interp = new Interpreter(i.ir, bound, i.env, { ...i.interp, forcedStops }, { beforeStep: this.beforeStep, event: i.stepEvent });
   }
@@ -361,6 +362,12 @@ export class RunController {
 
   dispose(): void {
     this.stopHandoffTimer();
+  }
+
+  /** 포털 창이 닫혔다. 더 뜰 화면이 없으니 서명을 기다리지 않고 확정 조회로 간다. */
+  pageGone(): void {
+    this.gone = true;
+    this.signWake?.('abort');
   }
 
   get signTurnOpen(): boolean {
@@ -778,6 +785,7 @@ export class RunController {
         return fail(pre.code);
       }
     }
+    if (this.pending === 'abort') return fail('run.stopped');
     this.tokensByGate.delete(g);
     const rej = this.i.tokens.consume(held.token, { gateStepId: g, actionHash: held.token.actionHash, stepId: s.id }, this.i.clock.now());
     if (rej) {
@@ -1030,6 +1038,7 @@ export class RunController {
 
   private async signTurnWait(s: StepOf<'submit'>, f: NonNullable<StepOf<'submit'>['signFlow']>, kind: 'push' | 'secret'): Promise<SignTurnEnd> {
     const env = this.i.env;
+    if (this.gone) return 'abort';
     let woke: Exclude<SignTurnEnd, 'clicked'> | null = null;
     let wakeUp: () => void = () => {};
     const woken = new Promise<void>((r) => (wakeUp = r));

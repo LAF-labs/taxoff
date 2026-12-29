@@ -123,12 +123,4 @@ describe('서류 데몬 배선', () => {
     fs.writeFileSync(f, 'not json');
     assert.equal(new FileDaemonStateStore(f).load(), null);
   });
-
-  it('셸: 제품만 데몬을 켜고(fixture는 끔), 절전 복귀에 다시 읽고, 닫을 때 멈춘다', () => {
-    const src = fs.readFileSync(path.resolve(import.meta.dirname, '../apps/desktop/src/shell-app.ts'), 'utf8');
-    assert.match(src, /if \(!fixture && opts\.daemon !== false\) \{\s*daemon = startDaemonHost\(/);
-    assert.match(src, /powerMonitor\.on\('resume', onResume\)/);
-    assert.match(src, /daemon\?\.stop\(\);\s*powerMonitor\.removeListener\('resume', onResume\);/);
-    assert.match(src, /new Notification\(\{ title: t\.title, body: t\.body \}\)/);
-  });
 });

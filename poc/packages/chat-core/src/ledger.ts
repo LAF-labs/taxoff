@@ -21,6 +21,12 @@ export function tally(rows: ReadonlyArray<Totaled>): string {
 
 export const newestFirst = <T extends { date: string }>(rows: readonly T[]): T[] => [...rows].sort((a, b) => b.date.localeCompare(a.date));
 
+/** 방금 발급한 줄(rows는 newestFirst). 오늘 것이 아니거나, 오늘 앱 밖에서 낸 것도 있어 어느 쪽이 나중인지 모르면 null */
+export function justIssued<T extends { date: string; outside?: true }>(rows: readonly T[], today: string): T | null {
+  const [last] = rows;
+  return last?.date === today && !rows.some((x) => x.date === today && x.outside) ? last : null;
+}
+
 export function monthOf(today: string, offset: number): string {
   const n = Number(today.slice(0, 4)) * 12 + Number(today.slice(5, 7)) - 1 + offset;
   return `${Math.floor(n / 12)}-${String((n % 12) + 1).padStart(2, '0')}`;

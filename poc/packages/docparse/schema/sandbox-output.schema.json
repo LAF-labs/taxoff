@@ -160,6 +160,7 @@
               "name": { "type": "string", "maxLength": 64 },
               "hidden": { "type": "boolean" },
               "rows": { "type": "array", "maxItems": 20000, "items": { "type": "array", "maxItems": 256, "items": { "$ref": "#/definitions/cell" } } },
+              "widths": { "type": "array", "maxItems": 20000, "items": { "$ref": "#/definitions/count" } },
               "hiddenRows": { "$ref": "#/definitions/count" }
             }
           }

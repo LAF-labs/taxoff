@@ -75,8 +75,4 @@ export class MemoryKeyStore implements KeyStore {
   set(name: string, value: Uint8Array): void {
     this.keys.set(name, Uint8Array.from(value));
   }
-
-  async getOrCreate(name: string, bytes: number): Promise<Uint8Array> {
-    return (await this.get(name, bytes)) ?? this.create(name, bytes);
-  }
 }

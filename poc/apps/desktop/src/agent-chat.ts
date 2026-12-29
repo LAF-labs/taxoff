@@ -1,14 +1,13 @@
-import { AMOUNT_MAX, PHONE_NUMBER_TEXT, choiceLabel, OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, finalOf, fixJosa, koDate, monthOf, newestFirst, periodLabel, periodMonths, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOfRow, tally, VAT_DATE_FIELDS, won, type CashField, type InfoField, type SummaryPeriod, type VatField } from '@sax/chat-core';
+import { AMOUNT_MAX, askWithoutPick, CHAT_AGENT_ASK_TEXT, PHONE_NUMBER_TEXT, type AskChip, counterpartyChips, OFFICIAL_CONTACTS, type ContactField, amendCurrent, cleanItem, fillWithJosa, finalOf, fixJosa, koDate, monthOf, newestFirst, justIssued, JUST_ISSUED, periodLabel, periodMonths, SLOT_FIELDS, SLOT_PATHS, sumOf, supplyOfRow, tally, VAT_DATE_FIELDS, won, type CashField, type InfoField, type SummaryPeriod, type VatField, amendable, settleDay } from '@sax/chat-core';
 import { calcAnywhere, calcParts, certDocOf, type CpInfoAbout, draftDate, issueDateRule, lineSupply, parseQuantity, saidNoSuchDate, TurnRecorder, INBOX_KINDS, type BackgroundJob, type BoardDone, type BoardLinks, type BoardRedo, type BoardRun, type BoardTabs, type CertCode, type ChatBoard, type InboxKind, type OpenSite, type SettingKey, type SettingValue } from '@sax/chat-core';
 import { vatNet } from '@sax/engine/report';
-import type { AgentReply, DomainCall, DraftExtra, DraftResultCard, FrameCardState, ReactionId, ReportResult, ReportWindow, RouteStep, ScreenFrame, ShownReply, ChatStartParams, StepParams, StepResult, ToolOutput, TurnEvent, Vat, VatDue } from '@sax/engine';
+import type { AgentReply, DomainCall, DraftExtra, DraftResultCard, FrameCardState, LeftOut, ReactionId, ReportResult, ReportWindow, RouteStep, ScreenFrame, ShownReply, ChatStartParams, StepParams, StepResult, ToolOutput, TurnEvent, Vat, VatDue } from '@sax/engine';
 import { chatDayOf } from '@sax/redaction';
 import { CHAT_ERROR_TEXT } from './chat-reply.ts';
 import { g24DocOf, type BizState, type G24Doc } from './shell-model.ts';
 import type { AgainDraft } from './board.ts';
-import { dayRange } from './report-pdf.ts';
-import { amendSaidMoney, amendStateText, type AmendSaid, type AmendSource, type WebBank } from '@sax/chat-core';
-export type { AmendSaid } from '@sax/chat-core';
+import { dayRange, withoutText } from './report-pdf.ts';
+import { amendSaidMoney, asksFix, heardFor, saysMany, saysWhy, amendStateText, type AmendSaid, type AmendSource, type WebBank } from '@sax/chat-core';
 
 export type BankStart = { bank: WebBank | null } & ({ state: 'fetching'; accountId: string } | { state: 'connect'; banks: WebBank[] } | { state: 'unsupported' });
 export type OpenScreen = Extract<DomainCall, { tool: 'open_screen' }>['screen'];
@@ -51,13 +50,12 @@ const TOKEN_RE = /\[[A-Z]+_\d+\]/;
 const SLOT_RE = new RegExp(`\\{(r[1-9]\\d{0,5})\\.(${SLOT_PATHS.map((x) => x.replace('.', '\\.')).join('|')})\\}`, 'g');
 const FRAME_MAX = 12;
 export const AGENT_STEP_MAX = 6;
-const CHIP_CP_MAX = 8;
 
 export const AGENT_SETUP_TEXT = '대화로 일을 맡기려면 내 사업장 정보가 먼저 있어야 해요. 설정 > 내 사업장에서 등록해 주세요.';
 export const AGENT_CASH_MISSING_TEXT = '계좌 거래내역을 더 가져오면 그 값을 알려 드릴게요.';
 export const AGENT_SLOT_MISSING_TEXT = '정확한 값은 아래 표에 있어요.';
 
-export const AGENT_UNAVAILABLE_TEXT = '답을 받지 못했어요. 잠시 뒤 [다시 시도]를 눌러 주세요.';
+export const AGENT_UNAVAILABLE_TEXT = '답을 받지 못했어요.';
 
 export const AGENT_ERROR_TEXT: Record<string, { text: string; retry: boolean; relogin?: true }> = {
   ...CHAT_ERROR_TEXT,
@@ -75,6 +73,8 @@ export interface DraftCard {
   vat: Vat | null;
   item: string | null;
   status: string;
+  /** 카드 묶음에서 화면에 적힌 줄 번호와 그 묶음의 줄 수. 열린 묶음이 둘이면 번호로 카드를 가릴 수 없어 쓰지 않는다 */
+  row?: { batch: string; no: number; of: number };
 }
 
 export interface DraftExtraValues {
@@ -87,6 +87,7 @@ export type DraftPatch = { amount?: number; vat?: Vat; item?: string } & DraftEx
 export interface AmendDraft {
   runId: string;
   counterpartyId: string;
+  pressed?: true;
 }
 
 export interface AgentDrafts {
@@ -94,13 +95,15 @@ export interface AgentDrafts {
   setupMissing(): boolean;
   create(counterpartyId: string, amount: number, vat: Vat | null, item: string | null, extra?: DraftExtraValues): { runId: string; card?: DraftResultCard } | { setup: true } | { busy: 'running' | 'unsure' };
   update(runId: string, patch: DraftPatch): DraftResultCard | void;
-  redraft(runId: string, patch: DraftPatch): { runId: string; card?: DraftResultCard };
+  redraft(runId: string, patch: DraftPatch): { runId: string; card?: DraftResultCard; replaced?: boolean };
   /** 발급 전 카드를 취소한다. 승인 카드가 떠 있어도 승인 전이면 멈춘다. */
   discard(runId: string): void | Promise<void>;
   /** 수정세금계산서 카드(ADR-058). 사유 없이 당초분 후보와 말에서 읽은 값만 넘긴다. open이면 새 카드가 아니라 이미 열린 같은 계산서 카드에 더했다. */
-  amend?(originals: AmendSource[], said: AmendSaid): { runId: string; open?: true } | { setup: true };
+  amend?(originals: AmendSource[], said: AmendSaid, named?: readonly string[]): { runId: string; open?: true } | { setup: true };
   /** 아직 [발급하기]를 누르지 않은 수정 카드들 */
   openAmends?(): AmendDraft[];
+  /** 아직 [발급하기]를 누르지 않은 증명서 카드들. doc는 CERT_DOCS의 code */
+  openCerts?(): Array<{ runId: string; doc: string }>;
   /** 그 카드에 새로 말한 값만 더한다 */
   /** 카드의 값이 말한 대로 바뀌었으면 true */
   amendSay?(runId: string, said: AmendSaid): boolean;
@@ -145,17 +148,18 @@ export type ReceivableRow = IssuedRow & { unconfirmed?: boolean };
 /** complete가 false면 조건에 맞는 발급 기록이 더 있었으나 오래된 쪽을 덜었다(없으면 다 읽은 것) */
 export type IssuedList = IssuedRow[] & { complete?: false };
 type BookLine = { amount: number | null; partial: boolean };
-/** 리포트의 그달 매출이나 매입 묶음(ADR-072): 합계와 갈래(세금계산서, 카드, 현금영수증 …) */
+/** 리포트의 그 기간 매출이나 매입 묶음(ADR-072): 합계와 갈래(세금계산서, 카드, 현금영수증 …) */
 export interface InvoiceBook {
   total: BookLine;
   /** optional: 사장님이 넣은 달만 있는 갈래(현금 매출, 급여). 비어 있으면 없음이다 */
   parts: Array<{ name: string; line: BookLine; optional?: true }>;
 }
-/** line.amount가 null이면 그달 홈택스 목록을 아직 못 받았다. partial이면 받은 것만의 값이다 */
-export interface InvoiceMonth {
+/** line.amount가 null이면 그 기간 홈택스 목록을 아직 못 받았다. partial이면 받은 것만의 값이다 */
+export interface InvoicePeriod {
   line: BookLine;
   rows: IssuedRow[];
   book?: InvoiceBook;
+  without?: LeftOut | null;
   /** 마지막으로 홈택스 자료를 받은 시각 */
   asOf?: string | null;
 }
@@ -189,8 +193,8 @@ export interface AgentChatPorts {
   issued(counterpartyId?: string): IssuedList | Promise<IssuedList>;
   receivables(): Promise<ReceivableRow[] | null>;
   payables(): Promise<ReceivableRow[] | null>;
-  /** 그달 세금계산서(홈택스 목록과 앱 발급을 합친 장부, 리포트와 같은 줄). 매출은 sale, 매입은 purchase */
-  invoices(kind: 'sale' | 'purchase', month: string): Promise<InvoiceMonth>;
+  /** month가 든 기간의 세금계산서(홈택스 목록과 앱 발급을 합친 장부, 리포트와 같은 줄). 매출은 sale, 매입은 purchase. ofPartner면 거래처 하나를 물은 것이라 세금계산서만 본다 */
+  invoices(kind: 'sale' | 'purchase', month: string, months: ReportWindow, ofPartner: boolean): Promise<InvoicePeriod>;
   cashFlow(month: string): Promise<CashFlowValues | null>;
   /** 다음에 낼 부가세 신고(리포트와 같은 장부) */
   vat(): Promise<VatDue>;
@@ -214,7 +218,7 @@ export interface AgentChatPorts {
   /** 그 거래처에 지난달 발급한 세금계산서 값(알림함 발급 제안과 같다). 없으면 none, 이번 달에 이미 발급했으면 this_month */
   again?(counterpartyId: string): Promise<AgainDraft | 'none' | 'this_month'>;
   /** 카드의 [다시 준비]와 같다: 멈춘 일을 같은 값으로 새 카드로 띄운다 */
-  retry?(runId: string): { runId: string } | 'not_redoable' | 'setup';
+  retry?(runId: string): Promise<{ runId: string; open: boolean } | 'not_redoable' | 'setup'>;
   /** 그 거래처의 아직 받지 못한 계산서에 받을 날을 적고 그 줄을 돌려준다. 계좌 연결 전이면 null */
   promise?(counterpartyId: string, on: string): Promise<ReceivableRow[] | null>;
   /** 입금 맞추기 카드의 받을 돈 한 건과 입금 줄. 계좌 연결 전이면 null, 그 거래처 받을 돈이 없으면 마지막으로 받은 것, 받은 적도 없으면 none */
@@ -289,7 +293,7 @@ type ChatCardShow =
   | { type: 'feedback'; note: string };
 type AgentShow = { type: 'card'; runId: string } | ChatCardShow | { type: 'g24'; doc: G24Doc } | ({ type: 'screen' } & ScreenGo) | ({ type: 'bank' } & Exclude<BankStart, { state: 'unsupported' }>) | { type: 'table'; table: ResultKind; title: string; rows: TableRow[]; sources?: TableSource[]; month?: string; asOf?: string | null };
 export type AgentTurnResult =
-  | { kind: 'agent'; text: string; show: AgentShow[]; ask: null | { kind: AgentAsk; chips: Array<{ label: string; text: string }> }; filtered: AgentReply['filtered']; setup?: true; unknown?: { name: string } }
+  | { kind: 'agent'; text: string; show: AgentShow[]; ask: null | { kind: AgentAsk; chips: AskChip[] }; filtered: AgentReply['filtered']; setup?: true; unknown?: { name: string } }
   | { kind: 'unavailable'; code: string; text: string; retry: boolean; relogin?: true; cause?: string }
   | { kind: 'reaction'; reaction: ReactionId };
 
@@ -302,28 +306,12 @@ interface Result {
   vat?: Record<VatField, string | number | null>;
   sources?: { list: TableSource[]; month: string; asOf: string | null };
   rowsUnknown?: true;
+  without?: LeftOut;
   compareTo?: number | null;
   trend?: string | null;
   contact?: Record<ContactField, string>;
   info?: Partial<Record<InfoField, string>>;
   inbox?: Record<InboxKind, number>;
-}
-const addLine = (a: BookLine, b: BookLine, optional = false): BookLine => ({
-  amount: optional ? (a.amount === null && b.amount === null ? null : (a.amount ?? 0) + (b.amount ?? 0)) : a.amount === null || b.amount === null ? null : a.amount + b.amount,
-  partial: a.partial || b.partial,
-});
-const joinBooks = (a: InvoiceBook, b: InvoiceBook): InvoiceBook => ({
-  total: addLine(a.total, b.total),
-  parts: a.parts.map((p) => ({ ...p, line: addLine(p.line, b.parts.find((q) => q.name === p.name)?.line ?? { amount: null, partial: false }, p.optional) })),
-});
-/** 여러 달을 한 묶음으로 더한다. 한 달이라도 모르는 갈래는 기간 전체도 모른다(사장님이 넣는 갈래는 빈 달이 없음이다) */
-function joinMonths(ms: InvoiceMonth[]): InvoiceMonth {
-  return ms.reduce((a, m) => ({
-    line: addLine(a.line, m.line),
-    rows: [...a.rows, ...m.rows],
-    ...(a.book && m.book ? { book: joinBooks(a.book, m.book) } : {}),
-    asOf: m.asOf ?? a.asOf ?? null,
-  }));
 }
 const TABLE_KINDS: ReadonlySet<ResultKind> = new Set(['sales', 'purchases', 'history', 'receivables', 'payables', 'info', 'documents', 'promised', 'card']);
 const CASH_KEY: Record<CashField, Exclude<keyof CashFlowValues, 'complete'>> = { in: 'in', out: 'out', net: 'net', balance: 'balance', next_in: 'nextIn', next_out: 'nextOut' };
@@ -337,8 +325,11 @@ interface Session {
   said?: string;
   g24: G24Doc[];
   screens: ScreenGo[];
+  replacing: Set<string>;
   chatCards: ChatCardShow[];
   banks: Array<Exclude<BankStart, { state: 'unsupported' }>>;
+  /** 이번 말로 다시 쓴 수정 카드. 대화 끝으로 옮겨 보인다 */
+  raised: Set<string>;
   issuedAt: Map<string, string>;
 }
 
@@ -402,8 +393,9 @@ const trendText = (today: string, call: { monthOffset: number; period: SummaryPe
   const than = !same ? label : n === 1 ? `${label} ${dayRange(same)}` : `${label} 같은 날`;
   const change = sale ? r.change.sales : r.change.purchase;
   if (!change) return `비교할 ${label} 자료가 없어요`;
-  if (!change.diff) return `${than}${fixJosa(than, '과')} 같아요`;
-  return `${than}보다 ${won(Math.abs(change.diff))} ${change.diff > 0 ? '많아요' : '적어요'}`;
+  const cardless = r.prev.cardless[sale ? 'sales' : 'purchase'] ? '카드 빼고 ' : '';
+  if (!change.diff) return `${cardless}${than}${fixJosa(than, '과')} 같아요`;
+  return `${cardless}${than}보다 ${won(Math.abs(change.diff))} ${change.diff > 0 ? '많아요' : '적어요'}`;
 };
 
 export const tableRow = (x: IssuedRow): TableRow => {
@@ -425,13 +417,14 @@ export class AgentChat {
     return this.ports.now?.() ?? Date.now();
   }
 
-  async turn(text: string): Promise<AgentTurnResult> {
+  async turn(text: string, counterpartyId: string | null = null): Promise<AgentTurnResult> {
     const profileId = this.ports.profileId();
     if (!profileId) return { kind: 'agent', text: AGENT_SETUP_TEXT, show: [], ask: null, filtered: null, setup: true };
     const s = this.open(profileId);
     s.said = text;
     s.g24 = [];
     s.screens = [];
+    s.replacing = new Set();
     s.chatCards = [];
     s.banks = [];
     const created: string[] = [];
@@ -470,7 +463,7 @@ export class AgentChat {
       }
     }
     rec.emit({ type: 'path', path: 'tools', tools: [] });
-    return end(await this.loop(s, text, profileId, created, rec, board));
+    return end(await this.loop(s, { text, ...(counterpartyId ? { counterpartyId } : {}) }, profileId, created, rec, board));
   }
 
   private async board(s: Session): Promise<ChatBoard | undefined> {
@@ -486,7 +479,7 @@ export class AgentChat {
     return { payroll: facts.payroll, running: facts.running, runningMore: facts.runningMore, background: facts.background, redo: facts.redo, inbox, links: facts.links, done: facts.done, doneMore: facts.doneMore, tabs: facts.tabs };
   }
 
-  private async loop(s: Session, text: string, profileId: string, created: string[], rec: TurnRecorder, board: ChatBoard | undefined): Promise<AgentTurnResult> {
+  private async loop(s: Session, said: { text: string; counterpartyId?: string }, profileId: string, created: string[], rec: TurnRecorder, board: ChatBoard | undefined): Promise<AgentTurnResult> {
     let phase: AgentPhase = 'thinking';
     let setup = false;
     try {
@@ -498,7 +491,7 @@ export class AgentChat {
         s.lastAt = this.now();
         return r;
       };
-      let r = await step({ start: { text, frame: this.frame(s), profileId, ...(board ? { board } : {}) } });
+      let r = await step({ start: { ...said, frame: this.frame(s), profileId, ...(board ? { board } : {}) } });
       while (r.kind === 'tools') {
         const outputs: Extract<StepParams, { continue: unknown }>['continue']['outputs'] = [];
         for (const { callId, ...call } of r.calls) {
@@ -516,7 +509,7 @@ export class AgentChat {
     } catch (e) {
       const err = e as { code?: unknown; message?: unknown } | null;
       const code = [err?.code, err?.message].find((c): c is string => typeof c === 'string' && Object.hasOwn(AGENT_ERROR_TEXT, c)) ?? 'chat.unavailable';
-      for (const runId of created) await this.ports.drafts.discard(runId);
+      for (const runId of created) if (!s.replacing.has(runId)) await this.ports.drafts.discard(runId);
       const raw = [err?.code, err?.message].find((c): c is string => typeof c === 'string') ?? 'unknown';
       return { kind: 'unavailable', code, ...AGENT_ERROR_TEXT[code]!, ...(code === 'chat.unavailable' ? { cause: raw.replace(/[^\w.:-]/g, '_').slice(0, 80) } : {}) };
     }
@@ -526,7 +519,7 @@ export class AgentChat {
     const t = this.now();
     const s = this.session;
     if (s && s.profileId === profileId && chatDayOf(s.lastAt) === chatDayOf(t)) return s;
-    this.session = { profileId, lastAt: t, results: new Map(), refOfRun: new Map(), runOfRef: new Map(), g24: [], screens: [], chatCards: [], banks: [], issuedAt: new Map() };
+    this.session = { profileId, lastAt: t, results: new Map(), refOfRun: new Map(), runOfRef: new Map(), g24: [], screens: [], replacing: new Set(), chatCards: [], banks: [], raised: new Set(), issuedAt: new Map() };
     return this.session;
   }
 
@@ -546,11 +539,12 @@ export class AgentChat {
 
   private openCards(book: AgentCounterparty[]): Array<DraftCard & { name: string }> {
     const names = new Map(book.map((c) => [c.id, c.name]));
-    return this.ports.drafts
+    const open = this.ports.drafts
       .list()
       .filter((d) => OPEN_CARD.has(d.status) && names.has(d.counterpartyId))
-      .slice(-FRAME_MAX)
-      .map((d) => ({ ...d, name: names.get(d.counterpartyId)! }));
+      .slice(-FRAME_MAX);
+    const oneBatch = new Set(open.flatMap((d) => d.row?.batch ?? [])).size === 1;
+    return open.map(({ row, ...d }) => ({ ...d, ...(oneBatch && row ? { row } : {}), name: names.get(d.counterpartyId)! }));
   }
 
   private openAmends(book: AgentCounterparty[]): AmendDraft[] {
@@ -560,7 +554,9 @@ export class AgentChat {
   private frame(s: Session): ScreenFrame {
     const book = this.ports.counterparties();
     const amends = this.openAmends(book).map((d) => ({ ref: this.cardRef(s, d.runId), counterpartyId: d.counterpartyId }));
-    return { ...(amends.length ? { amends } : {}), cards: this.openCards(book).map((d) => ({ ref: this.cardRef(s, d.runId), counterpartyId: d.counterpartyId, amount: d.amount !== null, won: d.amount, vat: d.vat, item: !!d.item, state: CARD_STATE[d.status]! })) };
+    const certs = (this.ports.drafts.openCerts?.() ?? []).slice(-FRAME_MAX).map((d) => ({ ref: this.cardRef(s, d.runId), doc: d.doc }));
+    const open = this.openCards(book);
+    return { ...(amends.length ? { amends } : {}), ...(certs.length ? { certs } : {}), cards: open.map((d) => ({ ref: this.cardRef(s, d.runId), counterpartyId: d.counterpartyId, amount: d.amount !== null, won: d.amount, ...(d.row ? { row: d.row.no } : {}), vat: d.vat, item: !!d.item, state: CARD_STATE[d.status]! })) };
   }
 
   private async checkedToday(cps: AgentCounterparty[]): Promise<AgentCounterparty[]> {
@@ -606,16 +602,18 @@ export class AgentChat {
         const sale = call.tool === 'sales_summary';
         const months = periodMonths(this.ports.today(), call.monthOffset, call.period);
         const month = months.at(-1)!;
-        const got = joinMonths(await Promise.all(months.map((m) => this.ports.invoices(sale ? 'sale' : 'purchase', m))));
-        const label = `${periodLabel(months, call.period)} ${sale ? '매출' : '매입'}`;
         const cp = cpOf(call.counterpartyId);
         if (cp === undefined) return out('unknown_counterparty');
+        const got = await this.ports.invoices(sale ? 'sale' : 'purchase', month, PERIOD_WINDOW[call.period], cp !== null);
+        const without = got.without ?? undefined;
+        const label = `${periodLabel(months, call.period)} ${sale ? '매출' : '매입'}${without ? `(${withoutText(without)})` : ''}`;
         if (cp) {
           if (got.line.amount === null) return out('not_received');
+          const cut = got.line.partial || !!without;
           const rows = newestFirst(got.rows.filter((x) => x.counterpartyId === cp.id || (x.counterpartyId === null && x.counterparty === cp.name)));
-          if (!rows.length) return out(got.line.partial ? 'partial' : 'empty');
-          const o = this.remember(s, { kind: sale ? 'sales' : 'purchases', title: `${cp.name} ${label} ${tally(rows)}`, rows });
-          return got.line.partial ? { ...o, status: 'partial' } : o;
+          if (!rows.length) return out(cut ? 'partial' : 'empty');
+          const o = this.remember(s, { kind: sale ? 'sales' : 'purchases', title: `${cp.name} ${label} ${tally(rows)}`, rows, without });
+          return cut ? { ...o, status: 'partial' } : o;
         }
         const book = got.book;
         // 장부가 있으면 세금계산서 목록을 못 받았어도 카드, 현금영수증 매출로 답한다. 장부 전체를 모를 때만 not_received다
@@ -626,14 +624,14 @@ export class AgentChat {
           const o = this.remember(s, { kind: sale ? 'sales' : 'purchases', title: `${label} ${tally(rows)}`, rows });
           return got.line.partial && o.status === 'ok' ? { ...o, status: 'partial' } : o;
         }
-        if (!rows.length && !total) return out('empty');
+        if (!rows.length && !total) return out(without ? 'partial' : 'empty');
         // 0인 갈래는 빼고, 아직 못 받은 갈래는 "확인 못 함" 줄로 남긴다(사장님이 넣는 현금 매출, 급여는 비면 뺀다)
         const list = book.parts.flatMap(({ name, line, optional }) =>
           line.amount === 0 || (line.amount === null && optional) ? [] : [{ name: name === '세금계산서' && line.amount !== null ? `세금계산서 ${rows.length}건` : name, amount: line.amount }]);
-        const trend = call.compareTo === null && this.ports.report ? trendText(this.ports.today(), call, sale, await this.ports.report(month, PERIOD_WINDOW[call.period])) : null;
+        const trend = without ? `비교할 ${without.name} 자료가 없어요` : call.compareTo === null && this.ports.report ? trendText(this.ports.today(), call, sale, await this.ports.report(month, PERIOD_WINDOW[call.period])) : null;
         const ref = this.ref('r');
-        s.results.set(ref, { kind: sale ? 'sales' : 'purchases', title: `${label} ${won(total)}${book.total.partial ? '(확인된 것만)' : ''}`, rows, book, sources: { list, month, asOf: got.asOf ?? null }, ...(got.line.amount === null ? { rowsUnknown: true as const } : {}), compareTo: call.compareTo, trend });
-        return { ref, status: book.total.partial || got.line.partial ? 'partial' : 'ok', fields: [...SLOT_FIELDS], needs: null };
+        s.results.set(ref, { kind: sale ? 'sales' : 'purchases', title: `${label} ${won(total)}${book.total.partial ? '(확인된 것만)' : ''}`, rows, without, book, sources: { list, month, asOf: got.asOf ?? null }, ...(got.line.amount === null ? { rowsUnknown: true as const } : {}), compareTo: without ? null : call.compareTo, trend });
+        return { ref, status: book.total.partial || got.line.partial || without ? 'partial' : 'ok', fields: [...SLOT_FIELDS], needs: null };
       }
       case 'official_contact': {
         const ref = this.ref('r');
@@ -739,16 +737,19 @@ export class AgentChat {
         if (open) return out('card_open', this.cardRef(s, open.runId));
         const last = await this.ports.again(cp.id);
         if (last === 'none' || last === 'this_month') return out(last === 'none' ? 'no_last_month' : 'issued_this_month');
-        const r = this.ports.drafts.create(cp.id, last.amount, last.vat, last.item);
+        const { date } = this.extra(s, { tool: 'invoice_draft', counterpartyId: cp.id, amount: null, vat: null, item: null, sameMonthOk: false, ...(call.date ? { date: call.date } : {}) });
+        if (date === 'none' || date === 'future' || date === 'closed') return out(date === 'none' ? 'date_invalid' : date === 'future' ? 'date_future' : 'date_closed');
+        if (date === 'bad') return out('needs_input', null, ['date']);
+        const r = this.ports.drafts.create(cp.id, last.amount, last.vat, last.item, date && date !== this.ports.today() ? { writeDate: date } : {});
         if ('setup' in r) return out('setup_missing');
         if ('busy' in r) return out(r.busy === 'running' ? 'already_running' : 'already_unsure');
         created.push(r.runId);
         return { ...out('card_shown', this.cardRef(s, r.runId)), card: r.card };
       }
       case 'task_retry': {
-        const r = this.ports.retry?.(call.id) ?? 'not_redoable';
+        const r = (await this.ports.retry?.(call.id)) ?? 'not_redoable';
         if (r === 'setup' || r === 'not_redoable') return out(r === 'setup' ? 'setup_missing' : 'not_redoable');
-        created.push(r.runId);
+        if (!r.open) created.push(r.runId);
         return out('task_retried', this.cardRef(s, r.runId));
       }
       case 'invoice_amend':
@@ -931,7 +932,7 @@ export class AgentChat {
         const card = runId === undefined ? undefined : this.ports.drafts.list().find((d) => d.runId === runId);
         const ref = call.draft;
         if (call.tool === 'draft_discard') {
-          const open = card ?? this.ports.drafts.openAmends?.().find((d) => d.runId === runId);
+          const open = [card, ...(this.ports.drafts.openAmends?.() ?? []), ...(this.ports.drafts.openCerts?.() ?? [])].find((d) => d && d.runId === runId);
           if (!open) return out('no_such_draft');
           try {
             await this.ports.drafts.discard(open.runId);
@@ -971,7 +972,10 @@ export class AgentChat {
         if (card.status !== 'draft') {
           if (this.ports.drafts.setupMissing()) return out('setup_missing', ref);
           const r = this.ports.drafts.redraft(card.runId, patch);
-          created.push(r.runId);
+          if (r.replaced) {
+            created.push(r.runId);
+            s.replacing.add(r.runId);
+          }
           return { ...out('card_shown', this.cardRef(s, r.runId)), card: r.card };
         }
         try {
@@ -996,24 +1000,35 @@ export class AgentChat {
     if (!this.ports.drafts.amend) return out('not_amendable');
     if (this.ports.drafts.amendReady?.() === false) return out('amend_not_ready');
     if (this.ports.drafts.setupMissing()) return out('setup_missing');
-    if (call.card) {
+    const anew = !call.amount && !call.item && !call.date && asksFix(s.said ?? '');
+    if (call.card && !anew) {
       const runId = s.runOfRef.get(call.card);
-      if (!runId || !this.ports.drafts.openAmends?.().some((d) => d.runId === runId)) return out('no_such_draft');
-      return out(this.ports.drafts.amendSay!(runId, this.amendSaid(s, call)) ? 'card_updated' : 'amend_card_shown', call.card);
+      if (runId) s.raised.add(runId);
+      const open = this.ports.drafts.openAmends?.().find((d) => d.runId === runId);
+      if (!open) return out('no_such_draft');
+      if (!open.pressed) return out(this.ports.drafts.amendSay!(open.runId, this.amendSaid(s, call, [], null)) ? 'card_updated' : 'amend_card_shown', call.card);
     }
     const res = call.invoice ? s.results.get(call.invoice) : undefined;
     if (!res && !cp && !call.issued) return out('needs_input', null, ['counterparty']);
     if (res && res.kind !== 'history' && res.kind !== 'sales' && res.kind !== 'receivables') return out('not_amendable');
     const history = await this.ports.issued(cp?.id);
     const pool = res ? res.rows : newestFirst(history);
-    const rows = cp ? pool.filter((x) => x.counterpartyId === cp.id || (x.counterpartyId === null && x.counterparty === cp.name)) : res ? pool : pool.filter((x) => [x.date, x.issueDate].some((d) => d?.endsWith(call.issued!)));
-    if (!res && !cp && rows.length !== 1) return out('needs_input', null, ['counterparty']);
+    const ofCp = (xs: readonly IssuedRow[]) => (cp ? xs.filter((x) => x.counterpartyId === cp.id || (x.counterpartyId === null && x.counterparty === cp.name)) : xs);
+    const just = call.issued === JUST_ISSUED ? justIssued(ofCp(newestFirst(history)), this.ports.today()) : null;
+    const day = call.issued && call.issued !== JUST_ISSUED ? call.issued : null;
+    const onIt = (xs: readonly IssuedRow[]) => (day ? xs.filter((x) => [x.date, x.issueDate].some((d) => d?.endsWith(day))) : xs);
+    const rows = cp ? ofCp(pool) : just ? [just] : onIt(pool);
+    if (!cp && new Set(rows.map((x) => x.counterpartyId ?? x.counterparty)).size > 1) return out('needs_input', null, ['counterparty']);
+    if (day && !onIt(rows).length) return out('empty');
     if (!rows.length) return out('empty');
     const issued = new Map(history.filter((x) => x.approvalNo).map((x) => [x.approvalNo!, x]));
-    const sources = rows.flatMap((r): AmendSource[] => {
+    const who = cp ?? (new Set(rows.map((x) => x.counterpartyId)).size === 1 ? book.find((c) => c.id === rows[0]!.counterpartyId) : undefined);
+    const rest = who ? newestFirst(who === cp ? history : await this.ports.issued(who.id)).filter((x) => x.counterpartyId === who.id && x.approvalNo && !rows.some((r) => r.approvalNo === x.approvalNo)) : [];
+    const all = cp && [...rows, ...rest].some((x) => x.amendOf) ? await this.ports.issued() : history;
+    const sources = [...rows, ...rest].flatMap((r): AmendSource[] => {
       const x = r.approvalNo ? (issued.get(r.approvalNo) ?? r) : null;
       const c = x?.counterpartyId ? book.find((b) => b.id === x.counterpartyId) : undefined;
-      if (!x || !c || x.amendOf || typeof x.supply !== 'number' || typeof x.tax !== 'number' || x.supply <= 0) return [];
+      if (!x || !c || typeof x.supply !== 'number' || typeof x.tax !== 'number' || !amendable(x, all)) return [];
       const a = x.amend ?? null;
       return [{
         approvalNo: x.approvalNo!, issueDate: x.issueDate ?? x.date, issuedOn: x.date, counterpartyId: c.id, counterpartName: c.name, counterpartBizNo: c.bizNo ?? '',
@@ -1025,9 +1040,11 @@ export class AgentChat {
     const open = sources.filter((x) => !x.cancelled && !x.replaced);
     if (!open.length) return out('not_amendable');
     if (open.length === 1 && amendCurrent(open[0]!).total <= 0) return out('nothing_left');
-    const r = this.ports.drafts.amend(open, this.amendSaid(s, call));
+    const named = just ? [just.approvalNo!] : res || !cp ? rows.map((x) => x.approvalNo ?? '') : [];
+    const r = this.ports.drafts.amend(sources, settleDay(rows, this.amendSaid(s, call, open, just?.approvalNo ?? null)), named);
     if ('setup' in r) return out('setup_missing');
-    if (!r.open) created.push(r.runId);
+    if (r.open) s.raised.add(r.runId);
+    else created.push(r.runId);
     return out('amend_card_shown', this.cardRef(s, r.runId));
   }
 
@@ -1037,16 +1054,20 @@ export class AgentChat {
     return (await this.ports.issued(cpId)).filter((x) => x.date.startsWith(month)).map((x) => `${x.approvalNo ?? ''} ${x.date} ${x.total}`).sort().join();
   }
 
-  private amendSaid(s: Session, call: Extract<DomainCall, { tool: 'invoice_amend' }>): AmendSaid {
+  private amendSaid(s: Session, call: Extract<DomainCall, { tool: 'invoice_amend' }>, open: readonly AmendSource[], just: string | null): AmendSaid {
     const today = this.ports.today();
     const said: AmendSaid = {};
     const d = call.date ? draftDate(today, call.date.monthOffset, call.date.day) : null;
-    if (d && d !== 'bad') said.issueDate = d;
+    if (d && d !== 'bad') Object.assign(said, { issueDate: d }, call.date!.to ? { dateTo: true } : {});
     const a = this.amount(s, call.amount);
-    if (a) Object.assign(said, amendSaidMoney(a.value, call.heard, this.ports.drafts.vatDefault?.() ?? 'separate'));
+    if (a) Object.assign(said, amendSaidMoney(a.value, heardFor(call.heard, open, call.issued, just), this.ports.drafts.vatDefault?.() ?? 'separate'));
     const item = call.item === null ? null : cleanItem(call.item);
     if (item) said.item = item;
-    if (call.issued) said.issued = call.issued;
+    if (call.issued && call.issued !== JUST_ISSUED) said.issued = call.issued;
+    const many = saysMany(s.said ?? '');
+    if (many !== undefined) said.many = many;
+    const what = saysWhy(s.said ?? '');
+    if (what) said.what = what;
     return said;
   }
 
@@ -1074,6 +1095,8 @@ export class AgentChat {
     const m = new RegExp(`^${SLOT_RE.source}$`).exec(a.slot);
     const field = m?.[2]!.split('.')[1];
     if (!m || (field !== 'supply' && field !== 'total')) return null;
+    const ofOneRow = /^(?:first|last)\./.test(m[2]!);
+    if (!ofOneRow && s.results.get(m[1]!)?.without) return null;
     const v = this.slotValue(s, m[1]!, m[2]!);
     return typeof v === 'number' && wholeWon(v) ? { value: v, vat: field === 'total' ? 'included' : 'separate' } : null;
   }
@@ -1105,10 +1128,11 @@ export class AgentChat {
     const today = this.ports.today();
     let missing = false;
     let cashMissing = false;
+    const saidWithout = new Set<string>();
     const filled = fillWithJosa(reply.text, new RegExp(`${TOKEN_RE.source}|${calcAnywhere().source}|${SLOT_RE.source}`, 'g'), (m) => {
       if (m[1] !== undefined) {
         const calc = calcParts(m[1]);
-        const vs = calc?.parts.map((x) => this.slotValue(s, x.ref, x.path)) ?? [null];
+        const vs = calc?.parts.map((x) => (s.results.get(x.ref)?.without ? null : this.slotValue(s, x.ref, x.path))) ?? [null];
         if (!calc || vs.some((v) => typeof v !== 'number')) {
           missing = true;
           return '';
@@ -1124,7 +1148,12 @@ export class AgentChat {
         return '';
       }
       const date = m[3]!.endsWith('.date') || (m[3]!.startsWith('vat.') && VAT_DATE_FIELDS.includes(m[3]!.slice(4) as VatField));
-      return m[3] === 'count' || m[3]!.startsWith('inbox.') ? String(v) : typeof v === 'number' ? won(v) : date ? koDate(v, today) : v;
+      const text = m[3] === 'count' || m[3]!.startsWith('inbox.') ? String(v) : typeof v === 'number' ? won(v) : date ? koDate(v, today) : v;
+      const without = s.results.get(m[2])?.without;
+      const cut = m[3] === 'book.total' || (m[3] !== 'book.compare' && !!without?.months.length);
+      if (!without || !cut || saidWithout.has(m[2])) return text;
+      saidWithout.add(m[2]);
+      return `${withoutText(without)} ${text}`;
     });
     return missing ? AGENT_SLOT_MISSING_TEXT : cashMissing ? AGENT_CASH_MISSING_TEXT : filled;
   }
@@ -1146,30 +1175,34 @@ export class AgentChat {
         show.push({ type: 'card', runId });
       }
     }
-    for (const runId of created) if (!cards.has(runId)) show.push({ type: 'card', runId });
+    for (const runId of new Set([...created, ...s.raised])) if (!cards.has(runId)) show.push({ type: 'card', runId });
+    s.raised.clear();
     show.push(...s.chatCards.splice(0), ...s.g24.splice(0).map((doc) => ({ type: 'g24' as const, doc })), ...s.screens.splice(0).map((g) => ({ type: 'screen' as const, ...g })), ...s.banks.splice(0).map((b) => ({ type: 'bank' as const, ...b })));
     const name = reply.unknownName?.trim();
     const unknown = name && !this.ports.counterparties().some((c) => c.name === name) ? { name } : null;
     const askName = unknown && reply.ask === 'counterparty' && !show.length ? unknown.name : null;
+    const chips = reply.ask ? this.chips(reply.ask, reply.choices) : [];
+    const said = askName ? `${askName}${finalOf(askName) ? fixJosa(askName, '은 거래처 목록에 없어요.') : '은(는) 거래처 목록에 없어요.'} 사업자번호를 넣으면 바로 만들게요.` : bare.length && !show.length && reply.text === PHONE_NUMBER_TEXT ? bare.join(' ') : slotted ? this.fill(s, reply) : reply.text;
     return {
       kind: 'agent',
-      text: askName ? `${askName}${finalOf(askName) ? fixJosa(askName, '은 거래처 목록에 없어요.') : '은(는) 거래처 목록에 없어요.'} 사업자번호를 넣으면 바로 만들게요.` : bare.length && !show.length && reply.text === PHONE_NUMBER_TEXT ? bare.join(' ') : slotted ? this.fill(s, reply) : reply.text,
+      text: reply.ask && !chips.length ? askWithoutPick(said, reply.ask, CHAT_AGENT_ASK_TEXT) : said,
       show,
-      ask: reply.ask && !(reply.ask === 'vat' && created.length > 0) ? { kind: reply.ask, chips: this.chips(reply.ask, reply.choices) } : null,
+      ask: reply.ask && !(reply.ask === 'vat' && created.length > 0) ? { kind: reply.ask, chips } : null,
       filtered: reply.filtered,
       ...(unknown ? { unknown } : {}),
     };
   }
 
-  private chips(ask: AgentAsk, choices?: readonly string[]): Array<{ label: string; text: string }> {
+  private chips(ask: AgentAsk, choices?: readonly string[]): AskChip[] {
     const book = this.ports.counterparties();
-    if (ask === 'counterparty' && choices) return book.filter((c) => choices.includes(c.id)).map(choiceLabel).map((label) => ({ label, text: label }));
-    if (ask === 'counterparty') return book.slice(0, CHIP_CP_MAX).map((c) => ({ label: c.name, text: c.name }));
+    if (ask === 'counterparty') return counterpartyChips(book, choices);
     if (ask === 'vat') return [{ label: '별도', text: '부가세 별도로' }, { label: '포함', text: '부가세 포함으로' }];
     if (ask === 'which_card') {
-      return this.openCards(book).map((d, i) => {
+      const cards = this.openCards(book);
+      let next = cards.find((d) => d.row)?.row!.of ?? 0;
+      return cards.map((d) => {
         const label = `${d.name}${d.amount !== null ? ` ${won(d.amount)}` : ''}`;
-        return { label, text: `${i + 1}번째 카드(${label})` };
+        return { label, text: `${d.row?.no ?? ++next}번째 카드(${label})` };
       });
     }
     return [];

@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, randomUUID, sign, type KeyObject } from 'node:crypto';
-import fs from 'node:fs';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -72,7 +71,6 @@ const SAMPLES = buildSamples();
 const K = sampleKeys();
 const sample = (p: string): Buffer => SAMPLES.get(p)!;
 const sampleDoc = <T>(p: string): T => JSON.parse(sample(p).toString('utf8')) as T;
-const FIXTURE_DIR = path.resolve(import.meta.dirname, 'fixtures/registry');
 
 function makeRelease(): { key: Key; pub: string } {
   const privateKey = createPrivateKey({ key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), Buffer.alloc(32, SAMPLE_SEEDS.release['release-1'])]), format: 'der', type: 'pkcs8' });
@@ -183,11 +181,6 @@ describe('M4-7 레지스트리: 엔진 샘플 묶음과 상호 검증(SIGNING.md
   let e: Env;
   beforeEach(async () => (e = await start()));
   afterEach(() => e.server.close());
-
-  it('저장소의 샘플 파일이 생성기 결과와 같을 때 그 파일로 시험한다', () => {
-    if (!fs.existsSync(FIXTURE_DIR)) return;
-    for (const [p, b] of SAMPLES) assert.ok(fs.readFileSync(path.join(FIXTURE_DIR, p)).equals(b), p);
-  });
 
   it('svc-shared jcs = 엔진 canonicalJson(소수·유니코드 포함, RFC 8785)', () => {
     for (const p of ['policy/current.json', 'registry/status.json', 'registry/revoked_keys.json', 'registry/stable/index.json']) {

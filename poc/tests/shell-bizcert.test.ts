@@ -155,18 +155,6 @@ describe('bizFieldsOf·bizCertFormat', () => {
 });
 
 describe('셸 배선(소스 검사)', () => {
-  const src = fs.readFileSync(path.join(import.meta.dirname, '../apps/desktop/src/shell-app.ts'), 'utf8');
-  it('제품 온보딩 O-02는 고른 파일 → PDF 글자 층, 없으면 OS 글자 읽기, 없으면 샌드박스 tesseract(PDF ocrPages 1, 그림 document) → 엔진 bizcert.parse, fixture는 목업 그대로', () => {
-    assert.match(src, /recognizeBizCert: \(\) => readBizCert\(bizCertPorts\)/);
-    assert.match(src, /const bizCertPorts: BizCertReadPorts = \{/);
-    assert.match(src, /pickFileBytes\(\[\{ name: '사업자등록증\(PDF\/사진\)', extensions: \['pdf', 'png', 'jpg', 'jpeg'\] \}\], win\)/);
-    assert.match(src, /pdfText: async \(b, o\) => \(o\.forceOcr \? \(await pdfOcr\(b, \{\}\)\)\.text/);
-    assert.match(src, /const os = o\.password \? null : await osText\(b, 'pdf'\);\s*return os === null \? sandboxPdfOcr\(b, o\)/);
-    assert.match(src, /\(await osText\(b, 'image'\)\) \?\? \(await ocrImageInSandbox\(b, \{ mode: 'document' \}\)\)\.text/);
-    assert.match(src, /parse: \(text\) => host\.rpc\('bizcert\.parse', \{ text \}\)/);
-    assert.doesNotMatch(src, /recognizeBizCert: \(\) => onbMock\.recognizeBizCert\(\)/);
-    assert.match(src, /const onbExternal: OnboardingExternal = fixture\s*\? dev!\.onboarding\(\)/);
-  });
   it('bizcert-read는 Electron·파일 시스템·x509·docparse 파서를 직접 쓰지 않는다', () => {
     const s = fs.readFileSync(path.join(import.meta.dirname, '../apps/desktop/src/bizcert-read.ts'), 'utf8');
     assert.doesNotMatch(s, /from 'electron'|from 'node:fs|@sax\/docparse|@sax\/engine/);

@@ -91,10 +91,10 @@ export function createDevices(ctx) {
       try {
         s.list = (await ctx.call('devices.unlink', { deviceId: d.deviceId })).devices;
         s.confirm = null;
-        s.msg = { text: `${d.name || kindName(d)} 연결을 끊었어요.`, bad: false };
+        ctx.toast(`${d.name || kindName(d)} 연결을 끊었어요`, 'done');
       } catch (e) {
         s.confirm = null;
-        s.msg = { text: devicesErrText(code(e)), bad: true };
+        s.msg = devicesErrText(code(e));
       }
     });
 
@@ -104,10 +104,10 @@ export function createDevices(ctx) {
       try {
         s.list = (await ctx.call('devices.px', { deviceId: d.deviceId, on })).devices;
         s.pxConfirm = null;
-        s.msg = { text: on ? `${name}에서 발급을 승인할 수 있어요.` : `${name}의 발급 승인을 껐어요.`, bad: false };
+        ctx.toast(on ? `${name}에서 발급을 승인할 수 있어요` : `${name}의 발급 승인을 껐어요`, 'done');
       } catch (e) {
         s.pxConfirm = null;
-        s.msg = { text: devicesErrText(code(e)), bad: true };
+        s.msg = devicesErrText(code(e));
       }
     });
 
@@ -119,7 +119,7 @@ export function createDevices(ctx) {
         s.confirm = null;
       } catch (e) {
         s.confirm = null;
-        s.msg = { text: devicesErrText(code(e)), bad: true };
+        s.msg = devicesErrText(code(e));
       }
     });
 
@@ -198,7 +198,7 @@ export function createDevices(ctx) {
   function view() {
     if (!ctx.signedIn()) return [];
     if (Object.hasOwn(RELOGIN, s.err ?? '')) return [goneCard(RELOGIN[s.err])];
-    const msg = s.msg ? h('p', { class: s.msg.bad ? 'sx-note is-attention' : 'sx-body-sm', role: s.msg.bad ? 'alert' : 'status', 'data-device-msg': '' }, s.msg.text) : null;
+    const msg = s.msg ? h('p', { class: 'sx-note is-attention', role: 'alert', 'data-device-msg': '' }, s.msg) : null;
     if (!s.list)
       return [
         h(
@@ -226,7 +226,7 @@ export function createDevices(ctx) {
       id: 'dev-m',
       title: '로그아웃할까요?',
       subtitle: h('p', { class: 'sx-body-sm', id: 'dev-m-body' }, '다시 쓰려면 문자로 확인해요.'),
-      acts: actions(btn(s.busy ? '로그아웃하는 중…' : '로그아웃', go, 'sx-btn-primary sx-btn-lg', { disabled: s.busy, 'data-act': 'account-signout-go' }), btn('취소', close, 'sx-btn-lg', { 'data-act': 'device-confirm-back' })),
+      acts: actions(btn(s.busy ? '로그아웃하는 중…' : '로그아웃', go, 'sx-btn-primary', { disabled: s.busy, 'data-act': 'account-signout-go' }), btn('취소', close, 'sx-btn-quiet', { 'data-act': 'device-confirm-back' })),
       onClose: close,
       attrs: { class: 'dev-modal', 'data-device-confirm': 'signout' },
       blur: true,
@@ -252,8 +252,8 @@ export function createDevices(ctx) {
       title: T[0],
       subtitle: h('p', { class: 'sx-body-sm', id: 'dev-m-body' }, T[1], h('br'), T[2]),
       acts: actions(
-        btn(s.busy ? (px ? '끄는 중…' : '끊는 중…') : T[3], go, 'sx-btn-primary sx-btn-lg', { disabled: s.busy, 'data-act': T[4] }),
-        btn('취소', close, 'sx-btn-lg', { 'data-act': px ? 'px-confirm-back' : 'device-confirm-back' }),
+        btn(s.busy ? (px ? '끄는 중…' : '끊는 중…') : T[3], go, 'sx-btn-primary', { disabled: s.busy, 'data-act': T[4] }),
+        btn('취소', close, 'sx-btn-quiet', { 'data-act': px ? 'px-confirm-back' : 'device-confirm-back' }),
       ),
       onClose: close,
       attrs: { class: 'dev-modal', 'data-device-confirm': kind, 'data-px-confirm': px },

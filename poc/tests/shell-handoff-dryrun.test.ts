@@ -12,7 +12,7 @@ import { Egress } from '@sax/net';
 import { FileEventLog } from '@sax/platform';
 import { HANDOFF_END_NEXT, HANDOFF_LOGIN, NOTE, ShellRuns, SIGN_BY_AUTH, STOP_AFTER_SIGN_NOTE } from '../apps/desktop/src/shell-runs.ts';
 import type { Counterparty, RunView } from '../apps/desktop/src/shell-model.ts';
-import { startHarness } from './harness.ts';
+import { startHarness, untilIdle } from './harness.ts';
 import { h01FixtureLookupDefs } from './h01-fixture-package.ts';
 import { loadPublishedDryRun, startLoginFixture, type StepPatch } from './h01-published-dryrun.ts';
 
@@ -106,7 +106,7 @@ async function rig(o: { loggedIn: boolean; deps?: Record<string, unknown>; verif
           /* 끝남 */
         }
       }
-      await sleep(300);
+      await untilIdle(host.runs);
       await rb.browser.close().catch(() => {});
       db.close();
       await h.close();
@@ -124,7 +124,7 @@ function approve(x: Rig, runId: string): void {
   assert.deepEqual(x.host.runs.answer({ v: 2, runId: q.runId, gateStepId: q.gateStepId, reqId: q.reqId, approvalNonce: q.approvalNonce, actionHash: q.actionHash, exp: Date.now() + 120_000, presence: 'click', mac: 'not-verified-in-phase1' }), { ok: true });
 }
 
-describe('사람 차례 → 셸 카드(게시본 건조 실행, 실제 엔진)', () => {
+describe('사람 차례 → 셸 카드(게시본 건조 실행, 실제 엔진)', { concurrency: 2 }, () => {
   it('로그인 대기 → [이어서] → 승인 → 서명 차례 → 엔진이 스스로 넘어가 발급 완료. 사람 차례 동안 카드는 끝나지 않는다', { timeout: 120_000 }, async () => {
     const x = await rig({ loggedIn: false });
     try {
@@ -231,7 +231,7 @@ describe('사람 차례 → 셸 카드(게시본 건조 실행, 실제 엔진)',
       x.seen.length = 0;
       await x.shell.stop(d.id);
       assert.ok(await until(() => r().status === 'done' && !r().settling, 60_000), `발급 완료가 오지 않음: ${r().status} ${r().stoppedNote ?? ''}`);
-      assert.deepEqual([x.seen[0]?.status, r().result?.approvalNo, x.fx.inner.posts()], ['issuing', approvalNo, 0]);
+      assert.deepEqual([x.seen.find((s) => s.status !== 'turn')?.status, r().result?.approvalNo, x.fx.inner.posts()], ['issuing', approvalNo, 0]);
     } finally {
       await x.close();
     }

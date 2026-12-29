@@ -81,6 +81,15 @@ describe('월 리포트 홈택스 자동 받기: hometax.report.sync 건조 실�
     }
   });
 
+  it('받는 중에 멈추면 읽던 구간까지만 읽고, 다음 일이 쓰는 홈택스 화면을 더 건드리지 않는다', async () => {
+    const plan = ['2026-10', '2026-11', '2026-12'].map((m) => ({ kind: 'sale_invoice', from: `${m}-01`, to: `${m}-28` }));
+    const stop = new AbortController();
+    let reads = 0;
+    const { report_sync } = reportHandlers({ read: async () => (reads++, stop.abort(), { ok: true, rows: [] }) }, { put: () => {} }, 'r1', undefined, stop.signal);
+    const out = await report_sync!({ id: 's10', type: 'report_sync', plan: '$inputs.plan' } as never, { scope: { inputs: { plan } }, stopRequested: () => false } as never);
+    assert.deepEqual([out, reads], [{ t: 'fail', code: 'run.aborted' }, 1]);
+  });
+
   it('처음 설정의 사업자번호 찾기: 같은 패키지로 로그인한 뒤 발급 화면의 공급자 칸을 읽어 found로 주고, 장부에는 넣지 않는다', async () => {
     const report = { data: {}, plan: [], items: [] as never[] };
     const o = await realDryRun({ loggedIn: true, report, find: { certName: '가나다컴퍼니()0001234567891' }, maxMs: 90_000 });

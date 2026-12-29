@@ -6,7 +6,7 @@ import { buildAttestRequest, buildGateRequest, gateSelfCheck, type GateRequest }
 import { ACTION_TEXT, ATTEST_ACTION_TEXT, ATTEST_STOP_TEXT, cardTargets, kstToday, summarize, type SummaryLine } from '../dist/approval-gate.js';
 import { lastWebPrefs, webPrefsProblems } from '../dist/harden.js';
 import { SHELL_METHODS } from '../dist/ipc.js';
-import { barBounds, browserPanelWidth, SHELL } from '../dist/shell-layout.js';
+import { barBounds, SHELL } from '../dist/shell-layout.js';
 import { registerShellSchemes, startShell, type Shell } from '../dist/shell-app.js';
 import { ATTEST_NOTE } from '../dist/shell-runs.js';
 import { FIXTURE_DEV } from '../dist/fixture-dev.js';
@@ -161,8 +161,13 @@ async function flow(): Promise<void> {
   await shot('01-home');
   check('대기 화면: 많이 쓴 요청 칩 2개(누르면 바로 보냄)', (await js<number>(`document.querySelectorAll('#quick [data-prompt]').length`)) === 2);
 
-  const inbox = await js<{ open: boolean; pressed: string | null; tab: string; approve: boolean }>(`(() => { const b = document.querySelector('#panel > [data-board-panel]'); return { open: !!b, pressed: document.querySelector('[data-act=inbox-toggle]')?.getAttribute('aria-pressed') ?? null, tab: b?.querySelector('.bp-tab')?.textContent ?? '', approve: !!b && [...b.querySelectorAll('button')].some((x) => /승인|발급하기/.test(x.textContent)) }; })()`);
-  check('앱을 켜면 알림함이 열려 있다: [알림함] 눌림, 승인·발급 버튼 없음', inbox.open && inbox.pressed === 'true' && inbox.tab === '알림함' && !inbox.approve, inbox);
+  const bell = () => js<{ open: boolean; pressed: string | null; dot: boolean; tab: string; approve: boolean }>(`(() => { const b = document.querySelector('#panel > [data-board-panel]'); const t = document.querySelector('[data-act=inbox-toggle]'); return { open: !!b, pressed: t?.getAttribute('aria-pressed') ?? null, dot: !!t?.querySelector('.tb-inbox-dot'), tab: b?.querySelector('.bp-tab')?.textContent ?? '', approve: !!b && [...b.querySelectorAll('button')].some((x) => /승인|발급하기/.test(x.textContent)) }; })()`);
+  const atStart = await bell();
+  check('앱을 켜면 알림함은 닫혀 있다', !atStart.open && atStart.pressed === 'false', atStart);
+  await click('[data-act=inbox-toggle]');
+  const inbox = await bell();
+  check('벨을 누르면 알림함이 열린다: [알림함] 눌림, 승인·발급 버튼 없음', inbox.open && inbox.pressed === 'true' && inbox.tab === '알림함' && !inbox.approve, inbox);
+  await click('[data-act=inbox-toggle]');
   check('"지난달처럼" 알림: 매출 장부에 지난달 발급이 없으면 없다', !(await js<boolean>(`!!document.querySelector('[data-board-item^="cp:"]')`)));
   const me = ((await S.host.rpc('db.query.profiles.list')) as Array<{ id: string; kind: string; bizNo: string }>).find((p) => p.kind === 'business')!;
   const ct = S.runs.counterparties.find((c) => c.name === 'C테크')!;
@@ -171,6 +176,13 @@ async function flow(): Promise<void> {
   await S.host.rpc('bank.importInvoices', { profileId: me.id, rows: [{ approvalNo: '202610114100001200000444', writtenOn: lastMonthDay, supplierBizNo: me.bizNo, buyerBizNo: ct.bizNo, buyerName: ct.name, total: 440_000 }] });
   const cpKey = `cp:${kstToday(Date.now()).slice(0, 7)}:C테크`;
   const cpSel = `[data-board-item=${JSON.stringify(cpKey)}]`;
+  check('새 알림이 오면 알림함은 닫힌 채 벨에 빨간 점이 켜진다', await until('bell dot', async () => (await bell()).dot && !(await bell()).open), await bell());
+  await click('[data-act=inbox-toggle]');
+  await until('read', async () => Object.values((await S.host.rpc('boardSeen.load', {})) as Record<string, { read?: true }>).some((x) => x.read));
+  await click('[data-act=inbox-toggle]');
+  await sleep(300);
+  check('열어 본 알림은 닫아도 빨간 점이 다시 켜지지 않는다', !(await bell()).open && !(await bell()).dot, await bell());
+  await click('[data-act=inbox-toggle]');
   const cpItem = () => js<string>(`document.querySelector(${JSON.stringify(cpSel)})?.textContent ?? ''`);
   check('홈택스에서 받은 지난달 매출(앱 밖 발급)로 "지난달처럼" 알림이 생긴다: 세금계산서, 방금, 한 문장', await until('board cp item', async () => (await cpItem()) === '세금계산서방금C테크에 지난달처럼 44만원 발급할까요?'), await cpItem());
   const saidBefore = await js<number>(`document.querySelectorAll('.sx-me').length`);
@@ -231,11 +243,14 @@ async function flow(): Promise<void> {
 
   await prepare(id);
   await until('preparing', () => runStatus(id) === 'preparing');
+  const browserOpen = () => js<boolean>(`!!document.querySelector('#panel > .bp')`);
+  check('발급을 시작해도 브라우저 패널은 스스로 열리지 않고, 진행 카드에 [화면 보기]가 있다(ADR-086 결정 4)', !(await browserOpen()) && (await js<string>(`document.querySelector('[data-run="${id}"] [data-act=run-watch]')?.textContent ?? ''`)) === '화면 보기');
   check('실행(준비) 중 바는 뜨지 않는다', runStatus(id) === 'preparing' && !S.bar.snapshot().visible);
   await shot('04-preparing');
 
   await until('waiting', () => runStatus(id) === 'waiting', 15_000);
   await until('bar visible', () => S.bar.snapshot().visible);
+  check('승인 차례가 와도 브라우저 패널은 스스로 열리지 않는다', !(await browserOpen()));
   const req = gates.get(id)!;
   const f = new Map(req?.fields.map((x) => [x.fieldKey, x.value]));
   check('게이트 요청: 엔진이 되읽은 13칸 + 예약 키, main이 다시 계산한 해시가 맞는다(D03 §3)', !!req && req.v === 2 && gateSelfCheck(req) === null && !S.bar.snapshot().refusal && f.get('supplierBizNo') === '1234567891' && f.get('totalAmount') === '3630000' && f.get('counterpartEmail') === 'tax@asangsa.example', req?.fields);
@@ -249,7 +264,7 @@ async function flow(): Promise<void> {
   check('대화의 작성 카드는 제목 한 줄(서류·거래처·합계)로 접히고 되읽은 값 전체·승인·[중지] 버튼을 그리지 않는다(결정 7)', S.runs.get(id)!.confirmed && folded.includes('A상사 세금계산서, 3,630,000원') && !/tax@asangsa|214-86-51233|경영 컨설팅|공급가액|승인하고 발급|승인 카드|승인 바/.test(folded) && (await js<number>(`document.querySelectorAll('[data-run="${id}"] button').length`)) === 0, folded);
   const snap = S.bar.snapshot();
   const [cw, ch] = S.win.getContentSize() as [number, number];
-  const exp = barBounds(cw, ch, false, SHELL.barHeight, browserPanelWidth(cw, null, false, true));
+  const exp = barBounds(cw, ch, false, SHELL.barHeight, SHELL.inbox);
   check('승인 대기에 바가 뜬다(main이 창 크기로 정한 자리)', snap.visible && snap.bounds.x === exp.x && snap.bounds.y === exp.y && snap.bounds.width === exp.width, { snap: snap.bounds, exp });
   check('카드는 뜰 때부터 무장됨이다(무장 지연 없음, 첫 페이지가 무장됨)', snap.mode === 'armed' && snap.armed && snap.committed?.mode === 'armed', snap);
   check('카드 높이는 main이 H-01 줄 수로 정하고, [중지](왼쪽 112)와 [승인하고 발급]은 앱 상수 간격 48로 떨어져 있다', snap.bounds.height === SHELL.barHeight && snap.targets.stop.width === 112 && snap.targets.approve.x - (snap.targets.stop.x + snap.targets.stop.width) === 48 && snap.stop === '중지' && snap.action === ACTION_TEXT && JSON.stringify(snap.targets) === JSON.stringify(cardTargets(snap.bounds.width, snap.bounds.height)), snap);
@@ -517,7 +532,7 @@ async function flow(): Promise<void> {
   S.host.emit('vault-event', 'secret.needed', { runId: id2, targetId: 'T2', kind: 'cert_password', scope: 'business' });
   await until('vault field window', () => !!fieldWin(), 5000).catch(() => {});
   const c1 = await cardOf(a1.reqId);
-  check('비밀 입력: 활성 실행 요청만, 대화 안 카드 하나, 칸은 금고 칸 창 하나가 그린다(본체 칸은 읽기 전용 자리)', noAsk && a1.kind === 'portal_password' && c1?.type === 'password' && c1.value === '' && c1.text.includes('홈택스 비밀번호를 입력해 주세요') && winCount() === childBefore + 1 && !!fieldWin() && S.secretAsk()!.reqId === a1.reqId, { noAsk, a1, c1, childBefore, after: winCount() });
+  check('비밀 입력: 활성 실행 요청만, 대화 안 카드 하나, 칸은 금고 칸 창 하나가 그린다(본체 칸은 읽기 전용 자리)', noAsk && a1.kind === 'portal_password' && c1?.type === 'password' && c1.value === '' && c1.text.includes('홈택스 비밀번호를 넣어 주세요') && winCount() === childBefore + 1 && !!fieldWin() && S.secretAsk()!.reqId === a1.reqId, { noAsk, a1, c1, childBefore, after: winCount() });
   await fs.writeFile(path.join(OUT, '18b-secret-card.png'), (await capture(S.win.webContents)).toPNG());
   await typeInField('e2e-portal-pw');
   const leaked = await js<boolean>(`document.documentElement.outerHTML.includes('e2e-portal-pw') || [...document.querySelectorAll('input')].some((i) => i.value.includes('e2e-portal-pw'))`);
