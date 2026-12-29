@@ -23,6 +23,7 @@
 | `LIMIT_ID_KEY` ⚿ | 예 | hex 64자 | 한도 키(계정·기기 ID) HMAC 비밀. DB에 없다(DB를 읽어도 한도 키를 다시 계산할 수 없음, [CONTRACT §10](../shared/CONTRACT.md)). 바꾸면 진행 중인 한도 창(≤ 1시간)만 처음부터 센다 |
 | `ACCOUNT_PUBLIC_ORIGIN` | 예 | `https://…` | DPoP `htu` 검증에 쓰는 공개 origin |
 | `BILLING_RETURN_URL` | 예 | URL | 결제 창이 돌아올 주소 |
+| `FREE_TO_PAID_ASK` | 아니오(없으면 예전처럼 무료 중에도 카드를 받는다) | `1` | 무료가 끝나기 7일 전부터 [계속 쓰기]를 묻고 그때부터 카드를 받는다(ADR-109). 카드 창 모양이 바뀌므로 **토스 심사가 끝나고 이용약관을 고친 뒤에 켠다** |
 | `PG_PROVIDER` | 예 | `mock` \| `toss` | `mock`은 웹훅 모의 PG. `toss`면 토스페이먼츠 자동결제(빌링키, 아래 셋 필요). 다른 값이면 기동하지 않는다 |
 | `TOSS_CLIENT_KEY` | `toss`일 때 | `test_ck_…` \| `live_ck_…` | 토스 개발자센터 **API 개별 연동 키**의 클라이언트 키(결제위젯 키 `gck`는 거부). 카드 등록 창에 나간다(공개 값) |
 | `TOSS_SECRET_KEY` ⚿ | `toss`일 때 | `test_sk_…` \| `live_sk_…` | 같은 키 묶음의 시크릿 키. 클라이언트 키와 테스트/라이브가 다르면 기동하지 않는다. `test_` 키면 실제 청구가 없다 |

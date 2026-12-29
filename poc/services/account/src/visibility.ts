@@ -10,6 +10,7 @@ export const ACCOUNT_VISIBILITY: Record<string, Record<string, string>> = {
     pass_ci_hmac: 'ADR-080 결정 1: PASS 본인확인 결과(CI)의 HMAC(서버 비밀 키, CI 원문 없음)',
     pass_at: 'ADR-080 결정 1: PASS로 마지막으로 확인한 시각',
     promo_until: 'ADR-102: 프로모션이 끝나는 시각',
+    free_notice_until: 'ADR-109: 무료가 끝난다고 문자로 알린 끝 시각',
     trial_until: 'ADR-108: 가입 체험이 끝나는 시각(다시 가입한 번호만)',
     admin_name: 'ADR-102: 운영자가 적은 회원 이름(ADR-108부터 member_info로 옮겨 쓰지 않는다)',
   },
@@ -59,7 +60,7 @@ export const ACCOUNT_VISIBILITY: Record<string, Record<string, string>> = {
   device_events: { account_id: '계정', role: '기기 교체 이력(역할)', kind: '기기 교체 이력(추가·해제)', day: '기기 교체 이력(KST 일, 30일)' },
   issue_locks: { account_id: '계정', device_id: 'ADR-048 결정 7: 발급 잠금을 잡은 데스크톱(잡고 있는 동안만)', hold_id: '발급 잠금 값(무작위, 잡을 때마다 새로)', expires_at: '발급 잠금 만료 시각(90초)' },
   profile_slots: { slot_token: '프로필 슬롯 수(무작위 토큰)', account_id: '계정', biz_hmac: '사업자 프로필 HMAC 존재', biz_bound_at: 'D09 §1.1 보충: 사업자 HMAC 바인딩 시각(B-28)' },
-  subscriptions: { account_id: '계정', plan: '구독 플랜', status: '구독 상태', period: '구독 주기', renew_at: '갱신일', pg_customer_ref: '결제 참조 ID', pg_event_at: 'D09 §1.1 보충: 마지막 반영 PG 이벤트 시각(PG 쪽 시각, 순서 판정)', billing_key_sealed: 'D09 §1.1 보충: 카드 정기결제 빌링키(봉인, 평문 없음)', charge_attempts: 'D09 §1.1 보충: 이번 기간 청구 실패 수', next_charge_at: 'D09 §1.1 보충: 다음 청구 시도 시각', last_payment_key: '결제 참조 ID(마지막 결제, 청약철회 환불용)', last_paid_at: 'D09 §1.1 보충: 마지막 결제 시각(청약철회 7일)', last_paid_amount: 'D09 §1.1 보충: 마지막 결제 금액', trial_notice_at: 'D09 §1.1 보충: 체험 → 첫 결제 전환 안내 시각' },
+  subscriptions: { account_id: '계정', plan: '구독 플랜', status: '구독 상태', period: '구독 주기', renew_at: '갱신일', bill_day: '매월 결제하는 날(1~31)', card_at: '카드를 저장한 때', pg_customer_ref: '결제 참조 ID', pg_event_at: 'D09 §1.1 보충: 마지막 반영 PG 이벤트 시각(PG 쪽 시각, 순서 판정)', billing_key_sealed: 'D09 §1.1 보충: 카드 정기결제 빌링키(봉인, 평문 없음)', charge_attempts: 'D09 §1.1 보충: 이번 기간 청구 실패 수', next_charge_at: 'D09 §1.1 보충: 다음 청구 시도 시각', last_payment_key: '결제 참조 ID(마지막 결제, 청약철회 환불용)', last_paid_at: 'D09 §1.1 보충: 마지막 결제 시각(청약철회 7일)', last_paid_amount: 'D09 §1.1 보충: 마지막 결제 금액', trial_notice_at: 'D09 §1.1 보충: 체험 → 첫 결제 전환 안내 시각' },
   payments: {
     order_id: 'ADR-102: 주문번호(결제 참조 ID)',
     account_id: '계정',

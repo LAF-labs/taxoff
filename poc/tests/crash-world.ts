@@ -62,7 +62,7 @@ const front = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileS
   req.on('data', (c: Buffer) => body.push(c));
   req.on('end', () => (mine === 'before' ? stop(forward) : forward()));
   const forward = () => {
-    const out = http.request({ hostname: up.hostname, port: up.port, path: req.url, method: req.method, headers: { ...req.headers, host: up.host } }, (r) => {
+    const out = http.request({ hostname: up.hostname, port: up.port, path: req.url, method: req.method, agent: false, headers: { ...req.headers, host: up.host } }, (r) => {
       const got: Buffer[] = [];
       r.on('data', (c: Buffer) => got.push(c));
       r.on('end', () => {

@@ -37,7 +37,7 @@ export async function startCloudStack(): Promise<CloudStack> {
       res.writeHead(404, { 'content-type': 'application/json' });
       return res.end('{"error":"request.not_found"}');
     }
-    const up = request({ host: '127.0.0.1', port: isRelay(p) ? relayPort : acctPort, method: req.method, path: req.url, headers: req.headers }, (r) => {
+    const up = request({ host: '127.0.0.1', port: isRelay(p) ? relayPort : acctPort, method: req.method, agent: false, path: req.url, headers: req.headers }, (r) => {
       res.writeHead(r.statusCode ?? 502, r.headers);
       r.pipe(res);
     });
