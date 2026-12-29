@@ -129,6 +129,7 @@ const RETURNED = /(?<![가-힣])반품(?! ?(?:비|[가-힣]{1,6}[비료](?![가-
 const TO = /^원? ?(?:으로|로)(?= |$|[가-힣])/u;
 const FIX = /^원? ?(?:으로|로) ?(?:좀 |다시 )?(?:바꿔|바꾸|고쳐|고치|수정|정정|변경|줄여|낮춰|내려|올려|깎아|인상)/u;
 const GIVE = '(?:줘|줘요|주세요|주십시오|줄래|주실래요?|주면 ?돼)';
+const GIVE_AND = '(?:주고|주시고)';
 const TOTAL = '(?:금액|총액|합계|공급가액?|총)(?:은|는|을|를|만|이|가)?';
 const ONES = ['첫|한', '두|둘', '세|셋', '네|넷', '다섯', '여섯', '일곱', '여덟', '아홉'];
 const TENS = ['열', '스물|스무', '서른'];
@@ -136,7 +137,8 @@ const TENS = ['열', '스물|스무', '서른'];
 const ROW = String.raw`(?:(?:(?:${TENS.join('|')})(?: ?(?:${ONES.join('|')}))?|${ONES.join('|')}|\d{1,2})(?: ?번째|째(?= ?(?:줄|카드|거)))|\d{1,2}번(?= ?(?:줄|카드|거|은|는|을|를|\[)))`;
 const NOT_THIS = String.raw`(?: ?(?:말고|아니고|아니라))`;
 /** 열린 카드의 금액을 바꾸는 말은 이 꼴뿐이다: "(아니) (금액은) 290만원(으로 고쳐 줘)", "300만원 말고 290만원", "10만원 깎아서 290만원". */
-const LEAD = String.raw`(?:(?:\[NAME_\d+\](?: ?(?:거|건|것))?(?:은|는|의)?|${ROW}(?: ?(?:줄|카드|계산서|거|건))?(?:은|는|이|을|를|의)?${NOT_THIS}?|아니(?:야|다|요|지)?|아뇨|아|음|그냥|근데|그럼|그러면|네|응|이거|그거|얘는?|원래|다시|이번엔?|전부|다 ?해서|(?:세금)?계산서(?:는|를)?|\[AMT_\d+\]원?(?:이|은|는)? ?(?:말고|아니고|아니라)|(?:(?:금액|가격|합계)[을를이가]? ?)?(?:잘못|틀[렸려])[가-힣]*(?: ?(?:말했|적었|썼|불렀)[가-힣]{1,3})?|(?:\[AMT_\d+\]원?(?:만|을)? ?)?(?:더 ?)?(?:깎아|빼|더해|할인해|추가해|줄여|올려|내려) ?(?:줘)?서) )`;
+const JUST_MADE = '(?:방금|아까) ?(?:거|건|것)';
+const LEAD = String.raw`(?:(?:${JUST_MADE}(?:은|는|을|를)?|\[NAME_\d+\](?: ?(?:거|건|것))?(?:은|는|의)?|${ROW}(?: ?(?:줄|카드|계산서|거|건))?(?:은|는|이|을|를|의)?${NOT_THIS}?|아니(?:야|다|요|지)?|아뇨|아|음|그냥|근데|그럼|그러면|네|응|이거|그거|얘는?|원래|다시|이번엔?|전부|다 ?해서|(?:세금)?계산서(?:는|를)?|\[AMT_\d+\]원?(?:이|은|는)? ?(?:말고|아니고|아니라)|(?:(?:금액|가격|합계)[을를이가]? ?)?(?:잘못|틀[렸려])[가-힣]*(?: ?(?:말했|적었|썼|불렀)[가-힣]{1,3})?|(?:\[AMT_\d+\]원?(?:만|을)? ?)?(?:더 ?)?(?:깎아|빼|더해|할인해|추가해|줄여|올려|내려) ?(?:줘)?서) )`;
 const TOTAL_BEFORE = new RegExp(String.raw`^(?:${LEAD}*(?:${TOTAL} ?)?|(?:.* )?(?:하고|바꾸고|고치고|이고|두고|빼고) ${TOTAL} ?|${LEAD}*품목(?:은|을)? .* 금액[은을] ?)$`, 'u');
 const DAY_SAID = String.raw`(?:오늘|어제|(?:(?:\d{4}|\d{2})년? ?)?\d{1,2}(?:월 ?| ?[/-] ?| )\d{1,2}일?|\d{1,2}일)(?: ?날짜)?(?:자로|로|으로)`;
 /** 금액 앞에서 카드의 다른 칸을 바꾸거나 그대로 두라는 말("날짜를 12월 26일로 하고", "품목은 볼펜으로 바꾸고", "오늘 날짜로 하고") */
@@ -147,7 +149,7 @@ const SUM_BEFORE = /^(?:\[NAME_\d+\](?:은|는|거|건)? )?(?!단가)(?:([가-�
 /** 금액 앞의 이 말은 그 금액이 줄이거나 늘릴 만큼이라는 뜻이다("추가로 10만원", "빼줘 10만원"). */
 const PART_BEFORE = /(?:^| )(?:추가로?|더|덜|거기다가?|거기에|거기서|(?:깎아|빼|올려|내려|줄여|늘려) ?줘) $/u;
 const TOTAL_AFTER = new RegExp(
-  `^원?정? ?(?:(?:이?요|이?야|이다|이에요|예요|입니다|이래요?|인데|이 ?맞아요?|맞아요?|이면 ?돼요?|하면 ?돼요?|됐어요?|확정|오케이|이렇게|부탁(?:해|해요|드려요|합니다)?|만? ?받을게요?|받기로 ?했어요?)|(?:으로|로|에)?(?: ?(?:좀|다시))?(?: ?(?:해|하자|할게|맞춰|고쳐|바꿔|수정해?|변경해?|넣어|끊어|발급해?|발행해?|적어(?= ?줘| ?주)|바꾸고|고치고|하고|수정하고|변경하고)(?:서 ?(?:끊어|발급해|발행해|보내))?(?: ?${GIVE}| ?부탁(?:해|해요|드려요|합니다)?)?)?|(?:으로|로)? ?그대로(?:요|야|예요|이에요)?(?: ?(?:둬|두고|놔둬|하고|해)(?: ?${GIVE})?)?|(?:으로|로) ?(?:좀 )?(?:깎아|올려|내려|낮춰|줄여|늘려) ?${GIVE})$`,
+  `^원?정? ?(?:(?:이?요|이?야|이다|이에요|예요|입니다|이래요?|인데|이 ?맞아요?|맞아요?|이면 ?돼요?|하면 ?돼요?|됐어요?|확정|오케이|이렇게|부탁(?:해|해요|드려요|합니다)?|만? ?받을게요?|받기로 ?했어요?)|(?:으로|로|에)?(?: ?(?:좀|다시))?(?: ?(?:해|하자|할게|맞춰|고쳐|바꿔|수정해?|변경해?|넣어|끊어|발급해?|발행해?|적어(?= ?줘| ?주)|바꾸고|고치고|하고|수정하고|변경하고)(?:서 ?(?:끊어|발급해|발행해|보내))?(?: ?${GIVE}| ?${GIVE_AND}| ?부탁(?:해|해요|드려요|합니다)?)?)?|(?:으로|로)? ?그대로(?:요|야|예요|이에요)?(?: ?(?:둬|두고|놔둬|하고|해)(?: ?${GIVE})?)?|(?:으로|로) ?(?:좀 )?(?:깎아|올려|내려|낮춰|줄여|늘려) ?${GIVE})$`,
   'u',
 );
 
@@ -200,9 +202,10 @@ function amountsIn(text: string, order: boolean): Array<{ token: string; after: 
   });
 }
 
-/** 고치려는 열린 카드. now는 지금 적힌 금액(비었으면 null), row는 화면에 적힌 번호(없으면 null), others는 열린 다른 카드에 적힌 번호들, mine은 말에 나온 거래처 가운데 이 카드의 거래처가 있는가(나온 거래처가 없으면 null) */
+/** 고치려는 열린 카드. now는 지금 적힌 금액(비었으면 null), alone은 열린 카드가 이것뿐인가, row는 화면에 적힌 번호(없으면 null), others는 열린 다른 카드에 적힌 번호들, mine은 말에 나온 거래처 가운데 이 카드의 거래처가 있는가(나온 거래처가 없으면 null) */
 export interface CardAmount {
   now: number | null;
+  alone: boolean;
   valueOf: (token: string) => number | null;
   row: number | null;
   others: readonly number[];
@@ -228,6 +231,9 @@ function sumsUp(said: string, line: string, token: string, card: CardAmount): bo
   return sum === card.valueOf(token);
 }
 
+const JUST_MADE_SAID = new RegExp(`(?<![^ ])${JUST_MADE}`, 'u');
+/** 방금 만든 카드를 가리킨 말인가("방금 거", "아까 건"). 열린 카드가 하나일 때만 그 카드다 */
+export const saysJustMade = (line: string): boolean => JUST_MADE_SAID.test(spokenLine(line.split(PICKED)[0]!));
 const ROW_SAID = new RegExp(`(?<![^ ])${ROW}(?: ?(?:줄|카드|계산서|거|건))?(?:은|는|이)?(${NOT_THIS})?`, 'gu');
 const rowNo = (said: string): number => Number.parseInt(said, 10) || Math.max(0, TENS.findIndex((w) => new RegExp(`^(?:${w})`, 'u').test(said)) + 1) * 10 + ONES.findIndex((w) => new RegExp(`(?:${w}) ?(?:번째|째)`, 'u').test(said)) + 1;
 /** 몇 번째 것인지 하나로 부른 말의 번호("두 번째 거", "2번이요"). 없거나 둘 이상이거나 빼는 말이면 null */
@@ -284,9 +290,11 @@ export function isDraftAmount(lines: readonly string[], token: string, asked: Ag
     return asked === 'which_card' || picksCard(lines[was]!, card) !== null || !picksOther(lines[was - 1], card);
   }
   if (saysChange(lines, token) && !sumsUp(lines.at(-1)!, line, token, card)) return false;
-  const [before, after] = [line.slice(0, at), line.slice(at + token.length)];
-  if (asked === 'amount') return !PART_BEFORE.test(before) && !saysOtherCard(lines, token, asked, card);
-  if (picksCard(before, card) === false || saysOtherCard(lines, token, asked, card) || ordersOwn(line, HAS_NAME.test(line))) return false;
+  if (asked === 'amount') return !PART_BEFORE.test(line.slice(0, at)) && !saysOtherCard(lines, token, asked, card);
+  const own = SAYS_VAT.test(lines.at(-1)!) ? line : ownAsk(line, token);
+  if (picksCard(line.slice(0, at), card) === false || saysOtherCard(lines, token, asked, card) || ordersOwn(own, HAS_NAME.test(own))) return false;
+  const [before, after] = [own.slice(0, own.lastIndexOf(token)), own.slice(own.lastIndexOf(token) + token.length)];
+  if (!card.alone && JUST_MADE_SAID.test(before)) return false;
   const field = FIELD_AFTER.exec(after);
   return before.length <= LINE_MAX && after.length <= LINE_MAX && (TOTAL_BEFORE.test(before) || TOTAL_BEFORE.test(withoutFields(before)) || (SUM_BEFORE.test(before) && TO.test(after)) || (/^\[AMT_\d+\]원?에서 $/u.test(before) && TO.test(after))) && TOTAL_AFTER.test((field ? after.slice(0, field.index) : after).trimEnd());
 }
@@ -375,7 +383,28 @@ const HAS_NAME = /\[(?:NAME|BIZNO)_\d+\]/;
 const NAMES = /\[(?:NAME|BIZNO)_\d+\]/gu;
 const OWN_NAME = /(?:\[NAME_\d+\] ?)?\[(?:NAME|BIZNO)_\d+\][^[]*$/u;
 const ASK_END = '[가-힣] ?(?:줘요?|주세요|주고|주시고)';
-const AFTER_ASK = new RegExp(`(?<=(?:${ASK_END}|(?:바꾸|고치|수정하|변경하|정정하|지우|취소하)고)[ .,!~]+)`, 'u');
+const ASKED = `(?:${ASK_END}|(?:바꾸|고치|수정하|변경하|정정하|지우|취소하)고)`;
+const AFTER_ASK = new RegExp(`(?<=${ASKED}[ .,!~]+)`, 'u');
+const ENDS_ASKED = new RegExp(`${ASKED}[ .,!~]*$`, 'u');
+const SAYS_VAT = /부가세|세금(?!계산서)|vat|포함|별도/iu;
+/**
+ * 한 번에 두 가지를 시킨 말("A상사 300원으로 고쳐주고 B상사도 끊어줘")에서 이 금액으로 카드를 고치라는 부탁. 아니면 말 전체다.
+ * 금액이 그 부탁에만 있고, 나머지 부탁은 다른 거래처를 부르거나 새로 끊으라는 딴 일이어야 한다. 같은 카드의 다른 칸을 함께 바꾸는 말("15만원으로 바꾸고 부가세 포함으로 해줘"),
+ * 끊어 달라는 말이 이어진 말("25만원 끊어주고 B상사도 끊어줘"), 덧붙인 금액("계산서 끊어줘 300원으로")은 말 전체로 본다.
+ */
+function ownAsk(line: string, token: string): string {
+  const parts = line.split(AFTER_ASK).filter((part) => part.trim());
+  const [own, ...more] = parts.filter((part) => part.includes(token));
+  if (own === undefined || more.length || !ENDS_ASKED.test(own) || asksOrder(own)) return line;
+  return parts.every((part) => part === own || HAS_NAME.test(part) || asksOrder(part)) ? own : line;
+}
+/** 여러 부탁으로 나뉜 말에 한 장을 더 끊어 달라는 부탁이 있다. 고친 카드를 끊어 달라는 말("고쳐주고 끊어줘")은 아니다 */
+export const ordersAnotherAmongAsks = (line: string): boolean => {
+  const parts = line.split(AFTER_ASK).filter((part) => part.trim());
+  return parts.length > 1 && parts.some((part) => asksOrder(part) && saidNew(part));
+};
+/** 앞의 금액과 같게 하라는 말 */
+export const saysSameMoney = (line: string): boolean => /같은|똑같|동일|그대로/u.test(spokenLine(line.split(PICKED)[0]!));
 const WHOLE_ASK = new RegExp(`${ASK_END}[ .,!~]*$`, 'u');
 const SAYS_VALUE = /포함|별도|(?<!제대|새)로 ?(?:좀 |다시 )?(?:바꿔|바꾸|고쳐|고치|수정|정정|변경)/u;
 const JOINED = /(?:서|로|된|한|포함|별도) $/u;
