@@ -395,8 +395,8 @@ export class AccountService {
     return created ? { id, created } : { id: (await q.one<{ id: string }>('SELECT id FROM accounts WHERE pass_ci_hmac = $1', [ci]))!.id, created };
   }
 
-  private async leavePhone(q: Sql, a: { pass_ci_hmac: string | null; created_at: number }): Promise<void> {
-    if (!this.collectsMemberInfo || !a.pass_ci_hmac?.startsWith('phone:')) return;
+  private async leavePhone(q: Sql, a: { pass_ci_hmac: string | null; pass_at: number | null; created_at: number }): Promise<void> {
+    if (!this.collectsMemberInfo || a.pass_at === null || !a.pass_ci_hmac?.startsWith('phone:')) return;
     await q.run('INSERT INTO left_phones (ci_hmac, joined_at, until) VALUES ($1, $2, $3) ON CONFLICT (ci_hmac) DO UPDATE SET until = excluded.until', [a.pass_ci_hmac, Number(a.created_at), this.now() + MEMBER.leftPhoneKeepMs]);
   }
 
@@ -441,7 +441,7 @@ export class AccountService {
 
   /** 계정의 번호를 바꾼다. 이미 받아 둔 번호만 새 번호로 고치고, 동의 없이 새로 남기지 않는다. 그 번호의 계정을 이미 쓰고 있으면 'taken', 가입만 하고 쓰지 않았으면 그 계정이 물러난다. */
   async movePhone(q: Sql, accountId: string, ci: string, phone: string | null): Promise<'moved' | 'taken'> {
-    const me = await q.one<{ status: string; pass_ci_hmac: string | null; created_at: number }>(`SELECT status, pass_ci_hmac, created_at FROM accounts WHERE id = $1${q.forUpdate}`, [accountId]);
+    const me = await q.one<{ status: string; pass_ci_hmac: string | null; pass_at: number | null; created_at: number }>(`SELECT status, pass_ci_hmac, pass_at, created_at FROM accounts WHERE id = $1${q.forUpdate}`, [accountId]);
     if (me?.status !== 'active') return fail('request.not_found');
     if (me.pass_ci_hmac !== ci) {
       const held = await q.one<HeldPhone & { used: number }>(
@@ -639,7 +639,8 @@ export class AccountService {
     if (sub?.status === 'active' || sub?.status === 'past_due') return 'stale';
     if (kind === 'subscription_ended') return { to, text: NOTICE_SMS.subscription_ended };
     const ent = await this.entitlement(accountId);
-    return ent.state === 'trial' ? { to, text: NOTICE_SMS.free_ending(ent.until!) } : 'stale';
+    const a = await this.db.one<{ status: string }>('SELECT status FROM accounts WHERE id = $1', [accountId]);
+    return ent.state === 'trial' && a?.status === 'active' ? { to, text: NOTICE_SMS.free_ending(ent.until!) } : 'stale';
   }
 
   /** 무료가 7일 안에 끝나는데 이어 쓰기로 하지 않은 회원에게 끝나는 날마다 한 번 알린다. */
@@ -647,7 +648,7 @@ export class AccountService {
     const now = this.now();
     if (!this.d.askBeforeFreeEnds || !this.d.sms || smsOpensAt(now) > now) return;
     const near = await this.db.all<{ id: string; free_notice_until: number | null }>(
-      `SELECT a.id, a.free_notice_until FROM accounts a LEFT JOIN subscriptions s ON s.account_id = a.id WHERE a.delete_after IS NULL AND (s.status IS NULL OR s.status NOT IN ('active', 'past_due')) AND ((${trialSql(this.db.dialect)} > $1 AND ${trialSql(this.db.dialect)} <= $2) OR (a.promo_until > $1 AND a.promo_until <= $2))`,
+      `SELECT a.id, a.free_notice_until FROM accounts a LEFT JOIN subscriptions s ON s.account_id = a.id WHERE a.status = 'active' AND a.delete_after IS NULL AND (s.status IS NULL OR s.status NOT IN ('active', 'past_due')) AND ((${trialSql(this.db.dialect)} > $1 AND ${trialSql(this.db.dialect)} <= $2) OR (a.promo_until > $1 AND a.promo_until <= $2))`,
       [now, now + BILLING.askBeforeMs],
     );
     for (const a of near) {
@@ -1520,7 +1521,7 @@ export class AccountService {
     const gone = await this.db.all<{ id: string }>('SELECT id FROM accounts WHERE delete_after IS NOT NULL AND delete_after <= $1', [now]);
     for (const a of gone) {
       const devs = await this.db.tx(async (q) => {
-        const row = await q.one<{ pass_ci_hmac: string | null; created_at: number }>(`SELECT pass_ci_hmac, created_at FROM accounts WHERE id = $1 AND delete_after IS NOT NULL AND delete_after <= $2${q.forUpdate}`, [a.id, now]);
+        const row = await q.one<{ pass_ci_hmac: string | null; pass_at: number | null; created_at: number }>(`SELECT pass_ci_hmac, pass_at, created_at FROM accounts WHERE id = $1 AND delete_after IS NOT NULL AND delete_after <= $2${q.forUpdate}`, [a.id, now]);
         const s = await q.one<{ status: string; billing_key_sealed: Buffer | null }>(`SELECT status, billing_key_sealed FROM subscriptions WHERE account_id = $1${q.forUpdate}`, [a.id]);
         if (!row || (s?.status === 'pending' && s.billing_key_sealed) || (await this.chargeOpen(q, a.id))) return null;
         const rows = await q.all<{ device_id: string }>("SELECT device_id FROM devices WHERE account_id = $1 AND state <> 'revoked'", [a.id]);
