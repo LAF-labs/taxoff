@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { MERGED, MS, PLAN, addMonthKst, freeUntil, type AccountService } from '@sax/svc-account';
-import { fail, kstDay, kstMonth, type Sql } from '@sax/svc-shared';
+import type { SpendCap } from '@sax/svc-gateway';
+import { fail, kstDay, type Sql } from '@sax/svc-shared';
+import { homeAi, memberAi, monthByMember } from './ai-cost.ts';
 
 export type MemberState = 'trial' | 'paid' | 'failed' | 'promo' | 'ended' | 'deleted';
 export type Act = 'login' | 'refund' | 'refund_failed' | 'promo' | 'cancel' | 'delete' | 'restore' | 'add' | 'name' | 'view' | 'operator_removed';
@@ -65,14 +67,14 @@ export class AdminService {
   private readonly svc: AccountService;
   private readonly db: Sql;
   private readonly gateway: Sql;
-  private readonly dailyCapUsd: number;
+  private readonly spendCap: SpendCap;
   private readonly now: () => number;
 
-  constructor(o: { svc: AccountService; gateway: Sql; dailyCapUsd: number }) {
+  constructor(o: { svc: AccountService; gateway: Sql; spendCap: SpendCap }) {
     this.svc = o.svc;
     this.db = o.svc.db;
     this.gateway = o.gateway;
-    this.dailyCapUsd = o.dailyCapUsd;
+    this.spendCap = o.spendCap;
     this.now = o.svc.now;
   }
 
@@ -104,7 +106,6 @@ export class AdminService {
     }
     const n = (s: MemberState) => all.filter((x) => x.m.state === s).length;
     const month = await this.payments(kstDay(now).slice(0, 7));
-    const spend = await this.gateway.one<{ c: number }>('SELECT cost_micro_usd AS c FROM spend_daily WHERE day = $1', [kstDay(now)]);
     return {
       members: all.length,
       trial: n('trial'),
@@ -115,7 +116,7 @@ export class AdminService {
       joined: days.map((d) => ({ day: d, n: joined.get(d)! })),
       failed: n('failed'),
       endingSoon: all.filter((x) => endingSoon(x.m, now)).length,
-      ai: { usd: Number(spend?.c ?? 0) / 1e6, capUsd: this.dailyCapUsd },
+      ai: await homeAi(this.gateway, now, this.spendCap, all.map((x) => ({ id: x.m.id, name: x.m.name, trial: x.m.state === 'trial' }))),
     };
   }
 
@@ -132,7 +133,8 @@ export class AdminService {
     const counts: Record<string, number> = { all: all.filter((x) => x.m.state !== 'deleted').length, trial: 0, paid: 0, failed: 0, promo: 0, ended: 0, deleted: 0 };
     for (const x of all) counts[x.m.state]!++;
     const hit = all.filter((x) => (o.state === 'soon' ? endingSoon(x.m, now) : o.state ? x.m.state === o.state : q || x.m.state !== 'deleted'));
-    return { counts, total: hit.length, rows: hit.slice(o.offset, o.offset + PAGE).map((x) => x.m) };
+    const ai = await monthByMember(this.gateway, now);
+    return { counts, total: hit.length, rows: hit.slice(o.offset, o.offset + PAGE).map((x) => ({ ...x.m, aiUsd: ai.get(x.m.id) ?? 0 })) };
   }
 
   async member(by: string, id: string): Promise<Record<string, unknown>> {
@@ -140,14 +142,13 @@ export class AdminService {
     if (!row) return fail('request.not_found');
     await this.log(this.db, by, 'view', id);
     const devices = await this.db.all<{ name: string; state: string }>("SELECT name, state FROM devices WHERE account_id = $1 AND state IN ('active', 'suspended') ORDER BY registered_at", [id]);
-    const usage = await this.gateway.one<{ c: number }>('SELECT cost_micro_usd AS c FROM usage_monthly WHERE account_id = $1 AND month = $2', [id, kstMonth(this.now())]);
     return {
       ...memberOf(row, this.now()),
       named: row.admin_name !== null,
       joinedAt: Number(row.created_at),
       nextCharge: (row.sub === 'active' || row.sub === 'past_due') && row.renew_at !== null ? { at: Number(row.renew_at), amount: PLAN.amountKrw } : null,
       devices: devices.map((d) => d.name),
-      aiUsd: Number(usage?.c ?? 0) / 1e6,
+      ...(await memberAi(this.gateway, this.now(), id)),
       payments: await this.payRows('p.account_id = $2', [id]),
     };
   }

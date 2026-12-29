@@ -31,7 +31,7 @@ interface Env {
   twin(): Promise<{ server: Server; req: Env['req']; call: Env['call'] }>;
 }
 
-async function start(o: { monthlyTokens?: number; dailySpendMicroUsd?: number; sqlLimits?: boolean; weekly?: { krw: number; krwPerUsd: number }; limitPrices?: Required<Prices> } = {}): Promise<Env> {
+async function start(o: { monthlyTokens?: number; dailySpendMicroUsd?: number; sqlLimits?: boolean; weekly?: { krw: number; krwPerUsd: number }; limitPrices?: Prices } = {}): Promise<Env> {
   const s = await accountStack();
   const db = openSqlite();
   await migrate(db, 'gateway', MIGRATIONS_DIR);
@@ -529,11 +529,11 @@ describe('M4-6 게이트웨이: 기기 모델 호출 막기·계량 분리·진�
     assert.equal(positiveInt('3000000', 'GW_MONTHLY_TOKENS'), 3_000_000);
   });
 
-  it('계량: 결제 레코드(계정·월·토큰), 계정 없는 운영 통계, 호출 기록은 35일 뒤 삭제', async () => {
+  it('계량: 결제 레코드(계정·일·토큰), 계정 없는 운영 통계, 호출 기록은 35일 뒤 삭제', async () => {
     const rt = await e.runToken();
     await e.call('/v1/decide', decideBody(rt));
     await e.call('/v1/respond', respondBody(await e.runToken()));
-    const m = await e.db.one<Record<string, number>>('SELECT input_tokens, output_tokens FROM usage_monthly WHERE account_id = $1', [e.pc.accountId]);
+    const m = await e.db.one<Record<string, number>>('SELECT SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens FROM usage_by_day WHERE account_id = $1', [e.pc.accountId]);
     assert.deepEqual({ ...m }, { input_tokens: 700, output_tokens: 320 });
     const stats = await e.db.all<{ surface: string; outcome: string; n: number }>('SELECT surface, outcome, n FROM ops_stats ORDER BY surface');
     assert.deepEqual(
@@ -548,7 +548,7 @@ describe('M4-6 게이트웨이: 기기 모델 호출 막기·계량 분리·진�
     e.s.clock.advance(35 * D);
     await e.svc.sweep();
     assert.equal((await e.db.all('SELECT * FROM call_records')).length, 0);
-    assert.equal((await e.db.all('SELECT * FROM usage_monthly')).length, 1);
+    assert.equal((await e.db.all('SELECT * FROM usage_by_day')).length, 1);
   });
 
   it('진위확인: 요청당 10건·10자리 숫자만, 계정당 분당 30회, 접근 로그에 계정 식별자도 번호도 없다', async () => {
@@ -803,7 +803,7 @@ describe('게이트웨이: 폰 대화 직접 호출(ADR-047, chat 범위)', () =
   });
 
   it('도구 왕복은 툴셋 턴 상한(4)까지: 재생한 모델 출력이 상한에 닿으면 더 부르지 못한다', async () => {
-    await e.db.run('DELETE FROM usage_weekly');
+    await e.db.run('DELETE FROM usage_by_day');
     const rt = await e.runToken(phone, chatId());
     const call = { type: 'function_call', call_id: 'c1', name: 'receivables', arguments: '{"counterparty":null}' };
     e.provider.respondOutput = [call];
@@ -811,7 +811,7 @@ describe('게이트웨이: 폰 대화 직접 호출(ADR-047, chat 범위)', () =
     const tagged = (first.json.output as Array<{ item: Record<string, unknown>; tag: string }>)[0]!;
     const out = { type: 'function_call_output', call_id: 'c1', output: '{"ref":"r1","status":"empty","fields":null,"needs":null}' };
     const replay = [tagged, out, tagged, out, tagged, out, tagged, out];
-    await e.db.run('DELETE FROM usage_weekly');
+    await e.db.run('DELETE FROM usage_by_day');
     assert.equal((await e.call('/v1/respond', phoneBody(rt, { replay }), phone)).json.error, 'gateway.run_budget_exceeded');
   });
 });

@@ -37,11 +37,10 @@
 | `MODEL_VISION` | 아니오(`MODEL_AGENT`) | OpenRouter 모델 ID(이미지 입력·structured outputs 지원) | 화면 보기(`computer_use`, 대표 결정 2026-11-16) 모델. PC가 입력 칸·숫자·메일 글을 검게 가린 JPEG 한 장을 받는다. **판정·에이전트와 달리 `OPENROUTER_ZDR`·`OPENROUTER_DATA_COLLECTION`·`OPENROUTER_PROVIDERS` 고정을 그대로 건다**: 고정 목록 공급사가 이미지 입력을 받는 모델을 골라야 한다. 이미지는 이 툴셋에서만 받고 다른 툴셋의 이미지는 `400 gateway.param_rejected` |
 | `MODEL_DECISION` | 아니오(`~typesafe/jev-latest`) | OpenRouter decisions 모델 ID | 결정 모델 고르기(`decision_pick`, 위치 찾기 앞 칸: 가린 같은 역할 요소 목록에서 목표 칸 번호 하나). OpenRouter `/api/alpha/decisions`(생성 없이 선택지 확률)로 부른다. 공급자 고정 없이 `OPENROUTER_AGENT_PRIVACY` 보관 조건만 건다(판정·에이전트와 같다). 2026-11-16 비교로 jev를 골랐고 대표 지시로 별칭(latest)으로 부른다. 풀린 버전은 `ops_stats`(surface `model:<이름>`, outcome `seen`)에 날마다 센다. 버전이 바뀌면 `scripts/s7-regression.ts --decisions=~typesafe/jev-latest --n=100 --answers --gate`와 `tests/ladder-live/pick-eval.ts`를 다시 돌린다 |
 | `GW_MONTHLY_TOKENS` | 아니오(3,000,000) | 양의 정수(아니면 기동 거부) | 계정 월 토큰 한도(100% L2 중단, 200% 이후 안전 판정만 계정당 분당 6회). 캐시에서 읽은 입력 토큰은 세지 않는다(값이 공급사 단가의 2~10%라 대화 머리말을 다시 읽을 때마다 세면 주간 한도보다 훨씬 먼저 막힌다) |
-| `GW_DAILY_SPEND_USD` | 아니오(`20`) | 양의 정수(달러, 아니면 기동 거부) | 모든 계정을 합친 하루(한국 시간) 지출 상한. 닿으면 그날 남은 시간 동안 안전 판정 말고는 `503 gateway.spend_paused`, 이벤트 `spend_paused` |
-| `GW_PRICES_JSON` | 아니오(0) | `{"decideIn":…,"decideOut":…,"respondIn":…,"respondOut":…}` | 마이크로 달러 / 100만 토큰. S9·계약 전에는 0 |
+| `GW_DAILY_SPEND_USD` | 아니오(`20`) | 양의 정수(달러, 아니면 기동 거부) | 모든 계정을 합친 하루(한국 시간) 지출 상한의 **바닥 금액**. 상한은 어제까지 30일 안에 AI를 쓴 회원 수 × 주간 한도의 1/7 × 2이고, 이 값보다 작아지지 않는다(기본 한도면 회원 102명부터 바닥을 넘는다). 닿으면 그날 남은 시간 동안 안전 판정 말고는 `503 gateway.spend_paused`, 이벤트 `spend_paused` |
 | `GW_WEEKLY_KRW` | 아니오(`1000`) | 양의 정수(원) | 계정마다 대화 주간 한도(ADR-067, 대표 결정 2026-11-24). 한 주는 한국 시간 월요일 0시에 바뀐다. 대화 범위 호출만 센다 |
 | `GW_KRW_PER_USD` | 아니오(`1450`) | 양의 정수 | 한도 계산 환율 |
-| `GW_LIMIT_PRICES_JSON` | 아니오(constants.ts `LIMIT_PRICES`) | `{"decideIn":…,"decideCached":…,"respondIn":…,"respondCached":…,"respondOut":…,"agentIn":…,"agentCached":…,"agentOut":…}` | 주간 한도용 단가(마이크로 달러 / 100만 토큰). 공급사가 금액(`usage.cost`)을 주지 않은 호출만 이 단가로 센다. `GW_PRICES_JSON`(월 계량)과 따로다 |
+| `GW_LIMIT_PRICES_JSON` | 아니오(constants.ts `LIMIT_PRICES`) | `{"decideIn":…,"decideCached":…,"respondIn":…,"respondCached":…,"respondOut":…,"agentIn":…,"agentCached":…,"agentOut":…}` | 주간 한도용 단가(마이크로 달러 / 100만 토큰). 공급사가 금액(`usage.cost`)을 주지 않은 호출만 이 단가로 센다. 이 단가로 센 금액도 `usage_by_day`에 같이 쌓인다 |
 | `GW_ALLOW_IMAGES` | 아니오 | `false`만 | Phase 1 이미지 입력 없음(B-18). 다른 값이면 기동 거부 |
 | `NTS_PROVIDER` | 예 | `odcloud` \| `mock` | 진위확인 원천 |
 | `NTS_BIZ_API_KEY` ⚿ | odcloud | | 공공데이터포털 "국세청_사업자등록정보 진위확인 및 상태조회 서비스"(15081808) 인증키. 쿼리 `serviceKey`로만 보낸다. 로그·저장소·메시지에 두지 않는다 |
