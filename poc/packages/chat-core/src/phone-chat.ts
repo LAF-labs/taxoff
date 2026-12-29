@@ -36,7 +36,7 @@ import { isSoleProprietor } from './bizno.ts';
 import { asksForAmount, newCardVatSaid, vatTold, vatSaid } from './turn-said.ts';
 import { leftOverText } from './orders-said.ts';
 import { namedOrder, newInvoiceAsked, ordersFresh, wantsAnother } from './asked-new.ts';
-import { asksNew, asksTwice, ordersOwn, wantedAmounts, fieldToAsk, unsaidAmount, amendAmountSaid, amountRole, amountToken, answersChange, asksOrder, correctsIssued, fillingOrder, fixesDay, fixesIssued, followsChange, plainFix, isDraftAmount, leavesOutAmount, newInvoiceFor, picksByDate, picksInvoice, onlyAmount, JUST_ISSUED, saidInvoiceDay, saidNew, summedItem, takesBack, type AmendAmountSaid, type CardAmount, changeAnswer, amendDay, asksFix, saysWhy } from './amend-said.ts';
+import { asksNew, asksTwice, ordersOwn, wantedAmounts, fieldToAsk, unsaidAmount, amendAmountSaid, amountRole, amountToken, answersChange, asksOrder, correctsIssued, fillingOrder, fixesDay, fixesIssued, followsChange, plainFix, isDraftAmount, saysJustMade, leavesOutAmount, newInvoiceFor, picksByDate, picksInvoice, onlyAmount, JUST_ISSUED, saidInvoiceDay, saidNew, summedItem, takesBack, type AmendAmountSaid, type CardAmount, changeAnswer, amendDay, asksFix, saysWhy } from './amend-said.ts';
 import { amendCardAgain, amendCardFits, amendCardNew, amendCardOriginal, amendSaidMoney, heardFor, type AmendCard, type AmendSaid, type AmendSource, amendable, settleDay } from './amend-card.ts';
 import { ACK_REPLY_HINT, REACTIONS, TurnRecorder, capStreak, isReaction, reactedLine, replayRounds, routeAck, type ReactionId, type RouteAck, type TurnEvent } from './turn.ts';
 
@@ -904,7 +904,7 @@ export class PhoneChat {
     const unread = unreadAmount(s.red, turn.user.split(PICKED)[0]!, s.asked === null || s.asked === 'amount') || ownAmountWord(a.amount, turn.said) || (unsaid && (c.name !== 'invoice_amend' || /\[AMT_\d+\]/.test(turn.user))) || this.goodsSaid(turn, a.amount);
     const cardAmount = (ref: string | undefined): CardAmount => {
       const d = st.drafts.find((x) => x.ref === ref);
-      return { now: d?.amount ?? null, valueOf: (tok) => parseKrw(s.red.map.valueOf(tok) ?? ''), row: null, others: [], mine: (said) => namesCard(saidCounterparties(s.red, said, recs), d?.counterpartyId) };
+      return { now: d?.amount ?? null, alone: turn.frameRefs.size + turn.open.size === 1, valueOf: (tok) => parseKrw(s.red.map.valueOf(tok) ?? ''), row: null, others: [], mine: (said) => namesCard(saidCounterparties(s.red, said, recs), d?.counterpartyId) };
     };
     const cards = this.openCards(st, copy);
     const leftOut = (a.amount ?? null) === null && cards.length === 1 && leavesOutAmount(turn.said, s.asked, cardAmount(cards[0]!.ref));
@@ -995,9 +995,9 @@ export class PhoneChat {
     const to = open === null && answersChange(turn.said) && !ordersFresh(s, turn.user) ? 'amend' : newInvoiceFor(role, open !== null || (!role.diff && st.drafts.some((d) => d.state === 'open')) || fillingOrder(turn.said, s.asked));
     if (to === 'draft') {
       const card = cardAmount(open ?? undefined);
-      const other = said !== null && card.now !== null && card.valueOf(said) !== card.now && (asksNew(turn.user) || s.askedNew !== null || !(followsChange(turn.said) || takesBack(turn.user) || correctsIssued(turn.user)));
+      const other = said !== null && card.now !== null && card.valueOf(said) !== card.now && (asksNew(turn.user) || s.askedNew !== null || !(followsChange(turn.said) || takesBack(turn.user) || correctsIssued(turn.user) || (s.asked === null && saysJustMade(turn.user) && isDraftAmount(turn.said, said, null, card))));
       const fills = open !== null && left.length > 0 && !other && !(asksNew(turn.user) && turn.calls?.some((x) => { const ref = x.arguments.draft as string; return ref !== open && (turn.frameRefs.has(ref) || turn.open.has(ref)); })) && !wantsAnother(s.red, s, turn.user, recs, p.counterpartyId, itemsOn(open));
-      if (open !== null && card.now !== null && card.valueOf(said ?? '') === card.now && turn.calls?.some((x) => x.name === 'draft_edit' && x.arguments.draft === open && x.arguments.amount === a.amount)) return out('card_shown', open);
+      if (open !== null && card.now !== null && card.valueOf(said ?? '') === card.now && turn.calls?.some((x) => x.name === 'draft_edit' && x.arguments.draft === open && x.arguments.amount === a.amount) && !wantsAnother(s.red, s, turn.user, recs, p.counterpartyId, itemsOn(open))) return out('card_shown', open);
       if (fills && left.length > 1) return out('no_such_draft');
       if ((fills || (other && !asksNew(turn.user))) && ((said && !isDraftAmount(turn.said, said, s.asked, card)) || leftOut)) return out('needs_input', open, ['amount']);
       if (fills && said && !/\[AMT_\d+\]/.test(turn.user) && card.valueOf(said) === card.now) {

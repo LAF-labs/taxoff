@@ -57,5 +57,5 @@ export function rememberedVat(memory: string, isCp: (name: string) => boolean): 
 export function asksForAmount(lines: readonly string[], oneCard: boolean): boolean {
   const line = lines.at(-1) ?? '';
   if (!/\[AMT_\d+\]/.test(line)) return false;
-  return amountRole([line], []).diff || (oneCard && !/\?|얼마|받았|들어왔|입금/u.test(line) && leavesOutAmount(lines, null, { now: null, valueOf: () => null, row: null, others: [], mine: () => null }));
+  return amountRole([line], []).diff || (oneCard && !/\?|얼마|받았|들어왔|입금/u.test(line) && leavesOutAmount(lines, null, { now: null, alone: true, valueOf: () => null, row: null, others: [], mine: () => null }));
 }

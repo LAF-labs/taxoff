@@ -103,6 +103,9 @@ function fakeCloud() {
     accountDeletion: async () => ({ deleteAfter: null }),
     requestAccountDelete: async () => ({ deleteAfter: Date.now() + 7 * 86_400_000 }),
     cancelAccountDelete: async () => {},
+    changePhone: async () => {},
+    wantsBusiness: async () => false,
+    putBusiness: async () => {},
   };
   const relayHttp: RelayHttpClient = {
     createRoom: async () => (calls.push('room'), { expiresAt: Date.now() + 120_000 }),

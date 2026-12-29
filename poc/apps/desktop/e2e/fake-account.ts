@@ -40,6 +40,9 @@ export function fakeAccount() {
     accountDeletion: async () => ({ deleteAfter: null }),
     requestAccountDelete: async () => ({ deleteAfter: Date.now() + 7 * 86_400_000 }),
     cancelAccountDelete: async () => {},
+    changePhone: async () => void calls.push('phone'),
+    wantsBusiness: async () => false,
+    putBusiness: async () => {},
   };
   return { client, calls, enrolled: () => enrolled };
 }

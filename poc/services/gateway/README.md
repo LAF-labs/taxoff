@@ -10,8 +10,8 @@
 
 | 테이블 | 컬럼 | D09 §1.1 항목·§3 계량 분리 |
 |---|---|---|
-| usage_monthly | account_id, month, input_tokens, output_tokens, cost_micro_usd | 계정, 토큰 수(입력은 캐시에서 읽은 것을 빼고) — (1) 결제 레코드 `{account, month, tokens, cost}` |
-| usage_weekly | account_id, week, cost_micro_usd | **D09 보충**: 대화 주간 한도(ADR-067, KST 월요일 날짜, 지난주 행은 sweep 삭제) |
+| usage_by_day | account_id, day, kind, calls, input_tokens, output_tokens, cost_micro_usd(007) | 계정, KST 일, 대화(chat)·실행(task), 토큰 수(입력은 캐시에서 읽은 것을 빼고), 금액 — (1) 결제 레코드. 주간 한도·월 토큰 한도·하루 전체 상한·백오피스 금액을 모두 여기서 센다(ADR-067 개정 2026-12-23). 12개월 |
+| usage_monthly, usage_weekly, spend_daily | (001·004·006) | 옛 표. 더 쓰지 않는다. 007 코드가 운영에서 돈 뒤 다음 마이그레이션에서 지운다 |
 | call_records | call_id, account_id, device_id, at, surface, input_tokens, output_tokens | 계정, `X-Device-Id`, 번들·툴셋 ID, 토큰 수, 시각 — (3) 호출 단위 계정 연결 35일 |
 | ops_stats | day, surface, outcome, n, latency_ms_sum | 번들·툴셋 ID, 지연 — (2) 운영 통계(계정·기기 없음) |
 | crash_reports | id, at, platform, build, app, os, kind, name, message, frames, code, install(005) | **D09 추가 필요**: 베타 오류 보고(계정·기기·IP 없음, install은 날마다 바뀌는 무작위 값, 글은 `isCrashReport` 통과값만, 30일) |

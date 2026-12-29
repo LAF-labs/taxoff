@@ -585,7 +585,7 @@ describe('폰 대화: 도구와 카드', () => {
     assert.deepEqual(await run('금액 바꿔줘', '300원', 'invoice_draft'), [['처음 카드', 300]]);
   });
 
-  it('모델이 새 계산서를 부르면 앞 카드를 덮지 않고, 고치기를 부르면 그 카드를 고친다. 열린 카드의 거래처와 금액만 대고 끊어 달라고 하면 모델이 고치기를 불러도 새 카드를 만든다', async () => {
+  it('모델이 새 계산서를 부르면 앞 카드를 덮지 않고, 고치기를 부르면 그 카드를 고친다. 하나뿐인 카드를 "방금 거"라고 짚어 금액을 바꾸라고 하면 어느 도구든 그 카드를 고친다. 열린 카드의 거래처와 금액만 대고 끊어 달라고 하면 모델이 고치기를 불러도 새 카드를 만든다', async () => {
     const run = async (line: string, tool: string) => {
       const t = rig({ script: (r, n) => {
         const amount = r.text.split('사용자: ').at(-1)!.match(/\[AMT_\d+\]/g)?.at(-1) ?? null;
@@ -605,6 +605,7 @@ describe('폰 대화: 도구와 카드', () => {
     for (const line of either) assert.deepEqual(await run(line, 'draft_edit'), [300], line);
     for (const line of named) assert.deepEqual(await run(line, 'draft_edit'), [200, 300], line);
     for (const line of more) assert.deepEqual(await run(line, 'draft_edit'), [200], line);
+    for (const tool of ['invoice_draft', 'draft_edit']) assert.deepEqual(await run('방금 거 300원으로 바꿔줘', tool), [300], tool);
   });
 
   it('열린 카드를 고치면서 새로 끊어 달라고 한 번에 말하면, 그 카드만 고치고 새 계산서는 따로 만든다. 한 금액으로 카드를 두 장 만들지 않는다', async () => {

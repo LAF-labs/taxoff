@@ -1,6 +1,7 @@
 export * from './adapters.ts';
 export * from './app.ts';
 export * from './constants.ts';
+export * from './member-info.ts';
 export * from './service.ts';
 export * from './mail-ses.ts';
 export * from './pg-toss.ts';

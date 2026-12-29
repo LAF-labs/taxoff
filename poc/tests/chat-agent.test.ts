@@ -1905,7 +1905,7 @@ describe('PR #296 r3 판정 반영', () => {
     assert.deepEqual([await cardsAfter(['A상사'], 'A상사 300원으로 하고 하나 더 끊어줘', total('d1'), fresh(0)), asked], [[['A상사', 200, null, '원두'], ['A상사', 300, null, null]], 'amount']);
   });
 
-  it('한 말에 두 가지를 부탁하면 모델이 한 번에 하나씩만 불러도 둘째 부탁까지 한다. 다른 거래처 카드를 고친 금액은 새 계산서 금액으로 받지 않고 묻고, "말고"로 물리친 거래처는 모델이 넘겨도 끊지 않는다', async () => {
+  it('한 말에 두 가지를 부탁하면 모델이 한 번에 하나씩만 불러도 둘째 부탁까지 한다. 거래처도 금액도 대지 않은 "하나 더 끊어줘"도 그렇고, 고친 금액을 그 한 장에 또 넘기면 "똑같이"라고 했을 때만 받는다. 다른 거래처 카드를 고친 금액은 그 카드만 고치고 새 계산서 금액은 묻고, "말고"로 물리친 거래처는 모델이 넘겨도 끊지 않는다', async () => {
     const blank = { amount: null, vat: null, item: null };
     const fresh = (name: number) => (b: Item) => fc('invoice_draft', { ...blank, item: '원두', counterparty: toks(nowLine(b), 'NAME')[name], amount: toks(nowLine(b), 'AMT')[0] });
     const fix = (args: object, amount: boolean) => (b: Item) => fc('draft_edit', { ...blank, draft: 'd1', ...args, ...(amount ? { amount: toks(nowLine(b), 'AMT')[0] } : {}) });
@@ -1923,7 +1923,12 @@ describe('PR #296 r3 판정 반영', () => {
     };
     assert.deepEqual(await after(true, 'A상사는 부가세 포함으로 고쳐주고 B상사 300원 끊어줘', fix({ vat: 'included' }, false), fresh(1)), [['draft_edit', 'B상사 300'], null]);
     assert.deepEqual(await after(true, 'A상사는 부가세 포함으로 고쳐주고 B상사 300원 끊어줘', fresh(1), fix({ vat: 'included' }, false)), [['B상사 300', 'draft_edit'], null]);
-    assert.deepEqual(await after(true, 'A상사 300원으로 고쳐주고 B상사도 끊어줘', (b) => [...fix({}, true)(b), ...fresh(1)(b)]), [[], 'amount']);
+    assert.deepEqual(await after(true, 'A상사 300원으로 고쳐주고 B상사도 끊어줘', (b) => [...fix({}, true)(b), ...fresh(1)(b)]), [['draft_edit'], 'amount']);
+    const more = (b: Item) => fc('invoice_draft', { ...blank, item: '원두', counterparty: toks(nowLine(b), 'NAME')[0] });
+    assert.deepEqual(await after(true, 'A상사 300원으로 고치고 하나 더 끊어줘', fix({}, true), more), [['draft_edit', 'A상사 빈칸'], 'amount']);
+    assert.deepEqual(await after(true, 'A상사 300원으로 고치고 하나 더 끊어줘', fix({}, true), fresh(0)), [['draft_edit'], 'amount']);
+    assert.deepEqual(await after(true, 'A상사 300원으로 고치고 똑같이 하나 더 끊어줘', fix({}, true), fresh(0)), [['draft_edit', 'A상사 300'], null]);
+    assert.deepEqual(await after(true, 'A상사 300원으로 고쳐주고 끊어줘', fix({}, true), fresh(0)), [['draft_edit'], null]);
     assert.deepEqual(await after(false, 'A상사 말고 B상사 300원 끊어줘', fresh(0), fresh(1)), [['B상사 300'], null]);
   });
 

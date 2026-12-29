@@ -4,7 +4,8 @@ import { passArt, pinCells } from './shell-lock.js';
 
 const ERR = {
   'account.pass_failed': '본인 확인을 마치지 못했어요. 다시 해 주세요',
-  'account.device_limit': 'PC는 3대까지 쓸 수 있어요. 쓰던 PC의 설정 > 기기에서 하나를 끊어 주세요.',
+  'account.device_limit': 'PC는 2대까지 연결할 수 있어요. 하나를 끊은 뒤 다시 해 주세요.',
+  'account.phone_taken': '이미 다른 계정에서 쓰는 번호예요',
   'account.device_churn_limit': '최근에 PC를 여러 번 바꿨어요. 며칠 뒤에 다시 해 주세요',
   'account.keys_unavailable': '앱을 껐다 켠 뒤 다시 해 주세요.',
   'policy.rate_limited': '요청이 많아요. 잠시 뒤에 다시 해 주세요',
