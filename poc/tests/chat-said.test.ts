@@ -13,7 +13,7 @@ const table = <V>(rows: Array<[string, V]>, read: (said: string) => unknown) => 
 
 describe('사장님 말에서 읽는 값', () => {
   it('열린 카드는 카드 금액이 분명한 말로만 고친다. 새로 끊을 금액일 수 있거나 배송비, 비고에 적을 돈이면 아니다', () => {
-    const known = { now: 3_000_000, valueOf: (t: string) => (t === '[AMT_1]' ? 50_000 : null), mine: () => true, others: [], row: null };
+    const known = { now: 3_000_000, valueOf: (t: string) => (t === '[AMT_1]' ? 50_000 : null), mine: () => true, others: [], row: null, alone: true };
     table([
       ['배송비 [AMT_1] 넣어서 끊어줘', false],
       ['비고에 계약금 [AMT_1] 입금이라고 써줘', false],
@@ -30,7 +30,15 @@ describe('사장님 말에서 읽는 값', () => {
       ['계산서 끊어줘 [AMT_1]으로', false],
       ['[AMT_1]으로 하고 끊어줘', false],
       ['끊어줘 배송비 [AMT_1]', false],
+      ['방금 거 [AMT_1]으로 바꿔줘', true],
+      ['[AMT_1]으로 고쳐주고 [NAME_2]도 끊어줘', true],
+      ['[NAME_2] 끊어주고 [AMT_1]으로 고쳐줘', true],
+      ['계산서 끊어주고 [AMT_1]으로', false],
     ], (said) => isDraftAmount([said], '[AMT_1]', null, known as never));
+    table([
+      ['방금 거 [AMT_1]으로 바꿔줘', false],
+      ['[AMT_1]으로 바꿔줘', true],
+    ], (said) => isDraftAmount([said], '[AMT_1]', null, { ...known, alone: false } as never));
   });
 
   it('두 곳 중 고른 말은 몇 번째 곳인지만 답한 말이다', () => {

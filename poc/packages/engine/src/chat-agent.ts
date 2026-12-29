@@ -1560,6 +1560,7 @@ export class ChatAgent {
     const strayGoods = s.asked !== 'amount' && counts(this.goodsOf(s, turn, a.unit_price)) && !swapsGoods(turn.user);
     const cardAmount = (ref: string): CardAmount => ({
       now: turn.frameAmounts.get(ref) ?? null,
+      alone: turn.frameRefs.size === 1,
       valueOf: (tok) => parseKrw(s.red.map.valueOf(tok) ?? ''),
       row: turn.frameRows.get(ref) ?? null,
       others: [...turn.frameRows].filter(([r]) => r !== ref).map(([, no]) => no),
