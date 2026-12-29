@@ -65,6 +65,11 @@ export interface AccountClient {
   accountDeletion(auth: DeviceAuth): Promise<{ deleteAfter: number | null }>;
   requestAccountDelete(auth: DeviceAuth): Promise<{ deleteAfter: number }>;
   cancelAccountDelete(auth: DeviceAuth): Promise<void>;
+  /** 새 번호로 문자 확인을 끝낸 passId로 이 계정의 번호를 바꾼다. 확인이 아직이면 account.pass_pending. */
+  changePhone(auth: DeviceAuth, passId: string): Promise<void>;
+  /** 서버가 사업자번호를 모으는 때인지. 아니면 보내지 않는다(ADR-108). */
+  wantsBusiness(auth: DeviceAuth): Promise<boolean>;
+  putBusiness(auth: DeviceAuth, regNo: string): Promise<void>;
 }
 
 export interface ServerDevice {
