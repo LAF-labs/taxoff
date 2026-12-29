@@ -104,6 +104,28 @@ describe('스스로 다시 한 뒤의 앞 카드', () => {
   });
 });
 
+describe('대화로 고쳐 새 카드로 바뀐 앞 카드가 저절로 실패하면', () => {
+  for (const [when, code, wake] of [['PC가 막 깨어난 뒤', 'step.timeout', true], ['홈택스 점검', 'portal.maintenance', false]] as const) {
+    it(`앞 금액으로 스스로 다시 시작하지 않고, 접힌 채 단추가 없다: ${when}`, async () => {
+      const { host, runs, id } = await started();
+      if (wake) runs.woke();
+      runs.get(id)!.replaced = true;
+      host.emit('run', { runId: id, type: 'end', status: 'failed', code, ...(wake ? {} : { maintenanceUntil: new Date(Date.now() - 300_000).toISOString() }) });
+      await tick();
+      assert.equal(runs.list().length, 1);
+      assert.deepEqual(card(runs.get(id)!).buttons, []);
+      assert.match(card(runs.get(id)!).text, /고친 값으로 바꿨어요/);
+    });
+  }
+  it('멈춰 달라는 요청보다 실패가 먼저 닿아도 스스로 다시 시작하지 않는다', async () => {
+    const { host, runs, id } = await started();
+    void runs.stop(id);
+    host.emit('run', { runId: id, type: 'end', status: 'failed', code: 'step.timeout' });
+    await tick();
+    assert.deepEqual([runs.list().length, host.calls.filter(([m]) => m === 'run.start').length], [1, 1]);
+  });
+});
+
 describe('[다시 준비]로 만든 새 카드를 지우면', () => {
   it('앞 카드가 다시 펴지고 [다시 준비]가 돌아온다', async () => {
     const { host, runs, id } = await started();

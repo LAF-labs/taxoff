@@ -299,6 +299,11 @@ export class RunService extends EventEmitter {
     this.endUnwritten = false;
   }
 
+  private free(): void {
+    if (this.active || this.reverifying) throw new RunEnd('failed', 'busy');
+    if (this.endUnwritten) this.recover();
+  }
+
   private settleInterruptedInvoiceRows(): number {
     const stateOf = (runId: string) => {
       const states = this.ledger.statesByRun(runId);
@@ -331,7 +336,7 @@ export class RunService extends EventEmitter {
   }
 
   start(p: StartParams): { runId: string; intentId: string } {
-    if (this.active || this.reverifying) throw new RunEnd('failed', 'busy');
+    this.free();
     const problems = this.engine === 'ir' ? portalProblems(this.d.portal).filter((x) => x === 'verify_below_floor') : portalProblems(this.d.portal);
     if (problems.length) {
       this.d.log.event('run.portal_not_ready', { kind: this.d.portal.kind, problems: problems.length });
@@ -360,7 +365,8 @@ export class RunService extends EventEmitter {
    * (사람 차례가 나면 바로 멈춘다). 로그인 횟수·실행 횟수 정책은 보통 실행과 같이 센다.
    */
   startWarm(p: { runId: string }): { runId: string } {
-    if (this.active || this.reverifying || this.prewarming) throw new RunEnd('failed', 'busy');
+    if (this.prewarming) throw new RunEnd('failed', 'busy');
+    this.free();
     if (this.engine !== 'ir') throw new Error('warm.unsupported');
     if (typeof p.runId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(p.runId)) throw new RunEnd('failed', 'bad_run_id');
     const profile = this.d.data.profiles.byKind('business');
@@ -383,7 +389,7 @@ export class RunService extends EventEmitter {
   }
 
   startCert(p: CertStartParams): { runId: string; intentId: string } {
-    if (this.active || this.reverifying) throw new RunEnd('failed', 'busy');
+    this.free();
     if (this.engine !== 'ir') throw new RunEnd('failed', 'package.not_loaded');
     if (typeof p?.runId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(p.runId)) throw new RunEnd('failed', 'bad_run_id');
     if (typeof p.playbookId !== 'string' || !/^[a-z0-9_.]{1,80}$/.test(p.playbookId)) throw new RunEnd('failed', 'package.not_loaded');
@@ -424,7 +430,7 @@ export class RunService extends EventEmitter {
   }
 
   startAmend(p: AmendStartParams): { runId: string; intentId: string } {
-    if (this.active || this.reverifying) throw new RunEnd('failed', 'busy');
+    this.free();
     if (this.engine !== 'ir') throw new RunEnd('failed', 'package.not_loaded');
     if (portalProblems(this.d.portal).includes('verify_below_floor')) throw new RunEnd('failed', 'selector_placeholder');
     if (typeof p?.runId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(p.runId)) throw new RunEnd('failed', 'bad_run_id');
@@ -493,7 +499,7 @@ export class RunService extends EventEmitter {
    * 결과를 모르면 시작하지 않는다(`bulk.duplicate:<줄>`). 승인 카드는 bulk.confirm 하나이고 PC 승인 바에서만 받는다.
    */
   startBulk(p: BulkStartParams): { runId: string; intentId: string } {
-    if (this.active || this.reverifying) throw new RunEnd('failed', 'busy');
+    this.free();
     if (this.engine !== 'ir') throw new RunEnd('failed', 'package.not_loaded');
     if (portalProblems(this.d.portal).includes('verify_below_floor')) throw new RunEnd('failed', 'selector_placeholder');
     if (typeof p?.runId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(p.runId)) throw new RunEnd('failed', 'bad_run_id');
@@ -537,7 +543,7 @@ export class RunService extends EventEmitter {
    * 받는 곳(reportSink)에 넘긴다. 승인 카드와 커밋이 없어 발급 한도를 쓰지 않고 발급 잠금도 잡지 않는다.
    */
   startReport(p: { runId: string; plan: unknown }): { runId: string; intentId: string } {
-    if (this.active || this.reverifying) throw new RunEnd('failed', 'busy');
+    this.free();
     if (this.engine !== 'ir') throw new RunEnd('failed', 'package.not_loaded');
     if (typeof p?.runId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(p.runId)) throw new RunEnd('failed', 'bad_run_id');
     if (!this.d.reportSink) throw new RunEnd('failed', 'report.no_sink');
@@ -560,7 +566,7 @@ export class RunService extends EventEmitter {
   }
 
   startFind(p: { runId: string; certName: string }): { runId: string; intentId: string } {
-    if (this.active || this.reverifying) throw new RunEnd('failed', 'busy');
+    this.free();
     if (this.engine !== 'ir') throw new RunEnd('failed', 'package.not_loaded');
     if (typeof p?.runId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(p.runId)) throw new RunEnd('failed', 'bad_run_id');
     if (typeof p.certName !== 'string' || !p.certName.trim() || p.certName.length > 200) throw new RunEnd('failed', 'find.bad_cert');

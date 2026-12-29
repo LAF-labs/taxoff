@@ -99,7 +99,7 @@ it('승인을 기다리는 동안 거래처를 지우면 발급하지 않고 멈
   book = [cp('c', '㈜비상사', NEW, '')];
   runs.counterpartyGone('b');
   const { status, stoppedNote, redo } = runs.get(id)!;
-  assert.deepEqual([status, stoppedNote, redo], ['stopped', NOTE.counterparty_missing, true]);
+  assert.deepEqual([status, stoppedNote, redo], ['attention', NOTE.counterparty_missing, true]);
   const again = runs.redraft(id);
   assert.equal(again.counterparty.bizNo, NEW);
   await runs.stop(again.id);

@@ -9,6 +9,7 @@ import { AMEND_TEXT, cleanItem, issueDateRule, parseKrw, splitVat, type Vat } fr
 import { dayOffset, draftExtraOf, SIGN_LABEL, emptyPending, hm, maybeIssued, partyOf, pastGate, RUN_STATUS_NEXT, type Counterparty, type Doc, type Drafts, type Pending, type RunStatus, type RunView, type StepState } from './shell-model.ts';
 import { emailOk } from './onboarding.ts';
 import { cleanRemark } from '@sax/db';
+import { normalizeForRedaction } from '@sax/redaction';
 import type { IssueCheckState } from './issue-check.ts';
 import type { ResumeCert, ResumeItem, UnsureRun } from './run-resume.ts';
 import type { DraftExtraValues } from './agent-chat.ts';
@@ -345,7 +346,7 @@ export const ATTEST_NOTE = {
   unknown: '확인이 기록됐는지 알 수 없어요. 앱을 다시 연 뒤 이 건을 다시 확인해 주세요.',
 } as const;
 
-const REDO_STOPPED: ReadonlySet<string> = new Set(['gate.expired', 'run.handoff_timeout', 'counterparty_missing']);
+const TIMED_OUT: ReadonlySet<string> = new Set(['gate.expired', 'run.handoff_timeout']);
 export const REHEARSAL_NEXT = "실제 발급에서는 앱이 여기서 기다려 드려요. 다시 해 보려면 도구 메뉴에서 '홈택스 예행(발급 안 함)'을 누르세요.";
 export const REHEARSAL = { name: '일호유통', bizNo: '6495800524', item: '예행', supply: 1 } as const;
 
@@ -475,8 +476,9 @@ const WAKE_RESUMED_NOTE = 'PC가 잠들었다 깨어나 다시 시작했어요';
 const WAKE_RESUME_MS = 5 * 60_000;
 /** 한 묶음으로 승인할 수 있는 종류. 취소는 거래처와 사유가 같은 전부 취소끼리만이고, 새 발급과 섞지 않는다(ADR-059). 금액을 고치는 수정은 묶지 않는다. */
 const batchKind = (r: RunView): string | null => (!r.amend ? 'issue' : r.amend.pick !== null && r.amend.what && AMEND_FULL_CANCEL.has(r.amend.what) ? `${r.amend.what} ${r.counterparty.bizNo}` : null);
-const draftKey = (r: RunView) => JSON.stringify([r.amend ? [r.amend.what, amendOriginal(r.amend)?.approvalNo] : null, r.counterparty.bizNo, String(r.supply), String(r.tax), String(r.total), r.item, r.email.value, r.writeDate]);
-const gateKey = (f: Map<string, string>) => JSON.stringify([f.has('$amend.what') || f.has('$amend.original') ? [f.get('$amend.what'), f.get('$amend.original')] : null, f.get('counterpartBizNo'), f.get('supplyAmount'), f.get('taxAmount'), f.get('totalAmount'), f.get('itemName'), f.get('counterpartEmail') ?? '', f.get('issueDate')]);
+const asRead = (v = '') => normalizeForRedaction(v).replace(/\s+/g, ' ').trim();
+const draftKey = (r: RunView) => JSON.stringify([r.amend ? [r.amend.what, amendOriginal(r.amend)?.approvalNo] : null, r.counterparty.bizNo, String(r.supply), String(r.tax), String(r.total), asRead(r.item), asRead(r.email.value).toLowerCase(), r.writeDate]);
+const gateKey = (f: Map<string, string>) => JSON.stringify([f.has('$amend.what') || f.has('$amend.original') ? [f.get('$amend.what'), f.get('$amend.original')] : null, f.get('counterpartBizNo'), f.get('supplyAmount'), f.get('taxAmount'), f.get('totalAmount'), asRead(f.get('itemName')), asRead(f.get('counterpartEmail')).toLowerCase(), f.get('issueDate')]);
 
 export class ShellRuns extends EventEmitter implements Drafts {
   private readonly runs = new Map<string, RunView>();
@@ -967,7 +969,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     for (const r of this.runs.values()) {
       if (r.counterparty.id !== id || r.cert || r.amend || pastGate(r) || !['preparing', 'turn', 'waiting'].includes(r.status)) continue;
       this.endCodes.set(r.id, 'counterparty_missing');
-      void this.stop(r.id).catch(() => {});
+      void this.stop(r.id, false).catch(() => {});
     }
   }
 
@@ -1219,7 +1221,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
   }
 
   private restartsBy(r: RunView, code: string | undefined): 'wake_restart' | 'auto_retry' | null {
-    if (r.status !== 'attention' || !r.redo || r.inDoubt || r.batch || r.rehearsal || r.maintenance) return null;
+    if (r.status !== 'attention' || !r.redo || r.replaced || r.stopAsked || r.inDoubt || r.batch || r.rehearsal || r.maintenance || code === 'counterparty_missing') return null;
     if (this.clock() - this.wokeAt <= WAKE_RESUME_MS) return RUN_HALT.test(code ?? '') || r.wakeRestart ? null : 'wake_restart';
     return this.retriesOnce(r, code) ? 'auto_retry' : null;
   }
@@ -1480,7 +1482,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
   private async maintenanceRestart(id: string): Promise<void> {
     this.maintTimers.delete(id);
     const r = this.runs.get(id);
-    if (!r?.maintenance || r.restartedAs || r.status !== 'attention') return;
+    if (!r?.maintenance || r.replaced || r.stopAsked || r.restartedAs || r.status !== 'attention') return;
     if (this.anyActive()) return this.maintenanceAfter(id, MAINTENANCE_BUSY_RETRY_MS);
     let d: RunView | null = null;
     try {
@@ -1519,8 +1521,8 @@ export class ShellRuns extends EventEmitter implements Drafts {
     }
   }
 
-  private certRetryAfter(r: RunView): void {
-    if (!this.certRetry.delete(r.id) || r.inDoubt || r.result) return;
+  private certRetryAfter(r: RunView, code: string | undefined): void {
+    if (!this.certRetry.delete(r.id) || r.inDoubt || r.result || code === 'counterparty_missing') return;
     r.redo = true;
     r.replaced = true;
     r.stoppedNote = '같은 내용으로 다시 로그인해요. 아무것도 발급하지 않았어요.';
@@ -1545,7 +1547,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     });
   }
 
-  async stop(id: string): Promise<RunView> {
+  async stop(id: string, halt = true): Promise<RunView> {
     const r = this.runs.get(id);
     if (!r) throw new Error('no_run');
     if (r.status === 'draft') {
@@ -1558,7 +1560,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       return r;
     }
     const b = this.batchFor(id);
-    if (b && !b.halted && this.batchQueued(b, id).length) this.batchHalt(b, 'stop');
+    if (halt && b && !b.halted && this.batchQueued(b, id).length) this.batchHalt(b, 'stop');
     if (!['preparing', 'turn', 'waiting'].includes(r.status)) {
       if (r.status === 'issuing' && !r.stopsNow) throw new Error('already_issuing');
       if (r.status !== 'issuing') return r;
@@ -1945,10 +1947,10 @@ export class ShellRuns extends EventEmitter implements Drafts {
       if (e.code === 'portal.blocked_after_commit') r.warnings = [...r.warnings, NOTE['portal.blocked_after_commit']!];
       if (noFile) r.warnings = [...r.warnings, note('save_pdf.failed', r)];
       this.emit('doc', doc);
-    } else if (e.status === 'stopped' || e.status === 'expired') {
+    } else if ((e.status === 'stopped' || e.status === 'expired') && code !== 'counterparty_missing') {
       this.to(r, 'stopped');
       r.stoppedNote = note(r.cert && (looked || r.checkOnly) ? 'run.stopped_after_apply' : code, r);
-      if (REDO_STOPPED.has(code ?? '') && !past && !r.rehearsal) r.redo = true;
+      if (TIMED_OUT.has(code ?? '') && !past && !r.rehearsal) r.redo = true;
       if (r.rehearsal && code === 'rehearsal.handoff') {
         const at = r.steps.findLast((s) => s.state === 'attention' || s.state === 'now');
         const what = lastTurn?.text ? `(${lastTurn.text.replace(/[.。]$/, '')})` : '';
@@ -1962,7 +1964,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
       r.inDoubt = e.status === 'in_doubt';
       r.check = undefined;
       r.redo = !r.inDoubt && (!past || !!r.cert) && !settled;
-      if (code === MAINTENANCE_CODE && !r.inDoubt && !past) this.maintenanceEnd(r, approved ? undefined : (e.maintenanceUntil ?? e.until));
+      if (code === MAINTENANCE_CODE && !r.inDoubt && !past) this.maintenanceEnd(r, approved || r.stopAsked ? undefined : (e.maintenanceUntil ?? e.until));
       else if (e.status === 'handoff' && !past) {
         r.handoffEnd = true;
         const base = code && NOTE[code] ? NOTE[code]! : HANDOFF_END_NOTE;
@@ -1975,7 +1977,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
     r.endedAt = this.clock();
     if (!r.result && !r.inDoubt && !past && (r.browserClosed || this.clock() - this.goneAt < 10_000)) this.markClosed(r);
     this.batchAfter(r, code);
-    this.certRetryAfter(r);
+    this.certRetryAfter(r, code);
     const by = approved ? null : this.restartsBy(r, code);
     r.restarting = by !== null;
     if (by) this.restart(r, by, code);

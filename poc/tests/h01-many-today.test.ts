@@ -36,6 +36,16 @@ describe('하루에 여러 건 발급한 날: 오늘 발급 목록을 끝까지 
     });
   }
 
+  it('창을 돌려받고 기다렸다 한 번 더 읽는 목록이 한 번 실패하면 다시 읽어, 창을 다시 맡기지 않고 한 번만 발급한다', async () => {
+    let reads = 0;
+    const o = await run(2, {
+      verifyMinMs: 10_000, approvals: 2, handoffCapMs: 3000,
+      knobs: { listDown: 4, onList() { if (++reads === 2) this.listDown = 1; } },
+      onTurn: ({ runs, n }) => void (n === 1 && runs.resume('r1')),
+    });
+    assert.deepEqual([issues(o), o.fx.state.invoices.length, o.steps.filter((x) => x === 's20!verify.baseline_missing').length], [1, 3, 1], show(o));
+  });
+
   it('둘째 쪽을 읽지 못하면 발급하지 않고 사람 차례로 넘긴다', async () => {
     const o = await run(60, { knobs: { reportPagerStuck: true }, handoffCapMs: 3000 });
     assert.equal(o.end?.stoppedAt?.stepId, 's20', show(o));
