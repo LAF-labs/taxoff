@@ -19,7 +19,8 @@ function simpleIdentity(v: unknown): SimpleAuthIdentity | null {
   const d = { provider: r.provider, name: typeof r.name === 'string' ? r.name.trim() : r.name, birth: r.birth, phone: r.phone, ...(r.carrier === undefined ? {} : { carrier: r.carrier }) } as SimpleAuthIdentity;
   return checkIdentity(d) === null ? d : null;
 }
-const RESUME_MAX_CHARS = 64 * 1024;
+const RESUME_MAX_CHARS = 1024 * 1024;
+const BULK_LIST_KEY = 'shell.bulk_list.';
 const DOC_REFRESH_KEY = 'docs.refresh';
 const NOTIFY_KEY = 'notify.prefs';
 const BOARD_SEEN_KEY = 'board.seen';
@@ -50,13 +51,13 @@ function docRefreshList(v: unknown): DocRefresh[] | null {
   return out;
 }
 
-type BoardSeenEntry = { at: string; gone?: true; about?: string[] };
+type BoardSeenEntry = { at: string; gone?: true; read?: true; about?: string[] };
 const isIds = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string' && x.length <= 100);
 function boardSeen(v: unknown): Record<string, BoardSeenEntry> | null {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
-  const e = Object.entries(v as Record<string, { at?: unknown; gone?: unknown; about?: unknown } | null>);
-  if (e.length > BOARD_SEEN_MAX || e.some(([k, x]) => k.length > 300 || !x || typeof x.at !== 'string' || !Number.isFinite(Date.parse(x.at)) || (x.gone !== undefined && x.gone !== true) || (x.about !== undefined && !isIds(x.about)))) return null;
-  return Object.fromEntries(e.map(([k, x]) => [k, { at: x!.at as string, ...(x!.gone ? { gone: true as const } : {}), ...(x!.about ? { about: x!.about as string[] } : {}) }]));
+  const e = Object.entries(v as Record<string, { at?: unknown; gone?: unknown; read?: unknown; about?: unknown } | null>);
+  if (e.length > BOARD_SEEN_MAX || e.some(([k, x]) => k.length > 300 || !x || typeof x.at !== 'string' || !Number.isFinite(Date.parse(x.at)) || (x.gone !== undefined && x.gone !== true) || (x.read !== undefined && x.read !== true) || (x.about !== undefined && !isIds(x.about)))) return null;
+  return Object.fromEntries(e.map(([k, x]) => [k, { at: x!.at as string, ...(x!.gone ? { gone: true as const } : {}), ...(x!.read ? { read: true as const } : {}), ...(x!.about ? { about: x!.about as string[] } : {}) }]));
 }
 
 export type DataMethod = (typeof READ_QUERIES)[number] | (typeof COMMANDS)[number];
@@ -240,12 +241,16 @@ export class DataService {
         if (typeof p.value !== 'string' || p.value.length > RESUME_MAX_CHARS) throw new DataError('bad_resume');
         return void this.db.prepare('INSERT INTO settings(key, value_json) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json').run(RESUME_KEY, p.value);
       }
-      case 'resume.take':
-        return this.db.transaction(() => {
-          const v = this.db.prepare('SELECT value_json FROM settings WHERE key = ?').pluck().get(RESUME_KEY) as string | undefined;
-          this.db.prepare('DELETE FROM settings WHERE key = ?').run(RESUME_KEY);
-          return v ?? null;
-        })();
+      case 'resume.load':
+        return this.db.prepare('SELECT value_json FROM settings WHERE key = ?').pluck().get(RESUME_KEY) ?? null;
+      case 'bulkList.save': {
+        const key = BULK_LIST_KEY + str(p.id, 'bad_bulk_list');
+        if (p.list === null) return void this.db.prepare('DELETE FROM settings WHERE key = ?').run(key);
+        return void this.db.prepare('INSERT INTO settings(key, value_json) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json').run(key, str(p.list, 'bad_bulk_list'));
+      }
+      case 'bulkList.load':
+        this.db.prepare("DELETE FROM settings WHERE key GLOB ? AND json_extract(value_json, '$.at') < ?").run(`${BULK_LIST_KEY}*`, p.since as number);
+        return this.db.prepare("SELECT value_json FROM settings WHERE key GLOB ? ORDER BY json_extract(value_json, '$.at')").pluck().all(`${BULK_LIST_KEY}*`);
       case 'chat.append':
         return this.chatLog.append(p.side as ChatSide, p.text as string, p.at as number, p.card ?? null);
       case 'chat.page':
@@ -299,8 +304,6 @@ export class DataService {
         return this.onboarding.load(profileKind(p.profileKind));
       case 'onboarding.save':
         return this.onboarding.save({ profileKind: profileKind(p.profileKind), profileId: nullableId(p.profileId), step: str(p.step, 'bad_step'), state: p.state });
-      case 'onboarding.clear':
-        return this.onboarding.clear(profileKind(p.profileKind));
       case 'profile.setSignMethod':
         if (p.signMethod !== 'cert' && p.signMethod !== 'simple_auth') throw new DataError('bad_sign_method');
         return this.profiles.setSignMethod(profileKind(p.profileKind), p.signMethod);

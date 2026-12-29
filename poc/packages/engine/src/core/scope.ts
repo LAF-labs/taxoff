@@ -4,7 +4,6 @@ export interface RunScope {
   profile: Readonly<Record<string, unknown>>;
   intentId: string | null;
   vars: Map<string, string>;
-  readbackOnly: Set<string>;
   human: Map<string, string>;
   readback: Map<string, string>;
   artifacts: Map<string, string>;
@@ -16,7 +15,6 @@ export function newScope(o: { inputs?: Record<string, unknown>; profile?: Record
     profile: o.profile ?? {},
     intentId: o.intentId ?? null,
     vars: new Map(),
-    readbackOnly: new Set(),
     human: new Map(),
     readback: new Map(),
     artifacts: new Map(),

@@ -12,6 +12,8 @@ export const SYNC_KINDS = ['sale_invoice', 'purchase_invoice', 'cash_receipt_in'
 export type SyncKind = (typeof SYNC_KINDS)[number];
 /** 잠겼다 다시 풀었을 때 이만큼 지났으면 다시 받는다 */
 export const SYNC_AGAIN_MS = 6 * 3_600_000;
+/** 자료가 묵었다고 알리는 날수. 자동 받기가 돌면 하루를 넘지 않는다(ADR-068 결정 6) */
+export const HOMETAX_STALE_DAYS = 3;
 const FIRST_MONTHS = 12;
 const CHUNK_MONTHS = 3;
 const INVOICE_LOOKBACK_MONTHS = 3;
@@ -121,7 +123,7 @@ export const partnerStep = (today: string): SyncStep => ({ kind: 'partner_list',
 
 export function syncPlan(records: readonly SyncRecord[], today: string): SyncStep[] {
   const out: SyncStep[] = [partnerStep(today)];
-  const earliest = addDays(addMonths(today, -FIRST_MONTHS), 1);
+  const earliest = monthStart(addDays(addMonths(today, -FIRST_MONTHS), 1));
   for (const kind of SYNC_KINDS) {
     const covered = records
       .filter((r) => r.kind === kind && r.code === null)

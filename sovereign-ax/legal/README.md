@@ -1,12 +1,12 @@
 # 이용약관·개인정보 처리방침 (F-06) — 초안 상태와 남은 일
 
-> 2026-11-16 초안. 전문은 사이트 정적 페이지가 정본이다: [`terms/index.html`](../../poc/services/deploy/vercel/public/terms/index.html) → https://tax.laf-co.com/terms , [`privacy/index.html`](../../poc/services/deploy/vercel/public/privacy/index.html) → https://tax.laf-co.com/privacy . 노란 표시(`<mark class="fill">`)가 채워야 할 곳이다.
+> 2026-11-16 초안. 전문은 사이트 정적 페이지가 정본이다: [`terms/index.html`](../../poc/services/deploy/vercel/public/terms/index.html) → https://tax.laf-co.com/terms , [`privacy/index.html`](../../poc/services/deploy/vercel/public/privacy/index.html) → https://tax.laf-co.com/privacy .
 > 근거: 실제 코드(계정 API·`visibility.ts`, 게이트웨이 `ENV.md`, 릴레이·푸시, 데스크톱 금고·CODEF, 폰 앱 README), [D09 §1.1·§10](../design/09-cloud-services.md), [D11 §6](../design/11-security.md), [R13 §2.8](../research/R13-legal-risk-review-lawform.md), [R14 I-4·I-5·I-8](../research/R14-legal-risk-review-phase1-decisions.md), [09 §4.6 CODEF 약관](../09-bank-matching.md).
 > **변호사 의견이 아니다.** 아래 "변호사 확인" 항목은 출시 전 EX-1 자문에 넘긴다.
 
 ## 1. 채운 사업자 정보 (2026-12-21, 사업자등록증·대표 답)
 
-- 상호 라프(LAF), 서비스 이름 택스오프, 대표 김양균, 사업자등록번호 604-16-31024, 통신판매업 제2026-대전대덕-0171호, 주소 대전광역시 대덕구 한남로18번길 11, 60동 2층 3호 한남대학교 창업존 왕돈까스 맞은편(오정동, 대전국제학교), 전화 010-6285-4282(토스페이먼츠에 등록한 번호), contact@laf-co.com.
+- 상호 라프(사업자등록증에는 "라프(LAF)", 토스 심사의 영문 제거 요청으로 사이트에는 한글만 2026-12-24), 서비스 이름 택스오프, 대표 김양균, 사업자등록번호 604-16-31024, 통신판매업 제2026-대전대덕-0171호, 주소 대전광역시 대덕구 한남로18번길 11, 60동 2층 3호 한남대학교 창업존 왕돈까스 맞은편(오정동, 대전국제학교), 전화 010-6285-4282(토스페이먼츠에 등록한 번호), contact@laf-co.com.
 - 개인정보 보호책임자 김양균(대표).
 - 리전: Supabase `tex-prod` 서울(ap-northeast-2), Vercel 함수 icn1(서울). 처리방침은 하위 처리자 때문에 국외 이전으로 그대로 적는다.
 - OpenRouter 고정 공급사(`OPENROUTER_PROVIDERS`): Makora, Cohere, Crusoe. 예상 밖 화면 판정은 `OPENROUTER_AGENT_PRIVACY`가 운영에 없어(off) 공급사 정책을 따른다고 적었다.

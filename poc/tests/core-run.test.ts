@@ -71,11 +71,6 @@ describe('Wmax(X) (D03 §3)', () => {
     f(p);
     return semanticViolations(p, { bundles: bundleOutcomes(), lookups: lookups() }).analysis;
   };
-  it('W(X) = {G, X}이면 60초 + signFlow.maxWaitMs', () => {
-    const a = analyse();
-    const x = a.cfg.info.get('s21')!.step as StepOf<'submit'>;
-    assert.equal(wmaxMs(a, 's21', 10_000), 60_000 + (x.signFlow?.maxWaitMs ?? 0));
-  });
   it('W 안의 wait·assert·extract timeoutMs를 더한다', () => {
     const a = analyse((p) => {
       const i = p.playbook.steps.findIndex((s) => s.id === 's20');

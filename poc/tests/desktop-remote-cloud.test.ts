@@ -4,7 +4,7 @@ import http from 'node:http';
 import { connect, type AddressInfo } from 'node:net';
 import { after, before, describe, it } from 'node:test';
 import { CLOUD_ORIGIN, CLOUD_WS_HOST, Egress, cloudHeaders, cloudRequestCheck, cloudSocketCheck } from '@sax/net';
-import { VD_PURPOSES, b64, deviceAuthHeaders, ed25519Keygen, relayRoomPath, relayUrl, softSigner, uuid4, wsRelayClient, x25519Keygen } from '../packages/remote/src/index.ts';
+import { VD_PURPOSES, b64, deviceAuthHeaders, ed25519Keygen, relayUrl, softSigner, uuid4, wsRelayClient, x25519Keygen } from '../packages/remote/src/index.ts';
 import { cloudPorts, type CloudPorts, type DeviceAuth } from '../apps/desktop/src/remote-cloud.ts';
 import { DeviceManager, type DeviceManagerSession } from '../apps/desktop/src/remote-devices.ts';
 import { MockMailSender, startAccount } from '../services/account/src/index.ts';
@@ -162,8 +162,9 @@ describe('계정 화면 경로(#224 계정 경로가 실제 앱에서 net.path�
   it('대조: main 계정·릴레이 클라이언트가 부르는 모든 (메서드, 경로)가 CLOUD_ROUTES에 있다(메서드를 더하면 이 표도 채워야 통과)', async () => {
     const seen: Array<{ method: string; url: string; route: string }> = [];
     const recorder = {
-      cloud: async (req: { method: string; url: string }) => {
+      cloud: async (req: { method: string; url: string; body?: string }) => {
         const c = cloudRequestCheck(req.method, req.url);
+        assert.equal(req.body !== undefined, req.method === 'POST' || req.method === 'PUT', `${req.method} ${req.url}: Egress는 POST·PUT에 본문이 없으면 보내지 않는다`);
         seen.push({ method: req.method, url: req.url, route: typeof c === 'object' ? c.route : c });
         return { status: 599, json: null };
       },
@@ -270,7 +271,6 @@ describe('cloudPorts(개발 스택 모양, 실제 계정·릴레이 서비스)',
     const link = await client.joinRoom(roomId, 'desktop');
     link.close();
     assert.throws(() => ports.openSocket(relayUrl(ports.relayHost, '/v1/rooms', true)), { code: 'net.path_not_allowed' });
-    assert.ok(relayRoomPath(roomId).length > 0);
 
     const mbx = randomBytes(32);
     const r = randomBytes(32);
@@ -330,11 +330,5 @@ describe('cloudPorts(개발 스택 모양, 실제 계정·릴레이 서비스)',
     await account.putPassShare((async (htm, htu) => deviceAuthHeaders(tok.token, vd, htm, htu)) as DeviceAuth, b64(randomBytes(32)), INSTALL);
     assert.equal((await passLogin(account, s.origin, 'install@example.com')).accountId, mine.accountId);
     assert.notEqual((await passLogin(account, s.origin, 'install@example.com', randomBytes(32).toString('base64'))).accountId, mine.accountId);
-  });
-
-  it('egress가 cloudDevLocal을 켜지 않았으면 개발 스택에 닿지 않는다(net.destination_not_allowed)', async () => {
-    const off = cloudPorts({ egress: new Egress(), env: 'dev', dev: { accountOrigin: s.origin, relayHost: s.host } });
-    await assert.rejects(off.account.startPass('A'.repeat(43)), { code: 'net.destination_not_allowed' });
-    assert.throws(() => off.openSocket(relayUrl(s.host, relayRoomPath(randomBytes(16)), true)), { code: 'net.destination_not_allowed' });
   });
 });

@@ -24,13 +24,13 @@ import { osOcrText } from './paper-ocr.ts';
 import { readKeypadImage } from './keypad-ocr.ts';
 import { prepareExistingExports, writeOpenCopy } from './private-exports.ts';
 import { batchAllowed, issueLocalApproval, kstToday, verifyLocalApproval, verifyLocalAttestation, type LocalApproval } from './approval-gate.ts';
-import { CERT_DOCS_SHOWN, CHAT_TEXT_MAX, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, isSoleProprietor, type CertCode, type CertDocDef, type CertPickKey } from '@sax/chat-core';
+import { amendable, amendCardOriginal, amendCurrent, mdText, type AmendSource, CERT_DOCS_SHOWN, CHAT_TEXT_MAX, certDocByCode, certDocOf, certInputsFor, chatSecretShaped, isSoleProprietor, parseKrw, splitOf, won, type CertCode, type CertDocDef, type CertPickKey } from '@sax/chat-core';
 import { normalizeForRedaction, numericSpans } from '@sax/redaction';
 import { certRows, keepIssuedOn, nextToRun, refreshEndKey, refreshEndOf, settleRefresh, type DocRefresh, type RefreshEnd } from './doc-refresh.ts';
-import { ACTIVE_RUN, againCps, againDraft, againFor, boardIds, buildBoard, dismissSeen, groupAgain, issuedFromSales, lastMonthIssued, stampSeen, type Board, type BoardItem, type BoardKind, type BoardSeen, type PartnerSale } from './board.ts';
+import { ACTIVE_RUN, addMonths, againCps, againDraft, againFor, boardIds, buildBoard, dismissSeen, groupAgain, issuedFromSales, lastMonthIssued, readSeen, stampSeen, type Board, type BoardItem, type BoardKind, type BoardSeen, type BoardSetup, type PartnerSale } from './board.ts';
 import { BankHost, bankShellHandlers, type PickKind } from './bank-host.ts';
 import { bulkTemplate, TEMPLATE_NAME } from './bulk-template.ts';
-import { againRows, bulkRoute, EACH_MAX, issueRowsFrom, mappingFrom, readBulkFile, readBulkText, statusMap, statusTargets, type BizStatusCode, type BulkRead, type IssueRow } from './bulk-issue.ts';
+import { againRows, BULK_KEEP_MS, bulkRoute, EACH_MAX, issueRowsFrom, mappingFrom, readBulkFile, readBulkText, statusMap, statusTargets, type BizStatusCode, type BulkRead, type IssueRow } from './bulk-issue.ts';
 import { CONSENT_CONFIG, OnboardingFlow, onboardingTodos, type BizFields, type RedoItem } from './onboarding.ts';
 import { EngineOnboardingStore, engineBizCheck, onboardingPorts, type OnboardingExternal } from './onboarding-store.ts';
 import { listNpkiCerts } from './npki-certs.ts';
@@ -60,12 +60,13 @@ import { WebBrowser, type WebNav } from './web-browser.ts';
 import { boardTabs, siteUrl } from './web-sites.ts';
 import { engineIntentResolver, INTENT_UNAVAILABLE_TEXT, MODEL_CONSENT_FIRST_TEXT, routed, type IntentResolver } from './intent-route.ts';
 import { CHAT_ERROR_TEXT, engineChatResponder, suggestChips, type ChatErrorCode, type ChatResponder } from './chat-reply.ts';
-import { answersPending, parseAmount, emptyDocStore, NO_AUTH, SETUP_LABEL, setupMissing, setupText, type SetupItem, SIGN_LABEL, interpret, parseRegex, QUICK, sentFromGateway, type Counterparty, type DocStore, g24DocOf, type Parsed, type Profile, type RunView, type SentTo, EMPTY_REQUEST_TEXT } from './shell-model.ts';
+import { answersPending, emptyDocStore, lastDocDay, NO_AUTH, SETUP_LABEL, setupMissing, setupText, type SetupItem, SIGN_LABEL, chatCardOf, interpret, parseRegex, QUICK, sentFromGateway, type Counterparty, type DocStore, g24DocOf, type Parsed, type Profile, type RunView, type SentTo, EMPTY_REQUEST_TEXT } from './shell-model.ts';
 import { engineDocsProvider, type DocsProvider } from './shell-docs.ts';
 import { AMEND_PLAYBOOK, readPastRuns, type PastRun } from './run-history.ts';
 import { IssueCheck, issueUnsure } from './issue-check.ts';
 import { pendingWork, resumePlan, RunResumeStore } from './run-resume.ts';
-import { ADDRESS_ASK, BATCH_AUTO_NOTE, BATCH_CHANGED_NOTE, CERT_ISSUE_NOTE, DOC_REFRESH_NOTE, fatalText, REHEARSAL, ShellRuns, vaultNotice, type SimpleIdentity, QUEUED_NOTE, REPLACED_NOTE, REPLACING_NOTE, SAME_NOTE } from './shell-runs.ts';
+import { BATCH_AUTO_NOTE, BATCH_CHANGED_NOTE, CERT_ISSUE_NOTE, DOC_REFRESH_NOTE, fatalText, handsInWindow, REHEARSAL, ShellRuns, vaultNotice, type SimpleIdentity } from './shell-runs.ts';
+import { prepareQueue } from './prepare-queue.ts';
 import { AgentChat, type AgentPhase, type AuthChoices } from './agent-chat.ts';
 import { AGENT_HISTORY_LIMIT, agentPorts } from './agent-wiring.ts';
 import { DOC_TYPE_CHOICES, type DocPhoneRow, type DocumentView, type ReportResult, type RunHistoryRow, type StepParams, type StepResult } from '@sax/engine';
@@ -101,7 +102,7 @@ import { qrSvgDataUrl } from './remote-qr.ts';
 import { formFromRun, type InvoiceForm } from './invoice-form.ts';
 import { InvoiceFiles, invoicePdf, mailInvoice, type InvoiceMailResult } from './invoice-pdf.ts';
 import { htmlToPdf, PRINT_SCHEME, PRINTABLE, printPngs } from './pdf-render.ts';
-import { pdfPageCount, reportDoc, reportFileName, reportPdfHtml, saveReportPdf } from './report-pdf.ts';
+import { pdfPageCount, reportDoc, reportFileName, reportPdfSaver } from './report-pdf.ts';
 import type { CrashSink } from './crash-host.ts';
 
 /** 문서함 [열기]가 기본 앱으로 여는 서류 종류. 실행 파일·스크립트는 열지 않고 [폴더에서 보기]만 된다. */
@@ -165,7 +166,6 @@ const FILES: Record<string, string> = {
   '/shell-pack.js': 'text/javascript',
   '/shell-report.js': 'text/javascript',
   '/shell-pair.js': 'text/javascript',
-  '/secret.css': 'text/css',
   '/secret-keys.js': 'text/javascript',
   '/vault-window.css': 'text/css',
   '/pin.js': 'text/javascript',
@@ -177,6 +177,7 @@ const FILES: Record<string, string> = {
   '/shell-bank-chat.js': 'text/javascript',
   '/shell-bulk.js': 'text/javascript',
   '/bulk-model.js': 'text/javascript',
+  '/press-hold.js': 'text/javascript',
   '/shell-ui.js': 'text/javascript',
   '/shell-feedback.js': 'text/javascript',
   '/shell-screens.js': 'text/javascript',
@@ -229,7 +230,6 @@ export interface ShellOptions {
   };
 }
 
-const CHAT_REACTIONS_ON = true;
 const CHAT_PAGE = 40;
 /** 금고가 보내는 은행 그림 키패드 사진 상한(3배로 찍은 키패드 한 장) */
 const KEYPAD_PNG_MAX_BYTES = 4 * 1024 * 1024;
@@ -377,13 +377,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         (e: Error) => log.event('main.tax_kind', { code: e.message.slice(0, 40) }),
       );
     }
-    const lastDoc = (name: string) => store.docs.filter((d) => d.kind === '세금계산서' && d.name.replace(/^세금계산서 (?:\u00b7 )?/, '') === name).reduce<string | null>((m, d) => (d.issuedOn && (!m || d.issuedOn > m) ? d.issuedOn : m), null);
     const rows = (await host.rpc('db.query.counterparties.list')) as DbCounterparty[];
     const firsts = await Promise.all(rows.map((c) => host.rpc('counterparty.getItems', { id: c.id }).then((r) => (Array.isArray(r) ? (r[0] as { name?: string } | undefined)?.name : undefined), () => undefined)));
     // 최근 발급: 앱 발급 기록, 문서함, 홈택스에서 받은 매출(앱 밖에서 끊은 것)에서 가장 늦은 날(대형 사업자 시험 11-28 B5).
     const sold = new Map((businessId ? ((await host.rpc('db.query.bank.lastSales', { profileId: businessId })) as Array<{ counterpartyId: string; day: string }>) : []).map((x) => [x.counterpartyId, x.day]));
     const latest = (...ds: Array<string | null | undefined>) => ds.reduce<string | null>((m, d) => (d && (!m || d > m) ? d : m), null);
-    cps = rows.map((c, i) => counterpartyView(c, fixture?.itemHints ?? {}, firsts[i])).map((c) => ({ ...c, lastIssuedOn: latest(c.lastIssuedOn, lastDoc(c.name), sold.get(c.id)) }));
+    cps = rows.map((c, i) => counterpartyView(c, fixture?.itemHints ?? {}, firsts[i])).map((c) => ({ ...c, lastIssuedOn: latest(c.lastIssuedOn, lastDocDay(store.docs, c.id), sold.get(c.id)) }));
     saleScale = businessId ? ((await host.rpc('db.query.bank.saleScale', { profileId: businessId })) as { count: number; max: number }) : null;
     vatDefault = (await host.rpc('vatDefault.load', {})) as Vat;
     notify = (await host.rpc('notify.load', {})) as NotifyPrefs;
@@ -485,16 +484,17 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (!OPENABLE_DOC_EXT.has(path.extname(f.name).toLowerCase())) throw new Error('open_blocked');
     if (await desktop.openPath(f.file ?? (await writeOpenCopy(openDir, f.key, f.name, f.bytes)))) throw new Error('open_failed');
   };
-  const makeReportPdf = async (month: string, months: number): Promise<string> => {
+  const saveReport = reportPdfSaver(STATIC, htmlToPdf);
+  const makeReportPdf = async (month: string, months: number): Promise<{ file: string; again: boolean }> => {
     const r = (await bank.call('db.query.bank.report', { month, months })) as ReportResult;
     const b = profiles().business;
     const md = (iso: string | null) => (iso ? `${Number(iso.slice(5, 7))}월 ${Number(iso.slice(8, 10))}일까지` : null);
     const doc = reportDoc(r, { name: b.name, bizNo: b.bizNo ?? null, bankTo: r.bank.hasAccounts ? md(r.through.bank) : null, hometaxTo: md(r.through.hometax) }, Date.now());
-    const html = await reportPdfHtml(doc, STATIC);
-    reportSaved = await saveReportPdf(opts.downloadsDir ?? app.getPath('downloads'), reportFileName(r.month, r.months), html, htmlToPdf);
-    reportFiles.set(path.basename(reportSaved), reportSaved);
-    log.event('bank.report_pdf', { months: r.months });
-    return reportSaved;
+    const saved = await saveReport(opts.downloadsDir ?? app.getPath('downloads'), reportFileName(r.month, r.months), doc);
+    reportSaved = saved.file;
+    reportFiles.set(path.basename(saved.file), saved.file);
+    log.event('bank.report_pdf', { months: r.months, again: saved.again });
+    return saved;
   };
 
   const themeFile = path.join(paths.userData, 'theme.json');
@@ -593,17 +593,10 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   };
   const carded = new Set<string>();
   const keepRunCard = (run: RunView) => {
-    if ((run.status !== 'done' && run.status !== 'stopped') || run.replaced || run.discarded || carded.has(run.id)) return;
+    const kept = carded.has(run.id) ? null : chatCardOf(run);
+    if (!kept) return;
     carded.add(run.id);
-    const title = run.cert ? run.cert.name : run.amend ? run.amend.view.title : `${run.counterparty.name} 세금계산서`;
-    keepChat('app', `${title} ${run.status === 'done' ? '발급 완료' : '중지함'}`, {
-      id: run.id,
-      status: run.status,
-      total: run.cert ? null : run.total,
-      cert: run.cert ? { name: run.cert.name, portal: run.cert.portal } : null,
-      amend: run.amend ? { view: { title: run.amend.view.title, icon: run.amend.view.icon } } : null,
-      counterparty: { name: run.counterparty.name },
-    });
+    keepChat('app', kept.text, kept.card);
   };
   const chatPage = async (before: number | null) => (await host.rpc('chat.page', { before, limit: CHAT_PAGE })) as ChatLogPage;
   const send = (ev: ShellEvent) => {
@@ -625,7 +618,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       })
     : null;
   host.on('browser', (m: unknown) => eb?.feed(m));
-  win.once('closed', () => eb?.closeAll('window'));
+  win.once('closed', () => {
+    // 탭이 먼저 닫히면 엔진이 하던 실행을 "브라우저가 닫힘"으로 적는다
+    void host.shutdown();
+    eb?.closeAll('window');
+  });
   const web = new WebBrowser({ win, log, changed: (st) => send({ type: 'web', ...st }) });
   win.once('closed', () => web.closeAll());
   if (eb) {
@@ -644,6 +641,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   let boardDay = '';
   let phoneSess: PhoneSessionHook | null = null;
   let boardShown: BoardItem[] = [];
+  let boardSetup: BoardSetup[] = [];
   let boardKnown = false;
   let boardDocs: Array<{ id: string; kind?: string; code?: CertCode; issuedOn?: string | null }> = [];
   let boardAll: BoardItem[] = [];
@@ -669,15 +667,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const setNotify = async (key: NotifyKey, on: boolean) => {
     await changeNotify((n) => {
       const off = n.off.filter((k) => k !== key);
-      return { ...n, off: on ? off : [...off, key] };
+      return { off: on ? off : [...off, key] };
     });
     pushBoard();
   };
   const notifyOn = (key: NotifyKey) => !notify.off.includes(key);
-  const noteShown = (key: NotifyKey, text: string) => {
-    if (notify.last[key] === text) return;
-    changeNotify((n) => ({ ...n, last: { ...n.last, [key]: text } })).catch((e: Error) => log.event('main.notify_save_failed', { key, error: e.message.slice(0, 60) }));
-  };
   const boardNow = async (): Promise<Board> => {
     const today = kstToday(Date.now());
     const docsNow = await listDocs().catch((e: unknown) => {
@@ -700,14 +694,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       return { seen: r.seen, out: r.board };
     });
     const items = stamped.items.filter((x) => notifyOn(INBOX_NOTIFY[x.kind]));
-    const newest = new Map<NotifyKey, BoardItem>();
-    for (const x of items) {
-      const key = INBOX_NOTIFY[x.kind];
-      const had = newest.get(key);
-      if (!had || (x.at ?? '') > (had.at ?? '')) newest.set(key, x);
-    }
-    for (const [key, x] of newest) noteShown(key, x.detail);
     boardShown = items;
+    boardSetup = stamped.setup;
     boardKnown = true;
     boardDocs = docsNow;
     const was = boardAll;
@@ -753,12 +741,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   boardDayTimer.unref();
   bar.on('shown', (e: { band: boolean; height: number }) => {
     send({ type: 'bar', active: true, band: e.band, height: e.height });
-    if (embedded && browserAvailable) sendBrowserState();
+    if (embedded) sendBrowserState();
   });
   bar.on('layout', (e: { band: boolean; height: number }) => send({ type: 'bar-layout', band: e.band, height: e.height }));
   bar.on('hidden', (reason: string) => {
     send({ type: 'bar', active: false, reason });
-    if (embedded && browserAvailable) sendBrowserState();
+    if (embedded) sendBrowserState();
   });
   const settled = new Map<string, string>();
   runs.on('update', (run) => {
@@ -836,7 +824,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     bar.close(reason, reqId);
   });
 
-  const secrets = new SecretWindowCoordinator((runId) => runs.isActive(runId) || bankWebRuns.isOpen(runId));
+  const secrets = new SecretWindowCoordinator((runId) => runs.isActive(runId) || bankWebRuns.isOpen(runId) || bizFind.runId === runId || reportSync?.runId === runId);
   let runChromePid = 0;
   const appToFront = () => {
     if (win.isDestroyed()) return;
@@ -895,11 +883,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     const bind: OneShotInputBind = { runId: r.runId, kind: r.kind, scope: r.scope };
     secretAsk = { reqId: randomUUID().slice(0, 18), bind };
     const label = SECRET_LABELS[r.kind];
-    const note = r.kind !== 'cert_password'
-      ? '이번 실행에서 한 번만 쓰고 저장하지 않아요.'
-      : certPwWrongRun === r.runId
-        ? '방금 넣은 비밀번호가 홈택스에서 맞지 않았어요. 여러 번 틀리면 인증서가 잠길 수 있어요.'
-        : '처음 한 번만 넣으면 이 PC 금고에 두고 다음부터 묻지 않아요.';
+    const note = r.kind === 'cert_password' && certPwWrongRun === r.runId ? '방금 넣은 비밀번호가 홈택스에서 맞지 않았어요. 여러 번 틀리면 인증서가 잠길 수 있어요.' : undefined;
     send({ type: 'secretAsk', reqId: secretAsk.reqId, state: 'open', runId: r.runId, kind: r.kind, label, note, wrong: certPwWrongRun === r.runId, report: !!reportSync?.runId && reportSync.runId === r.runId, find: !!bizFind.runId && bizFind.runId === r.runId });
     if (win.isMinimized()) win.restore();
     if (!win.isVisible()) win.show();
@@ -1268,7 +1252,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       return;
     }
     if (name === 'keypad.read_needed') return void answerKeypadRead(data);
-    if (name === 'secret.needed') return openSecret(data);
+    if (name === 'secret.needed') return reportSync?.passwordNeeded((data as { runId?: unknown } | null)?.runId) ? undefined : openSecret(data);
     if (name === 'secret.ask_closed') {
       const d = data as { runId?: unknown; kind?: unknown } | null;
       if (secretAsk && secretAsk.bind.runId === d?.runId && secretAsk.bind.kind === d?.kind) {
@@ -1285,7 +1269,9 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (secrets.open?.runId === run.id && !runs.isActive(run.id)) closeSecret();
   });
   host.on('exit', (who: string) => {
-    if (who === 'engine') bar.close('engine_exit');
+    if (who !== 'engine') return;
+    bar.close('engine_exit');
+    closeSecret();
   });
   runs.on('gate', (runId: string, req) => {
     if (runs.get(runId)?.rehearsal) {
@@ -1321,8 +1307,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       })
       .catch((e: Error) => log.event('main.phone_gate_offer_failed', { error: e.message.slice(0, 80) }));
     const offer = runs.batchOffer(runId);
-    const manyShown = !!offer && batchAllowed(req);
-    if (gr) runNotify('gate', runId, '승인이 필요해요', manyShown ? `세금계산서 ${offer.count}건, ${gr.counterparty.name} 외 ${offer.count - 1}건` : `세금계산서 ${gr.counterparty.name} ${wonText(gr.total)}`);
+    const manyShown = !!offer && batchAllowed(req, offer.lines);
+    if (gr) runNotify('gate', runId, '승인이 필요해요', manyShown ? (gr.amend ? `${gr.amend.view.title} ${offer.count}건` : `세금계산서 ${offer.count}건, ${gr.counterparty.name} 외 ${offer.count - 1}건`) : `세금계산서 ${gr.counterparty.name} ${won(gr.total)}`);
     void (async () => {
       const auth = gr?.cert?.portal === 'gov24' || (gr?.auth === SIGN_LABEL.cert && (await certMemory.has())) ? undefined : gr?.auth;
       if (runs.get(runId)?.status !== 'waiting') return;
@@ -1401,13 +1387,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         win.focus();
         send({ type: 'open', to: 'run', id: runId });
       });
-      noteShown(key, shown ? `${title}, ${shown}` : title);
       log.event('main.run_notify', { kind });
     } catch (e) {
       log.event('main.run_notify_failed', { error: (e as Error).message.slice(0, 60) });
     }
   };
-  const resumeStore = new RunResumeStore({ save: (value) => host.rpc('resume.save', { value }), take: () => host.rpc('resume.take', {}) });
+  const resumeStore = new RunResumeStore({ save: (value) => host.rpc('resume.save', { value }), load: () => host.rpc('resume.load', {}) });
   let restored = false;
   const saveResume = async (): Promise<void> => {
     if (!restored) return;
@@ -1421,12 +1406,9 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   };
   runs.on('update', () => void saveResume());
   runs.on('created', () => queueMicrotask(() => void saveResume()));
-  const restoreRuns = async () => {
-    if (restored) return;
-    restored = true;
-    const work = await resumeStore.take(Date.now());
+  const bringBack = async (): Promise<{ first: RunView | null; count: number }> => {
+    const work = await resumeStore.load(Date.now());
     const gone = { items: work.items.filter((it) => !runs.get(it.from)), approved: work.approved.filter((a) => !runs.get(a.from)) };
-    void saveResume();
     const { items, unsure } = resumePlan(gone, gone.items.length || gone.approved.length ? await pastNow() : []);
     if (work.phone) phoneIssueOf().restore(work.phone);
     runs.restoreCerts(work.certs.filter((c) => !runs.get(c.from)));
@@ -1434,7 +1416,17 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     issueCheck?.back();
     const first = items.length ? runs.restore(items) : null;
     phoneIssue?.dropGone();
-    if (!items.length) return;
+    return { first, count: items.length };
+  };
+  let restoring = false;
+  const restoreRuns = async () => {
+    if (restoring) return;
+    restoring = true;
+    const { first, count } = await bringBack().finally(() => {
+      restored = true;
+      void saveResume();
+    });
+    if (!count) return;
     pushBoard();
     if (!first || (onb && !onb.done)) return;
     try {
@@ -1444,7 +1436,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     }
     prepareNow(first.id).catch((e: Error) => log.event('main.restore_prepare_failed', { code: e.message.slice(0, 60) }));
   };
-  const wonText = (n: number) => `${Number(n).toLocaleString('ko-KR')}원`;
+  const thenRestoreRuns = <T>(firstScreen: T): T => (setTimeout(() => void restoreRuns(), 1_000).unref(), firstScreen);
   /**
    * 앱이 들고 있던 홈택스 로그인이 연장 중에 풀렸으면 같은 인증서로 다른 곳(사장님 브라우저 등)이 로그인한 것이다.
    * 그때는 미리 로그인으로 되찾지 않고 다음 발급이 시작될 때까지 기다린다. 되찾으면 그쪽이 이중 로그인으로 끊긴다(11-25).
@@ -1460,7 +1452,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (r.settling) settlingRuns.add(r.id);
     else if (settlingRuns.delete(r.id)) setTimeout(() => void prewarmForm('run_end'), 3_000).unref();
     if (prev === r.status || r.discarded) return;
-    const what = r.cert ? r.cert.name : `세금계산서 ${r.counterparty.name} ${wonText(r.total)}`;
+    const what = r.cert ? r.cert.name : `세금계산서 ${r.counterparty.name} ${won(r.total)}`;
     if (r.status === 'turn') return runNotify('turn', r.id, '홈택스에서 할 일이 있어요', r.turn?.text ?? what);
     if (!['done', 'attention', 'stopped'].includes(r.status) || !prev || prev === 'draft') return;
     if (!r.inDoubt) setTimeout(() => void prewarmForm('run_end'), 3_000).unref();
@@ -1468,7 +1460,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       const all = runs.batchRuns(r.batch.id);
       if (runs.batchOpen(r.batch.id)) return;
       const done = all.filter((x) => x.status === 'done').length;
-      return runNotify('end', all[0]!.id, done === all.length ? `${all.length}건 모두 발급했어요` : `${all.length}건 중 ${done}건 발급했어요`, all.map((x) => `${x.counterparty.name} ${x.status === 'done' ? '발급' : x.status === 'draft' ? '남음' : '멈춤'}`).join(', '));
+      const did = r.amend ? '취소' : '발급';
+      return runNotify('end', all[0]!.id, done === all.length ? `${all.length}건 모두 ${did}했어요` : `${all.length}건 중 ${done}건 ${did}했어요`, all.map((x) => `${x.amend?.view.original ? mdText(x.amend.view.original.date) : x.counterparty.name} ${x.status === 'done' ? did : x.status === 'draft' ? '남음' : '멈춤'}`).join(', '));
     }
     if (r.rehearsal) return runNotify('end', r.id, '예행을 마쳤어요', '승인 직전까지 갔고 발급하지 않았어요');
     if (r.status === 'done') return runNotify('end', r.id, '발급했어요', `${what}${r.result?.approvalNo ? `, 승인번호 ${r.result.approvalNo}` : ''}`);
@@ -1746,15 +1739,17 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   });
   const agentReads = agentPorts({
     rpc: (m, p) => (m === 'chat.step' && opts.agent ? opts.agent.step(p as unknown as StepParams) : m === 'chat.route' && opts.agent?.route ? opts.agent.route(p) : m === 'db.query.runs.history' && opts.agent?.history ? opts.agent.history(p) : host.rpc(m, p)),
-    route: CHAT_REACTIONS_ON && (!opts.agent || !!opts.agent.route),
+    route: !opts.agent || !!opts.agent.route,
     onReaction: (reaction) => send({ type: 'chat-reaction', reaction }),
     profileId: () => businessId,
     runs,
     setupMissing: setupBlocked,
     onCreated: (run) => agentCreated.push(run),
+    onReplaced: (id, by) => stopReplaced(id, by),
+    redraft: (id) => redraft(id),
     receivables: () => bank.receivables(),
     payables: () => bank.payables(),
-    invoices: (kind, month) => bank.invoices(kind, month),
+    invoices: (kind, month, months, ofPartner) => bank.invoices(kind, month, months, ofPartner),
     cashFlow: (month) => bank.cashFlowValues(month),
     vat: () => bank.vat(),
     report: (month, months) => bank.report(month, months),
@@ -1794,7 +1789,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     },
     reportPdf: async (month) => {
       try {
-        const file = await makeReportPdf(month, 1);
+        const { file } = await makeReportPdf(month, 1);
         return { name: path.basename(file), pages: pdfPageCount(await fs.readFile(file)) };
       } catch (e) {
         log.event('chat.report_pdf_failed', { code: (e as Error).message.slice(0, 60) });
@@ -1869,7 +1864,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const agent = new AgentChat(agentReads);
   const finishReply = (reply: ReturnType<typeof interpret>, via: 'model' | 'offline', note: string | null, sent: SentTo[], prepare = sendByUser) => {
     if (reply.kind === 'draft') {
-      reply.run.interp = via;
       reply.run.sent = sent;
       pushBoard();
       if (prepare) autoPrepare(reply.run.id);
@@ -1919,63 +1913,14 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (!r || r.status !== 'draft' || (!r.cert && !String(r.item ?? '').trim())) return;
     setImmediate(() => {
       log.event('main.prepare_auto', {});
-      if (queueIfBusy(id)) return;
-      prepareNow(id).catch((e: Error) => log.event('main.prepare_auto_failed', { code: e.message.slice(0, 60) }));
+      const failed = (e: Error) => log.event('main.prepare_auto_failed', { code: e.message.slice(0, 60) });
+      try {
+        if (queueIfBusy(id)) return;
+      } catch (e) {
+        return failed(e as Error);
+      }
+      prepareNow(id).catch(failed);
     });
-  };
-  let nextUp: string | null = null;
-  const queueIfBusy = (id: string): boolean => {
-    const active = runs.activeRun();
-    const d = runs.get(id);
-    if (!active || !d || active.id === id) return false;
-    if (!active.cert && !d.cert && active.counterparty.id === d.counterparty.id && active.supply === d.supply && active.item === d.item && active.vat === d.vat && active.email.value === d.email.value) {
-      log.event('main.prepare_same', {});
-      runs.say(id, SAME_NOTE);
-      return true;
-    }
-    if (nextUp && nextUp !== id) {
-      runs.unsay(nextUp, QUEUED_NOTE);
-      runs.markStarting(nextUp, false);
-    }
-    nextUp = id;
-    runs.markStarting(id, true);
-    if (runs.replaceable(active.id) && active.counterparty.id === d.counterparty.id) {
-      log.event('main.prepare_replace', {});
-      runs.say(id, REPLACING_NOTE);
-      runs.stop(active.id).then(
-        () => {
-          const prev = runs.get(active.id);
-          if (prev) prev.replaced = true;
-          runs.say(active.id, REPLACED_NOTE);
-        },
-        (e: Error) => log.event('main.prepare_replace_failed', { code: e.message.slice(0, 60) }),
-      );
-    } else {
-      log.event('main.prepare_queued', {});
-      runs.say(id, QUEUED_NOTE);
-    }
-    return true;
-  };
-  runs.on('update', () => {
-    if (!nextUp || runs.anyActive()) return;
-    const id = nextUp;
-    nextUp = null;
-    runs.unsay(id, QUEUED_NOTE);
-    runs.unsay(id, REPLACING_NOTE);
-    if (runs.get(id)?.status !== 'draft') return;
-    setImmediate(() => prepareNow(id).catch((e: Error) => log.event('main.prepare_next_failed', { code: e.message.slice(0, 60) })));
-  });
-  // 준비가 시작을 기다리는 동안(미리 로그인·지난 발급 확인) 같은 건의 [준비]를 다시 눌러도 횟수를 쓰지 않고 그 준비를 이어 준다(대표 지적 2026-11-24).
-  const preparing = new Map<string, Promise<unknown>>();
-  const prepareNow = (id: string): Promise<unknown> => {
-    const going = preparing.get(id);
-    if (going) return going;
-    const p = prepareOnce(id).finally(() => {
-      preparing.delete(id);
-      runs.markStarting(id, false);
-    });
-    preparing.set(id, p);
-    return p;
   };
   const prepareOnce = async (id: string) => {
     const now = performance.now();
@@ -2008,6 +1953,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     await keepItem(id);
     return r;
   };
+  const { prepareNow, queueIfBusy, stopReplaced } = prepareQueue(runs, (name, data) => log.event(name, data), prepareOnce);
   let remoteKeys: Promise<DesktopKeys> | null = null;
   const keysOf = (): Promise<DesktopKeys> => {
     const f = opts.remote?.keys;
@@ -2266,20 +2212,13 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         log.event('phone.counterparty_saved', { added: r.added });
         return r.id;
       },
-      createDraft: (cp, supply, item) => runs.createDraft(cp, supply, 'separate', item),
+      createDraft: (cp, amount, vat, item) => runs.createDraft(cp, amount, vat, item),
       setVatDefault: (vat) => setVatDefault(vat, 'phone'),
       createCert: (code, inputs) => runs.createCertDraft(code, inputs),
       certOffered: (code) => runs.certOffered(code),
       createAmend: async (req) => {
-        const row = (await agentReads.issued()).find((x) => x.approvalNo === req.original && !x.amendOf);
-        const cp = row?.counterpartyId ? cps.find((c) => c.id === row.counterpartyId) : undefined;
-        if (!row || !cp || typeof row.supply !== 'number' || typeof row.tax !== 'number') return null;
-        const a = row.amend ?? null;
-        const src = {
-          approvalNo: req.original, issueDate: row.issueDate ?? row.date, issuedOn: row.date, counterpartyId: cp.id, counterpartName: cp.name, counterpartBizNo: cp.bizNo,
-          item: row.item ?? cp.item ?? '', supply: row.supply, tax: row.tax, adjusted: a?.adjusted ?? null, cancelled: a?.cancelled ?? false, replaced: a?.replaced ?? false, unconfirmed: a?.unconfirmed ?? false,
-        };
-        return runs.createAmendFrom(src, req.what, req.values);
+        const src = await amendSource(req.original);
+        return src && runs.createAmendFrom(src, req.what, req.values);
       },
       prepare: (id) => prepareNow(id),
       anyActive: () => runs.anyActive(),
@@ -2297,6 +2236,23 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       wake: (pairId, kind) => void phoneWaker.wake(pairId, kind),
     });
     return phoneIssue;
+  };
+  /** 승인번호로 고칠 계산서를 찾는다. 고칠 수 없는 장이면 null. */
+  const amendSource = async (approvalNo: string): Promise<AmendSource | null> => {
+    const issued = await agentReads.issued();
+    const row = issued.find((x) => x.approvalNo === approvalNo && amendable(x, issued));
+    const cp = row?.counterpartyId ? cps.find((c) => c.id === row.counterpartyId) : undefined;
+    if (!row || !cp || typeof row.supply !== 'number' || typeof row.tax !== 'number') return null;
+    const a = row.amend ?? null;
+    return {
+      approvalNo, issueDate: row.issueDate ?? row.date, issuedOn: row.date, counterpartyId: cp.id, counterpartName: cp.name, counterpartBizNo: cp.bizNo,
+      item: row.item ?? cp.item ?? '', supply: row.supply, tax: row.tax, adjusted: a?.adjusted ?? null, cancelled: a?.cancelled ?? false, replaced: a?.replaced ?? false, unconfirmed: a?.unconfirmed ?? false,
+    };
+  };
+  const redraft = async (id: string): Promise<RunView> => {
+    const amend = runs.get(id)?.amend;
+    const o = amend && amendCardOriginal(amend);
+    return runs.redraft(id, o && (await amendSource(o.approvalNo)));
   };
   const wakeClient = opts.remote?.keys ? (opts.remote.cloud?.account ?? null) : null;
   const phoneWaker = new PhoneWaker({
@@ -2501,9 +2457,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     win.show();
   };
   app.on('activate', onActivate);
-  const onPowerSource = () => syncAwake();
-  powerMonitor.on('on-ac', onPowerSource);
-  powerMonitor.on('on-battery', onPowerSource);
+  powerMonitor.on('on-ac', syncAwake);
+  powerMonitor.on('on-battery', syncAwake);
   void accountInit()
     .then(() => phones()?.start())
     .then(() => syncAwake())
@@ -2553,7 +2508,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       const seen = new Set<string>();
       const myBiz = profiles().business.bizNo || null;
       const last = kstToday(Date.now()).slice(0, 7);
-      for (let mm = shiftMonth(month, -1), n = 0; mm <= last && n < 14; mm = shiftMonth(mm, 1), n++) {
+      for (let mm = addMonths(month, -1), n = 0; mm <= last && n < 14; mm = addMonths(mm, 1), n++) {
         const r = (await host.rpc('db.query.receipt.list', { profileId: businessId, month: mm })) as { receipts: PackReceiptRow[] };
         for (const x of r.receipts) {
           if (seen.has(x.docId)) continue;
@@ -2570,7 +2525,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (!isPackMonth(m)) throw new Error('bad_request');
     return m;
   };
-  const shiftMonth = (m: string, d: number) => new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5)) - 1 + d, 1)).toISOString().slice(0, 7);
   const paperSandbox = { raster: (b: Uint8Array, k: 'image' | 'pdf') => paperRasterInSandbox(b, k), words: (b: Uint8Array, k: 'image' | 'pdf') => paperWordsInSandbox(b, k) };
   const packProfile = () => businessId ?? (() => {
     throw new Error('profile_required');
@@ -2706,19 +2660,19 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     if (browserShown === big && !focus) return;
     browserShown = big;
     sendBrowserState(focus);
-    if (embedded) bar.layoutChanged();
+    if (embedded) bar.relayout();
     if (focus) eb?.focus();
   };
   const setPanelKind = (kind: PanelKind) => {
     if (panelKind === kind) return;
     panelKind = kind;
-    bar.layoutChanged();
+    bar.relayout();
   };
   const resizeBrowser = (width: number) => {
     browserWant = Math.round(width);
     browserShown = false;
     sendBrowserState();
-    bar.layoutChanged();
+    bar.relayout();
     return { width: browserWidth() };
   };
   win.on('resize', () => {
@@ -2786,7 +2740,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       mirrorRun = r.id;
       browserAvailable = true;
       sendBrowserState();
-      if (embedded) bar.layoutChanged();
+      if (embedded) bar.relayout();
       else void host.control('screen.start').catch(() => {});
     } else if (!live && mirrorRun === r.id) {
       mirrorRun = null;
@@ -2796,7 +2750,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       send({ type: 'screen', runId: r.id, ended: true });
       if (embedded) {
         applySurfaces();
-        bar.layoutChanged();
+        bar.relayout();
       } else void host.control('screen.stop').catch(() => {});
     }
   });
@@ -2806,7 +2760,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       chromeSpot.delete(r.id);
       return;
     }
-    const turn = r.status === 'turn' && r.handoff?.code !== ADDRESS_ASK ? `turn:${r.handoff?.phase ?? ''}` : r.status === 'issuing' && !r.cert && r.steps[5]?.state === 'now' ? 'sign' : null;
+    const turn = handsInWindow(r) ? `turn:${r.handoff?.phase ?? ''}` : null;
     const want = turn ?? 'back';
     if (chromeSpot.get(r.id) === want) return;
     if (want === 'back' && chromeSpot.has(r.id)) {
@@ -2836,6 +2790,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   };
   host.on('run', (e: { runId?: string; type?: string; code?: string; why?: string }) => {
     if (e.type === 'secret' && typeof e.runId === 'string' && typeof e.why === 'string') certPwWrongRun = e.why === 'password_wrong' || e.why === 'retry_limit' ? e.runId : null;
+    if (e.type === 'end' && e.runId && secrets.open?.runId === e.runId) closeSecret();
     if ((e.type === 'handoff' || e.type === 'end') && (e.code === 'sign.password_wrong' || e.code === 'sign.password_retry_limit')) void certMemory.forget(e.code);
   });
   const myCerts = async () => {
@@ -2978,6 +2933,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const bankDailyTick = () => void bankDaily().catch((e: Error) => log.event('main.bank_daily', { error: e.message.slice(0, 40) }));
   void host.ready.then(() => setTimeout(bankDailyTick, 60_000).unref());
   setInterval(bankDailyTick, BANK_DAILY_CHECK_MS).unref();
+  const savedBulkLists = () =>
+    host.rpc('bulkList.load', { since: Date.now() - BULK_KEEP_MS }).catch((e: Error) => {
+      log.event('main.bulk_list_load_failed', { error: e.message.slice(0, 60) });
+      return [];
+    });
+  const keepBulkList = (id: string, list: string | null) => host.rpc('bulkList.save', { id, list });
   const handlers: ShellHandlers = {
     'bankChat.start': () => {
       needGesture(3_000);
@@ -2985,7 +2946,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     },
     'bankWeb.connect': bankWebConnect,
     'bankWeb.register': bankWebRegister,
-    'shell.bootstrap': async () => (await booted, setTimeout(() => void restoreRuns(), 1_000).unref(), {
+    'shell.bootstrap': async () => (await booted, thenRestoreRuns({
       board: await bootBoard(),
       layout: SHELL,
       profiles: profiles(),
@@ -2994,6 +2955,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       docs: await listDocs(),
       docTypes: DOC_TYPE_CHOICES,
       chat: await chatPage(null),
+      bulkLists: await savedBulkLists(),
       quick: QUICK.filter((q) => q.label === '세금계산서 발급' || q.cert || q.soon),
       loginRequired,
       build: opts.buildBadges ?? [],
@@ -3008,7 +2970,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       notify,
       theme,
       chatTextMax: CHAT_TEXT_MAX,
-    }),
+    })),
     'chat.history': (p) => chatPage(p.before),
     'profile.set': (p) => {
       if (p.kind !== 'business' && p.kind !== 'personal') throw new Error('bad_profile');
@@ -3045,19 +3007,19 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
         const mark = gwSeq;
         agentCreated = [];
         lockAfter = false;
-        const r = await agent.turn(text);
+        const r = await agent.turn(text, typeof p.counterpartyId === 'string' ? p.counterpartyId : null);
         if (lockAfter) {
           lockAfter = false;
           setImmediate(() => void lockHost.lockNow().then(() => log.event('main.lock_now', { result: lockHost.view().locked ? 'locked' : 'not_guarded', via: 'agent' }), (e: Error) => log.event('main.lock_now', { result: 'failed', via: 'agent', code: e.message.slice(0, 40) })));
         }
         const sent = sentFromGateway(gwIssuedSince(mark));
         for (const run of agentCreated) {
-          run.interp = 'model';
           run.sent = sent;
         }
         if (agentCreated.length) pushBoard();
         const batched = runs.makeBatch(agentCreated.map((x) => x.id));
-        if (sendByUser) for (const run of batched ? agentCreated.filter((x) => x.batch?.index === 0) : agentCreated) if (!run.cert || certDocByCode(run.cert.code)?.match.test(text)) autoPrepare(run.id);
+        const corrected = agentCreated.filter((x) => x.batch && x.batch.id !== batched);
+        if (sendByUser) for (const run of corrected.length ? corrected : batched ? agentCreated.filter((x) => x.batch?.index === 0) : agentCreated) if (!run.cert || certDocByCode(run.cert.code)?.match.test(text)) autoPrepare(run.id);
         log.event('main.agent', r.kind === 'agent' ? { result: 'ok', filtered: r.filtered ?? 'none', show: r.show.length, ask: r.ask?.kind ?? 'none', ms: Math.round(performance.now() - t0) } : r.kind === 'reaction' ? { result: 'reaction', reaction: r.reaction, ms: Math.round(performance.now() - t0) } : { result: r.code, ...(r.cause ? { cause: r.cause } : {}), ms: Math.round(performance.now() - t0) });
         if (r.kind === 'unavailable') return { kind: 'unavailable', text: r.text, retry: r.retry, ...(r.relogin ? { relogin: true } : {}), via: 'model', note: null, sent };
         if (r.kind === 'reaction') return { kind: 'reaction', reaction: r.reaction, via: 'model', note: null, sent };
@@ -3137,8 +3099,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       await withSeen((s) => ({ seen: dismissSeen(s, profile, boardShown, boardShown.map((x) => x.id)), out: null }));
       return bootBoard();
     },
-    'run.redraft': (p) => {
-      const d = runs.redraft(String(p.id));
+    'board.read': async () => {
+      await withSeen((s) => ({ seen: readSeen(s, profile, boardShown, boardSetup), out: null }));
+      return bootBoard();
+    },
+    'run.redraft': async (p) => {
+      const d = await redraft(String(p.id));
       pushBoard();
       return d;
     },
@@ -3160,19 +3126,29 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'cert.update': (p) => runs.updateCert(String(p.id), p.key as CertPickKey, String(p.value)),
     'amend.preview': (p) => {
       const raw = String(p.value ?? '').trim();
-      const v = /^[\d,]+$/.test(raw) ? Number(raw.replace(/,/g, '')) : parseAmount(raw);
+      const v = /^[\d,]+$/.test(raw) ? Number(raw.replace(/,/g, '')) : parseKrw(raw);
       if (v === null || !Number.isSafeInteger(v)) return null;
       return runs.previewAmend(String(p.id), { field: p.field as 'supply' | 'tax' | 'total', value: v });
+    },
+    'amend.open': async (p) => {
+      if (!amendReady()) throw new Error('amend_not_ready');
+      const src = await amendSource(String(p.approvalNo));
+      if (!src || src.cancelled || src.replaced || amendCurrent(src).total <= 0) throw new Error('amend.not_amendable');
+      return runs.openAmend(src);
     },
     'amend.update': (p) => {
       const id = String(p.id);
       if (typeof p.pick === 'number') return runs.updateAmend(id, { pick: p.pick });
+      if (typeof p.tick === 'number') return runs.updateAmend(id, { tick: p.tick });
+      if (typeof p.many === 'boolean') return runs.updateAmend(id, { many: p.many });
+      if (p.set === true) return runs.updateAmend(id, { set: true });
+      if (p.reopen === true) return runs.updateAmend(id, { reopen: true });
       if (typeof p.what === 'string') return runs.updateAmend(id, { what: p.what });
       if (p.repick === true) return runs.updateAmend(id, { repick: true });
       if (typeof p.field !== 'string') throw new Error('bad_params');
       const raw = String(p.value ?? '').trim();
       if (p.field === 'supply' || p.field === 'tax' || p.field === 'total') {
-        const v = /^[\d,]+$/.test(raw) ? Number(raw.replace(/,/g, '')) : parseAmount(raw);
+        const v = /^[\d,]+$/.test(raw) ? Number(raw.replace(/,/g, '')) : parseKrw(raw);
         if (v === null || !Number.isSafeInteger(v)) throw new Error('bad_amount');
         return runs.updateAmend(id, { field: p.field, value: v });
       }
@@ -3251,12 +3227,11 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'bulk.read': async (p) => {
       const today = kstToday(Date.now());
       const loose = vatDefault === 'included' ? 'total' : 'supply';
+      const mapping = typeof p.mapping === 'string' ? mappingFrom(p.mapping) : null;
+      if (typeof p.mapping === 'string' && !mapping) throw new Error('bad_request');
       let r: BulkRead;
-      if (typeof p.data === 'string') {
-        const mapping = typeof p.mapping === 'string' ? mappingFrom(p.mapping) : null;
-        if (typeof p.mapping === 'string' && !mapping) throw new Error('bad_request');
-        r = await readBulkFile(p.data, { readSheet: readSheetInSandbox, today: () => today }, mapping, loose);
-      } else if (typeof p.text === 'string') r = readBulkText(p.text, today, loose);
+      if (typeof p.data === 'string') r = await readBulkFile(p.data, { readSheet: readSheetInSandbox, today: () => today }, mapping, loose);
+      else if (typeof p.text === 'string') r = readBulkText(p.text, today, loose, mapping);
       else throw new Error('bad_request');
       if (r.kind === 'rows') r.status = await bizStatus(statusTargets(r.rows, cps));
       log.event('bulk.read', { source: typeof p.data === 'string' ? 'file' : 'text', kind: r.kind, rows: r.kind === 'rows' ? r.rows.length : 0, reason: r.kind === 'none' ? r.reason : undefined, mapped: typeof p.mapping === 'string' ? 'yes' : undefined, closed: r.kind === 'rows' ? Object.keys(r.status ?? {}).length : undefined });
@@ -3281,6 +3256,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       if (!opts.downloadsDir) desktop.showItemInFolder(file);
       return { name: path.basename(file) };
     },
+    'bulk.keep': (p) => keepBulkList(p.id, p.list ?? null),
     'bulk.issue': async (p) => {
       needGesture(3_000);
       if (!termsOk()) throw new Error('onboarding_terms');
@@ -3300,17 +3276,19 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       }
       const route = bulkRoute(rows, today);
       log.event('bulk.issue', { route, rows: rows.length });
+      if (route === 'sheet') return startBulkSheet(rows);
       const parties: Counterparty[] = [];
-      if (route !== 'sheet') for (const row of rows) parties.push(await bulkCounterparty(row));
+      for (const row of rows) parties.push(await bulkCounterparty(row));
       if (p.again === true) {
         const issued = await issuedInvoices();
         const due = new Set(againDue(issued).map((x) => x.cpId));
         if (parties.length !== rows.length || parties.some((c) => !due.has(c.id))) throw new Error('bulk.again_changed');
       }
-      if (route === 'sheet') return startBulkSheet(rows);
+      await keepBulkList(p.list, null);
       const made: Array<{ key: string; runId: string }> = [];
       for (const [i, row] of rows.entries()) {
-        const d = runs.createDraft(parties[i]!, row.supply, 'separate', row.item, { writeDate: row.date });
+        const said = splitOf(row.supply, row.vat)!;
+        const d = runs.createDraft(parties[i]!, said.amount, said.vat, row.item, { writeDate: row.date });
         made.push({ key: row.key, runId: d.id });
       }
       pushBoard();
@@ -3464,6 +3442,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'counterparty.delete': async (p) => {
       needGesture(3_000);
       await cpBook.remove(String(p.id));
+      runs.counterpartyGone(String(p.id));
       await refresh();
       pushBoard();
       return { counterparties: cps };
@@ -3581,7 +3560,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       await pairAllowed();
       return pairing().start();
     },
-    'pair.view': async () => pairHost?.view() ?? { step: 'idle', qr: null, expiresAt: null, phoneName: null, triesLeft: null, error: null },
     'pair.submit': async (p) => {
       needTyping(3_000);
       return pairing().submitSas(String(p.code).slice(0, 6));
@@ -3611,10 +3589,6 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'lock.pinCreate': async () => {
       needGesture(2_000);
       await lockHost.createPin();
-      return lockHost.view();
-    },
-    'lock.pinGone': async () => {
-      lockHost.pinGone();
       return lockHost.view();
     },
     'lock.pinChange': async () => {
@@ -3813,7 +3787,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     'bank.reportPdf': async (p) => {
       needGesture(3_000);
       if (!openRate.take(performance.now())) throw new Error('throttled');
-      return { name: path.basename(await makeReportPdf(String(p.month), Number(p.months))) };
+      const { file, again } = await makeReportPdf(String(p.month), Number(p.months));
+      return { name: path.basename(file), again };
     },
     // 리포트 [최신화]: 사람이 눌러 지금 받는다. 끝나면 장부 알림으로 화면이 다시 읽는다
     'bank.reportSync': async (p) => {
@@ -3967,7 +3942,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
             // 알림을 못 띄우는 환경이면 로그(main.update_stale_notice)만 남는다
           }
         },
-        onReady: () => send({ type: 'update', ready: true }),
+        onReady: (ready) => send({ type: 'update', ready }),
         away: () => !win.isDestroyed() && !win.isFocused() && (screenLocked || powerMonitor.getSystemIdleTime() >= UPDATE_AWAY_SEC),
         log: (n, d) => log.event(n, d),
       });
@@ -4150,8 +4125,8 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     wipePlainCopies();
     if (process.platform === 'darwin') nativeUpdater.removeListener('before-quit-for-update', onBeforeQuit);
     app.removeListener('activate', onActivate);
-    powerMonitor.removeListener('on-ac', onPowerSource);
-    powerMonitor.removeListener('on-battery', onPowerSource);
+    powerMonitor.removeListener('on-ac', syncAwake);
+    powerMonitor.removeListener('on-battery', syncAwake);
     watchChromeFront(false);
     closeSecret();
     closeField();

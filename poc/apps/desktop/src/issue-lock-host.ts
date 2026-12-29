@@ -9,7 +9,6 @@ export const ISSUE_LOCK_MAX_HOLD_MS = 20 * 60_000;
 const ID_MAX = 2 ** 31;
 
 export interface IssueLockDevice {
-  readonly deviceId: string;
   /** 계정의 활성 PC 수(마지막으로 받은 서버 기기 목록). */
   readonly desktops: number;
   auth: DeviceAuth;

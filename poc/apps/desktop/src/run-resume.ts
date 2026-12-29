@@ -3,7 +3,7 @@ import type { DraftExtraValues } from './agent-chat.ts';
 import { issueUnsure, type IssueCheckState } from './issue-check.ts';
 import type { PhoneRun } from './phone-issue.ts';
 import type { PastRun } from './run-history.ts';
-import { draftExtraOf, maybeIssued, type Counterparty, type RunView } from './shell-model.ts';
+import { draftExtraOf, maybeIssued, originalOf, type Counterparty, type RunView } from './shell-model.ts';
 
 const CONTINUE_MS = 6 * 3_600_000;
 const KEEP_MS = 3 * 24 * 3_600_000;
@@ -42,6 +42,7 @@ export interface UnsureRun extends ResumeApproved {
 /** 신청이 나갔을 수 있는데 아직 PDF를 못 받은 홈택스 증명서. 다시 켜면 새로 신청하지 않고 찾아 받는다(ADR-104). */
 export interface ResumeCert {
   from: string;
+  madeAt: number;
   code: CertCode;
   inputs: Record<string, string>;
 }
@@ -55,10 +56,16 @@ export interface ResumeWork {
 
 interface ResumePort {
   save(value: string | null): Promise<unknown>;
-  take(): Promise<unknown>;
+  load(): Promise<unknown>;
 }
 
 const running = (r: RunView) => ['preparing', 'turn', 'waiting', 'issuing'].includes(r.status);
+const going = (r: RunView) => running(r) && (maybeIssued(r) || !(r.replaced || r.stopAsked));
+const waitsMaintenance = (r: RunView) => r.status === 'attention' && !!r.maintenance?.until && !r.restartedAs && !r.inDoubt;
+
+/** 멈춘 뒤 같은 거래처, 금액, 품목, 작성일로 새로 부탁한 건. 앞 건까지 되살리면 두 번 발급할 수 있다 */
+const ordered = (x: RunView, was: RunView) =>
+  x.madeAt > (was.endedAt ?? Infinity) && !(x.batch && x.batch.id === was.batch?.id) && (x.status !== 'stopped' || maybeIssued(x)) && x.counterparty.id === was.counterparty.id && x.total === was.total && x.item === was.item && x.writeDate === was.writeDate && originalOf(x) === originalOf(was);
 
 export function pendingWork(
   list: RunView[],
@@ -67,11 +74,14 @@ export function pendingWork(
   followed: (r: RunView) => boolean = () => false,
 ): ResumeWork {
   const mine = list.filter((r) => !r.rehearsal && !r.cert);
-  const next = mine.some(running) ? undefined : mine.find((r) => r.status === 'draft' && r.starting && !r.batch);
+  const failed = (r: RunView) => (waitsMaintenance(r) || (r.status === 'attention' && r.redo === true && !r.inDoubt)) && !followed(r) && !mine.some((x) => ordered(x, r));
+  const next = mine.some(going) ? undefined : (mine.find((r) => r.status === 'draft' && r.starting && !r.batch) ?? mine.find((r) => waitsMaintenance(r) && failed(r)));
+  const halted = new Set(mine.filter((r) => running(r) && !going(r)).flatMap((r) => (r.batch ? [r.batch.id] : [])));
+  const queued = (r: RunView) => batchWaiting(r) && !halted.has(r.batch!.id);
   const itemOf = (r: RunView): ResumeItem => ({
     from: r.id,
     madeAt: r.madeAt,
-    ...(r.status === 'draft' && r !== next && !batchWaiting(r) ? { draft: true } : {}),
+    ...((r.status === 'draft' || failed(r)) && r !== next && !queued(r) ? { draft: true } : {}),
     ...(r.amend ? { amend: r.amend } : {}),
     counterpartyId: r.counterparty.id,
     amount: r.amount,
@@ -80,16 +90,16 @@ export function pendingWork(
     ...draftExtraOf(r),
     ...(r.email.value !== (book(r.counterparty.id)?.email ?? '') ? { email: r.email.value } : {}),
     ...((r.remark ?? '') !== (book(r.counterparty.id)?.remark ?? '') ? { remark: r.remark ?? '' } : {}),
-    ...(r.batch ? { batch: r.batch.id, index: r.batch.index } : {}),
+    ...(r.batch && !r.batch.skipped && !r.batch.halted && !halted.has(r.batch.id) && !failed(r) ? { batch: r.batch.id, index: r.batch.index } : {}),
   });
-  const items = mine.filter((r) => (running(r) && !maybeIssued(r)) || (r.status === 'draft' && !r.batch?.skipped && !r.batch?.halted)).map(itemOf);
+  const items = mine.filter((r) => !r.replaced && ((going(r) && !maybeIssued(r)) || failed(r) || r.status === 'draft')).map(itemOf);
   const approved = mine
     .filter((r) => (running(r) && maybeIssued(r)) || issueUnsure(r))
-    .map((r) => ({ from: r.id, name: r.counterparty.name, total: r.total, handed: r.handUnchecked === true, item: itemOf(r), writeDate: r.writeDate, ...(r.endedAt !== undefined ? { at: r.endedAt } : {}), ...(r.check ? { check: r.check } : {}) }));
+    .map((r) => ({ from: r.id, name: r.counterparty.name, total: r.total, handed: r.handUnchecked === true, item: { ...itemOf(r), vat: r.vat, item: r.item, email: r.email.value, remark: r.remark ?? '' }, writeDate: r.writeDate, ...(r.endedAt !== undefined ? { at: r.endedAt } : {}), ...(r.check ? { check: r.check } : {}) }));
   const certs = list
-    .filter((r) => r.cert && !r.rehearsal && r.checkOnly !== 'restart' && !followed(r))
-    .filter((r) => (running(r) ? maybeIssued(r) || r.stopsNow || r.checkOnly : r.certEnd?.kind === 'missing' && r.endCode !== 'cert.not_applied'))
-    .map((r) => ({ from: r.id, code: r.cert!.code, inputs: { ...r.cert!.inputs } }));
+    .filter((r) => r.cert && !r.rehearsal && !followed(r))
+    .filter((r) => (running(r) || r.status === 'draft' ? maybeIssued(r) || r.stopsNow || r.checkOnly : r.checkOnly !== 'restart' && r.certEnd?.kind === 'missing' && r.endCode !== 'cert.not_applied'))
+    .map((r) => ({ from: r.id, madeAt: r.madeAt, code: r.cert!.code, inputs: { ...r.cert!.inputs } }));
   return { items, approved, certs };
 }
 
@@ -152,7 +162,8 @@ const certOk = (x: unknown): x is ResumeCert => {
 
 export class RunResumeStore {
   private readonly port: ResumePort;
-  private last = '';
+  /** 저장된 글. 무엇이 남아 있는지 모르면 null이고, 다음에 꼭 다시 쓴다 */
+  private last: string | null = '';
   private chain: Promise<void> = Promise.resolve();
   constructor(port: ResumePort) {
     this.port = port;
@@ -168,17 +179,18 @@ export class RunResumeStore {
       .then(
         () => undefined,
         async () => {
-          this.last = '';
+          this.last = null;
           await this.port.save(null).catch(() => {});
         },
       );
     return this.chain;
   }
 
-  async take(now: number): Promise<ResumeWork> {
+  /** 읽은 기록은 되살린 카드를 다음에 저장할 때까지 그대로 둔다. 그 사이에 꺼져도 카드를 잃지 않는다 */
+  async load(now: number): Promise<ResumeWork> {
     await this.chain;
-    const raw = await this.port.take().catch(() => null);
-    this.last = '';
+    const raw = await this.port.load().catch(() => null);
+    this.last = typeof raw === 'string' ? null : '';
     const empty: ResumeWork = { items: [], approved: [], certs: [] };
     if (typeof raw !== 'string') return empty;
     let f: { v?: unknown; at?: unknown; items?: unknown; approved?: unknown; certs?: unknown; phone?: unknown };
@@ -188,13 +200,13 @@ export class RunResumeStore {
       return empty;
     }
     const at = f?.at;
-    if (f?.v !== 2 || typeof at !== 'number' || now - at > KEEP_MS || now < at) return empty;
-    const aged = (it: ResumeItem): ResumeItem => ({ ...it, madeAt: it.madeAt ?? at, ...(now - at > CONTINUE_MS ? { draft: true } : {}) });
+    if (f?.v !== 2 || typeof at !== 'number' || now - at > KEEP_MS) return empty;
+    const aged = (it: ResumeItem): ResumeItem => ({ ...it, madeAt: it.madeAt ?? at, ...(now < at || now - at > CONTINUE_MS ? { draft: true } : {}) });
     const phone = Array.isArray(f.phone) ? f.phone.filter(phoneOk).filter((x) => !x.end || now - x.end.at <= KEEP_MS) : [];
     return {
       items: (Array.isArray(f.items) ? f.items.filter(itemOk) : []).map(aged).filter((it) => now - it.madeAt <= KEEP_MS),
       approved: (Array.isArray(f.approved) ? f.approved.filter(approvedOk) : []).map((a) => ({ ...a, at: a.at ?? at, ...(a.item ? { item: aged(a.item) } : {}) })),
-      certs: Array.isArray(f.certs) ? f.certs.filter(certOk) : [],
+      certs: (Array.isArray(f.certs) ? f.certs.filter(certOk) : []).map((c) => ({ ...c, madeAt: c.madeAt ?? at })).filter((c) => now - c.madeAt <= KEEP_MS),
       ...(phone.length ? { phone } : {}),
     };
   }

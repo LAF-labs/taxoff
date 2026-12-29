@@ -1,12 +1,12 @@
 import type { DraftResultCard, OutsideSale, ReactionId, RouteStep, ChatStartParams, StepParams, StepResult, VatDue } from '@sax/engine';
 import { kstToday } from './approval-gate.ts';
-import type { AgentChatPorts, AgentPhase, BoardFacts, CashFlowValues, DraftCard, DraftExtraValues, DraftPatch, IssuedAmend, IssuedList, IssuedRow, InvoiceMonth, ReceivableRow } from './agent-chat.ts';
+import type { AgentChatPorts, AgentPhase, BoardFacts, CashFlowValues, DraftCard, DraftExtraValues, DraftPatch, IssuedAmend, IssuedList, IssuedRow, ReceivableRow } from './agent-chat.ts';
 import { amendCardMoved, type AmendSaid, type AmendSource } from '@sax/chat-core';
 import { BACKGROUND_STOP, BOARD_AGAIN_MAX, BOARD_DOCS_MAX, BOARD_DONE_MAX, BOARD_REDO_MAX, BOARD_RUNNING_MAX, certDocOf, certInputsFor, needsPersonalLogin, type BackgroundJob, type BoardDone, type BoardRedo, type BoardRun, type BoardTabs, type CertCode, type InboxKind, type RunState, type StopWay } from '@sax/chat-core';
 import type { ToolOutput } from '@sax/engine';
 import { isInvoicePlaybook } from './run-history.ts';
 import type { Vat } from '@sax/chat-core';
-import { bizState, draftExtraOf, maybeIssued, pastGate, type Counterparty, type RunView } from './shell-model.ts';
+import { bizState, draftExtraOf, maybeIssued, partyOf, pastGate, sameDetail, sameInvoice, type Counterparty, type RunView } from './shell-model.ts';
 import { emailOk } from './onboarding.ts';
 import { invoiceDraftError } from './shell-runs.ts';
 
@@ -37,15 +37,16 @@ export interface AgentRuns {
   discardDraft(id: string): RunView;
   /** 카드의 [중지]와 같다. 승인 전이면 홈택스에 아무것도 내지 않고 멈춘다. */
   stop?(id: string): Promise<RunView>;
-  createAmend?(originals: readonly AmendSource[], said: AmendSaid): RunView;
+  /** 묶음에서 차례를 기다리는 건인가 */
+  batchWaiting?(r: RunView): boolean;
+  createAmend?(originals: readonly AmendSource[], said: AmendSaid, named?: readonly string[]): RunView;
   vatDefault?(): Vat;
-  sayAmend?(originals: readonly AmendSource[], said: AmendSaid): RunView | null;
+  sayAmend?(originals: readonly AmendSource[], said: AmendSaid, named?: readonly string[]): RunView | null;
   sayAmendCard?(id: string, said: AmendSaid): RunView;
   createCertDraft?(code: CertCode, inputs: Record<string, string>): RunView;
   certOffered?(code: CertCode): boolean;
   soleProprietor?(): boolean;
-  /** 카드의 [다시 준비]. 다시 할 수 없으면 not_redoable·no_counterparty를 던진다 */
-  redraft?(id: string): RunView;
+  takeBatchPlace?(from: string, to: string): void;
 }
 
 interface AgentWiring {
@@ -54,12 +55,15 @@ interface AgentWiring {
   runs: AgentRuns;
   setupMissing(): boolean;
   onCreated(run: RunView): void;
+  onReplaced?(runId: string, by: string): void;
+  /** 카드의 [다시 준비]. 다시 할 수 없으면 not_redoable·no_counterparty를 던진다 */
+  redraft?(id: string): Promise<RunView>;
   onProgress(phase: AgentPhase): void;
   route?: boolean;
   onReaction?(reaction: ReactionId): void;
   receivables: () => Promise<ReceivableRow[] | null>;
   payables: () => Promise<ReceivableRow[] | null>;
-  invoices: (kind: 'sale' | 'purchase', month: string) => Promise<InvoiceMonth>;
+  invoices: AgentChatPorts['invoices'];
   cashFlow: (month: string) => Promise<CashFlowValues | null>;
   vat: () => Promise<VatDue>;
   outsideSales: (counterpartyId?: string) => Promise<{ rows: OutsideSale[]; complete: boolean }>;
@@ -175,17 +179,23 @@ async function stopTasks(w: AgentWiring, ids: string[] | 'all'): Promise<ToolOut
     const r = list.find((x) => x.id === id);
     const way = r ? stopWay(r) : 'ended';
     if (!r || way === 'ended') got.add(r?.inDoubt && !r.cert ? 'unsure' : 'ended');
-    else if (way === 'after_check' || !w.runs.stop) got.add('finishing');
+    else if (!w.runs.stop) got.add('finishing');
     else {
       const filed = r.stopsNow === true;
       try {
         await w.runs.stop(r.id);
-        got.add(filed ? 'filed' : 'stopped');
+        got.add(way === 'after_check' ? 'finishing' : filed ? 'filed' : 'stopped');
       } catch (e) {
         if ((e as Error).message !== 'already_issuing') throw e;
         got.add('finishing');
       }
     }
+  }
+  const left = ids === 'all' && list.find((r) => w.runs.batchWaiting?.(r));
+  const mate = left && list.find((r) => r.batch?.id === left.batch!.id && r.status !== 'draft');
+  if (mate && w.runs.stop) {
+    await w.runs.stop(mate.id);
+    got.add('stopped').add('finishing');
   }
   if (got.has('stopped') || got.has('filed')) return got.has('finishing') ? 'task_partly' : got.has('filed') ? 'cert_stopped' : 'task_stopped';
   if (got.has('finishing')) return 'task_finishing';
@@ -196,8 +206,8 @@ export async function boardOf(w: AgentWiring): Promise<BoardFacts> {
   const today = kstToday(w.now?.() ?? Date.now());
   const known = new Set(w.runs.counterparties.map((c) => c.id));
   const now = w.now?.() ?? Date.now();
-  const running = w.runs
-    .list()
+  const cards = w.runs.list().filter((r) => !r.replaced && !r.restartedAs);
+  const running = cards
     .filter((r) => !isCardRun(r) && !['draft', 'stopped'].includes(r.status) && (r.status !== 'done' || r.settling === true) && (r.cert || known.has(r.counterparty.id)))
     .map((r): BoardRun => {
       const stop = stopWay(r);
@@ -205,11 +215,10 @@ export async function boardOf(w: AgentWiring): Promise<BoardFacts> {
       const progress = { id: r.id, state: runState(r), step: at?.label.slice(0, 40) ?? null, minutes: at && r.stepAt !== undefined ? Math.max(0, Math.floor((now - r.stepAt) / 60_000)) : 0, attempt: at ? (r.verifyAttempt ?? 0) : 0, stop };
       return r.cert ? { ...progress, kind: 'cert', doc: r.cert.code } : { ...progress, kind: r.amend ? 'amend' : 'invoice', counterpartyId: r.counterparty.id };
     });
-  const redo = w.runs
-    .list()
-    .filter((r) => (r.status === 'attention' || r.status === 'stopped') && !r.inDoubt && (r.cert ? !r.certEnd || (r.certEnd.kind === 'missing' && r.certEnd.again) : r.redo === true && known.has(r.counterparty.id)) && r.endedAt !== undefined && kstToday(r.endedAt) === today)
+  const redo = cards
+    .filter((r) => (r.status === 'attention' || r.status === 'stopped') && !r.inDoubt && (r.cert ? !r.certEnd || (r.certEnd.kind === 'missing' && r.certEnd.again) : r.redo === true && partyOf(w.runs.counterparties, r.counterparty)) && r.endedAt !== undefined && kstToday(r.endedAt) === today)
     .sort((a, b) => a.endedAt! - b.endedAt!)
-    .map((r): BoardRedo => (r.cert ? { id: r.id, kind: 'cert', doc: r.cert.code } : { id: r.id, kind: r.amend ? 'amend' : 'invoice', counterpartyId: r.counterparty.id }));
+    .map((r): BoardRedo => (r.cert ? { id: r.id, kind: 'cert', doc: r.cert.code } : { id: r.id, kind: r.amend ? 'amend' : 'invoice', counterpartyId: partyOf(w.runs.counterparties, r.counterparty)!.id }));
   const facts = w.boardFacts ? await w.boardFacts() : { payroll: null, inbox: null, bank: null, phone: false, tabs: { front: null, behind: [] }, certsToday: [] };
   const got = (await w.rpc('db.query.runs.issued', {})) as { rows?: unknown } | null;
   const issuedToday = issuedRows(got?.rows).filter((r) => r.date === today && r.counterpartyId !== null && known.has(r.counterpartyId));
@@ -228,17 +237,19 @@ export async function boardOf(w: AgentWiring): Promise<BoardFacts> {
   };
 }
 
-function retry(w: AgentWiring, runId: string): { runId: string } | 'not_redoable' | 'setup' {
+async function retry(w: AgentWiring, runId: string): Promise<{ runId: string; open: boolean } | 'not_redoable' | 'setup'> {
   if (w.setupMissing()) return 'setup';
+  const before = new Set(w.runs.list().map((r) => r.id));
   let run: RunView;
   try {
-    run = w.runs.redraft!(runId);
+    run = await w.redraft!(runId);
   } catch (e) {
     if ((e as Error).message === 'not_redoable' || (e as Error).message === 'no_counterparty') return 'not_redoable';
     throw e;
   }
-  w.onCreated(run);
-  return { runId: run.id };
+  const open = before.has(run.id);
+  if (!open) w.onCreated(run);
+  return { runId: run.id, open };
 }
 
 function inboxOf(inbox: NonNullable<MainBoardFacts['inbox']>, known: ReadonlySet<string>): NonNullable<BoardFacts['inbox']> {
@@ -249,7 +260,7 @@ function inboxOf(inbox: NonNullable<MainBoardFacts['inbox']>, known: ReadonlySet
 }
 
 export function draftCard(r: RunView): DraftCard {
-  return { runId: r.id, counterpartyId: r.counterparty.id, amount: r.amount, vat: r.vatGuessed ? null : r.vat, item: r.item.trim() ? r.item : null, status: r.status };
+  return { runId: r.id, counterpartyId: r.counterparty.id, amount: r.amount, vat: r.vatGuessed ? null : r.vat, item: r.item.trim() ? r.item : null, status: r.status, ...(r.batch ? { row: { batch: r.batch.id, no: r.batch.index + 1, of: r.batch.count } } : {}) };
 }
 
 export function agentPorts(w: AgentWiring): AgentChatPorts {
@@ -258,6 +269,7 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
     writeDate: run.writeDate, quantity: run.quantity ?? null, unitPrice: run.unitPrice ?? null,
     canPrepare: run.status === 'draft' && !w.setupMissing() && !invoiceDraftError(run),
   });
+  const correctedBy = new Map<string, string>();
   return {
     step: (p: StepParams) => w.rpc('chat.step', p as unknown as Record<string, unknown>) as Promise<StepResult>,
     ...(w.route === false ? {} : { route: (p: ChatStartParams) => w.rpc('chat.route', p as unknown as Record<string, unknown>) as Promise<RouteStep> }),
@@ -283,12 +295,25 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
         const old = w.runs.list().find((r) => r.id === runId && beforeApproval(r));
         const cp = old && w.runs.counterparties.find((c) => c.id === old.counterparty.id);
         if (!old || !cp) throw new Error('not_draft');
+        const waiting = w.runs.list().find((r) => r.id === correctedBy.get(old.id) && r.status === 'draft');
+        if (waiting) {
+          const run = w.runs.updateDraft(waiting.id, patch);
+          w.onReplaced?.(old.id, run.id);
+          return { runId: run.id, card: summary(run), replaced: true };
+        }
         const copy = w.runs.createDraft(cp, old.amount, old.vatGuessed ? null : old.vat, old.itemGuessed ? null : old.item, draftExtraOf(old));
         if (emailOk(old.email.value)) copy.email = { value: old.email.value };
         copy.remark = old.remark;
         const run = w.runs.updateDraft(copy.id, patch);
+        if (sameInvoice(old, run) && sameDetail(old, run)) {
+          w.runs.discardDraft(run.id);
+          return { runId: old.id, card: summary(old) };
+        }
+        correctedBy.set(old.id, run.id);
+        w.runs.takeBatchPlace?.(old.id, run.id);
+        w.onReplaced?.(old.id, run.id);
         w.onCreated(run);
-        return { runId: run.id, card: summary(run) };
+        return { runId: run.id, card: summary(run), replaced: true };
       },
       discard: async (runId) => {
         const r = w.runs.list().find((x) => x.id === runId);
@@ -297,13 +322,13 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
         await w.runs.stop(runId);
       },
       ...(w.runs.createAmend ? {
-        amend: (originals, said) => {
+        amend: (originals, said, named) => {
           if (w.setupMissing()) return { setup: true as const };
-          const open = w.runs.sayAmend?.(originals, said);
-          return open ? { runId: open.id, open: true as const } : { runId: w.runs.createAmend!(originals, said).id };
+          const open = w.runs.sayAmend?.(originals, said, named);
+          return open ? { runId: open.id, open: true as const } : { runId: w.runs.createAmend!(originals, said, named).id };
         },
         ...(w.runs.sayAmendCard ? {
-          openAmends: () => w.runs.list().filter((r) => r.amend && r.status === 'draft').map((r) => ({ runId: r.id, counterpartyId: r.counterparty.id })),
+          openAmends: () => w.runs.list().filter((r) => r.amend && r.status === 'draft' && !w.runs.batchWaiting?.(r)).map((r) => ({ runId: r.id, counterpartyId: r.counterparty.id, ...(r.starting ? { pressed: true as const } : {}) })),
           amendSay: (runId: string, said: AmendSaid) => {
             const was = w.runs.list().find((r) => r.id === runId)!.amend!;
             return amendCardMoved(was, w.runs.sayAmendCard!(runId, said).amend!);
@@ -313,6 +338,7 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
         vatDefault: () => w.runs.vatDefault?.() ?? 'separate',
       } : {}),
       ...(w.runs.createCertDraft ? {
+        openCerts: () => w.runs.list().flatMap((r) => (r.cert && r.status === 'draft' ? [{ runId: r.id, doc: r.cert.code }] : [])),
         cert: (doc: string, purpose: string | null, said: string) => {
           const def = certDocOf(doc);
           if (!def) return { none: true as const };
@@ -351,7 +377,7 @@ export function agentPorts(w: AgentWiring): AgentChatPorts {
     ...(w.reportSync ? { reportSync: w.reportSync } : {}),
     ...(w.lockAfterTurn ? { lockAfterTurn: w.lockAfterTurn } : {}),
     ...(w.again ? { again: w.again } : {}),
-    ...(w.runs.redraft ? { retry: (runId: string) => retry(w, runId) } : {}),
+    ...(w.redraft ? { retry: (runId: string) => retry(w, runId) } : {}),
     ...(w.promise ? { promise: w.promise } : {}),
     ...(w.depositMatch ? { depositMatch: w.depositMatch } : {}),
     ...(w.authChoices ? { authChoices: w.authChoices } : {}),

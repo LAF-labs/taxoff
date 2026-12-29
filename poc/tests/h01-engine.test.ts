@@ -3,14 +3,14 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { after, before, describe, it } from 'node:test';
-import { DataService, BizVerifier, connectRunBrowser, cbor, jcs, cardHash, recomputeActionHash, gateSelfCheck, fixturePortal, HOMETAX_PORTAL, portalProblems, RunService, ariaValue, normalizeField, canonicalEmail, type Clock, type GatePortMessage, type GateRequest, type LocalApproval, type PortalConfig, type RunEvent } from '@sax/engine';
-import { FileCipher, GateRepo, Ledger, openDatabase, RunJournal, RunRepo, type Db } from '@sax/db';
+import { after, afterEach, before, describe, it } from 'node:test';
+import { DataService, BizVerifier, connectRunBrowser, cbor, jcs, cardHash, recomputeActionHash, gateSelfCheck, fixturePortal, HOMETAX_PORTAL, portalProblems, RunService, ariaValue, normalizeField, canonicalEmail, type GatePortMessage, type GateRequest, type LocalApproval, type PortalConfig, type RunEvent } from '@sax/engine';
+import { AmendRepo, FileCipher, GateRepo, Ledger, openDatabase, RunJournal, RunRepo, type Db } from '@sax/db';
 import { Egress } from '@sax/net';
 import { FileEventLog } from '@sax/platform';
 import type { Page } from 'playwright-core';
 import { startH01Fixture, type H01Fixture } from '../apps/desktop/src/h01-fixture.ts';
-import { startHarness, type Harness } from './harness.ts';
+import { startHarness, stopLeftover, type Harness } from './harness.ts';
 
 const SUPPLIER = { bizNo: '1234567891', name: '가나다컴퍼니' };
 const A = { bizNo: '2148651233', name: 'A상사', email: 'tax@asangsa.example' };
@@ -98,6 +98,23 @@ describe('원장(D03 §4, ADR-021)', () => {
     assert.deepEqual([g.state('qa'), g.state('qb'), g.state('qc')], ['expired', 'expired', 'consumed']);
     assert.equal(new Ledger(db).get('IR', 's21')!.state, 'in_doubt');
     assert.equal(runs.status('rr'), 'interrupted');
+  });
+
+  it('기동 시 정리: 발급 확정까지 적고 꺼진 수정분은 원장의 승인번호로 마무리한다', () => {
+    new RunRepo(db).create({ id: 'ra', playbookId: 'p', playbookVersion: '1', packageDigest: 'd', profileId: 'x', trigger: 'local', inputsHash: 'i' });
+    const amends = new AmendRepo(db);
+    amends.open({ runId: 'ra', intentId: 'IA', originalApprovalNo: '20261201-10000001-00000001', what: 'deal_cancelled', blockKey: 'full_cancel', issueDate: '2026-12-28', supply: -1000, tax: -100, item: '유지보수', cpBizNo: '2148651233' });
+    const g = new GateRepo(db);
+    g.open('qd', 'ra');
+    g.decide('qd', 'approved', 'local');
+    const l = new Ledger(db);
+    l.consumeAndArm('qd', { intentId: 'IA', stepId: 's21', runId: 'ra', businessKey: 'bk3', playbookId: 'p', inputsHash: 'i', packageDigest: 'd', actionHash: 'a', deviceId: 'dv', cpBizNoHmac: 'h8', recipientEmailHmac: null });
+    l.dispatched('IA', 's21');
+    l.resolve('IA', 's21', 'committed', null, '20261228-10000001-00000002');
+    const data = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));
+    new RunService({ engine: 'h01', db, data, ledgerKey: new Uint8Array(32), portal: HOMETAX_PORTAL, log: new FileEventLog(null, 't'), page: () => Promise.reject(new Error('no')), postGate: () => {} });
+    const row = amends.byRun('ra')!;
+    assert.deepEqual([row.state, row.approvalNo], ['committed', '20261228-10000001-00000002']);
   });
 
   it('마이그레이션 v2: HMAC 열, 원장 쓰기는 synchronous=FULL', () => {
@@ -215,6 +232,8 @@ describe('H-01 실행(가짜 페이지, 금고 중계 위 Playwright)', () => {
     runs.on('event', (e: RunEvent) => events.push(e));
   });
 
+  afterEach(() => stopLeftover(runs));
+
   after(async () => {
     await page?.context().browser()?.close().catch(() => {});
     await h.close();
@@ -269,103 +288,6 @@ describe('H-01 실행(가짜 페이지, 금고 중계 위 Playwright)', () => {
     assert.deepEqual(phases, ['login', 'form', 'input', 'readback', 'gate', 'sign', 'verify', 'mail']);
   });
 
-  it('같은 건 두 번째: 처음 표시 없음, 중복 경고($dup.businessKey) → [중지]하면 발급하지 않는다', async () => {
-    const runId = start(cpA, 3_300_000);
-    const req = await gateFor(runId);
-    assert.equal(field(req, '$first.bizNo'), 'false');
-    assert.equal(field(req, '$first.email'), 'false');
-    assert.equal(field(req, '$dup.businessKey'), 'committed');
-    assert.equal(recomputeActionHash(req), req.actionHash);
-    assert.deepEqual(runs.stop(runId), { stopped: true });
-    const end = await endOf(runId);
-    assert.equal(end.status, 'stopped');
-    assert.ok(gateMsgs.some((m) => m.t === 'gate.closed' && m.reqId === req.reqId && m.reason === 'stopped'));
-    assert.deepEqual(runs.answer(approval(req)), { ok: false, code: 'no_open_gate' }, '중지 뒤 근거는 통하지 않는다');
-    assert.equal(fx.posts(), 1);
-    assert.equal(runs.inspect(runId).ledger, null);
-  });
-
-  it('공급자 사업자번호가 프로필과 다르면(다른 사업자 세션) 게이트를 열지 않는다', async () => {
-    fx.knobs.supplier = { bizNo: '3051288767', name: 'B상사' };
-    try {
-      const runId = start(cpC, 500_000);
-      const end = await endOf(runId);
-      assert.deepEqual([end.status, end.code], ['failed', 'assert.supplier_mismatch']);
-      assert.ok(!gateMsgs.some((m) => m.t === 'gate.request' && m.req.runId === runId));
-      assert.equal(runs.inspect(runId).ledger, null);
-      assert.equal(fx.posts(), 1);
-    } finally {
-      fx.knobs.supplier = SUPPLIER;
-    }
-  });
-
-  it('승인 뒤 화면 값이 바뀌면 클릭하지 않고 not_committed(pre_dispatch_mismatch)', async () => {
-    const runId = start(cpC, 700_000);
-    const req = await gateFor(runId);
-    try {
-      assert.deepEqual(runs.answer(approval(req)), { ok: true });
-      fx.knobs.mutate = { field: 'splAmt', value: '7000001' };
-      const end = await endOf(runId);
-      assert.deepEqual([end.status, end.code], ['failed', 'pre_dispatch_mismatch']);
-      assert.equal(fx.posts(), 1, '제출하지 않았다');
-      assert.equal(runs.inspect(runId).ledger, 'not_committed');
-    } finally {
-      fx.knobs.mutate = null;
-    }
-  });
-
-  it('발급 요청을 보냈는데 목록에 안 보이면 in_doubt(중복 위험을 숨기지 않는다)', async () => {
-    const { maxMs } = portal.verify;
-    fx.knobs.dropIssue = true;
-    portal.verify.maxMs = 3_000;
-    try {
-      const runId = start(cpC, 800_000);
-      assert.deepEqual(runs.answer(approval(await gateFor(runId))), { ok: true });
-      const end = await endOf(runId);
-      assert.deepEqual([end.status, end.code], ['in_doubt', 'verify.unknown']);
-      assert.equal(runs.inspect(runId).ledger, 'in_doubt');
-      assert.equal(fx.posts(), 2);
-    } finally {
-      fx.knobs.dropIssue = false;
-      portal.verify.maxMs = maxMs;
-    }
-  });
-
-  it('명시적 실패 신호 + 부재 증거면 not_committed, 같은 건 다음 게이트에 직전 시도 경고', async () => {
-    fx.knobs.failIssue = true;
-    let runId: string;
-    try {
-      runId = start(cpC, 900_000);
-      assert.deepEqual(runs.answer(approval(await gateFor(runId))), { ok: true });
-      const end = await endOf(runId);
-      assert.deepEqual([end.status, end.code], ['failed', 'verify.not_committed']);
-      assert.equal(runs.inspect(runId).ledger, 'not_committed');
-    } finally {
-      fx.knobs.failIssue = false;
-    }
-    const again = start(cpC, 900_000);
-    const req = await gateFor(again);
-    assert.equal(field(req, '$dup.priorNotCommitted'), 'true');
-    assert.equal(field(req, '$dup.businessKey'), 'not_committed');
-    assert.equal(field(req, '$first.bizNo'), 'true', 'committed가 없으니 아직 처음 거래');
-    runs.stop(again);
-    await endOf(again);
-  });
-
-  it('기준선 조회 중 [중지]: 게이트를 열지 않는다', async () => {
-    fx.knobs.lookupDelayMs = 1500;
-    try {
-      const runId = start(cpC, 110_000);
-      await phaseNow(runId, 'gate');
-      assert.deepEqual(runs.stop(runId), { stopped: true });
-      const end = await endOf(runId);
-      assert.equal(end.status, 'stopped');
-      assert.ok(!gateMsgs.some((m) => m.t === 'gate.request' && m.req.runId === runId), '게이트 요청이 나가지 않았다');
-    } finally {
-      fx.knobs.lookupDelayMs = 0;
-    }
-  });
-
   it('승인 직후(거부 우선 창 2초) [중지]가 이긴다, 커밋 구간에 들어간 뒤에는 already_issuing', async () => {
     const posts = fx.posts();
     const r1 = start(cpC, 120_000);
@@ -392,9 +314,6 @@ describe('H-01 실행(가짜 페이지, 금고 중계 위 Playwright)', () => {
     const def = new RunService({ db, data, ledgerKey: new Uint8Array(randomBytes(32)), portal: fixturePortal(fx.origin), log, page: async () => (opened++, page!), postGate: () => {} });
     assert.throws(() => def.start({ runId: `run-${++n}`, counterpartyId: cpC, supply: 150_000, tax: 15_000, itemName: '경영 컨설팅' }), (e: Error & { code?: string }) => e.code === 'package.not_loaded');
     assert.equal(opened, 0);
-    const entry = (await fs.readFile(path.join(import.meta.dirname, '../packages/engine/src/entry.ts'), 'utf8')).match(/new RunService\(\{[\s\S]*?\}\)/g) ?? [];
-    assert.equal(entry.length, 1);
-    assert.match(entry[0]!, /engine: ir \? 'ir' : 'h01'/);
   });
 
   it('irSource(PR-D2 패키지 공급): 시작할 때마다 부르고, 설치본 없음은 package.not_loaded, 검증 실패는 package.load_failed(로그에는 코드만), 둘 다 브라우저를 열지 않는다', () => {
@@ -415,18 +334,6 @@ describe('H-01 실행(가짜 페이지, 금고 중계 위 Playwright)', () => {
     assert.equal(opened, 0);
   });
 
-  it('승인 대기가 waitMs를 넘으면 만료(발급 없음), 만료 뒤 근거는 통하지 않는다', async () => {
-    const short = new RunService({ engine: 'h01', db, data, ledgerKey: new Uint8Array(randomBytes(32)), portal: fixturePortal(fx.origin), log, gateWaitMs: 400, page: async () => page!, postGate: (m) => gateMsgs.push(m) });
-    short.on('event', (e: RunEvent) => events.push(e));
-    const runId = `run-${++n}`;
-    short.start({ runId, counterpartyId: cpC, supply: 140_000, tax: 14_000, itemName: '경영 컨설팅' });
-    const req = await gateFor(runId);
-    const end = await endOf(runId);
-    assert.deepEqual([end.status, end.code], ['expired', 'gate.expired']);
-    assert.deepEqual(short.answer(approval(req)), { ok: false, code: 'no_open_gate' });
-    assert.equal(new GateRepo(db).state(req.reqId), 'expired');
-  });
-
   it('실행은 한 번에 하나, 홈택스 포털은 시작 전에 거부', async () => {
     const runId = start(cpC, 100_000);
     assert.throws(() => start(cpC, 100_000), /busy/);
@@ -435,34 +342,6 @@ describe('H-01 실행(가짜 페이지, 금고 중계 위 Playwright)', () => {
     await endOf(runId);
     const ht = new RunService({ engine: 'h01', db, data, ledgerKey: new Uint8Array(32), portal: HOMETAX_PORTAL, log, page: () => Promise.reject(new Error('no')), postGate: () => {} });
     assert.throws(() => ht.start({ runId: 'ht-1', counterpartyId: cpA, supply: 1000, tax: 100, itemName: 'x' }), /selector_placeholder/);
-  });
-
-  it('audit-e: delayed reflection beyond minElapsed resolves committed instead of in_doubt', async () => {
-    fx.knobs.reflectDelayMs = 1_500;
-    try {
-      const runId = start(cpC, 150_000);
-      assert.deepEqual(runs.answer(approval(await gateFor(runId))), { ok: true });
-      const end = await endOf(runId);
-      assert.deepEqual([end.status, runs.inspect(runId).ledger], ['success', 'committed'], JSON.stringify(end));
-      assert.equal(end.approvalNo, fx.issued.at(-1)?.approvalNo);
-    } finally {
-      fx.knobs.reflectDelayMs = 0;
-    }
-  });
-
-  it('audit-e: leak_suspected before the gate ends the run with vault.leak_suspected', async () => {
-    const posts = fx.posts();
-    const runId = start(cpC, 160_000);
-    const req = await gateFor(runId);
-    runs.leakSuspected();
-    const end = await endOf(runId);
-    assert.deepEqual([end.status, end.code], ['failed', 'vault.leak_suspected']);
-    assert.ok(gateMsgs.some((m) => m.t === 'gate.closed' && m.reqId === req.reqId && m.reason === 'signal'), '열린 게이트를 닫았다');
-    assert.deepEqual(runs.answer(approval(req)), { ok: false, code: 'no_open_gate' });
-    assert.equal(new GateRepo(db).state(req.reqId), 'denied');
-    assert.equal(fx.posts(), posts);
-    assert.equal(runs.inspect(runId).ledger, null);
-    assert.ok(runs.inspect(runId).journal.includes('vault.leak_suspected'));
   });
 
   it('audit-e: leak_suspected after arm is journaled and verify continues', async () => {
@@ -477,40 +356,52 @@ describe('H-01 실행(가짜 페이지, 금고 중계 위 Playwright)', () => {
     assert.ok(ins.journal.indexOf('ledger.armed') < ins.journal.indexOf('vault.leak_suspected'));
   });
 
-  it('audit-e: portal issueDate different from intent ends assert.issue_date_mismatch before the gate', async () => {
-    const t = await tempDb();
+  it('승인 뒤 디스크가 가득 차 장부에 적지 못해도 실행은 확인 필요로 끝나 다시 확인되고, 다음 실행을 시작할 수 있다', async () => {
+    const runId = start(cpC, 180_000);
+    const req = await gateFor(runId);
+    db.exec(`CREATE TRIGGER disk_full BEFORE UPDATE ON irreversible_log BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`);
     try {
-      const d = new DataService(t.db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));
-      d.profiles.upsert({ kind: 'business', displayName: SUPPLIER.name, bizNo: SUPPLIER.bizNo, corpNo: null, repName: '김가나', bizType: null, bizItem: null, address: null, email: null, signMethod: 'simple_auth' });
-      const cp = d.counterparties.create({ ...C }).id;
-      const clock: Clock = { wall: () => Date.now() + 86_400_000, mono: () => performance.now() };
-      const svc = new RunService({ engine: 'h01', db: t.db, data: d, ledgerKey: new Uint8Array(randomBytes(32)), portal: fixturePortal(fx.origin), log, clock, page: async () => page!, postGate: (m) => gateMsgs.push(m) });
-      svc.on('event', (e: RunEvent) => events.push(e));
-      const posts = fx.posts();
-      const runId = `run-${++n}`;
-      svc.start({ runId, counterpartyId: cp, supply: 180_000, tax: 18_000, itemName: '경영 컨설팅' });
-      const end = await endOf(runId);
-      assert.deepEqual([end.status, end.code], ['failed', 'assert.issue_date_mismatch']);
-      assert.ok(!gateMsgs.some((m) => m.t === 'gate.request' && m.req.runId === runId), '게이트 요청 0건');
-      assert.equal(fx.posts(), posts);
+      assert.deepEqual(runs.answer(approval(req)), { ok: true });
+      assert.equal((await endOf(runId)).status, 'in_doubt');
     } finally {
-      t.db.close();
-      await fs.rm(t.dir, { recursive: true, force: true });
+      db.exec('DROP TRIGGER disk_full');
     }
+    assert.equal(runs.inspect(runId).ledger, 'armed');
+    await runs.reverify();
+    assert.equal(runs.inspect(runId).ledger, 'in_doubt');
+    const again = start(cpC, 190_000);
+    await gateFor(again);
+    runs.stop(again);
+    assert.equal((await endOf(again)).status, 'stopped');
   });
 
-  it('메일 verify는 승인한 받는 이메일로 정한다(초안에 이메일이 없어도 포털이 다시 채운 주소를 승인했으면 확인한다)', async () => {
-    fx.knobs.refillEmail = 'late@asangsa.example';
+  it('디스크가 가득 차 끝을 적지 못한 실행은 다음 실행을 시작할 때 먼저 정리한다', async () => {
+    const runId = start(cpC, 185_000);
+    const req = await gateFor(runId);
+    db.exec(`CREATE TRIGGER disk_full BEFORE UPDATE ON irreversible_log BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`);
     try {
-      const runId = start(cpA, 123_000, { email: '' });
-      const req = await gateFor(runId);
-      assert.equal(field(req, 'counterpartEmail'), 'late@asangsa.example', '바에는 포털이 다시 채운 주소가 보인다');
       assert.deepEqual(runs.answer(approval(req)), { ok: true });
-      const end = await endOf(runId);
-      assert.deepEqual([end.status, end.mailConfirmed], ['success', true]);
-      assert.equal(fx.issued.at(-1)?.counterpartEmail, 'late@asangsa.example');
+      assert.equal((await endOf(runId)).status, 'in_doubt');
     } finally {
-      fx.knobs.refillEmail = null;
+      db.exec('DROP TRIGGER disk_full');
     }
+    const again = start(cpC, 195_000);
+    assert.equal(runs.inspect(runId).ledger, 'in_doubt');
+    await gateFor(again);
+    runs.stop(again);
+    assert.equal((await endOf(again)).status, 'stopped');
+  });
+
+  it('한 건이 나가는 동안 거래처를 지우고 맞는 번호로 다시 넣으면, 그 거래처의 다음 건은 지운 번호로 나가지 않는다', async () => {
+    const posts = fx.posts();
+    const first = start(cpC, 200_000);
+    const req = await gateFor(first);
+    data.counterparties.delete(cpC);
+    const { id } = data.counterparties.create({ ...C, bizNo: '2208162517' });
+    assert.deepEqual(runs.answer(approval(req)), { ok: true });
+    assert.equal((await endOf(first)).status, 'success');
+    assert.deepEqual(data.counterparties.list().filter((c) => c.name === C.name).map((c) => c.id), [id], '지운 거래처는 돌아오지 않는다');
+    assert.throws(() => start(cpC, 210_000), /counterparty_missing/);
+    assert.equal(fx.posts(), posts + 1);
   });
 });

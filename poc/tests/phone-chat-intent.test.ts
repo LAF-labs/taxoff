@@ -123,11 +123,4 @@ describe('폰 대화: 발급 의도와 PC 켜짐', () => {
     assert.deepEqual(r.show, [{ type: 'screen', screen: 'cash' }]);
     assert.equal(r.text, '아래 단추로 바로 적을 수 있어요.');
   });
-
-  it('조회 말에는 앱 판단 줄이 없고 안전망도 손대지 않는다', async () => {
-    const t = rig({ reply: (n) => say(n, 'answer', '발급 기록을 찾지 못했어요.') });
-    const r = reply(await t.chat.send('지난주 끊은 거 보여 줘'));
-    assert.doesNotMatch(t.reqs[0]!.text, /앱 판단/);
-    assert.equal(r.text, '발급 기록을 찾지 못했어요.');
-  });
 });

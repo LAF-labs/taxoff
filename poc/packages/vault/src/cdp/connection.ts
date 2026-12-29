@@ -16,7 +16,7 @@ export interface CdpMessage {
  */
 export abstract class CdpConnection extends EventEmitter {
   private nextId = 1;
-  private readonly pending = new Map<number, { resolve: (r: Record<string, unknown>) => void; reject: (e: Error) => void; method: string }>();
+  private readonly pending = new Map<number, { resolve: (r: Record<string, unknown>) => void; reject: (e: Error) => void; method: string; sessionId?: string }>();
   private closed = false;
 
   protected abstract write(msg: CdpMessage): void;
@@ -28,7 +28,16 @@ export abstract class CdpConnection extends EventEmitter {
       if (msg.error) p.reject(new CdpError(p.method, msg.error.message));
       else p.resolve(msg.result ?? {});
     } else {
+      if (msg.method === 'Target.detachedFromTarget') this.dropSession(msg.params?.sessionId);
       this.emit('message', msg);
+    }
+  }
+
+  private dropSession(sessionId: unknown): void {
+    for (const [id, p] of this.pending) {
+      if (!p.sessionId || p.sessionId !== sessionId) continue;
+      this.pending.delete(id);
+      p.reject(new CdpError(p.method, 'target closed'));
     }
   }
 
@@ -46,7 +55,7 @@ export abstract class CdpConnection extends EventEmitter {
     const msg: CdpMessage = { id, method, params };
     if (sessionId) msg.sessionId = sessionId;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve: resolve as (r: Record<string, unknown>) => void, reject, method });
+      this.pending.set(id, { resolve: resolve as (r: Record<string, unknown>) => void, reject, method, sessionId });
       this.write(msg);
     });
   }

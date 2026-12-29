@@ -114,7 +114,7 @@ describe('증언 바 내용(approval-gate, ADR-021 결정 5)', () => {
     assert.ok(!/<script|\son\w+=/i.test(html), "스크립트 없음");
     assert.equal(overflowLine(lines, 2000, ATTEST_TEXT), null);
     assert.equal(overflowLine(lines, 600, ATTEST_TEXT), null, '대화 열 폭(600)에는 들어간다');
-    assert.equal(overflowLine(lines, 520, ATTEST_TEXT), '버튼', '증언 동작 글자가 길어 좁은 열에서는 띠로');
+    assert.equal(overflowLine(lines, 520, ATTEST_TEXT), '안내', '좁은 열에서는 띠로');
     assert.equal(overflowLine(lines, 440, ATTEST_TEXT), '안내', '라벨 없는 고정 줄이 넘쳐도 넘쳤다고 알린다');
   });
 

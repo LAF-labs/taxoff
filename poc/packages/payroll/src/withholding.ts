@@ -9,8 +9,6 @@ export interface WithholdingInput {
 }
 
 export interface WithholdingResult {
-  tableTax: number;
-  childDeduction: number;
   incomeTax: number;
   localIncomeTax: number;
   calc: string;
@@ -64,8 +62,6 @@ export function withholding(table: RateTable<'simple_tax_table'>, input: Withhol
   if (input.children8to20) parts.push(`8~20세 자녀 ${input.children8to20}명 공제 ${childDeduction.toLocaleString('ko-KR')}원`);
   if (input.pct !== 100) parts.push(`${input.pct}% 선택`);
   return {
-    tableTax,
-    childDeduction,
     incomeTax,
     localIncomeTax,
     calc: parts.join(', '),

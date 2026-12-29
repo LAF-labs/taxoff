@@ -26,7 +26,7 @@ const page = {
   rows: [] as Row[],
   countSkew: 0,
   noSearch: false,
-  list: 'ok' as 'ok' | 'error' | 'dropped' | 'ignored' | 'other',
+  list: 'ok' as 'ok' | 'error' | 'dropped' | 'ignored' | 'other' | 'left' | 'reset',
   requests: [] as string[],
 };
 
@@ -51,13 +51,18 @@ document.getElementById('go').onclick = () => {
   const q = (document.getElementById('q') || {}).value || '';
   const x = new XMLHttpRequest();
   x.open('POST', '/list');
-  x.onload = () => { if (x.status === 200) show(DATA.filter((r) => r.includes(q))); };
+  x.onload = () => {
+    if (${page.list === 'reset'}) return void (fetch('/hang'), location.replace('?all'));
+    if (x.status === 200) show(DATA.filter((r) => r.includes(q)));
+  };
   x.send();
+  if (${page.list === 'left'}) location.reload();
 };
 const show = (rows) => {
   document.getElementById('tb').innerHTML = rows.map((r) => '<tr>' + r.map((v) => '<td>' + v + '</td>').join('') + '</tr>').join('');
   document.getElementById('cnt').textContent = '총 ' + (rows.length + ${page.countSkew}) + '건';
 };
+if (location.search) show(DATA);
 </script>`;
 };
 
@@ -82,10 +87,11 @@ describe('IrLookupPort(서명 조회 패키지 IR, 금고 중계 + Chrome)', () 
   before(async () => {
     server = http.createServer((req, res) => {
       page.requests.push(`${req.method} ${req.url}`);
-      if (req.url === '/lookup') return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(html('lookup'));
+      if (req.url === '/hang' || (req.url === '/list' && page.list === 'left')) return;
+      if (req.url!.startsWith('/lookup')) return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(html('lookup'));
       if (req.url === '/mail') return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(html('mail'));
       if (req.url === '/list' && page.list === 'dropped') return void res.destroy();
-      if (req.url === '/list') return void res.writeHead(page.list === 'ok' ? 200 : 500).end();
+      if (req.url === '/list') return void res.writeHead(page.list === 'error' ? 500 : 200).end();
       if (req.url === '/run') return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end('<!doctype html><title>발급</title><main>발급 화면</main>');
       if (req.url === '/menu') return void res.writeHead(200).end();
       res.writeHead(404).end();
@@ -114,6 +120,9 @@ describe('IrLookupPort(서명 조회 패키지 IR, 금고 중계 + Chrome)', () 
     stepId: 's30', playbook: LOOKUP, match: { counterpartBizNo: '2148651233', issueDate: '2026-11-06', supplyAmount: '1000000', taxAmount: '100000' }, window: 'issueDate', purpose: 'verify', ...o,
   });
 
+  const quickFill = (f: PackageFiles) => {
+    for (const x of f.playbook.steps) if (x.type === 'fill') x.timeoutMs = 1_000;
+  };
   function setup(o: { mutate?: (f: PackageFiles) => void } = {}) {
     const clock = new FakeClock();
     const journal: Array<[string, Record<string, string>]> = [];
@@ -186,6 +195,26 @@ describe('IrLookupPort(서명 조회 패키지 IR, 금고 중계 + Chrome)', () 
     await port.release();
   });
 
+  for (const [list, why] of [['left', '답을 받기 전에'], ['reset', '답을 받은 뒤에']] as const) {
+    it(`조회한 화면이 ${why} 새로 열리면(${list}) 거기 보이는 표는 조회한 결과가 아니라 lookup.incomplete`, async () => {
+      const mutate = (f: PackageFiles) => {
+        (f.strings as Record<string, string>)['lookup.table.request'] = '/list';
+        const at = f.playbook.steps.findIndex((s) => s.type === 'click');
+        f.playbook.steps.splice(at + 1, 0, { id: 'quiet', type: 'wait', for: 'idle', timeoutMs: 3_000 } as Step);
+      };
+      page.list = list;
+      page.rows = list === 'reset' ? [{ ...INV, counterpartBizNo: '9999999999' }] : [];
+      const { port, journal } = setup({ mutate });
+      assert.deepEqual(await port.run(REQ()), { ok: false, code: 'lookup.incomplete' });
+      const { sent, unanswered, replaced } = journal.find(([t]) => t === 'lookup.table_failed')?.[1] ?? {};
+      assert.deepEqual({ sent, unanswered, replaced }, { sent: 'true', unanswered: String(list === 'left'), replaced: 'true' });
+      page.list = 'ok';
+      const again = await port.run(REQ());
+      assert.ok(again.ok, JSON.stringify(again));
+      await port.release();
+    });
+  }
+
   it('건수 문구와 행 수가 다르면 lookup.incomplete(덜 그린 표·쪽 넘김은 부재가 아니다)', async () => {
     page.rows = [INV];
     page.countSkew = 1;
@@ -201,7 +230,7 @@ describe('IrLookupPort(서명 조회 패키지 IR, 금고 중계 + Chrome)', () 
   it('조회 패키지 셀렉터가 틀리면 lookup.failed, 저널 lookup.step_failed에 스텝 id·종류·셀렉터 키(값 없음)', async () => {
     page.noSearch = true;
     page.rows = [INV];
-    const s = setup();
+    const s = setup({ mutate: quickFill });
     assert.deepEqual(await s.port.run(REQ({ purpose: 'baseline' })), { ok: false, code: 'lookup.failed' });
     const j = s.journal.find(([t]) => t === 'lookup.step_failed');
     assert.ok(j);
@@ -222,7 +251,7 @@ describe('IrLookupPort(서명 조회 패키지 IR, 금고 중계 + Chrome)', () 
       for (const prep of [() => (page.noSearch = true), () => (page.countSkew = 2), () => (page.heads = ['?', '?', '?', '?', '?'])]) {
         Object.assign(page, { heads: ['승인번호', '공급받는자 등록번호', '작성일자', '공급가액', '세액'], countSkew: 0, noSearch: false, rows: [INV] });
         prep();
-        const d = deps(setup().port);
+        const d = deps(setup({ mutate: quickFill }).port);
         assert.deepEqual(await takeBaseline(d, ir, gate), { ok: false, code: 'verify.baseline_missing' });
         assert.equal(d.book.baseline('s30'), undefined, '기준선을 적지 않았다(빈 기준선으로 새 건을 세지 않는다)');
       }
@@ -295,7 +324,6 @@ describe('제품 조회 패키지 원본(게시할 판): IrLookupPort 관례', (
   });
   it(`${LOOKUP}: 쪽 크기 50을 고르고 조회한 뒤 총 건수(count)로 완결을 본다. 한 쪽이 꽉 차도 건수와 같으면 다 왔다`, () => {
     const f = loadPkg(LOOKUP);
-    assert.equal(f.manifest.version, '1.4.0');
     assert.equal(f.playbook.steps[0]?.type, 'goto');
     const ex = f.playbook.steps.filter((s) => s.type === 'extract').map((s) => (s as StepOf<'extract'>).name);
     assert.deepEqual(ex, ['rows', 'count']);

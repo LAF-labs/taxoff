@@ -5,10 +5,10 @@ export const TOSS_SDK = 'https://js.tosspayments.com/v2/standard';
 const ISSUE_PATH = '/v1/billing/authorizations/issue';
 const chargePath = (billingKey: string) => `/v1/billing/${encodeURIComponent(billingKey)}`;
 const orderPath = (orderId: string) => `/v1/payments/orders/${encodeURIComponent(orderId)}`;
-const cancelPath = (paymentKey: string) => `/v1/payments/${encodeURIComponent(paymentKey)}/cancel`;
+const paymentPath = (paymentKey: string) => `/v1/payments/${encodeURIComponent(paymentKey)}`;
 
-/** 송신 대상이 허용 목록(빌링키 발급·청구·주문 조회·결제 취소 네 경로)인가 */
-export function tossEndpointAllowed(url: string): boolean {
+/** 송신 대상이 허용 목록(POST는 빌링키 발급·청구·결제 취소, GET은 주문 조회·결제 조회)인가 */
+export function tossEndpointAllowed(url: string, method: 'GET' | 'POST' = 'POST'): boolean {
   let u: URL;
   try {
     u = new URL(url);
@@ -16,10 +16,11 @@ export function tossEndpointAllowed(url: string): boolean {
     return false;
   }
   if (u.origin !== TOSS_API || u.search || u.hash) return false;
-  return u.pathname === ISSUE_PATH || /^\/v1\/billing\/[A-Za-z0-9%_=-]{1,200}$/.test(u.pathname) || /^\/v1\/payments\/[A-Za-z0-9%_=-]{1,200}\/cancel$/.test(u.pathname) || /^\/v1\/payments\/orders\/[A-Za-z0-9_-]{6,64}$/.test(u.pathname);
+  if (method === 'GET') return /^\/v1\/payments\/(orders\/[A-Za-z0-9_-]{6,64}|[A-Za-z0-9%_=-]{1,200})$/.test(u.pathname);
+  return u.pathname === ISSUE_PATH || /^\/v1\/billing\/[A-Za-z0-9%_=-]{1,200}$/.test(u.pathname) || /^\/v1\/payments\/[A-Za-z0-9%_=-]{1,200}\/cancel$/.test(u.pathname);
 }
 
-const UNCERTAIN_CODES = new Set(['IDEMPOTENT_REQUEST_PROCESSING', 'FAILED_INTERNAL_SYSTEM_PROCESSING', 'PROVIDER_ERROR', 'FAILED_PAYMENT_INTERNAL_SYSTEM_PROCESSING', 'UNKNOWN_PAYMENT_ERROR']);
+const UNCERTAIN_CODES = new Set(['unknown', 'DUPLICATED_ORDER_ID', 'IDEMPOTENT_REQUEST_PROCESSING', 'FAILED_INTERNAL_SYSTEM_PROCESSING', 'PROVIDER_ERROR', 'FAILED_PAYMENT_INTERNAL_SYSTEM_PROCESSING', 'UNKNOWN_PAYMENT_ERROR']);
 const CONFIG_CODES = new Set(['UNAUTHORIZED_KEY', 'INVALID_API_KEY', 'NOT_SUPPORTED_METHOD', 'INVALID_BILLING_AUTH', 'FORBIDDEN_REQUEST', 'NOT_REGISTERED_BUSINESS']);
 
 export interface TossConfig {
@@ -27,7 +28,6 @@ export interface TossConfig {
   secretKey: string;
   publicOrigin: string;
   fetchFn?: typeof fetch;
-  timeoutMs?: number;
   onEvent?: (name: string) => void;
 }
 
@@ -50,7 +50,7 @@ export class TossPaymentGateway implements PaymentGateway {
     if (ck[2] !== 'ck' || sk[2] !== 'sk') throw new Error('config_TOSS_KEY_KIND');
     if (ck[1] !== sk[1]) throw new Error('config_TOSS_KEY_MODE');
     this.mode = ck[1] as 'test' | 'live';
-    this.c = { fetchFn: fetch, timeoutMs: 15_000, ...c };
+    this.c = { fetchFn: fetch, ...c };
     this.billing = {
       kind: 'billing_key',
       mode: this.mode,
@@ -59,6 +59,7 @@ export class TossPaymentGateway implements PaymentGateway {
       charge: (o) => this.chargeOnce(o),
       lookup: (o) => this.lookupOrder(o),
       refund: (o) => this.cancelPayment(o),
+      refunded: (o) => this.isRefunded(o),
     };
   }
 
@@ -78,11 +79,12 @@ export class TossPaymentGateway implements PaymentGateway {
 
   private async call(path: string, body: object | null, idempotencyKey?: string): Promise<{ status: number; json: Record<string, unknown> } | null> {
     const url = TOSS_API + path;
-    if (!tossEndpointAllowed(url)) throw new Error('pg.not_allowed');
+    const method = body ? 'POST' : 'GET';
+    if (!tossEndpointAllowed(url, method)) throw new Error('pg.not_allowed');
     const headers: Record<string, string> = { authorization: this.auth(), ...(body ? { 'content-type': 'application/json' } : {}) };
     if (idempotencyKey) headers['idempotency-key'] = idempotencyKey;
     try {
-      const res = await this.c.fetchFn(url, { method: body ? 'POST' : 'GET', headers, ...(body ? { body: JSON.stringify(body) } : {}), redirect: 'manual', signal: AbortSignal.timeout(this.c.timeoutMs) });
+      const res = await this.c.fetchFn(url, { method, headers, ...(body ? { body: JSON.stringify(body) } : {}), redirect: 'manual', signal: AbortSignal.timeout(15_000) });
       const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
       return { status: res.status, json: json && typeof json === 'object' ? json : {} };
     } catch {
@@ -97,8 +99,8 @@ export class TossPaymentGateway implements PaymentGateway {
     return null;
   }
 
-  private async chargeOnce(o: { billingKey: string; customerKey: string; orderId: string; amountKrw: number; orderName: string }): Promise<ChargeResult> {
-    const r = await this.call(chargePath(o.billingKey), { customerKey: o.customerKey, amount: o.amountKrw, orderId: o.orderId, orderName: o.orderName }, o.orderId);
+  private async chargeOnce(o: { billingKey: string; customerKey: string; orderId: string; idempotencyKey: string; amountKrw: number; orderName: string }): Promise<ChargeResult> {
+    const r = await this.call(chargePath(o.billingKey), { customerKey: o.customerKey, amount: o.amountKrw, orderId: o.orderId, orderName: o.orderName }, o.idempotencyKey);
     if (!r) return { ok: false, uncertain: true, code: 'network' };
     if (r.status === 200 && r.json.status === 'DONE' && r.json.orderId === o.orderId && r.json.totalAmount === o.amountKrw) return typeof r.json.paymentKey === 'string' ? { ok: true, paymentKey: r.json.paymentKey } : { ok: true };
     const c = code(r.json);
@@ -114,14 +116,14 @@ export class TossPaymentGateway implements PaymentGateway {
     const { status, orderId, totalAmount, paymentKey } = r.json;
     if (r.status === 200 && orderId === o.orderId) {
       if ((status === 'DONE' || status === 'PARTIAL_CANCELED') && totalAmount === o.amountKrw && typeof paymentKey === 'string') return { state: 'paid', paymentKey };
-      if (status === 'ABORTED' || status === 'EXPIRED' || status === 'CANCELED') return { state: 'none' };
+      if (status === 'ABORTED' || status === 'EXPIRED' || status === 'CANCELED') return { state: 'declined', code: status };
     }
     const c = code(r.json);
     return r.status === 404 && c === 'NOT_FOUND_PAYMENT' ? { state: 'none' } : { state: 'uncertain', code: c };
   }
 
   private async cancelPayment(o: { paymentKey: string; amountKrw: number; reason: string; idempotencyKey: string }): Promise<{ ok: true } | { ok: false; uncertain: boolean; code: string }> {
-    const r = await this.call(cancelPath(o.paymentKey), { cancelReason: o.reason, cancelAmount: o.amountKrw }, o.idempotencyKey);
+    const r = await this.call(`${paymentPath(o.paymentKey)}/cancel`, { cancelReason: o.reason, cancelAmount: o.amountKrw }, o.idempotencyKey);
     if (!r) return { ok: false, uncertain: true, code: 'network' };
     if (r.status === 200 && (r.json.status === 'CANCELED' || r.json.status === 'PARTIAL_CANCELED')) return { ok: true };
     const c = code(r.json);
@@ -129,13 +131,26 @@ export class TossPaymentGateway implements PaymentGateway {
     if (r.status >= 500 || r.status === 409 || UNCERTAIN_CODES.has(c)) return { ok: false, uncertain: true, code: c };
     return { ok: false, uncertain: false, code: c };
   }
+
+  private async isRefunded(o: { paymentKey: string; amountKrw: number }): Promise<boolean | null> {
+    const r = await this.call(paymentPath(o.paymentKey), null);
+    if (r?.status === 404 && code(r.json) === 'NOT_FOUND_PAYMENT') return false;
+    if (r?.status === 200 && r.json.paymentKey === o.paymentKey) {
+      const back = ((r.json.cancels ?? []) as Array<{ cancelAmount?: unknown }>).map((c) => Number(c.cancelAmount));
+      if (back.includes(o.amountKrw)) return true;
+      if (Number(r.json.totalAmount) - Number(r.json.balanceAmount) === back.reduce((a, x) => a + x, 0)) return false;
+    }
+    this.c.onEvent?.(`account.pg_refund_lookup_unknown.${r ? code(r.json) : 'network'}`);
+    return null;
+  }
 }
 
 function code(j: Record<string, unknown>): string {
-  return typeof j.code === 'string' && /^[A-Z_]{1,64}$/.test(j.code) ? j.code : 'unknown';
+  if (typeof j.code !== 'string' || !j.code) return 'unknown';
+  return /^[A-Z0-9_]{1,64}$/.test(j.code) ? j.code : 'unlisted';
 }
 
-const kstDate = (ms: number) => {
+export const kstDateLabel = (ms: number) => {
   const k = new Date(ms + 9 * 3600_000);
   return `${k.getUTCFullYear()}년 ${k.getUTCMonth() + 1}월 ${k.getUTCDate()}일`;
 };
@@ -145,7 +160,7 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};
 function cardPageHtml(clientKey: string, o: { customerKey: string; successUrl: string; failUrl: string; amountKrw: number; nonce: string; trialEndsAt?: number }): string {
   const data = JSON.stringify({ clientKey, customerKey: o.customerKey, successUrl: o.successUrl, failUrl: o.failUrl }).replace(/</g, '\\u003c');
   const won = `${o.amountKrw.toLocaleString('ko-KR')}원`;
-  const trial = o.trialEndsAt ? kstDate(o.trialEndsAt) : null;
+  const trial = o.trialEndsAt ? kstDateLabel(o.trialEndsAt) : null;
   return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>구독 결제</title><style nonce="${esc(o.nonce)}">${PAGE_CSS}</style></head><body><main>
 <h1>월 ${won} 구독</h1>
@@ -186,7 +201,7 @@ export const TERMS_URL = 'https://tax.laf-co.com/terms';
 export const PRIVACY_URL = 'https://tax.laf-co.com/privacy';
 export const TERMS_VERSION = 'terms-2026-12-21';
 /** 판매자 표시(전자상거래법 §10) */
-export const SELLER_INFO = '라프(LAF), 대표 김양균, 사업자등록번호 604-16-31024, 통신판매업 제2026-대전대덕-0171호, 대전광역시 대덕구 한남로18번길 11, 60동 2층 3호 한남대학교 창업존 왕돈까스 맞은편(오정동, 대전국제학교), 010-6285-4282, contact@laf-co.com';
+export const SELLER_INFO = '라프, 대표 김양균, 사업자등록번호 604-16-31024, 통신판매업 제2026-대전대덕-0171호, 대전광역시 대덕구 한남로18번길 11, 60동 2층 3호 한남대학교 창업존 왕돈까스 맞은편(오정동, 대전국제학교), 010-6285-4282, contact@laf-co.com';
 
 export const PAGE_CSS =
   'body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Pretendard",sans-serif;background:#f7f7f8;color:#191f28}' +

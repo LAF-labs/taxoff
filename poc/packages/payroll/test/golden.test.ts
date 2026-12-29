@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { childDeductionFor, computePayroll, insurance, loadBundledPackage, pickTables, suggestGross, tableTaxFor, takeHome, validatePackage, withholding } from '@sax/payroll';
+import { childDeductionFor, computePayroll, insurance, loadBundledPackage, pickTables, tableTaxFor, takeHome, validatePackage, withholding } from '@sax/payroll';
 
 const pkg = loadBundledPackage();
 const at = (taxDate: string, insuranceDate = taxDate) => pickTables(pkg.tables, { taxDate, insuranceDate });
@@ -143,12 +143,5 @@ describe('세전 → 세후(takeHome, 핵심 API)', () => {
     const r = takeHome({ month: '2026-11', gross: 2_750_000, settings: { ...st, nontax: { meal: 250_000 } } }, T);
     assert.deepEqual([r.nontax, r.taxable], [200_000, 2_550_000]);
     assert.ok(r.notes.includes('nontax_over_limit:meal'));
-  });
-  it('근무표 보조: 시급 × 그달 근무 합계 = 세전 제안값(가산·주휴 없음)', () => {
-    const shifts = [
-      { workDay: '2026-11-02', startsAt: '09:00', endsAt: '18:00', breakMinutes: 60 },
-      { workDay: '2026-11-03', startsAt: '22:00', endsAt: '06:00', breakMinutes: 30 },
-    ];
-    assert.deepEqual(suggestGross('2026-11', 10_320, shifts), { workDays: 2, workMinutes: 930, suggestedGross: 159_960 });
   });
 });

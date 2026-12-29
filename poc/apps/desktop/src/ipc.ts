@@ -3,14 +3,11 @@ import { NOTIFY_KEYS, type NotifyPrefs } from '@sax/engine/notify-prefs';
 import type { WebFrameMain } from 'electron';
 import { PACK_SHELL_METHODS } from './accountant-pack.ts';
 import { BANK_SHELL_METHODS } from './bank-ipc.ts';
-import { BULK_DATA_MAX, BULK_ROWS_MAX, BULK_TEXT_MAX } from './bulk-issue.ts';
+import { BULK_DATA_MAX, BULK_LIST_MAX, BULK_ROWS_MAX, BULK_TEXT_MAX } from './bulk-issue.ts';
 import { BIZ_FIELD_KEYS, BIZ_FIELD_MAX, ONB_ALL_CHOICES, ONB_STEPS, ONB_TASKS } from './onboarding.ts';
 import { PANEL_KINDS, TOP_LAYERS } from './native-surfaces.ts';
 import { THEMES } from './theme-pref.ts';
 
-export type { GatePortMessage, GateRequest, LocalApproval } from '@sax/engine/gate';
-export type { EngineInit, EnginePortal } from '@sax/engine/protocol';
-export type { ConsentRecord, OneShotBind, ProfileScope, RunBeginParams, SecretInputBind, SecretStoreResult, StoreBind, VaultEventName } from '@sax/vault';
 import type { ProfileScope } from '@sax/vault';
 import type { ReportSyncProgress } from './report-sync.ts';
 import type { WebTab } from './web-browser.ts';
@@ -75,16 +72,18 @@ export const SHELL_METHODS = {
   'vatDefault.set': { vat: { t: 'enum', of: ['separate', 'included'], required: true } },
   'theme.set': { theme: { t: 'enum', of: THEMES, required: true } },
   'notify.set': { key: { t: 'enum', of: NOTIFY_KEYS, required: true }, on: { t: 'boolean', required: true } },
-  'request.send': { text: { t: 'string', max: CHAT_TEXT_MAX, required: true }, vat: { t: 'enum', of: ['separate', 'included'], nullable: true }, retry: { t: 'boolean' } },
+  'request.send': { text: { t: 'string', max: CHAT_TEXT_MAX, required: true }, vat: { t: 'enum', of: ['separate', 'included'], nullable: true }, retry: { t: 'boolean' }, counterpartyId: { ...ID, required: false } },
   'doc.request': { doc: { t: 'string', max: 64, required: true } },
   'board.again': { counterpartyId: { t: 'string', max: 128, required: true } },
   'board.againAll': {},
   'board.dismiss': { id: { t: 'string', max: 200, required: true } },
   'board.clear': {},
+  'board.read': {},
   'run.redraft': { id: ID },
   'issue.check': { id: ID },
   'draft.update': { id: ID, vat: { t: 'enum', of: ['separate', 'included'] }, amount: { t: 'number' }, amountText: { t: 'string', max: 200 }, item: { t: 'string', max: 200 }, email: { t: 'string', max: 320 }, remark: { t: 'string', max: 300 }, counterpartyId: { t: 'string', max: 128 } },
-  'amend.update': { id: ID, pick: { t: 'number' }, what: { t: 'string', max: 32 }, repick: { t: 'boolean' }, field: { t: 'enum', of: ['issueDate', 'counterpartBizNo', 'item', 'supply', 'tax', 'total'] }, value: { t: 'string', max: 200 } },
+  'amend.open': { approvalNo: { t: 'string', max: 64, required: true } },
+  'amend.update': { id: ID, pick: { t: 'number' }, tick: { t: 'number' }, many: { t: 'boolean' }, set: { t: 'boolean' }, reopen: { t: 'boolean' }, what: { t: 'string', max: 32 }, repick: { t: 'boolean' }, field: { t: 'enum', of: ['issueDate', 'counterpartBizNo', 'item', 'supply', 'tax', 'total'] }, value: { t: 'string', max: 200 } },
   'cert.update': { id: ID, key: { t: 'enum', of: ['purpose', 'submitTo', 'rrnDisclosure'], required: true }, value: { t: 'string', max: 100, required: true } },
   'amend.preview': { id: ID, field: { t: 'enum', of: ['supply', 'tax', 'total'], required: true }, value: { t: 'string', max: 200, required: true } },
   'run.prepare': { id: ID },
@@ -140,7 +139,8 @@ export const SHELL_METHODS = {
   'incident.close': { id: ID },
   'bulk.read': { data: { t: 'string', max: BULK_DATA_MAX }, text: { t: 'string', max: BULK_TEXT_MAX }, mapping: { t: 'string', max: 4_000 } },
   'bulk.template': {},
-  'bulk.issue': { rows: { t: 'string', max: BULK_ROWS_MAX, required: true }, again: { t: 'boolean' } },
+  'bulk.keep': { id: { t: 'string', max: 40, required: true }, list: { t: 'string', max: BULK_LIST_MAX } },
+  'bulk.issue': { list: { t: 'string', max: 40, required: true }, rows: { t: 'string', max: BULK_ROWS_MAX, required: true }, again: { t: 'boolean' } },
   'docs.list': {},
   'docs.refresh': {},
   'docs.refreshSet': { code: { t: 'string', max: 8, required: true }, on: { t: 'boolean', required: true } },
@@ -183,7 +183,6 @@ export const SHELL_METHODS = {
   'account.phone': {},
   'account.deleteCancel': {},
   'pair.open': {},
-  'pair.view': {},
   'pair.submit': { code: { t: 'string', max: 6, required: true } },
   'pair.retry': {},
   'pair.cancel': {},
@@ -191,7 +190,6 @@ export const SHELL_METHODS = {
   'lock.step': { step: { t: 'enum', of: ['start', 'pass'], required: true } },
   'lock.pin': {},
   'lock.pinCreate': {},
-  'lock.pinGone': {},
   'lock.pinChange': {},
   'lock.pinChangeCancel': {},
   'lock.idleSet': { min: { t: 'number', required: true } },
@@ -220,7 +218,7 @@ export const SHELL_METHODS = {
 
 export const SHELL_METHODS_WHILE_LOCKED: ReadonlySet<string> = new Set<keyof typeof SHELL_METHODS>([
   'shell.bootstrap', 'shell.surface', 'update.view', 'account.view', 'account.pass', 'account.wipe',
-  'lock.view', 'lock.step', 'lock.pin', 'lock.pinCreate', 'lock.pinGone', 'lock.pinChange', 'lock.pinChangeCancel', 'lock.idleSet', 'lock.now',
+  'lock.view', 'lock.step', 'lock.pin', 'lock.pinCreate', 'lock.pinChange', 'lock.pinChangeCancel', 'lock.idleSet', 'lock.now',
 ]);
 
 export type ShellMethod = keyof typeof SHELL_METHODS;
@@ -238,7 +236,7 @@ export const WAKE_PRESS_REFUSED: ReadonlySet<string> = new Set<ShellMethod>([
   'certMemory.forget', 'certName.clear', 'devices.unlink', 'devices.leave', 'account.wipe', 'account.delete',
 ]);
 
-/** 그만두는 답([취소], [그만두기])은 보내거나 지우는 것이 없어 첫 클릭으로도 받는다 */
+/** 그만두는 답([취소])은 보내거나 지우는 것이 없어 첫 클릭으로도 받는다 */
 export function refusedOnWakePress(method: string, params: unknown): boolean {
   if (!WAKE_PRESS_REFUSED.has(method)) return false;
   const p = isPlain(params) ? params : {};

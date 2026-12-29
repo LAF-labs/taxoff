@@ -1,7 +1,7 @@
 {
  "ir": 2,
  "id": "gov24.resident.copy",
- "version": "1.0.1",
+ "version": "1.0.2",
  "portal": "gov24",
  "profileKinds": [
   "business"

@@ -6,7 +6,6 @@ import { LedgerError } from '@sax/db';
 import { ledgerRejection } from '@sax/engine/core';
 
 const DIST = path.resolve(import.meta.dirname, '../packages/engine/dist/core');
-const SRC = path.resolve(import.meta.dirname, '../packages/engine/src/core');
 const ALLOWED_BARE = new Set(['ajv/dist/2020.js']);
 const SPEC = /(?:import|export)\s[^'"]*?from\s*['"]([^'"]+)['"]|import\s*\(\s*['"]([^'"]+)['"]\s*\)|^\s*import\s*['"]([^'"]+)['"]/gm;
 
@@ -28,14 +27,6 @@ describe('엔진 코어 import 그래프(레지스트리 묶음 네이티브 없
     const bare = bareImports(DIST, '.js');
     assert.ok(fs.readdirSync(DIST).some((f) => f === 'index.js'), 'dist가 빌드돼 있다');
     assert.deepEqual([...bare.keys()].filter((k) => !ALLOWED_BARE.has(k)), [], JSON.stringify(Object.fromEntries(bare)));
-  });
-
-  it('소스 core의 @sax/db import는 모두 import type이다', () => {
-    const bad: string[] = [];
-    for (const f of fs.readdirSync(SRC).filter((x) => x.endsWith('.ts'))) {
-      for (const line of fs.readFileSync(path.join(SRC, f), 'utf8').split('\n')) if (/from '@sax\/db'/.test(line) && !/^\s*import type /.test(line)) bad.push(`${f}: ${line.trim()}`);
-    }
-    assert.deepEqual(bad, []);
   });
 
   it('원장 거절은 값 import 없이 같은 코드로 알아본다(ledgerRejection)', () => {

@@ -7,7 +7,7 @@ import type { GatewayTaggedItem, RedactedReplayItem, RespondRequest, RespondResu
 import { ZERO_USAGE } from '../contract.ts';
 import { canonicalJson } from '../bundle/digest.ts';
 import { toolsetDigest, toolsetPrefix, type ToolsetDef } from '../toolsets.ts';
-import { errorView, openaiClient, rateLimitHeaders } from './openai-decisions.ts';
+import { errorView, openaiClient } from './openai-decisions.ts';
 import { DEFAULT_RETRY, withRetry, type RetryPolicy } from './retry.ts';
 import { AdapterError } from './types.ts';
 
@@ -27,7 +27,6 @@ const Ajv2020 = ajv2020.default as typeof import('ajv').default;
 
 export class OpenAIResponsesAdapter {
   readonly model: string;
-  readonly lastRateLimit: Record<string, string> = {};
   private byok: ReturnType<typeof openaiClient> | null = null;
   private readonly egress: Egress;
   private readonly opts: OpenAIResponsesOptions;
@@ -117,7 +116,6 @@ export class OpenAIResponsesAdapter {
         const v = e instanceof AdapterError ? e : errorView(sdk, e);
         return fail(`provider:${v instanceof AdapterError ? v.code : 'unavailable'}`);
       }
-      Object.assign(this.lastRateLimit, rateLimitHeaders(res.value.response.headers));
       data = res.value.data as unknown as typeof data;
     }
     const u = (data.usage ?? {}) as { input_tokens?: number; output_tokens?: number; input_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number } };

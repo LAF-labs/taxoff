@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { CounterpartyRepo, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
 import { CHAT_AGENT_CANNOT_TEXT, ChatAgent, gatewayChatAgentModel, periodEnd, type DomainCall, type DraftResultCard, type ReportWindow, type StepParams, type StepResult } from '@sax/engine';
-import { amendCardNew, amendCardOriginal, amendCardMoved, amendCardSay, amendCardUpdate, amendKey, BOARD_DONE_MAX, certDocOf, monthOf, nameCore, type AmendCard } from '@sax/chat-core';
+import { amendCardNew, amendCardOriginal, amendCardMoved, amendCardSay, amendCardUpdate, amendCardAgain, amendCardFits, BOARD_DONE_MAX, certDocOf, monthOf, nameCore, type AmendCard } from '@sax/chat-core';
 import { BundleCatalog, CHAT_AGENT, toolsetDigest, toolsetPrefix } from '@sax/model';
 import { Egress } from '@sax/net';
 import { openAIResponsesBody } from '../../services/gateway/src/providers.ts';
@@ -31,8 +31,9 @@ function reportOf(L: Ledger, month: string, months: ReportWindow) {
   const cur = sum(from, to);
   const prev = sum(prevFrom, sameDays?.to ?? prevEnd);
   return {
+    from, to,
     change: { sales: { diff: cur - prev, pct: prev > 0 ? Math.round(((cur - prev) / prev) * 100) : null }, purchase: null, lastYearSales: null },
-    prev: { sales: { amount: prev, partial: false }, purchase: { amount: null, partial: false }, comparable: { sales: true, purchase: false }, sameDays },
+    prev: { sales: { amount: prev, partial: false }, purchase: { amount: null, partial: false }, comparable: { sales: true, purchase: false }, cardless: { sales: false, purchase: false }, sameDays },
   };
 }
 
@@ -304,11 +305,10 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
           if (def.personalLogin) return { personalLogin: true as const };
           return { runId: `cert${++seq}` };
         },
-        amend: (originals, said) => {
-          const fresh = amendCardNew(originals, said, today());
-          const open = [...amendCards].find(([, x]) => amendKey(x) === amendKey(fresh));
+        amend: (originals, said, named) => {
+          const open = [...amendCards].find(([, x]) => amendCardFits(x, originals, named));
           const runId = open?.[0] ?? `amend${++seq}`;
-          putAmend(runId, open ? amendCardSay(open[1], said, today()) : fresh);
+          putAmend(runId, open ? amendCardAgain(open[1], originals, said, today(), named) : amendCardNew(originals, said, today(), named));
           return { runId, ...(open ? { open: true as const } : {}) };
         },
         openAmends: () => [...amendCards].map(([runId, x]) => ({ runId, counterpartyId: (amendCardOriginal(x) ?? x.originals[0]!).counterpartyId })),
@@ -325,8 +325,9 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
       },
       receivables: async () => L.receivables.map(row),
       payables: async () => L.payables.map(row),
-      invoices: async (kind, month) => {
-        const rows = kind === 'sale' ? L.sales.filter((r) => r.date.startsWith(`${month}-`)).map(row) : [];
+      invoices: async (kind, month, months) => {
+        const { from, to } = reportOf(L, month, months);
+        const rows = kind === 'sale' ? L.sales.filter((r) => r.date >= from && r.date <= to).map(row) : [];
         const line = { amount: rows.reduce((t, r) => t + (r.total ?? 0), 0), partial: false };
         return { line, rows, book: { total: line, parts: [{ name: '세금계산서', line }] }, asOf: `${today()}T09:00:00+09:00` };
       },
@@ -391,7 +392,7 @@ async function runTurns(c: Case, env: ReturnType<typeof seedDb>, origin: string,
       for (const d of drafts) if (d.status === 'preparing') d.status = 'done';
     }
     if (t.restart) chat = boot();
-    if (t.pickReason) for (const [runId, x] of amendCards) amendCards.set(runId, amendCardUpdate(x, { what: t.pickReason }));
+    if (t.pickReason) for (const [runId, x] of amendCards) amendCards.set(runId, amendCardUpdate(amendCardUpdate(x, { pick: 0 }), { what: t.pickReason }));
     logs.push(await runTurn(t));
   }
   return logs;

@@ -20,6 +20,7 @@ export type UpdateCode =
   | 'update.transparency_unverified'
   | 'update.feed_mismatch'
   | 'update.size_mismatch'
+  | 'update.file_unreadable'
   | 'update.digest_mismatch';
 
 /** 보안 이벤트로 남길 코드(D16 보안 이벤트 목록과 같은 기준: 위조·롤백·미래 시각·split-view 의심). */

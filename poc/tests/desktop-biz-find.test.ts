@@ -63,7 +63,7 @@ describe('처음 설정의 사업자번호 찾기(공동인증서로 홈택스�
     assert.deepEqual(await harness({ handoff: 'sign.password_retry_limit' }).find.run('x'), { result: 'failed', code: 'sign.password_retry_limit' });
   });
 
-  it('[그만두기]는 실행을 멈추고 stopped. 다른 실행이 돌고 있으면 시작하지 않는다', async () => {
+  it('[취소]는 실행을 멈추고 stopped. 다른 실행이 돌고 있으면 시작하지 않는다', async () => {
     const h = harness({ hold: true });
     const p = h.find.run('x');
     await new Promise((r) => setTimeout(r, 5));

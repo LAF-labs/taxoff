@@ -18,7 +18,7 @@ const show = (o: Outcome) => `end=${JSON.stringify(o.end)} steps=${o.steps.join(
 const issues = (o: Outcome) => o.actions.filter((a) => a === 'ATEETBAA002C05').length;
 const run = (listed: number, sc: Scenario = {}) => realDryRun({ loggedIn: true, listed: issuedToday(listed), maxMs: 120_000, ...sc });
 
-describe('하루에 여러 건 발급한 날: 오늘 발급 목록을 끝까지 읽고 한 번만 발급한다', () => {
+describe('하루에 여러 건 발급한 날: 오늘 발급 목록을 끝까지 읽고 한 번만 발급한다', { concurrency: 2 }, () => {
   for (const nth of [10, 11, 50, 51]) {
     it(`그날 ${nth}번째 건: 발급 요청 1번, 새 계산서 1장, 승인번호는 새 계산서 것`, async () => {
       const o = await run(nth - 1);
@@ -28,6 +28,23 @@ describe('하루에 여러 건 발급한 날: 오늘 발급 목록을 끝까지 
       assert.equal(o.end?.approvalNo, o.fx.state.invoices.at(-1)?.etan);
     });
   }
+
+  for (const [down, issued] of [[1, 1], [2, 1], [3, 0]] as const) {
+    it(`승인 게이트의 발급목록 조회가 ${down}번 실패하면 ${issued ? '다시 읽어 한 번만 발급한다' : '발급하지 않고 사람 차례로 넘긴다'}`, async () => {
+      const o = await run(2, { knobs: { listDown: down }, handoffCapMs: 3000 });
+      assert.deepEqual([issues(o), o.fx.state.invoices.length, o.steps.includes('s20!verify.baseline_missing')], [issued, 2 + issued, !issued], show(o));
+    });
+  }
+
+  it('창을 돌려받고 기다렸다 한 번 더 읽는 목록이 한 번 실패하면 다시 읽어, 창을 다시 맡기지 않고 한 번만 발급한다', async () => {
+    let reads = 0;
+    const o = await run(2, {
+      verifyMinMs: 10_000, approvals: 2, handoffCapMs: 3000,
+      knobs: { listDown: 4, onList() { if (++reads === 2) this.listDown = 1; } },
+      onTurn: ({ runs, n }) => void (n === 1 && runs.resume('r1')),
+    });
+    assert.deepEqual([issues(o), o.fx.state.invoices.length, o.steps.filter((x) => x === 's20!verify.baseline_missing').length], [1, 3, 1], show(o));
+  });
 
   it('둘째 쪽을 읽지 못하면 발급하지 않고 사람 차례로 넘긴다', async () => {
     const o = await run(60, { knobs: { reportPagerStuck: true }, handoffCapMs: 3000 });

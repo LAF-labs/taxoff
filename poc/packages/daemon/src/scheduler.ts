@@ -146,10 +146,6 @@ export class DaemonScheduler {
     return () => timers.clearInterval(h);
   }
 
-  snapshotState(): DaemonState {
-    return structuredClone(this.state);
-  }
-
   async tick(): Promise<TickResult> {
     const at = this.deps.clock.now();
     const base = (status: TickStatus, gate: DaemonGate | null = null, cause: TickResult['cause'] = null): TickResult => ({ at, status, delivered: [], deferred: [], failed: [], gate, cause });

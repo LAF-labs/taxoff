@@ -65,7 +65,7 @@ proof = { htm:"POST", htu:"https://<서비스 공개 origin><경로>", iat:<초>
 
 ## 7. 오류 본문
 
-모든 오류는 `{"error":"<영역>.<코드>"}` 하나뿐이다. 입력값·스택·내부 메시지를 되풀이하지 않는다. 한도 초과는 `Retry-After`(초) 헤더를 함께 준다. 코드 목록과 HTTP 상태는 `src/errors.ts`의 `ERROR_STATUS`, D16에 아직 없는 코드는 `PROPOSED_D16`(D16 추가 제안)이다.
+모든 오류는 `{"error":"<영역>.<코드>"}` 하나뿐이다. 입력값·스택·내부 메시지를 되풀이하지 않는다. 한도 초과는 `Retry-After`(초) 헤더를 함께 준다. 코드 목록과 HTTP 상태는 `src/errors.ts`의 `ERROR_STATUS`다.
 
 ## 8. 로그(D09 §3·§10)
 

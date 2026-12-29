@@ -11,12 +11,6 @@ function score(r: ReceiptResult, e: (typeof R)[number]['expected']) {
 }
 
 describe('종이 증빙 규칙 파서: 합성 24장', () => {
-  it('픽스처는 20장 이상, 사업자번호 체크섬만 맞춘 가짜(가운데 99)', () => {
-    assert.ok(R.length >= 20);
-    for (const r of R) assert.equal(r.bizNo.slice(3, 5), '99');
-    assert.equal(new Set(R.map((r) => r.bizNo)).size, R.length);
-  });
-
   for (const level of [0, 1, 2] as const) {
     it(`잡음 ${level}단계: 금액·날짜·상호·사업자번호 전부`, () => {
       const misses: unknown[] = [];

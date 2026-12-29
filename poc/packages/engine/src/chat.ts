@@ -23,8 +23,8 @@ export interface ChatReply {
 }
 
 /**
- * chat.turn_limit·chat.bad_tool_output·bad_text는 대화 에이전트(chat.step, chat-agent.ts)만 쓴다.
- * turn_limit: 한 사용자 턴에서 툴셋 턴 상한까지 도구를 부름. bad_tool_output: main이 준 도구 결과·화면 프레임이 열거형 계약 밖(C-10 구조 검사).
+ * chat.bad_tool_output·bad_text는 대화 에이전트(chat.step, chat-agent.ts)만 쓴다.
+ * bad_tool_output: main이 준 도구 결과·화면 프레임이 열거형 계약 밖(C-10 구조 검사).
  */
 export type ChatErrorCode =
   | 'chat.unavailable'
@@ -37,7 +37,6 @@ export type ChatErrorCode =
   | 'chat.signed_out'
   | 'chat.input_too_large'
   | 'chat.secret_rejected'
-  | 'chat.turn_limit'
   | 'chat.bad_tool_output'
   | 'bad_text';
 

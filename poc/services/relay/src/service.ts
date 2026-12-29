@@ -97,13 +97,14 @@ export class RelayService {
   }
 
   async list(key: string, after = 0, maxBytes: number = RELAY.queuePageMaxBytes): Promise<{ envelopes: Array<{ seq: number; env: OuterEnvelope }>; more: boolean }> {
-    const rows = await this.d.db.all<{ seq: number; bytes: number }>('SELECT seq, bytes FROM queue WHERE mbx_key = $1 AND expires_at > $2 AND seq > $3 ORDER BY seq', [key, this.now(), after]);
+    const now = this.now();
+    const rows = await this.d.db.all<{ seq: number; bytes: number }>('SELECT seq, bytes FROM queue WHERE mbx_key = $1 AND expires_at > $2 AND seq > $3 ORDER BY seq', [key, now, after]);
     let used = 0;
     let n = 0;
     while (n < rows.length && (n === 0 || used + Number(rows[n]!.bytes) <= maxBytes)) used += Number(rows[n++]!.bytes);
     const out: Array<{ seq: number; env: OuterEnvelope }> = [];
     if (n > 0) {
-      const sealed = await this.d.db.all<{ seq: number; sealed: Buffer }>('SELECT seq, sealed FROM queue WHERE mbx_key = $1 AND seq > $2 AND seq <= $3 ORDER BY seq', [key, after, Number(rows[n - 1]!.seq)]);
+      const sealed = await this.d.db.all<{ seq: number; sealed: Buffer }>('SELECT seq, sealed FROM queue WHERE mbx_key = $1 AND expires_at > $2 AND seq > $3 AND seq <= $4 ORDER BY seq', [key, now, after, Number(rows[n - 1]!.seq)]);
       for (const r of sealed) {
         const pt = openAead(this.d.queueKey, `SAX-relay-q-v1|${key}|${Number(r.seq)}`, r.sealed);
         if (pt) out.push({ seq: Number(r.seq), env: JSON.parse(pt.toString('utf8')) as OuterEnvelope });

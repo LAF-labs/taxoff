@@ -587,6 +587,7 @@ export class PhoneLink {
       }
       off = false;
       let link: RelayLink;
+      let keys: PhoneLinkKeys;
       try {
         let t: MailboxTokens;
         try {
@@ -594,6 +595,7 @@ export class PhoneLink {
         } catch {
           throw Object.assign(new Error(SEAL_UNREADABLE), { code: SEAL_UNREADABLE });
         }
+        keys = await this.#o.keys();
         link = await this.#o.joinMailbox!(fromB64(rec.mbxId), t);
       } catch (e) {
         this.#log('main.phone_live', { step: 'join', result: codeOf(e), ...hintOf(e) });
@@ -621,7 +623,6 @@ export class PhoneLink {
       let gone: AbortController | null = null;
       link.onPeerGone?.(() => gone?.abort());
       this.#log('main.phone_live', { step: 'joined' });
-      const keys = await this.#o.keys();
       const pair: PairRecord = { pairId: rec.pairId, phoneStatic: fromB64(rec.Sm), revoked: false, ikTsMax: rec.ikTsMax };
       const receiver = this.#receiver(rec.pairId);
       let nextHs: Uint8Array | undefined;
@@ -651,7 +652,6 @@ export class PhoneLink {
         if (!sess) continue;
         const g = (gone = new AbortController());
         run.online = true;
-        await this.#persist(rec, { lastSeenAt: this.#now() });
         this.#o.onChange?.();
         this.#log('main.phone_live', { step: 'session', listMismatch: sess.deviceListMismatch });
         run.kick();
@@ -662,6 +662,7 @@ export class PhoneLink {
           this.#log('main.phone_live', { step: 'open', result: codeOf(e) });
         }
         try {
+          await this.#persist(rec, { lastSeenAt: this.#now() });
           while (!sess.channel.closed && !abort.signal.aborted) {
             const f = g.signal.aborted ? queuedFrame(link) : await nextFrame(link, 30_000, g.signal);
             if (!f && g.signal.aborted) {

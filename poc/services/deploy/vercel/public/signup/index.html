@@ -23,8 +23,8 @@
 <body>
 <header class="top">
   <div class="wrap">
-    <a class="brand" href="/"><img src="/favicon.svg" alt="" width="28" height="28">택스오프</a>
-    <a class="top-dl" href="/">내려받기</a>
+    <a class="brand" href="/"><img src="/mark.svg" alt="" width="28" height="28">택스오프</a>
+    <nav class="top-nav"><a class="top-in" href="/login">로그인</a><a class="top-dl" href="/">내려받기</a></nav>
   </div>
 </header>
 
@@ -40,17 +40,17 @@
       <button class="ghost" type="button" data-send disabled>인증번호 받기</button>
     </div>
     <input class="field" data-code inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="인증번호 6자리" aria-label="인증번호" hidden>
-    <p class="warn" data-warn hidden></p>
-    <button class="dl join-go" type="button" data-join-go disabled>가입하기</button>
+    <p class="warn" data-warn role="alert"></p>
+    <button class="dl join-go" type="button" data-go disabled>가입하기</button>
   </section>
 </main>
 <footer class="foot">
   <div class="wrap">
     <nav><a href="/pricing">요금</a><a href="/terms">이용약관</a><a href="/privacy"><strong>개인정보 처리방침</strong></a><a href="/guide">설치 도움말</a></nav>
-    <span>라프(LAF)가 만든 민간 앱이에요. 국세청과 관계가 없어요.</span>
-    <p class="biz">상호 라프(LAF) · 대표 김양균 · 사업자등록번호 604-16-31024 · 통신판매업 신고 제2026-대전대덕-0171호<br>대전광역시 대덕구 한남로18번길 11, 60동 2층 3호 한남대학교 창업존 왕돈까스 맞은편(오정동, 대전국제학교) · 전화 010-6285-4282 · contact@laf-co.com</p>
+    <span>라프가 만든 민간 앱이에요. 국세청과 관계가 없어요.</span>
+    <p class="biz">상호 라프 · 대표 김양균 · 사업자등록번호 604-16-31024 · 통신판매업 신고 제2026-대전대덕-0171호<br>대전광역시 대덕구 한남로18번길 11, 60동 2층 3호 한남대학교 창업존 왕돈까스 맞은편(오정동, 대전국제학교) · 전화 010-6285-4282 · contact@laf-co.com</p>
   </div>
 </footer>
-<script src="/signup.js" defer></script>
+<script type="module" src="/signup.js"></script>
 </body>
 </html>

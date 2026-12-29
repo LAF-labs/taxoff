@@ -8,10 +8,11 @@ export const COMMANDS = [
   'document.import', 'document.importFile', 'document.update', 'document.rename', 'document.read', 'document.delete',
   'file.seal', 'file.open', 'file.openLegacy',
   'consent.record', 'consent.latest', 'consent.attach',
-  'onboarding.load', 'onboarding.save', 'onboarding.clear',
+  'onboarding.load', 'onboarding.save',
   'profile.setPortalLoginId', 'profile.setCertName', 'profile.setSignMethod', 'profile.refreshTaxKind',
   'counterparty.setItems', 'counterparty.getItems', 'counterparty.setRemark',
-  'resume.save', 'resume.take',
+  'resume.save', 'resume.load',
+  'bulkList.save', 'bulkList.load',
   'simpleAuth.save', 'simpleAuth.load',
   'vatDefault.save', 'vatDefault.load',
   'chat.append', 'chat.page',
@@ -31,10 +32,11 @@ export const COMMANDS = [
  * - consent.*·onboarding.*·profile.setPortalLoginId·profile.setCertName: 온보딩 저장소(db #53). 동의 기록·이어 하기 상태·금고 등록 결과의 포털 로그인 ID는
  *   main의 온보딩 흐름만 쓴다(렌더러가 동의 시각·출처를 지어 보낼 수 없다).
  * - chat.*: 대화 기록(ADR-075). main이 오간 글을 넣고 쪽으로 읽는다(렌더러가 기록을 지어 넣지 못한다).
+ * - bulkList.*: 대화에 붙인 표 가운데 아직 발급을 시작하지 않은 것(ADR-059). 남으면 같은 건을 또 낼 수 있어, main이 발급을 시작하기 전에 지운다.
  * - simpleAuth.*: 리포트 홈택스 받기에 쓰는 간편인증 정보(인증 앱, 이름, 생년월일, 휴대폰). 이 PC의 암호화된 장부에만 두고 main의 받기 흐름만 읽는다.
  * - vatDefault.*: 말한 금액을 부가세 별도로 볼지 포함으로 볼지. main이 설정 화면, 대화, 폰에서 받은 바꿈을 한곳에서 적는다.
  * - docRefresh.*: 증명서 3개월마다 새로 발급(ADR-077). 켜 둔 값으로 main이 발급을 시작하므로 main만 쓰고 읽는다.
- * - notify.*: 설정 > 알림의 끈 종류와 종류별 마지막 알림 문구. main이 알림을 띄우며 적는다.
+ * - notify.*: 설정 > 알림에서 끈 종류.
  * - boardSeen.*: 알림함 알림마다 처음 뜬 시각과 지운 것. main이 알림을 만들 때 붙이므로 main만 쓰고 읽는다.
  */
 export const MAIN_ONLY: readonly (typeof COMMANDS)[number][] = [
@@ -42,9 +44,10 @@ export const MAIN_ONLY: readonly (typeof COMMANDS)[number][] = [
   'bizcert.parse', 'document.import', 'document.importFile', 'document.read', 'document.delete',
   'file.seal', 'file.open', 'file.openLegacy',
   'consent.record', 'consent.latest', 'consent.attach',
-  'onboarding.load', 'onboarding.save', 'onboarding.clear',
+  'onboarding.load', 'onboarding.save',
   'profile.setPortalLoginId', 'profile.setCertName', 'profile.setSignMethod', 'profile.refreshTaxKind',
-  'resume.save', 'resume.take',
+  'resume.save', 'resume.load',
+  'bulkList.save', 'bulkList.load',
   'simpleAuth.save', 'simpleAuth.load',
   'vatDefault.save', 'vatDefault.load',
   'chat.append', 'chat.page',
@@ -98,7 +101,7 @@ export const INTENT_COMMANDS = ['intent.resolve', 'chat.respond'] as const;
  * 대화 에이전트 모델 경계(D04 §4 chat_agent, 결정안 agent-chat-design-2026-11-12). main 전용이다(루프·도구 실행은 main AgentChat).
  * chat.step {start:{text, frame, profileId}} | {continue:{outputs}} → {kind:'tools', calls} | {kind:'reply', reply}. 처리는 ChatAgent(chat-agent.ts).
  * chat.route {text, frame, profileId} → {kind:'route', mode, reaction, …}: chat.step 앞의 판정(ADR-057). 판정 실패는 오류가 아니라 mode answer다.
- * 오류 bad_text·chat.unavailable·chat.bad_response·chat.bad_tool_output·chat.turn_limit·chat.budget_exceeded·chat.quota_exceeded·chat.weekly_limit·chat.subscription_required·chat.signed_out·chat.input_too_large·chat.secret_rejected.
+ * 오류 bad_text·chat.unavailable·chat.bad_response·chat.bad_tool_output·chat.budget_exceeded·chat.quota_exceeded·chat.weekly_limit·chat.subscription_required·chat.signed_out·chat.input_too_large·chat.secret_rejected.
  */
 export const CHAT_AGENT_COMMANDS = ['chat.step', 'chat.route', 'chat.usage'] as const;
 /**
@@ -158,10 +161,10 @@ export const LEDGER_WRITES = ['payroll.confirm', 'payroll.revise', 'cash.put', '
 
 export const BANK_READ_QUERIES = ['db.query.bank.accounts', 'db.query.bank.overview', 'db.query.bank.summary', 'db.query.bank.saleScale', 'db.query.bank.receivable', 'db.query.bank.counterparty', 'db.query.bank.format', 'db.query.bank.refreshStatus', 'db.query.bank.cashflow', 'db.query.bank.cashflowSeries', 'db.query.bank.report', 'db.query.bank.reportAll', 'db.query.bank.reportLines', 'db.query.bank.hometaxPlan', 'db.query.bank.invoices', 'db.query.bank.vat', 'db.query.bank.packRows', 'db.query.bank.lastSales', 'db.query.bank.partnerSales', 'db.query.bank.outsideSales'] as const;
 export const BANK_COMMANDS = [
-  'bank.consent', 'bank.addAccount', 'bank.updateAccount', 'bank.deleteAccount', 'bank.revealAccount', 'bank.setLink', 'bank.refresh', 'bank.autoRefresh',
+  'bank.consent', 'bank.addAccount', 'bank.deleteAccount', 'bank.revealAccount', 'bank.setLink', 'bank.refresh', 'bank.autoRefresh',
   'bank.importTxns', 'bank.importInvoices', 'bank.hometaxSync', 'bank.rematch',
   'bank.accept', 'bank.acceptMany', 'bank.attach', 'bank.detach', 'bank.reject', 'bank.markReceived', 'bank.closeFee', 'bank.ignoreTxn', 'bank.assignTxn', 'bank.setPromised', 'bank.exclude', 'bank.undo',
-  'bank.addCpAccount', 'bank.deleteCpAccount', 'bank.revealCpAccount', 'bank.addAlias', 'bank.deleteAlias', 'bank.setPayTerms', 'bank.setDefaultTerms', 'bank.categorize',
+  'bank.addCpAccount', 'bank.deleteCpAccount', 'bank.addAlias', 'bank.deleteAlias', 'bank.setPayTerms', 'bank.setDefaultTerms', 'bank.categorize',
 ] as const;
 /** 폰에 보낼 보관함 목록(ADR-070). main의 doc-push.ts만 부른다(렌더러에 열지 않는다). */
 export const DOC_PHONE_QUERIES = ['db.query.docs.phone'] as const;

@@ -158,14 +158,9 @@ export const joinShown = (...xs) => xs.map(shown).filter((x) => x !== null).join
 /** dl 한 줄(dt, dd). 값이 비면 줄째 그리지 않는다. */
 export const kvPair = (label, value, attrs = {}) => (shown(value) === null ? null : [h('dt', {}, label), h('dd', attrs, value)]);
 export const fmtBiz = (d) => (d && d.length === 10 ? `${d.slice(0, 3)}-${d.slice(3, 5)}-${d.slice(5)}` : d || '—');
-const WD = ['일', '월', '화', '수', '목', '금', '토'];
 const parse = (s) => {
   const [y, m, d] = s.split('-').map(Number);
   return new Date(y, m - 1, d);
-};
-export const dayLabel = (s) => {
-  const d = parse(s);
-  return `${d.getMonth() + 1}월 ${d.getDate()}일 ${WD[d.getDay()]}요일`;
 };
 export function museStamp(at, now = new Date()) {
   const d = new Date(at);
@@ -180,10 +175,6 @@ export function dday(s, today) {
 export const ISSUE_AGE_DAYS = 30;
 export const ISSUE_AGE_TEXT = '발급한 지 30일이 지났어요';
 export const issuedLongAgo = (doc, today) => doc?.kind === '증명서' && !!doc.issuedOn && -dday(doc.issuedOn, today) >= ISSUE_AGE_DAYS;
-export function agoText(s, today) {
-  const n = dday(s, today);
-  return n === null || n > 0 ? '' : n === 0 ? '(오늘)' : `(${-n}일 전)`;
-}
 
 export const CHIP = {
   draft: ['작성 중', ''],
@@ -216,16 +207,20 @@ export function amount(total, supply, tax, note, split = true) {
   );
 }
 
+export const approvalText = (no) => no?.replace(/^(\w{8})(\w{8})(\w{8})$/, '$1-$2-$3');
+
 export function kv(rows, start = false) {
+  const list = rows.filter((r) => r && shown(r[1]) !== null);
+  if (!list.length) return null;
   return h(
     'dl',
     { class: `sx-kv${start ? ' is-start' : ''}` },
-    rows.filter((r) => r && shown(r[1]) !== null).map(([label, value, o = {}]) => [
+    list.map(([label, value, o = {}]) => [
       h('dt', {}, label),
       h(
         'dd',
         { class: [o.state ? `is-${o.state}` : '', o.total ? 'is-total' : '', o.start ? 'is-start' : ''].join(' ').trim() || null },
-        h('span', { class: `sx-val${o.mono ? ' sx-id' : ''}` }, value),
+        h('span', { class: `sx-val${o.long ? ' sx-id is-long' : o.mono ? ' sx-id' : ''}` }, value),
         o.tag ? h('span', { class: 'sx-tag' }, o.tag) : null,
         o.flag ? h('span', { class: 'sx-flag' }, o.flag) : null,
         o.copy ? h('button', { type: 'button', class: 'sx-copy', onclick: o.copy, 'aria-label': `${label} ${o.copyLabel ?? '복사'}` }, o.copyLabel ?? '복사') : null,
@@ -321,7 +316,6 @@ export const setLink = (label, onclick, attrs = {}) => h('button', { type: 'butt
  * 모양은 shell.css .pg-*에만 있다. 화면 파일은 이 부품만 부른다.
  */
 
-/** 탭 줄: 16/600 탭, 고른 탭은 밑줄. 아래 머리카락 선, 오른쪽 칸(달 넘기기, 단추) */
 export function pageTabs(tabs, on, onPick, ...right) {
   return h(
     'div',
@@ -335,10 +329,12 @@ export function pageBack(label, onBack, title, ...right) {
   return h(
     'div',
     { class: 'pg-tabs' },
-    h('div', { class: 'pg-tabs-l' }, h('button', { type: 'button', class: 'pg-back', 'data-act': 'back', onclick: onBack }, icon('chevronLeft'), label), h('span', { class: 'pg-tabs-t' }, title)),
+    h('div', { class: 'pg-tabs-l' }, h('button', { type: 'button', class: 'pg-back', 'data-act': 'back', 'aria-label': `${josa(label, '으로')} 돌아가기`, onclick: onBack }, icon('chevronLeft')), h('h1', { class: 'title-screen' }, title)),
     right.some(Boolean) ? h('div', { class: 'pg-tabs-r' }, ...right) : null,
   );
 }
+
+export const pageHead = (title, ...acts) => h('div', { class: 'pg-tabs' }, h('h1', { class: 'title-screen' }, title), acts.some(Boolean) ? h('div', { class: 'pg-tabs-r' }, ...acts) : null);
 
 /** 달 넘기기(리포트 .rp-month와 같은 모양). prev, next는 { label, onclick }, 끝이면 null */
 export function monthStep(text, prev, next, act = 'month') {
@@ -347,7 +343,6 @@ export function monthStep(text, prev, next, act = 'month') {
   return h('div', { class: 'rp-month' }, step(-1, prev), h('span', { class: 't' }, text), step(1, next));
 }
 
-/** 큰 글씨 머리: 한 줄 말(30/700)과 그 아래 라벨, 값 짝([라벨, 값, 'attention'?]). 오른쪽에 단추(높이 40) */
 export function pageHero(title, pairs, ...acts) {
   return h(
     'div',
@@ -367,27 +362,25 @@ export const cpGroup = (title, action, attrs, ...body) =>
 
 export const iconBtn = (name, label, onclick, attrs = {}) => h('button', { type: 'button', class: 'bp-icon cp-ico', 'aria-label': label, title: label, onclick, ...attrs }, icon(name));
 
-/** 목록 묶음 머리: 굵은 이름, 오른쪽 개수, 아래 머리카락 선. 첫 묶음은 위 여백이 작다 */
-export const listGroup = (title, meta, first = false) => h('div', { class: first ? 'pg-group is-first' : 'pg-group', role: 'presentation' }, h('b', {}, title), h('span', {}, meta));
+export const listGroup = (title, first = false) => h('div', { class: first ? 'pg-group is-first' : 'pg-group', role: 'presentation' }, h('b', {}, title));
 
-/** 목록 줄: 앞 표(있으면), 이름, 아래 짧은 글(세로 선으로 나눈다. [글, 'attention']은 강조), 오른쪽 끝 값([값, 'attention'|'quiet']도 된다). 값은 모든 줄에서 같은 자리다(줄에 단추를 두지 않는다) */
+const subLine = (sub) => {
+  const parts = sub.filter(Boolean);
+  return parts.length ? h('span', { class: 'pg-row-sub' }, ...parts.flatMap((x, i) => [i ? h('i', { class: 'pg-sep', 'aria-hidden': 'true' }) : null, Array.isArray(x) ? h('span', { class: `is-${x[1]}` }, x[0]) : h('span', {}, x)])) : null;
+};
+
 export function listRow({ mark = null, name, sub = [], end = null, on = false, onclick, attrs = {}, still = false }) {
-  const parts = sub.filter(Boolean).flatMap((x, i) => [i ? h('i', { class: 'pg-sep', 'aria-hidden': 'true' }) : null, Array.isArray(x) ? h('span', { class: `is-${x[1]}` }, x[0]) : h('span', {}, x)]);
   const [endText, endTone] = Array.isArray(end) ? end : [end, null];
   return h(
     still ? 'div' : 'button',
     still ? { class: on ? 'pg-row is-on' : 'pg-row', ...attrs } : { type: 'button', class: on ? 'pg-row is-on' : 'pg-row', 'aria-pressed': String(on), onclick, ...attrs },
     mark,
-    h('span', { class: 'pg-row-main' }, h('span', { class: 'pg-row-name' }, name), parts.length ? h('span', { class: 'pg-row-sub' }, ...parts) : null),
+    h('span', { class: 'pg-row-main' }, h('span', { class: 'pg-row-name' }, name), subLine(sub)),
     endText == null ? null : h('span', { class: endTone ? `pg-row-end is-${endTone}` : 'pg-row-end' }, endText),
   );
 }
 
-/** 오른쪽 상세 머리: 이름(ink-2), 큰 값(26/700), 상태 한 줄(tone: true면 attention, 'late'면 기한 지남) */
-export function detailHead(who, big, status, tone = null) {
-  const t = tone === true ? 'attention' : tone || null;
-  return h('div', { class: 'pg-detail-hd' }, who ? h('span', { class: 'who' }, who) : null, big ? h('span', { class: 'big' }, big) : null, status ? h('b', { class: t ? `st is-${t}` : 'st' }, status) : null);
-}
+export const detailHead = (name, amount = null, ...sub) => h('div', { class: 'pg-detail-hd' }, h('h2', {}, name), amount ? h('b', {}, amount) : null, subLine(sub));
 
 const VAT_PICK_LABEL = { separate: (amount) => `${won(amount)} + 부가세`, included: (amount) => `${won(amount)}에 부가세 포함` };
 function vatPick(run, act) {
@@ -405,7 +398,6 @@ function vatPick(run, act) {
     }),
   );
 }
-const vatText = (run) => (run.vat === 'separate' ? (run.status === 'draft' && run.vatGuessed ? '부가세 별도로 계산했어요' : '부가세 별도') : '부가세 포함');
 const nowStep = (run) => runSteps(run).find((s) => s.state === 'now' || s.state === 'attention');
 const line = (text, muted) => h('p', { class: `sx-body-sm${muted ? ' is-muted' : ''}` }, text);
 
@@ -487,7 +479,6 @@ export const NO_FILE_TEXT = '세금계산서 PDF는 홈택스 발급목록에서
 export const CERT_NO_FILE_TEXT = '원본 PDF를 받지 못했어요.';
 /** 발급한 파일을 여는 단추 둘(대표 11-24): 파일 열기, 폴더에서 보기. */
 export const fileBtns = (open, reveal, act = '') => [btn('열기', open, 'sx-btn-primary', { 'data-act': `${act}open` }), btn('폴더에서 보기', reveal, '', { 'data-act': `${act}reveal` })];
-export const docDate = (doc) => (doc.issuedOn ? (doc.issuedAt ? `${doc.issuedOn} ${doc.issuedAt}` : doc.issuedOn) : null);
 
 export const runTitle = (run) => (run.cert ? shown(run.cert.name) ?? '민원서류' : run.amend ? shown(run.amend.view.title) ?? '세금계산서 고치기' : [shown(run.counterparty?.name), '세금계산서'].filter(Boolean).join(' '));
 const md = (d) => dayText(d) ?? d ?? '';
@@ -501,7 +492,7 @@ export const titleWithIcon = (name, text, tone = '') => h('div', { class: name ?
 
 const cardTitle = (run, prefix = '', suffix = '') => {
   const st = run.status;
-  const failed = (st === 'stopped' || st === 'attention') && !run.inDoubt;
+  const failed = ['stopped', 'attention', 'failed', 'refused'].includes(st) && !run.inDoubt;
   const doubt = run.inDoubt && st === 'attention' && !settling(run);
   const name = st === 'done' ? 'doneCircle' : failed ? 'failCircle' : doubt ? 'warn' : run.amend ? (run.amend.view.icon === 'cancel' ? 'cancel' : 'amend') : 'doc';
   const tone = name === 'cancel' ? 'cancel' : st === 'waiting' || st === 'turn' ? 'wait' : doubt ? 'attn' : '';
@@ -596,13 +587,24 @@ function stepsToggle(run, act) {
     b.firstChild.textContent = now ? '단계 접기' : '단계 보기';
     act.toggleSteps(run.id, now);
   });
-  return [b, list];
+  return [h('div', { class: 'sx-run-tools' }, b, watchBtn(run, act)), list];
 }
 
 function progressCount(run) {
   if (fetching(run) || run.status === 'attention' || run.status === 'stopped') return null;
   const gs = runSteps(run);
   return h('span', { class: 'sx-run-count' }, `${Math.min(gs.length, gs.filter((g) => g.state === 'done').length + 1)}/${gs.length}`);
+}
+export function setWatch(b, open) {
+  b.replaceChildren(icon('globe'), open ? '화면 닫기' : '화면 보기');
+  b.setAttribute('aria-expanded', String(open));
+}
+/** 진행 중인 카드의 [화면 보기]: 앱이 일하는 포털 화면을 옆에 연다. 스스로 열지 않는다(ADR-086 결정 4) */
+function watchBtn(run, act) {
+  if (!act?.runShown || run.starting || !['preparing', 'issuing'].includes(run.status)) return null;
+  const b = h('button', { type: 'button', class: 'sx-steps-toggle sx-watch', 'data-act': 'run-watch', 'data-watch-run': run.id, onclick: () => (act.runShown(run.id) ? act.closePanel() : act.open(run.id)) });
+  setWatch(b, act.runShown(run.id));
+  return b;
 }
 export function setMore(b, open) {
   b.textContent = open ? '닫기' : '자세히';
@@ -615,13 +617,14 @@ function moreBtn(id, act, open, cls, name) {
   return b;
 }
 /** 다시 켠 뒤 대화 기록의 끝난 카드 한 줄(ADR-075 결정 2): 아이콘과 제목, 시각, 세금계산서는 [자세히], 증명서는 [열기]. */
+const HISTORY_END = { stopped: '중지함', failed: '발급 안 됨' };
 export function historyCard(card, at, act) {
   const total = card.cert || card.status !== 'done' ? '' : won(card.total);
   return h(
     'section',
     { class: 'sx-card is-history', 'data-history-card': card.id, 'data-status': card.status },
     cardTitle(card, '', total ? `, ${total}` : ''),
-    h('span', { class: 'sx-meta' }, card.status === 'done' ? clockText(at) : `중지함, ${clockText(at)}`),
+    h('span', { class: 'sx-meta' }, card.status === 'done' ? clockText(at) : `${HISTORY_END[card.status] ?? `${PORTAL_NAME[card.cert?.portal] ?? '홈택스'}에서 발급할 수 없대요`}, ${clockText(at)}`),
     card.status !== 'done' ? null : card.cert ? btn('열기', () => act.openRunDoc(card), 'sx-btn-quiet', { 'data-act': 'history-open' }) : moreBtn(card.id, act, () => act.openRunDetail(card), 'sx-btn-quiet', 'history-more'),
   );
 }
@@ -668,7 +671,7 @@ export function taskCard(run, act) {
     if (act.editingCp === run.id) {
       const others = (act.counterparties ?? []).filter((c) => c.id !== run.counterparty.id);
       const cancel = () => act.editCp(null);
-      const quit = btn('그만두기', cancel, 'sx-btn-quiet', { 'data-act': 'draft-cp-cancel' });
+      const quit = btn('취소', cancel, 'sx-btn-quiet', { 'data-act': 'draft-cp-cancel' });
       if (others.length) {
         const sel = selectInput(others.map((c) => [c.id, c.name]), { name: 'counterparty', compact: true });
         const save = () => act.saveCp(run.id, sel.value);
@@ -681,21 +684,21 @@ export function taskCard(run, act) {
       const save = () => checkFields([input]) && act.saveAmount(run.id, input.value);
       const cancel = () => act.editAmount(null);
       input.addEventListener('keydown', keys(save, cancel));
-      rows = kvField({ label: run.vat === 'separate' ? '공급가액' : '합계 금액', input, error: errAt('amount'), after: [btn('바꾸기', save, 'sx-btn-primary'), btn('그만두기', cancel, 'sx-btn-quiet')] });
+      rows = kvField({ label: run.vat === 'separate' ? '공급가액' : '합계 금액', input, error: errAt('amount'), after: [btn('바꾸기', save, 'sx-btn-primary'), btn('취소', cancel, 'sx-btn-quiet')] });
       setTimeout(() => (input.focus(), input.select()), 0);
     } else if (act.editingFields === run.id) {
       const item = textInput({ name: 'item', value: kept.item ?? run.item, max: LIMITS.item, required: '품목을 넣어 주세요. 예: 컨설팅 용역', placeholder: '예: 컨설팅 용역', compact: true });
-      const email = emailInput({ name: 'email', value: kept.email ?? run.email.value, compact: true });
+      const email = emailInput({ name: 'email', value: kept.email ?? run.email.value, compact: true, placeholder: '보내지 않아요' });
       const remark = textInput({ name: 'remark', value: kept.remark ?? run.remark ?? '', max: LIMITS.remark, placeholder: '예: 입금 국민 123-45-6789 홍길동', compact: true });
       const save = () => checkFields([item, email, remark]) && act.saveFields(run.id, item.value, email.value, remark.value);
       const cancel = () => act.editFields(null);
       for (const i of [item, email, remark]) i.addEventListener('keydown', keys(save, cancel));
       rows = [
         ...kvField({ label: '품목', input: item, error: errAt('item') }),
-        ...kvField({ label: '받는 이메일', input: email, help: '비우면 메일을 보내지 않아요', error: errAt('email') }),
+        ...kvField({ label: '받는 이메일', input: email, error: errAt('email') }),
         ...kvField({ label: '비고', input: remark, error: errAt('remark') }),
         h('dt', {}, ''),
-        h('dd', { class: 'is-editing' }, h('div', { class: 'sx-actions' }, btn('바꾸기', save, 'sx-btn-primary', { 'data-act': 'fields-save' }), btn('그만두기', cancel, 'sx-btn-quiet', { 'data-act': 'fields-cancel' }))),
+        h('dd', { class: 'is-editing' }, h('div', { class: 'sx-actions' }, btn('바꾸기', save, 'sx-btn-primary', { 'data-act': 'fields-save' }), btn('취소', cancel, 'sx-btn-quiet', { 'data-act': 'fields-cancel' }))),
       ];
       setTimeout(() => (act.editingFocus === 'email' ? email : act.editingFocus === 'remark' ? remark : item).focus(), 0);
     } else {
@@ -790,7 +793,7 @@ export function taskCard(run, act) {
         'dl',
         { class: 'sx-kv is-split', 'data-done-rows': '' },
         run.cert?.portal === 'gov24' ? kvPair('발급처', portalOf(run)) : kvPair('작성일', dayText(run.writeDate)),
-        r.approvalNo ? [h('dt', {}, run.cert ? '접수번호' : '승인번호'), h('dd', {}, h('span', { class: 'sx-val sx-id', 'data-approval-no': '' }, r.approvalNo))] : null,
+        r.approvalNo ? [h('dt', {}, run.cert ? '접수번호' : '승인번호'), h('dd', {}, h('span', { class: 'sx-val sx-id is-long', 'data-approval-no': '' }, run.cert ? r.approvalNo : approvalText(r.approvalNo)))] : null,
         run.cert ? null : [h('dt', {}, '받는 이메일'), h('dd', { 'data-done-mail': mail }, DONE_MAIL_TEXT[mail])],
         run.cert || !won(run.total) ? null : [h('dt', {}, '합계'), h('dd', { class: 'is-total' }, h('span', { class: 'sx-val' }, won(run.total)))],
       ),
@@ -803,8 +806,8 @@ export function taskCard(run, act) {
           : [moreBtn(run.id, act, () => act.open(run.id), '', 'done-more')]),
       ),
     );
-  } else if (st === 'stopped' && run.replaced) {
-    card.replaceChildren(h('div', { class: 'sx-replaced-line', 'data-replaced': '' }, h('span', {}, runTitle(run)), h('span', {}, run.cert ? '새로 다시 시작했어요' : joinShown(won(run.total), '고친 값으로 바꿨어요'))));
+  } else if (((st === 'stopped' || (st === 'attention' && run.redo)) && run.replaced) || ((st === 'stopped' || st === 'attention') && run.restartedAs)) {
+    card.replaceChildren(h('div', { class: 'sx-replaced-line', 'data-replaced': '' }, h('span', {}, runTitle(run)), h('span', {}, run.cert || run.restartedAs ? '새로 다시 시작했어요' : joinShown(won(run.total), '고친 값으로 바꿨어요'))));
     card.classList.add('is-folded', 'is-replaced');
     return card;
   } else if (st === 'stopped') {
@@ -845,11 +848,9 @@ export function taskCard(run, act) {
       run.endCode === 'cert.already_issued_today'
         ? h('div', { class: 'sx-actions' }, btn('문서함 보기', () => act.go('docs'), 'sx-btn-primary', { 'data-act': 'go-docs' }))
         : run.maintenance
-        ? run.maintenance.restartedAs
-          ? line('같은 내용으로 다시 시작했어요. 아래 새 카드에서 이어져요.', true)
-          : run.maintenance.until
-            ? h('div', { class: 'sx-meta', 'data-maintenance': 'auto' }, `${run.maintenance.until} 지나면 자동으로 다시 시작해요`)
-            : h('div', { class: 'sx-actions', 'data-maintenance': 'manual' }, btn('다시 시작', () => act.restart(run.id), 'sx-btn-primary', { 'data-act': 'maintenance-restart' }))
+        ? run.maintenance.until
+          ? h('div', { class: 'sx-meta', 'data-maintenance': 'auto' }, `${run.maintenance.until} 지나면 자동으로 다시 시작해요`)
+          : h('div', { class: 'sx-actions', 'data-maintenance': 'manual' }, btn('다시 시작', () => act.restart(run.id), 'sx-btn-primary', { 'data-act': 'maintenance-restart' }))
         : run.handoffEnd
         ? h('div', { class: 'sx-actions' }, btn('다시 준비', () => act.redraft(run.id), 'sx-btn-primary', { 'data-act': 'handoff-again' }), btn(`${portalOf(run)}에서 직접 발급`, () => act.open(run.id), '', { 'data-act': 'handoff-manual' }))
         : run.redo && !run.retry
@@ -863,7 +864,9 @@ export function taskCard(run, act) {
     card.append(h('div', { class: 'sx-actions' }, btn('다시 시도', () => act.again(run), 'sx-btn-primary', { 'data-act': 'retry' })));
   }
   // 단추는 한 줄에 오른쪽으로(기준판): [중지]는 그 카드 마지막 단추 줄 끝에, 줄이 없으면 혼자 한 줄.
-  if (card.stopBtn) {
+  const tools = card.stopBtn ? card.querySelector('.sx-run-tools') : null;
+  if (tools) tools.append(card.stopBtn);
+  else if (card.stopBtn) {
     const last = card.lastElementChild?.classList.contains('sx-actions') ? card.lastElementChild : null;
     if (last) last.append(card.stopBtn);
     else card.append(h('div', { class: 'sx-actions' }, card.stopBtn));
@@ -875,6 +878,7 @@ export function taskCard(run, act) {
  * 수정세금계산서 카드(ADR-058 결정 5, 캔버스 "수정세금계산서 화면" PC 1~3). 계산서가 여럿이면 먼저 고르고, 사유 여섯 줄(두 묶음)을 고르면
  * 그 사유에서 홈택스가 사람에게 묻는 값만 줄로 보인다. 값은 누르면 그 자리에서 고친다. 금액 세 칸은 서로 따라 바뀐다(main이 계산).
  */
+const AMEND_ROWS = 5;
 export function amendCard(run, act) {
   const v = run.amend.view;
   const card = h('section', { class: 'sx-card sx-amend', 'data-run': run.id, 'data-status': 'draft', 'data-amend': v.stage });
@@ -882,18 +886,34 @@ export function amendCard(run, act) {
   card.append = (...kids) => domAppend(...kids.filter((k) => k != null && k !== false));
   const hd = h('div', { class: 'sx-card-hd' }, cardTitle(run));
   const kv = (label, value, attrs = {}) => h('div', { class: 'sx-amend-kv', ...attrs }, h('span', { class: 'k' }, label), value instanceof Node ? value : h('span', { class: 'v' }, value));
-  const original = v.original ? kv('원래 계산서', `${md(v.original.date)}, ${won(v.original.total)}`, { 'data-amend-original': '' }) : null;
+  const rowText = (x) => h('span', { class: 'sx-amend-pick' }, h('span', { class: 'sx-amend-day' }, md(x.date)), h('span', { class: 'sx-amend-it' }, x.item));
+  const chosen = v.original ? `${md(v.original.date)}, ${v.original.item}, ${won(v.original.total)}` : v.many ? `${v.many.count}건` : null;
+  const original = chosen
+    ? kv('원래 계산서', v.repick ? h('button', { type: 'button', class: 'v is-pick sx-amend-tap', 'data-act': 'amend-reopen', 'aria-label': `원래 계산서: ${chosen}. 눌러서 다시 고르기`, onclick: () => act.amendReopen(run.id) }, h('span', {}, chosen), icon('chevronRight')) : chosen, { 'data-amend-original': '' })
+    : null;
+  const picked = v.many?.picked.length ? h('ul', { class: 'sx-amend-picked', 'data-amend-picked': '' }, ...v.many.picked.map((x) => h('li', {}, rowText(x), h('span', { class: 'sx-amend-amt' }, won(x.total))))) : null;
   if (v.stage === 'which') {
+    const row = (x, i) => {
+      const body = [rowText(x), x.tag ? h('span', { class: 'sx-amend-tag' }, x.tag) : null, h('span', { class: 'sx-amend-amt' }, won(x.total))].filter(Boolean);
+      if (x.off) return h('div', { class: 'sx-reply sx-amend-off', 'data-amend-off': '' }, ...body);
+      if (!v.many) return h('button', { type: 'button', class: 'sx-reply', 'data-act': 'amend-pick', onclick: () => act.amendPick(run.id, i) }, ...body);
+      return h('button', { type: 'button', class: 'sx-reply sx-amend-check', role: 'checkbox', 'aria-checked': String(x.on), 'data-act': 'amend-tick', onclick: () => act.amendTick(run.id, i) }, h('span', { class: 'sx-chk', 'aria-hidden': 'true' }, x.on ? icon('check') : ''), ...body);
+    };
+    const shown = act.amendAll?.has(run.id) ? v.which.length : Math.max(AMEND_ROWS, v.named, v.which.findLastIndex((x) => x.on) + 1);
+    const rows = v.which.slice(0, shown).map(row);
     card.append(
       hd,
       h('p', { class: 'sx-amend-q' }, '어느 계산서인가요?'),
-      h(
-        'div',
-        { class: 'sx-replies', role: 'group', 'data-amend-which': '' },
-        ...v.which.map((x, i) =>
-          h('button', { type: 'button', class: 'sx-reply', 'data-act': 'amend-pick', onclick: () => act.amendPick(run.id, i) }, h('span', { class: 'sx-amend-pick' }, h('span', {}, md(x.date)), h('span', { class: 'sx-amend-it' }, x.item)), h('span', { class: 'sx-amend-amt' }, won(x.total))),
-        ),
-      ),
+      h('div', { class: 'sx-replies', role: 'group', 'data-amend-which': '' }, ...rows.slice(0, v.named), v.named ? h('p', { class: 'sx-amend-more' }, '다른 계산서') : null, ...rows.slice(v.named)),
+      v.which.length > shown ? h('div', { class: 'sx-actions' }, btn('더 보기', () => act.amendMore(run.id), 'sx-btn-quiet', { 'data-act': 'amend-more' })) : null,
+      v.canMany
+        ? h(
+            'div',
+            { class: 'sx-actions sx-amend-acts' },
+            v.many ? btn(`${v.many.count}건 고르기`, () => act.amendSet(run.id), 'sx-btn-primary', { 'data-act': 'amend-set', disabled: !v.many.count }) : null,
+            btn(v.many ? '하나만 고르기' : '여러 장 고르기', () => act.amendMany(run.id, !v.many), '', { 'data-act': 'amend-many' }),
+          )
+        : null,
     );
     return card;
   }
@@ -901,6 +921,7 @@ export function amendCard(run, act) {
     card.append(
       hd,
       original,
+      picked,
       h('p', { class: 'sx-amend-q' }, '사유를 골라 주세요'),
       h(
         'div',
@@ -914,21 +935,26 @@ export function amendCard(run, act) {
   const editor = (field, value, kind) => {
     const input = kind === 'date' ? dateInput({ name: field, value, compact: true }) : kind === 'biz' ? bizNoInput({ name: field, value, compact: true }) : kind === 'amount' ? amountInput({ name: field, value, required: false, compact: true }) : textInput({ name: field, value, max: LIMITS.item, compact: true });
     let done = false;
-    const save = () => {
+    const save = (next) => {
       if (done) return;
       done = true;
-      act.amendSave(run.id, field, input.value);
+      act.amendSave(run.id, field, input.value, next);
     };
     const cancel = () => {
       if (done) return;
       done = true;
       act.amendEditOff(run.id);
     };
-    input.addEventListener('keydown', keys(save, cancel));
-    input.addEventListener('blur', save);
+    input.addEventListener('keydown', keys(() => save(), cancel));
+    input.addEventListener('blur', (e) => {
+      const next = e.relatedTarget?.closest?.(`[data-run="${run.id}"] [data-act=amend-edit]`)?.dataset.field;
+      const removedByRedraw = () => !input.isConnected;
+      queueMicrotask(() => removedByRedraw() || save(next));
+    });
     // 금액은 치는 동안 나머지 두 칸이 그 자리에서 따라 바뀐다(저장은 칸을 벗어날 때 한 번)
     if (kind === 'amount') input.addEventListener('input', () => act.amendPreview(run.id, field, input.value));
     input.classList.add('sx-amend-input');
+    input.dataset.field = field;
     setTimeout(() => (input.focus(), input.select?.()), 0);
     return input;
   };
@@ -968,6 +994,8 @@ export function amendCard(run, act) {
       'div',
       { class: 'sx-amend-rows' },
       original,
+      picked,
+      v.many?.picked.length ? kv('취소할 금액', won(v.many.total)) : null,
       kv('사유', h('button', { type: 'button', class: 'v is-pick sx-amend-tap', 'data-act': 'amend-repick', 'aria-haspopup': 'dialog', 'aria-label': `사유: ${v.label}. 눌러서 바꾸기`, onclick: () => act.amendMenuToggle(run.id) }, v.label, icon('chevronRight')), { 'data-amend-row': 'what' }),
       ...rows,
       amounts,
@@ -976,8 +1004,8 @@ export function amendCard(run, act) {
     h(
       'div',
       { class: 'sx-actions sx-amend-acts' },
-      btn('발급하기', () => act.prepare(run.id), 'sx-btn-primary', { 'data-act': 'prepare', disabled: !v.ready || !!editing }),
-      btn('수정', () => (first ? act.amendEditOn(run.id, first) : act.amendMenuToggle(run.id)), '', { 'data-act': 'amend-modify' }),
+      btn(v.many ? `${v.many.count}건 취소` : '발급하기', () => act.prepare(run.id), 'sx-btn-primary', { 'data-act': 'prepare', disabled: !v.ready || !!editing }),
+      v.many ? null : btn('수정', () => (first ? act.amendEditOn(run.id, first) : act.amendMenuToggle(run.id)), '', { 'data-act': 'amend-modify' }),
     ),
   );
   return card;
@@ -995,7 +1023,6 @@ export function amendWhatModal(run, act) {
 const sentSet = (sent) => new Set(Array.isArray(sent) ? sent.filter((x) => typeof x === 'string') : []);
 export const modelRow = (sent) => {
   const s = sentSet(sent);
-  if (s.has('openrouter_demo')) return ['AI', '시연용 외부 AI, 채팅 문장과 가상 거래처 이름만 보냄'];
   if (s.has('gateway.decide')) return ['AI', '이름/번호를 가린 요청 문장만 보냄'];
   return null;
 };
@@ -1004,44 +1031,43 @@ export const serverRow = (sent) => {
   const parts = [s.has('gateway.run_tokens') ? '실행 허가 받기(문장 없음)' : null, s.has('gateway.decide') ? '이름/번호를 가린 요청 문장' : null, s.has('gateway.respond') ? '이름/번호를 가린 대화 문장(짧은 답)' : null].filter(Boolean);
   return parts.length ? ['우리 서버', parts.join(', ')] : null;
 };
-export const modelCell = (sent) => {
-  const s = sentSet(sent);
-  return s.has('openrouter_demo') ? '시연용 AI' : s.has('gateway.decide') ? '우리 서버' : null;
-};
 
 export function batchCard(runs, act) {
   const live = (r) => ['preparing', 'turn', 'waiting', 'issuing'].includes(r.status);
   const done = runs.filter((r) => r.status === 'done').length;
-  const total = runs.reduce((n, r) => n + (r.discarded ? 0 : Number(r.total) || 0), 0);
+  const total = runs.reduce((n, r) => n + (r.discarded || ['stopped', 'attention'].includes(r.status) ? 0 : Number(r.total) || 0), 0);
   const focus = runs.find(live) ?? runs.find((r) => r.status === 'draft' && !r.discarded) ?? null;
-  const approved = runs.some((r) => r.batch?.approved);
-  const halted = runs.some((r) => r.batch?.halted);
+  const approved = runs.some((r) => r.batch?.approved && !r.discarded);
+  const halted = runs.some((r) => r.batch?.halted) || (focus?.status === 'draft' && runs.every((r) => r.status !== 'draft' || r.discarded || r.batch?.skipped));
   const ended = !focus;
   const extra = runs.filter((r) => r !== focus && !r.discarded && (r.status === 'attention' || (r.status === 'stopped' && (r.redo || r.browserClosed))));
   const inRow = new Set([...(focus && live(focus) ? [focus] : []), ...extra]);
+  const cancel = runs.every((r) => r.amend);
+  const did = cancel ? '취소' : '발급';
+  const nameOf = (r) => (cancel && r.amend.view.original ? `${md(r.amend.view.original.date)}, ${r.amend.view.original.item}` : r.counterparty.name);
   const rows = runs.map((r) =>
     inRow.has(r)
       ? h('li', { class: 'is-card', 'data-batch-row': r.id, 'data-status': shownStatus(r) }, taskCard(r, act))
       : h(
           'li',
-          { 'data-batch-row': r.id, 'data-status': r.discarded ? 'discarded' : shownStatus(r), onclick: () => act.open(r.id) },
-          h('span', { class: 'sx-batch-name' }, `${(r.batch?.index ?? 0) + 1}. ${r.counterparty.name}`),
+          { 'data-batch-row': r.id, 'data-status': r.discarded ? 'discarded' : shownStatus(r), onclick: r.discarded ? null : () => act.open(r.id) },
+          h('span', { class: 'sx-batch-name' }, `${(r.batch?.index ?? 0) + 1}. ${nameOf(r)}`),
           h('span', { class: 'sx-batch-amt' }, `${num(r.total)}원`),
           r.discarded ? chip('discarded') : chip(shownStatus(r)),
-          r.result?.approvalNo ? h('span', { class: 'sx-batch-no' }, `승인번호 ${r.result.approvalNo}`) : null,
+          r.result?.approvalNo ? h('span', { class: 'sx-batch-no' }, `승인번호 ${approvalText(r.result.approvalNo)}`) : null,
         ),
   );
   const lead = ended
-    ? `${runs.length}건 중 ${done}건 발급했어요.`
+    ? `${runs.length}건 중 ${done}건 ${did}했어요.`
     : halted
-      ? `${done}건 발급하고 멈췄어요. 남은 건은 한 건씩 승인해요.`
+      ? `${done}건 ${did}하고 멈췄어요. 남은 건은 한 건씩 승인해요.`
       : approved
-      ? '차례로 발급하고 있어요.'
-      : `모두 ${num(total)}원. 한 번 승인하면 차례로 발급해요.`;
+      ? `차례로 ${did}하고 있어요.`
+      : `모두 ${num(total)}원. 한 번 승인하면 차례로 ${did}해요.`;
   return h(
     'article',
     { class: 'sx-card sx-batch', 'data-batch': runs[0].batch.id, 'data-done': done },
-    h('div', { class: 'sx-card-hd' }, titleWithIcon(ended ? 'doneCircle' : 'doc', `세금계산서 ${runs.length}건, 차례로 발급`), h('span', { class: `sx-chip${ended ? ' is-done' : ''}` }, `${done}/${runs.length} 발급`)),
+    h('div', { class: 'sx-card-hd' }, titleWithIcon(ended && done ? 'doneCircle' : 'doc', `세금계산서 ${runs.length}건, 차례로 ${did}`), h('span', { class: `sx-chip${ended && done ? ' is-done' : ''}` }, `${done}/${runs.length} ${did}`)),
     h('p', { class: 'sx-meta' }, lead),
     h('ol', { class: 'sx-batch-list' }, rows),
     focus && !inRow.has(focus) ? taskCard(focus, act) : null,
@@ -1058,16 +1084,10 @@ export function whereRows(run) {
   const mail = to ? ['메일', to] : null;
   return [['홈택스', '전자세금계산서 1건 발급'], mail, ['보관', '이 PC 문서함'], modelRow(run.sent), serverRow(run.sent)];
 }
-/** 발급 끝 카드의 [자세히]: 값만. 홈택스/보관/AI/서버 줄은 넣지 않는다(대표 11-23). */
-export function doneRows(run) {
-  if (run.cert) return [['서류', run.cert.name], ['사용 용도', run.cert.inputs.purpose || null], ['제출처', run.cert.inputs.submitTo || null]];
-  return [['공급가액', won(run.supply)], ['부가세', won(run.tax)], ['품목', run.item || null], ['작성일', dayText(run.writeDate)], ['받는 이메일', run.result.mailTo || null]];
-}
 const panelX = (act) => h('button', { type: 'button', class: 'panel-x', 'aria-label': '패널 닫기', onclick: act.closePanel }, icon('close'));
 
 export function runPanel(run, act) {
   const st = run.status;
-  const confirmed = run.confirmed;
   const r = run.result;
   const rows = run.cert
     ? [
@@ -1079,7 +1099,7 @@ export function runPanel(run, act) {
         ['발급 인증', run.auth],
       ]
     : [
-        st === 'done' && r ? ['승인번호', r.approvalNo, { mono: true }] : null,
+        st === 'done' && r ? ['승인번호', approvalText(r.approvalNo), { long: true }] : null,
         run.amend ? ['사유', run.amend.view.label] : null,
         run.amend?.view.original ? ['원래 계산서', `${md(run.amend.view.original.date)}, ${won(run.amend.view.original.total)}`] : null,
         ['내 사업장', act.supplier()],
@@ -1090,30 +1110,15 @@ export function runPanel(run, act) {
         ['받는 이메일', run.email.value],
         ['발급 인증', run.auth],
       ];
-  const guessed = [run.vatGuessed ? '부가세' : null, run.itemGuessed ? '품목' : null].filter(Boolean);
-  const source =
-    st === 'done' && r
-      ? (shown(r.doneAt) ? `${hmText(r.doneAt)} 발급` : '발급')
-      : confirmed
-        ? joinShown('홈택스에서 다시 읽음', shown(run.createdAt) && `${hmText(run.createdAt)} 요청`)
-        : st === 'draft'
-          ? `초안, ${guessed.length ? `추정 값 ${guessed.length}개, ` : ''}아직 아무것도 보내지 않았어요`
-          : run.cert
-            ? joinShown('요청 문장과 기본 용도/제출처로 채움', shown(run.createdAt) && hmText(run.createdAt))
-            : joinShown('요청 문장과 거래처 장부에서 채움', shown(run.createdAt) && hmText(run.createdAt));
   const canStop = run.stopsNow || st === 'preparing' || st === 'waiting' || (st === 'turn' && (!!run.handoff || run.steps[4].state !== 'done'));
-  const promise = st === 'preparing' && !run.stopsNow ? '승인하기 전에는 아무것도 발급하지 않아요.' : st === 'issuing' ? '홈택스 발급목록에서 확인할 때까지 다시 발급하지 않아요.' : null;
   return h(
     'div',
     { class: 'panel-in', 'data-panel-run': run.id },
     h('div', { class: 'sx-card-hd' }, h('div', { class: 'sx-card-title' }, runTitle(run)), chip(shownStatus(run)), panelX(act)),
-    run.cert ? null : amount(run.total, run.supply, run.tax, run.amend ? null : vatText(run)),
+    run.cert ? null : amount(run.total, run.supply, run.tax, null),
     st === 'attention' && run.inDoubt && !settling(run) ? checkListGuide(run, act) : null,
     kv(rows),
-    h('div', { class: 'sx-source' }, source),
-    h('div', { class: 'sx-panel-sec' }, '실행 단계'),
-    steps(runSteps(run)),
-    promise ? line(promise, true) : null,
+    st === 'done' ? null : steps(runSteps(run)),
     canStop ? h('div', { class: 'sx-actions' }, btn('중지', () => act.stop(run.id), 'sx-btn-quiet', { 'data-act': 'panel-stop' })) : null,
     st === 'done' ? (run.result.noFile ? line(NO_FILE_TEXT, true) : h('div', { class: 'sx-actions' }, ...fileBtns(() => act.openRunDoc(run), () => act.openRunDoc(run, true), 'panel-'))) : null,
   );

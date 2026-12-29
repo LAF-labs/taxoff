@@ -10,7 +10,7 @@ import { vaultDesktopKeys } from '../apps/desktop/src/remote-keys.ts';
 import { DeviceManager } from '../apps/desktop/src/remote-devices.ts';
 import { PairingHost } from '../apps/desktop/src/remote-pairing.ts';
 import { qrSvgDataUrl } from '../apps/desktop/src/remote-qr.ts';
-import { cloudTarget, PROD_PHONE_PAIRING, productRemote } from '../apps/desktop/src/remote-wiring.ts';
+import { cloudTarget, productRemote } from '../apps/desktop/src/remote-wiring.ts';
 import { startCloudStack, type CloudStack } from './remote-cloud-stack.ts';
 import { softDesktopKeys } from './remote-dev-stack.ts';
 import { decodeQrDataUrl } from './remote-qr-decode.ts';
@@ -24,8 +24,7 @@ describe('제품 배선: 어느 클라우드에 붙는가', () => {
     assert.equal(r.keys, vaultDesktopKeys);
     assert.equal(r.cloud?.relayHost, 'rooms.tax.laf-co.com');
     assert.equal(r.cloud?.insecureLocal, false);
-    assert.equal(r.pairing, PROD_PHONE_PAIRING);
-    assert.equal(PROD_PHONE_PAIRING, true);
+    assert.equal(r.pairing, true);
   });
   it('설치본은 SAX_CLOUD_DEV를 무시하고 운영으로 간다', () => {
     assert.deepEqual(cloudTarget({ isPackaged: true, env: { SAX_CLOUD_DEV: 'localhost:8787' } }), { env: 'prod' });

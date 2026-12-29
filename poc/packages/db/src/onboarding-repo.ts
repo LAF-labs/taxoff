@@ -122,8 +122,4 @@ export class OnboardingRepo {
       .run(kind, profileId, s.step, json, at);
     return this.load(kind)!;
   }
-
-  clear(profileKind: OnboardingState['profileKind'] = 'business'): boolean {
-    return this.db.prepare('DELETE FROM onboarding_state WHERE profile_kind = ?').run(profileKind).changes > 0;
-  }
 }

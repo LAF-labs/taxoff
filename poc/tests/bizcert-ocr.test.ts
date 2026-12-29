@@ -6,7 +6,7 @@ import { after, before, describe, it } from 'node:test';
 import { chromium, type Browser } from 'playwright-core';
 import { createWorker, type Worker } from 'tesseract.js';
 import { isValidBizNo, syntheticBizNo } from '@sax/db';
-import { cleanDocumentForOcr, DOCUMENT_PHOTO_INK_SHARE, ocrScale } from '@sax/docparse/sandbox';
+import { cleanDocumentForOcr, ocrScale } from '@sax/docparse/sandbox';
 import { parseBizCert } from '@sax/engine';
 import { readBizCert } from '../apps/desktop/src/bizcert-read.ts';
 import type { BizFields } from '../apps/desktop/src/onboarding.ts';
@@ -147,7 +147,6 @@ describe('증명서 그림 전처리(cleanDocumentForOcr)·OCR 배율(ocrScale)'
     const h = 100;
     const { px, set, at } = page(w, h, 150);
     for (let x = 40; x < 50; x++) for (let y = 40; y < 60; y++) set(x, y, [40, 40, 40]);
-    assert.ok(DOCUMENT_PHOTO_INK_SHARE < 1);
     assert.deepEqual(cleanDocumentForOcr(px, w, h), { photo: true });
     assert.deepEqual([at(10, 10), at(45, 45)], [150, 40]);
   });

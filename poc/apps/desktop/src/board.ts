@@ -18,6 +18,7 @@ export interface BoardItem {
   target: BoardTarget;
   at?: string;
   about?: string[];
+  unread?: true;
 }
 
 export interface Board {
@@ -30,6 +31,7 @@ export interface BoardSetup {
   id: string;
   label: string;
   view: 'biz' | 'cps' | 'chrome' | 'security';
+  unread?: true;
 }
 
 export interface IssuedInvoice {
@@ -149,14 +151,16 @@ export function groupAgain(items: readonly BoardItem[]): BoardItem[] {
   const again = items.filter(isAgain);
   if (again.length <= AGAIN_EACH_MAX) return [...items];
   const at = again.map((x) => x.at ?? '').sort().at(-1);
-  const all: BoardItem = { id: AGAIN_ALL, kind: 'invoice', label: '세금계산서', detail: `${again.length}곳에 지난달처럼 발급할까요?`, tone: null, target: { to: 'againAll' }, ...(at ? { at } : {}) };
+  const all: BoardItem = { id: AGAIN_ALL, kind: 'invoice', label: '세금계산서', detail: `${again.length}곳에 지난달처럼 발급할까요?`, tone: null, target: { to: 'againAll' }, ...(at ? { at } : {}), ...(again.some((x) => x.unread) ? { unread: true as const } : {}) };
   return items.flatMap((x) => (x === again[0] ? [all] : isAgain(x) ? [] : [x]));
 }
 export const againCps = (items: readonly BoardItem[]): string[] => items.flatMap(({ target: t }) => (t.to === 'again' ? [t.counterpartyId] : []));
 export const boardIds = (items: readonly BoardItem[], id: string): string[] => (id === AGAIN_ALL ? items.filter(isAgain).map((x) => x.id) : [id]);
 
-type SeenEntry = { at: string; gone?: true; about?: string[] };
+type SeenEntry = { at: string; gone?: true; read?: true; about?: string[] };
 export type BoardSeen = Record<string, SeenEntry>;
+const setupKey = (scope: string, id: string) => `${scope}:setup:${id}`;
+const unreadOf = (s: SeenEntry) => (s.read ? {} : { unread: true as const });
 const seenKey = (scope: string, it: Pick<BoardItem, 'id' | 'detail' | 'about'>) => (it.about ? `${scope}:${it.id}` : `${scope}:${it.id}|${it.detail}`);
 function seenNow(was: SeenEntry | undefined, about: string[] | undefined, now: string): SeenEntry {
   if (!about) return was ?? { at: now };
@@ -170,19 +174,33 @@ export function stampSeen({ drafting = [], ...board }: Board, seen: Readonly<Boa
     const key = seenKey(scope, it);
     const { about, ...shown } = it;
     const s = (next[key] = seenNow(seen[key], about, now));
-    return s.gone ? [] : [{ ...shown, at: s.at }];
+    return s.gone ? [] : [{ ...shown, at: s.at, ...unreadOf(s) }];
   });
   for (const it of drafting) {
     const key = seenKey(scope, it);
     if (seen[key]) next[key] = seen[key];
   }
-  return { board: { ...board, items }, seen: next };
+  const setup = board.setup.map((x) => {
+    const key = setupKey(scope, x.id);
+    return { ...x, ...unreadOf((next[key] = seen[key] ?? { at: now })) };
+  });
+  return { board: { ...board, items, setup }, seen: next };
 }
 
-export function dismissSeen(seen: Readonly<BoardSeen>, scope: string, shown: ReadonlyArray<Pick<BoardItem, 'id' | 'detail'>>, ids: ReadonlyArray<string>): BoardSeen {
+type ShownItem = Pick<BoardItem, 'id' | 'detail'>;
+const shownKey = (seen: Readonly<BoardSeen>, scope: string, it: ShownItem) => [`${scope}:${it.id}`, seenKey(scope, it)].find((k) => seen[k]);
+
+/** 알림함을 열어 본 것: 보인 알림과 덜 끝난 설정을 읽음으로 적는다. 벨의 빨간 점은 읽지 않은 것이 있을 때만 켜진다 */
+export function readSeen(seen: Readonly<BoardSeen>, scope: string, shown: ReadonlyArray<ShownItem>, setup: ReadonlyArray<Pick<BoardSetup, 'id'>>): BoardSeen {
+  const next: BoardSeen = { ...seen };
+  for (const key of [...shown.map((it) => shownKey(seen, scope, it)), ...setup.map((x) => setupKey(scope, x.id))]) if (key && next[key]) next[key] = { ...next[key], read: true };
+  return next;
+}
+
+export function dismissSeen(seen: Readonly<BoardSeen>, scope: string, shown: ReadonlyArray<ShownItem>, ids: ReadonlyArray<string>): BoardSeen {
   const next: BoardSeen = { ...seen };
   for (const it of shown.filter((x) => ids.includes(x.id))) {
-    const key = [`${scope}:${it.id}`, seenKey(scope, it)].find((k) => next[k]);
+    const key = shownKey(next, scope, it);
     if (key) next[key] = { ...next[key]!, gone: true };
   }
   return next;

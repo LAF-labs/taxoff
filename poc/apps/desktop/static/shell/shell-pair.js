@@ -125,7 +125,7 @@ export function pairModal(v, act, busy = false, now = Date.now(), shake = false)
   const head = (kind, title, ...sub) =>
     h('div', { class: 'pair-m-hd' }, kind === 'qr' ? null : mark(kind), h('h2', { class: 'pair-m-title', id: 'pair-m-title', ...(kind === 'done' ? { 'data-pair-done': '' } : {}) }, title), sub.length ? h('p', { class: 'pair-m-sub' }, ...sub) : null);
   const dialog = (head, ...body) => pickModal({ id: 'pair-m', head, blur: true, trap: true, attrs: { class: `pair-modal${pairOnQr(v) ? ' is-qr' : ''}`, tabindex: null, 'data-pair-modal': v.step } }, ...body);
-  const close = (label = '닫기', primary = false) => btn(label, act.cancel, `${primary ? 'sx-btn-primary ' : ''}sx-btn-lg`, { 'data-act': label === '닫기' ? 'pair-close' : 'pair-cancel' });
+  const close = (label = '닫기', primary = false) => btn(label, act.cancel, primary ? 'sx-btn-primary' : 'sx-btn-quiet', { 'data-act': label === '닫기' ? 'pair-close' : 'pair-cancel' });
   if (pairOnQr(v)) {
     const expired = v.step === 'failed';
     return dialog(
@@ -157,13 +157,13 @@ export function pairModal(v, act, busy = false, now = Date.now(), shake = false)
       boxes,
       line,
       v.expiresAt ? h('p', { class: 'pair-m-ttl', 'data-pair-left': String(v.expiresAt) }, pairLeftText(v.expiresAt, now)) : null,
-      actions(btn(checking ? '확인하는 중…' : '연결', () => submit(act.codeOf()), 'sx-btn-primary sx-btn-lg', { 'data-act': 'pair-submit', disabled: busy || checking }), close('취소')),
+      actions(btn(checking ? '확인하는 중…' : '연결', () => submit(act.codeOf()), 'sx-btn-primary', { 'data-act': 'pair-submit', disabled: busy || checking }), close('취소')),
     );
   }
   if (v.step === 'paired') return dialog(head('done', v.again ? '다시 연결했어요' : '폰과 연결됐어요', doneLine(v, name)), actions(close('닫기', true)));
   const expired = v.error === 'pair.expired';
   return dialog(
     head('attention', expired ? '시간이 지났어요' : '연결이 멈췄어요', h('span', { 'data-pair-error': v.error ?? '' }, expired ? '6자리는 QR을 띄운 뒤 2분 안에 넣어야 해요. 새 QR로 다시 해 주세요.' : pairErrText(v.error))),
-    actions(btn('새 QR로 다시', act.retry, 'sx-btn-primary sx-btn-lg', { 'data-act': 'pair-retry', disabled: busy }), close()),
+    actions(btn('새 QR로 다시', act.retry, 'sx-btn-primary', { 'data-act': 'pair-retry', disabled: busy }), close()),
   );
 }

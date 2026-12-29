@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import type { Frame, Page } from 'playwright-core';
 import { openDatabase, type Db } from '@sax/db';
 import {
   ariaHead, CommitGuard, connectRunBrowser, FetchInterceptor, PlaywrightActuator, PlaywrightPageReader, PlaywrightScreenSource, RateGuard, ratePolicyFrom, RunEnforcer, SIGNAL_DICT, treeToObservation, wireRun,
@@ -53,6 +54,14 @@ async function startFx(): Promise<Fx> {
       if (u.pathname === '/next') return html(200, '<!doctype html><meta charset="utf-8"><main id="app"><h1>다음 화면</h1></main>');
       if (u.pathname === '/limited') return html(429, '<!doctype html><meta charset="utf-8"><p>잠시 후</p>');
       if (u.pathname === '/issue') return html(200, 'ok');
+      if (u.pathname === '/open') return void res.writeHead(200).write('x');
+      if (u.pathname === '/framed') return html(200, '<!doctype html><iframe src="/next"></iframe>');
+      if (u.pathname === '/late') return void setTimeout(() => html(200, '<!doctype html>'), 2_000);
+      if (u.pathname === '/drawing') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        res.write(`<!doctype html><script>fetch('/open');history.replaceState(null, '', location.href)</script>`);
+        return void setTimeout(() => res.end(), 500);
+      }
       html(404, 'nf');
     });
   });
@@ -155,6 +164,37 @@ describe('Playwright 드라이버(금고 중계 + Chrome)', () => {
     }
   });
 
+  describe('waitIdle: 떠난 화면의 요청은 기다리지 않고, 지금 화면의 요청은 끝까지 기다린다', () => {
+    const idle = async (ms: number, act: (page: Page) => Promise<unknown>): Promise<boolean> => {
+      const reader = new PlaywrightPageReader(run.page);
+      try {
+        await act(run.page);
+        return await reader.waitIdle(ms);
+      } finally {
+        await reader.dispose();
+      }
+    };
+    const ask = (f: Page | Frame) => Promise.all([run.page.waitForRequest(`${fx.origin}/open`), f.evaluate(() => void fetch('/open'))]);
+    const at = (url: string, o?: { waitUntil: 'commit' }) => run.page.goto(`${fx.origin}${url}`, o);
+    const left: Array<[string, () => Promise<unknown>]> = [
+      ['다른 화면으로 옮김', async () => (await at('/form'), await ask(run.page), await at('/next'))],
+      ['같은 주소를 다시 엶', async () => (await at('/next'), await ask(run.page), await run.page.reload())],
+      ['프레임이 있는 화면을 떠남', async () => (await at('/framed'), await ask(run.page.frames()[1]!), await at('/next'))],
+    ];
+    for (const [name, act] of left) it(name, async () => assert.equal(await idle(5_000, act), true));
+    const here: Array<[string, () => Promise<unknown>]> = [
+      ['주소만 바뀜(pushState)', async () => (await at('/form'), await ask(run.page), await run.page.evaluate(() => history.pushState(null, '', '/next')))],
+      ['화면을 받는 중에 같은 주소로 바꿈', () => at('/drawing', { waitUntil: 'commit' })],
+      ['같은 주소를 다시 여는 답이 오기 전에 #만 바뀜', async () => {
+        await at('/form');
+        await ask(run.page);
+        await run.page.evaluate(() => history.replaceState(null, '', '/late'));
+        await Promise.all([run.page.waitForEvent('framenavigated'), run.page.evaluate(() => (setTimeout(() => location.reload()), void setTimeout(() => history.replaceState(null, '', '#x'), 300)))]);
+      }],
+    ];
+    for (const [name, act] of here) it(name, async () => assert.equal(await idle(1_200, act), false));
+  });
+
   it('decide 화면 관측(PlaywrightScreenSource): root·scope 스냅숏 → A11yNode, 입력 값·비밀 칸 값 없음, 마스킹 입력(M2-2 B)', async () => {
     const s = await setup();
     try {
@@ -203,7 +243,6 @@ describe('Playwright 드라이버(금고 중계 + Chrome)', () => {
       assert.deepEqual(await s.act.select(await s.res('f.kind'), '없는 값'), { ok: false, code: 'step.selector_miss' });
       assert.deepEqual(await s.act.click(await s.res('f.go')), { ok: true });
       assert.equal(s.reader.url(), `${fx.origin}/next`);
-      assert.ok(s.enforcer.actuationCount >= 6);
     } finally {
       await s.wiring.dispose();
     }

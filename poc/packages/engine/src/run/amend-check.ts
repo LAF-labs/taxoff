@@ -18,6 +18,8 @@ export interface AmendedOriginal {
   bizNo: string;
   supply: number;
   tax: number;
+  /** 이 계산서가 잘못 적음으로 새로 끊은 것이면 앞선 당초분 */
+  amendOf: string | null;
   /** 앱이 아는, 이미 나간 금액 바뀜과 반품 수정분의 합 */
   adjusted: { supply: number; tax: number };
 }
@@ -52,15 +54,32 @@ export async function readSaleList(i: SaleListInput): Promise<ReportSinkItem[] |
   }
 }
 
+/** 당초분에 이어진 수정분 전부. 홈택스 목록은 수정분의 당초 승인번호에 처음 계산서가 아니라 바로 앞 계산서를 적으므로, 수정분을 고친 수정분까지 따라간다 */
+function chained(no: string, rows: readonly Row[]): Row[] {
+  const nos = new Set([no]);
+  const out = new Set<Row>();
+  for (let more = true; more; ) {
+    more = false;
+    for (const r of rows) {
+      if (out.has(r) || !r.amendOf || !nos.has(key(r.amendOf))) continue;
+      out.add(r);
+      if (key(r.approvalNo)) nos.add(key(r.approvalNo));
+      more = true;
+    }
+  }
+  return [...out];
+}
+
 /** 방금 읽은 홈택스 목록으로 본 당초분이 앱이 아는 그대로인가. 이미 고치거나 취소한 계산서를 또 고치지 않는다(홈택스는 막지 않는다, 실측 2026-12-23). */
 export function amendedOnHometax(o: AmendedOriginal, rows: readonly Row[]): ActResult {
   const no = key(o.approvalNo);
   const originals = rows.filter((r) => key(r.approvalNo) === no);
   const [original] = originals;
-  if (!original || originals.length > 1 || original.supply !== o.supply || original.tax !== o.tax || original.buyerBizNo !== o.bizNo || original.amendOf) return { ok: false, code: 'assert.original_mismatch' };
+  if (!original || originals.length > 1 || original.supply !== o.supply || original.tax !== o.tax || original.buyerBizNo !== o.bizNo) return { ok: false, code: 'assert.original_mismatch' };
   if (original.amendOf === undefined) return { ok: false, code: 'verify.baseline_missing' };
+  if (key(original.amendOf) !== key(o.amendOf)) return { ok: false, code: 'assert.original_mismatch' };
   if (rows.some((r) => r.buyerBizNo === o.bizNo && !r.amendOf && (r.amendOf === undefined || (won(r.total) ?? -1) < 0))) return { ok: false, code: 'amend.unconfirmed' };
-  const now = foldSheets(o, rows.filter((r) => key(r.amendOf) === no).map((r) => ({ supply: won(r.supply), tax: won(r.tax) })));
+  const now = foldSheets(o, chained(no, rows).map((r) => ({ supply: won(r.supply), tax: won(r.tax) })));
   if (now.unconfirmed) return { ok: false, code: 'amend.unconfirmed' };
   if (now.replaced) return { ok: false, code: 'amend.already_replaced' };
   if (now.cancelled) return { ok: false, code: 'amend.already_cancelled' };

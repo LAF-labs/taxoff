@@ -1,4 +1,4 @@
-import type { Db, GateRepo, Ledger, LedgerState } from '@sax/db';
+import { portalApprovalNo, type Db, type GateRepo, type Ledger, type LedgerState } from '@sax/db';
 import type { RunToken } from '@sax/model';
 import { Redactor } from '@sax/redaction';
 import { registerLedgerRecords } from '../ledger-records.ts';
@@ -129,7 +129,10 @@ export interface IrRunInput {
   history: (rb: Readonly<Record<string, string>>, card: string, listed: boolean) => GateHistory | null;
   issuedElsewhere?: (listed: ReadonlySet<string>) => string[];
   /** 승인 카드를 띄운 동안과 승인 뒤 누르기 전에 한 번씩 더 보는 것. ok가 아니면 발급하지 않는다 */
+  /** 당초분을 줄이거나 없애는 장만 나간다. 같은 금액의 다른 장이 있어도 beforeFiling이 이 당초분을 확인했으면 같은 건이 아니다 */
+  takesBack?: boolean;
   beforeFiling?: (page: Page, policy: RunEnforcer, signal: AbortSignal) => Promise<ActResult>;
+  ownSheet?: (approvalNo: string, page: Page, policy: RunEnforcer) => Promise<boolean>;
   readbackFixed?: (values: ReadonlyMap<string, string>, card: string) => void;
   manualRow: (stepId: string) => ArmRow | null;
   journal: (type: string, payload?: Record<string, string | number | boolean>) => void;
@@ -176,6 +179,8 @@ const NO_DETAIL = '-';
 const addressVars = (a: CertAddress, settled: boolean) => ({ addressSearch: a.search, addressRoad: settled ? a.road : '', addressDetail: settled ? a.detail || NO_DETAIL : '' });
 type HandoffCommand = 'resume' | 'manual' | 'stop' | 'cap' | 'halted';
 const LISTED_SINCE = 'verify.listed_since';
+/** 승인 게이트의 발급목록 조회(읽기만 한다)가 실패하면 다시 읽는 횟수. 그래도 못 읽으면 verify.baseline_missing으로 넘긴다. */
+const BASELINE_RETRIES = 2;
 
 export interface IrRunResult {
   status: RunStatus;
@@ -508,6 +513,8 @@ export class IrRun {
   }
 
   private readonly pageGone = (): void => {
+    this.secretAbort.abort();
+    this.controller?.pageGone();
     if (this.stopRequested) return;
     this.halt('browser.closed');
     this.cmdWake?.('halted');
@@ -696,7 +703,7 @@ export class IrRun {
       })
       : null;
     const handlers: Handlers = {
-      ...BASIC_HANDLERS, ...(i.ir.bulk ? bulkHandlers(i.ir.bulk, i.runId) : {}), ...(i.ir.report && i.reportSink ? reportHandlers(i.ir.report, i.reportSink, i.runId, i.loggedInBizNo && { bizNo: i.profile.bizNo.replace(/\D/g, ''), read: () => i.loggedInBizNo!(page, enforcer) }) : {}), decide: decide ? decide.handler : async (): Promise<Outcome> => ({ t: 'fail', code: 'decide.unavailable' }),
+      ...BASIC_HANDLERS, ...(i.ir.bulk ? bulkHandlers(i.ir.bulk, i.runId) : {}), ...(i.ir.report && i.reportSink ? reportHandlers(i.ir.report, i.reportSink, i.runId, i.loggedInBizNo && { bizNo: i.profile.bizNo.replace(/\D/g, ''), read: () => i.loggedInBizNo!(page, enforcer) }, this.stopAbort.signal) : {}), decide: decide ? decide.handler : async (): Promise<Outcome> => ({ t: 'fail', code: 'decide.unavailable' }),
       prior: priorHandler(verifyDeps, ir, {
         choose: (r) => {
           const x = i.prior?.(r) ?? null;
@@ -730,6 +737,8 @@ export class IrRun {
     }));
     const sole = kind !== 'report' && !i.rehearsal && commitSteps.length === 1 ? commitSteps[0]! : null;
     const soleVerify = sole ? verifyOfIrreversible(ir, sole) : null;
+    let shownNo = '';
+    const own = i.ownSheet && { own: async (no: string) => portalApprovalNo(no) === shownNo || i.ownSheet!(no, page, enforcer) };
     let approved = false;
     let approvedList: ReadonlySet<string> | undefined;
     let elsewhere = false;
@@ -822,6 +831,7 @@ export class IrRun {
         ...(handedBackAt === null || (kind === 'cert' && clicked) ? {} : { handedBackAt }),
         ...(signal ? { signal } : {}),
         ...byInput(),
+        ...own,
         covers,
       }).then((j) => j.result);
       const result = await look.finally(() => (this.checking = false));
@@ -833,8 +843,17 @@ export class IrRun {
       return result;
     };
 
+    const readAgain = async (signal: AbortSignal, read: () => Promise<ActResult>): Promise<ActResult> => {
+      let result = await read();
+      for (let again = 0; again < BASELINE_RETRIES && !result.ok && result.code === 'verify.baseline_missing' && !signal.aborted; again++) result = await read();
+      return result;
+    };
+    const readListAgain = async (signal: AbortSignal, claim = true): Promise<ActResult> => {
+      const r = await readAgain(signal, () => readList(signal, false));
+      return r.ok && claim ? claimListed() : r;
+    };
     const gateBaseline = async (g: StepOf<'gate'>, signal: AbortSignal): Promise<ActResult> => {
-      const result = await takeBaseline(verifyDeps, ir, g, signal);
+      const result = await readAgain(signal, () => takeBaseline(verifyDeps, ir, g, signal));
       if (!result.ok) return result;
       i.baselineFinished?.();
       if (!sole || !soleVerify || !book.baseline(soleVerify.id)) return result;
@@ -846,7 +865,7 @@ export class IrRun {
         const wait = handedBackAt === null ? 0 : handedBackAt + settleMs - clock.now();
         if (wait > 0) {
           await pause(clock, wait, signal);
-          const later = await readList(signal, claim);
+          const later = await readListAgain(signal, claim);
           if (!later.ok) return later;
         }
         if (kind === 'cert') {
@@ -940,14 +959,21 @@ export class IrRun {
         baseline: async (g: StepOf<'gate'>, signal: AbortSignal): Promise<ActResult> => {
           const r = await gateBaseline(g, signal);
           if (!i.beforeFiling || !(r.ok || r.code === PORTAL_EXISTING)) return r;
-          const more = await i.beforeFiling(page, enforcer, AbortSignal.any([signal, this.stopAbort.signal]));
-          return more.ok ? r : more;
+          const stop = AbortSignal.any([signal, this.stopAbort.signal]);
+          const more = await readAgain(stop, () => i.beforeFiling!(page, enforcer, stop));
+          if (!more.ok) return more;
+          if (!r.ok && !i.takesBack) return r;
+          if (!r.ok) {
+            elsewhere = false;
+            nothingByHand();
+          }
+          return { ok: true };
         },
       }),
       baselineAfterApproval: !!i.issuedElsewhere,
       baselineDiagnosticFailed: i.baselineDiagnosticFailed,
       ...(lock ? { beforeCommit: async (): Promise<ActResult> => (this.lockAsked ? lock.renew().catch((): ActResult => ({ ok: false, code: ISSUE_LOCK_LOST })) : { ok: false, code: ISSUE_LOCK_LOST }) } : {}),
-      ...(kind === 'cert' && soleVerify && soleGate ? { beforeCommit: () => readList(this.stopAbort.signal) } : {}),
+      ...(kind === 'cert' && soleVerify && soleGate ? { beforeCommit: () => readListAgain(this.stopAbort.signal) } : {}),
       wmaxMs: (x) => wmaxMs(analysis, x, 30_000),
       commitWindowMs: 600_000,
       gate: {
@@ -980,6 +1006,7 @@ export class IrRun {
       verifyStep: async (v, o) => {
         const j = await judgeVerify(verifyDeps, v, {
           ...o,
+          ...(v === soleVerify ? own : {}),
           covers,
           ...(kind === 'invoice' ? {} : { signal: this.stopAbort.signal, ...byInput() }),
           onPass: (p) => i.journal('verify.pass', { stepId: v.id, ...p }),
@@ -995,6 +1022,7 @@ export class IrRun {
       ...(kind === 'invoice' ? {} : { pdfStop: this.stopAbort.signal }),
       verifyBook: book,
       journal: (type, payload) => {
+        if (type === 'signflow.done_seen' && typeof payload?.approvalNo === 'string') shownNo = portalApprovalNo(payload.approvalNo);
         if (type !== 'run.started') i.journal(type, payload);
       },
       onEffect: (effect, at) => {
@@ -1173,10 +1201,11 @@ export class IrRun {
     if (this.closeAs === 'stopped' && (code === 'gate.denied' || code === 'run.aborted')) code = 'gate.stopped';
     else if (this.stopRequested && code === 'run.aborted') code = 'run.stopped';
     if (halted && status !== 'success' && status !== 'completed_with_issues' && status !== 'in_doubt') {
-      code = halted;
-      status = halted === 'portal.maintenance' ? 'failed' : halted.startsWith('portal.') && halted !== 'portal.blocked' ? 'handoff' : 'failed';
+      const stopped = this.stopRequested && halted === 'portal.maintenance';
+      code = stopped ? 'run.stopped' : halted;
+      status = stopped ? 'stopped' : halted === 'portal.maintenance' ? 'failed' : halted.startsWith('portal.') && halted !== 'portal.blocked' ? 'handoff' : 'failed';
     }
-    const until = halted === 'portal.maintenance' ? this.enforcer?.maintenanceUntil : null;
+    const until = code === 'portal.maintenance' ? this.enforcer?.maintenanceUntil : null;
     if (this.denied && (status === 'handoff' || status === 'completed_with_issues') && (!code || code === 'run.state_stop')) code = this.denied.code;
     if (status === 'completed_with_issues' && this.mail === false && !code) code = 'mail.not_confirmed';
     const stoppedAt = status === 'success' ? undefined : stoppedAtOf(ir, out.at);

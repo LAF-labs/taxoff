@@ -5,11 +5,11 @@ import {
   AMOUNT_MAX, AmendRepo, BankRepo, bizNoKind, CardRepo, CounterpartyRepo, docFileLabel, DocumentRepo, isValidBizNo, normalizePayerName, normalizePayTerms, portalApprovalNo, ProfileRepo, ReceiptRepo, ValidationError,
   type Alloc, type AllocMethod, type BankTxn, type ColumnCipher, type Db, type FileCipher, type PayTerms, type Profile, type Receivable, type ReceivableEvent, type TxnInput, type SaleAdjust,
 } from '@sax/db';
-import { amendStates, type RunHistoryAmend } from '../amend-state.ts';
+import { amendChain, amendLinks, amendStates, withLinks, type RunHistoryAmend } from '../amend-state.ts';
 import { SOURCE_NEEDS_USER, SourceError, type SourceProgress, type SourceRow, type TxnSource } from './source.ts';
 import { analyzeCashFlow, cashFlowMonths, classifyTxns, coveredThrough, HUMAN_CATEGORIES, isOwnerAccount, isPayout, isReturned, lastDay, onInvoices, paidPairs, rangesCover, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfCardTxn, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
 import { coveredTo, partnerStep, syncPlan, syncDue, SYNC_KINDS, type SyncRecord } from './hometax-sync.ts';
-import { analyzeReport, periodEnd, REPORT_WINDOWS, reportLines, reportMonthOk, vatDue, type Line, type ReportLineRow, type ReportInput, type ReportPurchase, type VatRegime, type ReportResult, type ReportSales, type ReportWindow, type VatDue } from './report.ts';
+import { analyzeReport, periodEnd, REPORT_WINDOWS, reportLines, reportMonthOk, vatDue, type LeftOut, type ReportLineRow, type ReportInput, type ReportPurchase, type VatRegime, type ReportResult, type ReportSales, type ReportWindow, type VatDue } from './report.ts';
 import { addDays, FEE_TOLERANCE, nearReceipt, otherPayer, runMatch, type Arrival, type Candidate, type SplitSuggestion, type MatchCounterparty, type MatchReceivable, type MatchTxn, type Side } from './match.ts';
 
 export class BankError extends Error {
@@ -126,7 +126,6 @@ export interface ReceivableView {
   cpName: string | null;
   cpBizNo: string | null;
   item: string | null;
-  approvalTail: string | null;
   writtenOn: string;
   total: number;
   tax: number | null;
@@ -200,6 +199,8 @@ export interface BankSummary {
   hasAccounts: boolean;
   /** 자동으로 받는 계좌를 사장님이 다시 연결해야 받을 수 있으면 그 까닭(SOURCE_NEEDS_USER 코드) */
   linkBlocked: string | null;
+  /** 거래내역이 STALE_DAYS보다 오래 끊긴 계좌와 마지막으로 받은 날 */
+  staleAccounts: Array<{ id: string; bank: string; last4: string; until: string }>;
   /** 마지막으로 홈택스 자료를 받은 시각(성공한 회차). 받은 적이 없으면 null */
   hometaxAt: string | null;
   /** 통장으로 못 받은 것이 확인된 돈(못 받음, 일부 받음). 통장 기록 전이라 모르는 건(unknown)은 unconfirmed에 따로 센다 */
@@ -210,10 +211,8 @@ export interface BankSummary {
   overdueCount: number;
   overdueTotal: number;
   overdueIds: string[];
-  oldestOverdue: { cpName: string | null; writtenOn: string; daysOver: number } | null;
   reviewCount: number;
   reviewIds: string[];
-  autoCount: number;
   payable: PayableSummary;
 }
 
@@ -258,7 +257,7 @@ export const BANK_BUSY_RETRY_MS = 10 * 60_000;
 export const RUN_SOURCE_AUTO_GAP_MS = 20 * 60 * 60_000;
 
 /** 자료를 바꾸지 않는 명령. 나머지는 끝나면 변경 알림을 낸다 */
-const READ_ONLY = new Set(['bank.revealAccount', 'bank.revealCpAccount']);
+const READ_ONLY = new Set(['bank.revealAccount']);
 
 /** 최신화 한 번의 진행(계좌마다 하나). 값(계좌번호·거래)은 담지 않는다 */
 export interface RefreshJob {
@@ -457,7 +456,7 @@ export class BankService {
       case 'db.query.bank.report':
         return this.report(this.profile(p.profileId), p.month, p.months, p.rolling === true);
       case 'db.query.bank.invoices':
-        return this.monthInvoices(this.profile(p.profileId), p.kind, p.month);
+        return this.periodInvoices(this.profile(p.profileId), p.kind, p.month, p.months, p.ofPartner === true);
       case 'db.query.bank.lastSales':
         return this.lastSales(this.profile(p.profileId));
       case 'db.query.bank.partnerSales':
@@ -487,8 +486,6 @@ export class BankService {
       case 'bank.addAccount':
         if (!this.consentOf(this.profile(p.profileId))) return fail('consent_required');
         return this.repo.addAccount({ profileId: this.profile(p.profileId), bank: p.bank, number: p.number, alias: p.alias, usage: p.usage }, this.at());
-      case 'bank.updateAccount':
-        return this.repo.updateAccount(this.ownAccount(p), { alias: p.alias, usage: p.usage, bank: p.bank });
       case 'bank.deleteAccount':
         return this.repo.deleteAccount(this.ownAccount(p));
       case 'bank.setLink':
@@ -529,8 +526,6 @@ export class BankService {
         return this.addCpAccount(p);
       case 'bank.deleteCpAccount':
         return { deleted: this.repo.deleteCpAccount(this.str(p.id, 'not_found')) };
-      case 'bank.revealCpAccount':
-        return { number: this.repo.revealCpAccount(this.str(p.id, 'not_found')) };
       case 'bank.addAlias':
         return this.addAlias(p);
       case 'bank.deleteAlias':
@@ -882,24 +877,33 @@ export class BankService {
 
   /**
    * 홈택스 목록의 매출 수정분(음수) 가운데 장부에 제 줄로 두지 않을 줄의 승인번호. 이미 제 줄로 들어가 있으면 지운다.
-   * 앱에서 낸 수정세금계산서는 당초분 줄을 이미 줄였으니(syncLedger), 같은 거래처, 작성일자, 금액의 목록 줄을 그 수만큼 뺀다. 남는 줄(앱 밖에서 낸 수정분)만 제 줄로 들어간다.
+   * 앱에서 낸 수정세금계산서는 당초분 줄을 이미 줄였으니(syncLedger) 승인번호로 뺀다. 승인번호를 모르는 것(잘못 적음의 취소 장 등)은 같은 거래처, 작성일자, 금액이고 다른 당초분의 것이 아닌 목록 줄을 그 수만큼 뺀다. 남는 줄(앱 밖에서 낸 수정분)만 제 줄로 들어간다.
    */
   private creditsOnOriginal(pid: string, rows: ReadonlyArray<Record<string, unknown>>): Set<string> {
     const digits = (x: unknown) => (typeof x === 'string' ? x.replace(/\D/g, '') : '');
-    const applied = new Map<string, number>();
-    for (const a of this.repo.saleAdjusts(pid)) applied.set(`${a.cpBizNo}|${a.day}|${a.total}`, (applied.get(`${a.cpBizNo}|${a.day}|${a.total}`) ?? 0) + 1);
-    const listed = new Map<string, string[]>();
-    for (const raw of rows) {
-      if (!Number.isSafeInteger(raw.total) || (raw.total as number) >= 0) continue;
-      const key = `${digits(raw.buyerBizNo)}|${String(raw.writtenOn)}|${raw.total as number}`;
-      if (applied.has(key)) listed.set(key, [...(listed.get(key) ?? []), approvalKey(String(raw.approvalNo))]);
-    }
+    const originalOf = new Map(new AmendRepo(this.db).all().map((a) => [a.runId, approvalKey(a.originalApprovalNo)]));
+    const links = withLinks(amendLinks(this.db), rows.map((r) => ({ approvalNo: String(r.approvalNo), amendOf: r.amendOf as string | null | undefined, total: r.total as number })));
     const out = new Set<string>();
-    for (const [key, approvals] of listed) {
-      const own = approvals.filter((a) => this.repo.byApproval(pid, a)).sort();
-      const rest = approvals.filter((a) => !own.includes(a)).sort();
-      const ownLines = Math.max(0, approvals.length - applied.get(key)!);
-      for (const a of [...own.slice(ownLines), ...rest.slice(Math.max(0, ownLines - own.length))]) out.add(a);
+    const applied = new Map<string, string[]>();
+    for (const a of this.repo.saleAdjusts(pid)) {
+      const key = `${a.cpBizNo}|${a.day}|${a.total}`;
+      if (a.approvalNo) out.add(approvalKey(a.approvalNo));
+      else applied.set(key, [...(applied.get(key) ?? []), originalOf.get(a.runId) ?? '']);
+    }
+    const listed = new Map<string, Array<{ no: string; sure: boolean }>>();
+    for (const raw of rows) {
+      const no = approvalKey(String(raw.approvalNo));
+      const key = `${digits(raw.buyerBizNo)}|${String(raw.writtenOn)}|${raw.total as number}`;
+      const originals = applied.get(key);
+      if (!originals || out.has(no) || !Number.isSafeInteger(raw.total) || (raw.total as number) >= 0) continue;
+      const { up, whole } = amendChain(no, links);
+      const sure = originals.some((o) => up.includes(o));
+      if (sure || !whole) listed.set(key, [...(listed.get(key) ?? []), { no, sure }]);
+    }
+    for (const [key, sheets] of listed) {
+      const rank = (s: { no: string; sure: boolean }) => (s.sure ? 2 : 0) + (this.repo.byApproval(pid, s.no) ? 0 : 1);
+      sheets.sort((a, b) => rank(b) - rank(a) || (a.no < b.no ? 1 : -1));
+      for (const s of sheets.slice(0, applied.get(key)!.length)) out.add(s.no);
     }
     for (const a of out) this.db.prepare('DELETE FROM receivables WHERE profile_id = ? AND approval_no = ? AND total < 0').run(pid, a);
     return out;
@@ -1159,11 +1163,13 @@ export class BankService {
     const out = new Map<string, number>();
     if (![...over.values()].some((x) => x > 0)) return out;
     const originalOf = new Map(new AmendRepo(this.db).all().flatMap((a) => (a.state === 'committed' ? [[a.runId, approvalKey(a.originalApprovalNo)] as const] : [])));
+    const links = amendLinks(this.db);
     for (const orig of rows) {
       let left = over.get(orig.id) ?? 0;
       if (left <= 0 || !orig.approvalNo) continue;
+      const no = approvalKey(orig.approvalNo);
       for (const r of rows) {
-        if (!r.runId || r.excludedAt || originalOf.get(r.runId) !== approvalKey(orig.approvalNo)) continue;
+        if (r.excludedAt || !(r.runId ? originalOf.get(r.runId) === no : r.approvalNo && amendChain(r.approvalNo, links).up.slice(1).includes(no))) continue;
         const x = Math.min(left, Math.max(0, r.total - (paid.get(r.id) ?? 0)));
         left -= x;
         if (x) out.set(r.id, x);
@@ -1488,7 +1494,7 @@ export class BankService {
       const off = as.find((a) => a.txnId === null && a.method !== 'fee');
       return {
         id: r.id, counterpartyId: r.counterpartyId, cpName, cpBizNo: r.cpBizNo, item: r.item,
-        approvalTail: r.approvalNo ? r.approvalNo.slice(-8) : null, writtenOn: r.writtenOn, total: r.total, tax: r.tax, received, credited, remaining, lastReceivedOn: lastIn.get(r.id) ?? null, dueOn: due, promisedOn: r.promisedOn, dueIn,
+        writtenOn: r.writtenOn, total: r.total, tax: r.tax, received, credited, remaining, lastReceivedOn: lastIn.get(r.id) ?? null, dueOn: due, promisedOn: r.promisedOn, dueIn,
         // 영수/청구를 아직 모르는 줄(앱 발급 뒤 홈택스 목록 전, 옛 줄)은 기한 지남으로 치지 않는다
         overdue: (status === 'unpaid' || status === 'partial') && r.receipt === '청구' && dueIn !== null && dueIn < 0,
         status, arrival, via: status === 'received' && !paidOutside ? (as.every((a) => a.decidedBy === 'auto' || a.method === 'fee') ? 'auto' : 'manual') : status === 'received' && byCard.has(r.id) ? 'card' : null,
@@ -1575,24 +1581,31 @@ export class BankService {
     const latestDay = this.repo.coverage(pid, 'in').to;
     const stale = !latestDay || latestDay < addDays(today, -STALE_DAYS);
     const accounts = this.repo.accounts(pid);
+    const blocked = accounts.filter((a) => a.linkState === 'auto_error' && a.linkError !== null && SOURCE_NEEDS_USER.has(a.linkError));
     // 통장 기록 전이라 입금을 볼 수 없던 건(unknown)은 못 받은 돈에 넣지 않는다(데이터 검증 F16)
     const open = list.filter((v) => OWED.has(v.status));
     const unsure = list.filter((v) => v.status === 'unknown');
     const over = open.filter((v) => v.overdue).sort((a, b) => (a.dueIn ?? 0) - (b.dueIn ?? 0));
     const arrivedIds = [...new Set(list.flatMap((v) => (v.status === 'arrived' && v.arrival ? [v.arrival.txnId] : [])))];
     const waitingIds = review.filter((t) => !t.ignoredReason).map((t) => t.id);
-    const autoCount = this.db.prepare(`SELECT count(*) FROM receivable_allocs a JOIN receivables r ON r.id = a.receivable_id WHERE a.profile_id = ? AND r.kind = 'sale' AND a.removed_at IS NULL AND a.decided_by = 'auto'`).pluck().get(pid) as number;
     return {
-      today, latestDay, stale, hasAccounts: accounts.length > 0, linkBlocked: accounts.find((a) => a.linkState === 'auto_error' && a.linkError !== null && SOURCE_NEEDS_USER.has(a.linkError))?.linkError ?? null, hometaxAt: this.hometaxLastAt(pid),
+      today, latestDay, stale, hasAccounts: accounts.length > 0, linkBlocked: blocked[0]?.linkError ?? null, staleAccounts: this.staleAccounts(pid, accounts.filter((a) => !blocked.includes(a)), today), hometaxAt: this.hometaxLastAt(pid),
       unpaidCount: open.length, unpaidTotal: open.reduce((s, v) => s + v.remaining, 0),
       unconfirmedCount: unsure.length, unconfirmedTotal: unsure.reduce((s, v) => s + v.remaining, 0),
       overdueCount: over.length, overdueTotal: over.reduce((s, v) => s + v.remaining, 0), overdueIds: over.map((v) => v.id),
-      oldestOverdue: over[0] ? { cpName: over[0].cpName, writtenOn: over[0].writtenOn, daysOver: -(over[0].dueIn ?? 0) } : null,
       reviewCount: arrivedIds.length + waitingIds.length - splits.reduce((n, x) => n + x.txnIds.length - 1, 0),
       reviewIds: [...arrivedIds, ...waitingIds],
-      autoCount,
       payable: this.payableOf(payList, payReview),
     };
+  }
+
+  private staleAccounts(pid: string, accounts: ReadonlyArray<{ id: string; bank: string; last4: string }>, today: string): BankSummary['staleAccounts'] {
+    const ranges = this.importRanges(pid);
+    const oldest = addDays(today, -STALE_DAYS);
+    return accounts.flatMap(({ id, bank, last4 }) => {
+      const until = coverToOf(ranges.get(id) ?? []);
+      return until && until < oldest ? [{ id, bank, last4, until }] : [];
+    });
   }
 
   summary(pid: string): BankSummary {
@@ -1639,6 +1652,13 @@ export class BankService {
 
   private recvFree(pid: string, r: Receivable): number {
     return r.total - this.repo.liveAllocs(pid, { receivableId: r.id }).reduce((s, a) => s + a.amount, 0);
+  }
+
+  private owed(pid: string, r: Receivable): number {
+    const paid = new Map<string, number>();
+    for (const a of this.repo.liveAllocs(pid)) paid.set(a.receivableId, (paid.get(a.receivableId) ?? 0) + a.amount);
+    const credited = r.total > 0 ? (this.creditsOf(pid, this.repo.receivables(pid, r.kind), paid).get(r.id) ?? 0) : 0;
+    return r.total - (paid.get(r.id) ?? 0) - credited;
   }
 
   private allocate(pid: string, txn: BankTxn, recvs: Receivable[], amounts: number[] | null, decidedBy: 'candidate' | 'manual', reason: string | null): number[] {
@@ -1688,7 +1708,7 @@ export class BankService {
     const recvs = p.receivableIds.map((id) => this.ownReceivable(pid, id));
     const seqs = this.allocate(pid, txn, recvs, null, 'candidate', 'confirmed');
     if (p.closeFee === true && recvs.length === 1) {
-      const gap = this.recvFree(pid, recvs[0]!);
+      const gap = this.owed(pid, recvs[0]!);
       if (gap > 0 && gap <= FEE_TOLERANCE) seqs.push(...this.closeFeeNow(pid, recvs[0]!, gap));
     }
     const cpId = this.ensureCounterparty(recvs[0]!);
@@ -1707,7 +1727,7 @@ export class BankService {
       for (const it of items) {
         seqs.push(...this.allocate(pid, it.txn, it.recvs, null, 'candidate', 'confirmed'));
         if (!it.closeFee || it.recvs.length !== 1) continue;
-        const gap = this.recvFree(pid, it.recvs[0]!);
+        const gap = this.owed(pid, it.recvs[0]!);
         if (gap > 0 && gap <= FEE_TOLERANCE) seqs.push(...this.closeFeeNow(pid, it.recvs[0]!, gap));
       }
     })();
@@ -1749,7 +1769,7 @@ export class BankService {
     const pid = this.profile(p.profileId);
     const r = this.ownReceivable(pid, p.receivableId);
     const method = METHODS.includes(p.method as AllocMethod) ? (p.method as AllocMethod) : fail('bad_method');
-    const free = this.recvFree(pid, r);
+    const free = this.owed(pid, r);
     if (free <= 0) return fail('already_received');
     const amount = p.amount === undefined || p.amount === null ? free : Number.isSafeInteger(p.amount) && (p.amount as number) > 0 && (p.amount as number) <= free ? (p.amount as number) : fail('bad_amount');
     const on = p.on === undefined || p.on === null ? this.today() : typeof p.on === 'string' && ISO.test(p.on) ? p.on : fail('bad_date');
@@ -1769,7 +1789,7 @@ export class BankService {
   private closeFee(p: Params) {
     const pid = this.profile(p.profileId);
     const r = this.ownReceivable(pid, p.receivableId);
-    const gap = this.recvFree(pid, r);
+    const gap = this.owed(pid, r);
     if (gap <= 0 || gap > FEE_TOLERANCE) return fail('gap_out_of_range');
     return { seqs: this.closeFeeNow(pid, r, gap) };
   }
@@ -1845,8 +1865,9 @@ export class BankService {
           if (!a || !a.removedAt) return fail('cannot_undo');
           if (a.txnId && this.txnFree(pid, a.txnId) < a.amount) return fail('txn_used_elsewhere');
           const r = this.repo.receivable(a.receivableId)!;
-          if (this.recvFree(pid, r) < a.amount) return fail('receivable_settled');
-          this.repo.restoreAlloc(a.id);
+          const taken = [a, ...this.repo.feesRemovedWith(a)];
+          if (this.recvFree(pid, r) < taken.reduce((n, x) => n + x.amount, 0)) return fail('receivable_settled');
+          for (const x of taken) this.repo.restoreAlloc(x.id);
           if (a.txnId) this.repo.removeReject(a.receivableId, a.txnId);
           break;
         }
@@ -1949,6 +1970,12 @@ export class BankService {
     return ranges;
   }
 
+  private balanceHeldTo(accountId: string, day: string, ranges: ReadonlyArray<{ from: string; to: string }>, coverTo: string | null, today: string): string {
+    const through = coverTo && coverTo < today ? coverTo : today;
+    const moved = this.db.prepare('SELECT 1 FROM bank_txns WHERE account_id = ? AND balance IS NULL AND day >= ? LIMIT 1').get(accountId, day);
+    return coverTo && through > day && !moved && rangesCover(ranges, day, through) ? through : day;
+  }
+
   private ledgerInputRun(pid: string): ReportInput {
     const m = this.rematch(pid);
     this.backfillLedgerItems(pid);
@@ -1961,7 +1988,8 @@ export class BankService {
     const accounts: CfAccount[] = accts.map((a) => {
       const rs = ranges.get(a.id) ?? [];
       const bal = this.db.prepare('SELECT balance, day FROM bank_txns WHERE account_id = ? AND balance IS NOT NULL ORDER BY day DESC, occurred_at DESC, rowid DESC LIMIT 1').get(a.id) as { balance: number; day: string } | undefined;
-      return { id: a.id, last4: a.last4, bank: a.bank, ranges: rs, coverTo: coverToOf(rs), balance: bal?.balance ?? null, balanceDay: bal?.day ?? null };
+      const coverTo = coverToOf(rs);
+      return { id: a.id, last4: a.last4, bank: a.bank, ranges: rs, coverTo, balance: bal?.balance ?? null, balanceDay: bal ? this.balanceHeldTo(a.id, bal.day, rs, coverTo, today) : null };
     });
     const cash = this.cashTxns(pid);
     const arrivedTxns = new Set([...m.arrived.values(), ...m.out.arrived.values()].map((x) => x.txnId));
@@ -2089,18 +2117,21 @@ export class BankService {
   }
 
   /**
-   * 그달 세금계산서 칸(ADR-072 결정 1). 숫자는 리포트(analyzeReport)의 그 칸이고, 줄은 그 칸을 이루는 장부 줄(앱 발급과 홈택스 목록, 지운 것 빼고)이다.
-   * 칸이 null이면 그달 홈택스 목록을 아직 못 받았다. 대화의 매출, 매입이 읽는다.
+   * 그 기간의 매출이나 매입(ADR-072 결정 1). 숫자는 리포트(analyzeReport)의 그 칸이고, 줄은 세금계산서 칸을 이루는 장부 줄(앱 발급과 홈택스 목록, 지운 것 빼고)이다.
+   * 칸이 null이면 그 기간 홈택스 목록을 아직 못 받았다. 대화의 매출, 매입이 읽는다. 거래처 하나(ofPartner)를 물으면 세금계산서를 못 받은 달만 뺀다.
    */
-  private monthInvoices(pid: string, kind: unknown, month: unknown): { line: Line; side: ReportSales | ReportPurchase; lastAt: string | null; rows: Array<{ counterpartyId: string | null; counterparty: string | null; writtenOn: string; total: number; tax: number | null; item: string | null }> } {
+  private periodInvoices(pid: string, kind: unknown, month: unknown, months: unknown, ofPartner: boolean): { side: ReportSales | ReportPurchase; byMonth: Array<ReportSales | ReportPurchase>; without: LeftOut | null; lastAt: string | null; rows: Array<{ counterpartyId: string | null; counterparty: string | null; writtenOn: string; total: number; tax: number | null; item: string | null }> } {
     const k = kind === 'sale' || kind === 'purchase' ? kind : fail('bad_kind');
-    const { m } = this.reportWindow(month, 1);
-    const input = this.ledgerInput(pid);
-    const r = analyzeReport(input, m, 1);
+    const { m, n } = this.reportWindow(month, months);
+    const ledger = this.ledgerInput(pid);
+    const input = ofPartner ? { ...ledger, hometax: ledger.hometax?.filter((h) => h.kind === 'sale_invoice' || h.kind === 'purchase_invoice'), cardRanges: [] } : ledger;
+    const r = analyzeReport(input, m, n);
+    const without = k === 'sale' ? r.without.sales : r.without.purchase;
     const rows = input.invoices
-      .filter((v) => v.kind === k && v.writtenOn.startsWith(`${m}-`))
+      .filter((v) => v.kind === k && v.writtenOn >= r.from && v.writtenOn <= r.to && !without?.months.includes(v.writtenOn.slice(0, 7)))
       .map((v) => ({ counterpartyId: v.counterpartyKey.includes(':') ? null : v.counterpartyKey, counterparty: v.cpName, writtenOn: v.writtenOn, total: v.total, tax: v.tax ?? null, item: v.item ?? null }));
-    return { ...(k === 'sale' ? { line: r.sales.invoices, side: r.sales } : { line: r.purchase.invoices, side: r.purchase }), lastAt: input.hometaxLastAt, rows };
+    const byMonth = r.series.filter((x) => x.inWindow && x.month <= input.today.slice(0, 7) && !without?.months.includes(x.month)).map((x) => (k === 'sale' ? x.sales : x.purchase));
+    return { side: k === 'sale' ? r.sales : r.purchase, byMonth, without, lastAt: input.hometaxLastAt, rows };
   }
 
   /** 다음에 낼 부가세 신고의 기한과 세금계산서 세액(대화 vat_summary). 법인이면 석 달마다다 */

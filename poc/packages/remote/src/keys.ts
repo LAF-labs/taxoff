@@ -1,6 +1,6 @@
 
 import { wipe } from './bytes.ts';
-import type { AikPurpose, NoiseCtx, VdPurpose, VmPurpose } from './contexts.ts';
+import type { AikPurpose, NoiseCtx, VdPurpose } from './contexts.ts';
 import { ed25519Public, ed25519SignRaw, signInput, x25519Dh, x25519Public } from './crypto.ts';
 
 /** Noise 정적키. 데스크톱은 VaultCrypto.noiseStatic()/noiseDH()에 연결한다. */
@@ -17,7 +17,6 @@ export interface Signer<P extends string> {
 
 export type AikSigner = Signer<AikPurpose>;
 export type VdSigner = Signer<VdPurpose>;
-export type VmSigner = Signer<VmPurpose>;
 
 /** 데스크톱 쪽 금고 연산 묶음(D05 §5.1의 부분집합). */
 export interface DesktopKeys {

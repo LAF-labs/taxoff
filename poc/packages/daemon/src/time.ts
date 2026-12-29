@@ -38,14 +38,6 @@ export function dayOf(month: string, day: number): string {
 /** 그 달 말일 */
 export const lastDayOf = (month: string): string => dayOf(month, 31);
 
-/** 날짜에 n달을 더한다(말일 넘침은 그 달 말일). "말일 + 3개월" 계산용 */
-export function addMonthsToDay(iso: string, n: number): string {
-  const d = Number(iso.slice(8, 10));
-  const m = addMonths(iso.slice(0, 7), n);
-  const wasLast = iso === lastDayOf(iso.slice(0, 7));
-  return wasLast ? lastDayOf(m) : dayOf(m, d);
-}
-
 /** FNV-1a 32비트. 지터를 키·날짜마다 결정적으로 고르는 데만 쓴다(보안 용도 아님) */
 export function fnv1a(s: string): number {
   let h = 0x811c9dc5;

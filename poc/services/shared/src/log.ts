@@ -12,16 +12,6 @@ export interface AccessLogEntry {
   aid?: string;
 }
 
-/** 운영 이벤트(보안 이벤트 카운트 등). 이름과 정수 값만. */
-export interface EventLogEntry {
-  t: string;
-  svc: string;
-  event: string;
-  count: number;
-}
-
-export type LogEntry = AccessLogEntry | EventLogEntry;
-
 const ACCESS_KEYS = new Set(['t', 'svc', 'm', 'route', 'status', 'code', 'bytesIn', 'bytesOut', 'ms', 'aid']);
 const EVENT_KEYS = new Set(['t', 'svc', 'event', 'count']);
 const SAFE_TOKEN = /^[A-Za-z0-9_.:/\-*]{0,96}$/;

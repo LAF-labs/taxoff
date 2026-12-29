@@ -270,11 +270,11 @@ export class ApprovalBar extends EventEmitter {
     const action = bad ? ACTION_TEXT : actionText(req);
     const [w, h] = this.win.getContentSize() as [number, number];
     const fits = (n: number) => this.place(w, h, false, cardHeight(CARD_ROWS['H-01'] + n - 1)).y >= 0;
-    const many = !!batch && batch.count > 1 && batch.lines.length === batch.count - 1 && !!f && batchAllowed(req) && fits(batch.count);
+    const many = !!batch && batch.count > 1 && batch.lines.length === batch.count - 1 && !!f && batchAllowed(req, batch.lines) && fits(batch.count);
     this.batchShown = many ? batch.count : 0;
     if (many) this.lines = batchSummary(this.lines, req, batch.lines);
     const amend = amendOf(req);
-    this.text = amend && f ? { ...gateText(action, undefined, !!f.get('counterpartEmail'), auth), icon: AMEND_FULL_CANCEL.has(amend.what) ? 'cancel' : 'amend', title: amendTitle(f.get('counterpartName') ?? '', amend.what).trim() } : gateText(many ? batchActionText(batch.count) : action, many ? `${f.get('counterpartName') ?? ''} 외 ${batch.count - 1}건` : f?.get('counterpartName'), !!f?.get('counterpartEmail'), auth);
+    this.text = amend && f ? { ...gateText(many ? batchActionText(batch.count, true) : action, undefined, !!f.get('counterpartEmail'), auth), icon: AMEND_FULL_CANCEL.has(amend.what) ? 'cancel' : 'amend', title: amendTitle(f.get('counterpartName') ?? '', amend.what).trim() + (many ? ` ${batch.count}건` : '') } : gateText(many ? batchActionText(batch.count) : action, many ? `${f.get('counterpartName') ?? ''} 외 ${batch.count - 1}건` : f?.get('counterpartName'), !!f?.get('counterpartEmail'), auth);
     this.height = cardHeight(CARD_ROWS['H-01'] + (many ? batch.count - 1 : 0), !this.text.noAmount);
     this.baseRefusal = bad ? (bad === 'duplicate' ? REFUSAL_TEXT.duplicate() : REFUSAL_TEXT.hash()) : Array.isArray(summary) ? null : refusalText(summary!);
     return new Promise<BarOutcome>((done) => {
@@ -387,11 +387,7 @@ export class ApprovalBar extends EventEmitter {
     return this.req && overflowLine(this.lines ?? [], b.width, this.text) ? this.place(w, h, true, this.height) : b;
   }
 
-  layoutChanged(): void {
-    this.relayout();
-  }
-
-  private relayout(reset = true): void {
+  relayout(reset = true): void {
     if (this.win.isDestroyed()) return;
     const [w, h] = this.win.getContentSize() as [number, number];
     const b = this.decide(w, h);

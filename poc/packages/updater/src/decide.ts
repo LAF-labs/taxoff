@@ -99,11 +99,3 @@ export function installGate(ctx: InstallContext): { install: true } | { install:
   if (ctx.daemonRunning) return { install: false, reason: 'daemon_running' };
   return { install: true };
 }
-
-/** 검증된 매니페스트에서 electron-updater용 latest.yml을 만든다(값은 manifest 정규식으로 제한돼 YAML 주입이 없다, API.md와 같은 모양) */
-export function renderLatestYml(m: ReleaseManifest): string {
-  const lines = [`version: ${m.version}`, 'files:'];
-  for (const f of m.files) lines.push(`  - url: ${f.url}`, `    sha512: ${f.sha512}`, `    size: ${f.size}`);
-  lines.push(`path: ${m.files[0]!.url}`, `sha512: ${m.files[0]!.sha512}`, `releaseDate: '${new Date(Date.parse(m.releaseDate)).toISOString()}'`);
-  return lines.join('\n') + '\n';
-}

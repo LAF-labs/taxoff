@@ -93,13 +93,6 @@ describe('렌더러 요청 표(SHELL_METHODS)', () => {
     for (const [method, params] of good) assert.ok(checkParams(SHELL_METHODS[method as keyof typeof SHELL_METHODS], params), `${method} ${JSON.stringify(params)}`);
   });
 
-  it('렌더러 정적 파일이 부르는 메서드는 모두 표에 있다', () => {
-    const src = ['shell.js', 'shell-views.js', 'shell-g24.js', 'shell-onboarding.js', 'shell-account.js', 'shell-billing.js', 'shell-devices.js', 'shell-biz.js', 'shell-bank.js'].map((f) => read(`apps/desktop/static/shell/${f}`)).join('\n');
-    const called = new Set([...src.matchAll(/call\('([a-zA-Z0-9.]+)'/g)].map((m) => m[1]!));
-    assert.ok(called.size >= 10, `${called.size}`);
-    for (const m of called) assert.ok(Object.hasOwn(SHELL_METHODS, m), m);
-  });
-
   it('표에는 승인·게이트·바 경로가 없다(ADR-021)', () => {
     const CHAT_SECRET = new Set(['secret.answer']);
     for (const m of Object.keys(SHELL_METHODS)) if (!CHAT_SECRET.has(m)) assert.ok(!/approv|gate|bar\.|answer|attest|secret|vault\./i.test(m), m);

@@ -3,11 +3,11 @@ import { buildAccount } from '@sax/svc-account';
 import { buildGateway } from '@sax/svc-gateway';
 import { buildPush } from '@sax/svc-push';
 import { buildRelay } from '@sax/svc-relay';
-import { cronEntry, functionEntry, requestListener, serviceEnv, type DeviceDirectory, type Router } from '@sax/svc-shared';
+import { cronEntry, functionEntry, requestListener, requestUrl, serviceEnv, type DeviceDirectory, type Router } from '@sax/svc-shared';
 
 type Listener = (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void>;
 
-/** 네 서비스 조립. 정지 알림은 같은 배포 안이면 함수 호출(푸시 토큰 삭제), 룸 호스트는 계정의 STOP_HOOK_URLS(서명 HTTP) */
+/** 네 서비스 조립. 환불 금액을 정할 때 계정 서비스가 게이트웨이에 대화한 날 수를 함수로 묻는다. 정지 알림은 같은 배포 안이면 함수 호출(푸시 토큰 삭제), 룸 호스트는 계정의 STOP_HOOK_URLS(서명 HTTP) */
 export async function buildCloud(env: NodeJS.ProcessEnv = process.env) {
   let push: Awaited<ReturnType<typeof buildPush>> | null = null;
   let relayRef: Awaited<ReturnType<typeof buildRelay>> | null = null;
@@ -15,9 +15,9 @@ export async function buildCloud(env: NodeJS.ProcessEnv = process.env) {
     await push?.svc.remove(id);
     await relayRef?.svc.freePeer(id);
   };
-  const account = await buildAccount(serviceEnv('ACCOUNT', env), { stopHooks: [{ stopped }] }, { migrate: false });
+  const account = await buildAccount(serviceEnv('ACCOUNT', env), { stopHooks: [{ stopped }], usedDays: (accountId, since) => gateway.svc.chatDays(accountId, since) }, { migrate: false });
   const directory: DeviceDirectory = { get: (id) => account.svc.deviceRecord(id) };
-  const gateway = await buildGateway(serviceEnv('GATEWAY', env), { directory }, { migrate: false });
+  const gateway: Awaited<ReturnType<typeof buildGateway>> = await buildGateway(serviceEnv('GATEWAY', env), { directory }, { migrate: false });
   const relay = await buildRelay(serviceEnv('RELAY', env), { migrate: false, stateful: false }, { directory });
   relayRef = relay;
   push = await buildPush(serviceEnv('PUSH', env), { directory }, { migrate: false });
@@ -29,7 +29,7 @@ export async function buildCloud(env: NodeJS.ProcessEnv = process.env) {
     { router: push.router, listener: requestListener(push.router, { logger: push.logger, trustProxy: trust(serviceEnv('PUSH', env)) }) },
   ];
   const listener: Listener = async (req, res) => {
-    const { pathname } = new URL(req.url ?? '/', 'http://fn.invalid');
+    const { pathname } = requestUrl(req.url);
     const s = services.find((x) => x.router.match(req.method ?? 'GET', pathname) !== null) ?? services[0]!;
     await s.listener(req, res);
   };
@@ -58,12 +58,29 @@ export function internalFunction(env: NodeJS.ProcessEnv = process.env): Listener
   });
 }
 
+/** 청구 함수(`api/charge-cron.js`): 10분마다 정리와 따로 돈다. 계정 서비스만 조립한다 */
+export function chargeCronFunction(env: NodeJS.ProcessEnv = process.env): Listener {
+  let built: ReturnType<typeof buildAccount> | null = null;
+  return cronEntry({
+    cronSecret: env.CRON_SECRET,
+    run: async () => {
+      const startedAt = Date.now();
+      built ??= buildAccount(serviceEnv('ACCOUNT', env), {}, { migrate: false });
+      const b = await built.catch((e: unknown) => {
+        built = null;
+        throw e;
+      });
+      await b.charge(startedAt);
+    },
+  });
+}
+
 /** 정리 함수(`api/cron.js`): 플랫폼 cron이 `Authorization: Bearer <CRON_SECRET>`으로 부른다 */
 export function cronFunction(env: NodeJS.ProcessEnv = process.env): Listener {
   let built: ReturnType<typeof buildCloud> | null = null;
   return cronEntry({
     cronSecret: env.CRON_SECRET,
-    sweep: async () => {
+    run: async () => {
       built ??= buildCloud(env);
       const b = await built.catch((e: unknown) => {
         built = null;
