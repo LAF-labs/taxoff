@@ -238,6 +238,8 @@ const numberBeside = (user: string, name: string): string[] => {
   return [...user.matchAll(new RegExp(`(?:(\\[BIZNO_\\d+\\])[ (]*)?${n}(?:[ (]*(\\[BIZNO_\\d+\\]))?`, 'g'))].flatMap((m) => [m[1], m[2]].flatMap((x) => x ?? []));
 };
 
+const EXCLUDED_RIGHT_AFTER_NAME = /^(?:은|는|이|가)? ?(?:말고|빼고|아니|대신|됐고)/u;
+
 /** 이 이름과 금액 사이에 다른 말이 없는가. 있으면("A상사 10만원, 새상사 20만원") 장부에 없는 다른 거래처를 부른 말일 수 있다 */
 function soleName(user: string, name: string): boolean {
   const at = user.lastIndexOf(name);
@@ -289,6 +291,7 @@ export function pickCounterparty(red: Redactor, turn: CounterpartyTurn, v: unkno
   }
   const nameToken = /^\[NAME_\d+\]$/.test(t);
   if (turn.drafting && nameToken && !picked && ids(t).length && numberBeside(turn.user, t).some((tok) => !ids(tok).length)) return null;
+  if (turn.drafting && !picked && here.includes(t) && turn.user.split(t).slice(1).every((after) => EXCLUDED_RIGHT_AFTER_NAME.test(after))) return null;
   if (numbers.size === 1) {
     const only = [...numbers][0]!;
     const own = names.filter((tok) => ids(tok).includes(only));
