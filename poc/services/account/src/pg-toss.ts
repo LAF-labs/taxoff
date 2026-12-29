@@ -159,7 +159,7 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};
 
 function continuePageHtml(o: { amountKrw: number; nonce: string }, start: CardStart, data: string): string {
   const won = `${o.amountKrw.toLocaleString('ko-KR')}원`;
-  const first = start.firstChargeAt === null ? null : kstDate(start.firstChargeAt);
+  const first = start.firstChargeAt === null ? null : kstDateLabel(start.firstChargeAt);
   return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>계속 쓰기</title><style nonce="${esc(o.nonce)}">${CONTINUE_CSS}</style></head><body><main>
 <h1>${first ? `${first.slice(6)}부터<br>` : ''}월 ${won}</h1>

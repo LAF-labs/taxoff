@@ -781,12 +781,13 @@ export class AccountService {
       if (s?.status !== sub.status) return 'changed' as const;
       if (await this.chargeOpen(q, sub.account_id)) return 'open' as const;
       const { state, until } = s.status === 'pending' ? await this.entitlement(sub.account_id, q) : { state: 'none', until: null };
-      await q.run("UPDATE subscriptions SET billing_key_sealed = $2, charge_attempts = 0, next_charge_at = NULL, renew_at = CASE WHEN status = 'pending' THEN $3 ELSE renew_at END, bill_day = CASE WHEN status = 'pending' THEN $5 ELSE bill_day END, status = $4 WHERE pg_customer_ref = $1", [
+      await q.run("UPDATE subscriptions SET billing_key_sealed = $2, charge_attempts = 0, next_charge_at = NULL, renew_at = CASE WHEN status = 'pending' THEN $3 ELSE renew_at END, bill_day = CASE WHEN status = 'pending' THEN $5 ELSE bill_day END, card_at = $6, status = $4 WHERE pg_customer_ref = $1", [
         customerKey,
         sealAead(this.d.billingKeySealKey!, bkAad(customerKey), Buffer.from(key.billingKey, 'utf8')),
         until ?? now,
         until === null ? s.status : 'active',
         kstDate(until ?? now),
+        now,
       ]);
       if (until !== null) await q.run('UPDATE accounts SET delete_after = NULL WHERE id = $1 AND delete_after IS NOT NULL', [sub.account_id]);
       return { state, until };
@@ -834,10 +835,20 @@ export class AccountService {
     return out;
   }
 
+  private async dropEarlyCards(): Promise<void> {
+    if (!this.d.askBeforeFreeEnds) return;
+    const n = await this.db.run(
+      "UPDATE subscriptions SET status = 'pending', billing_key_sealed = NULL, renew_at = NULL, bill_day = NULL, card_at = NULL WHERE status = 'active' AND last_paid_at IS NULL AND billing_key_sealed IS NOT NULL AND (card_at IS NULL OR card_at < renew_at - $1) AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.account_id = subscriptions.account_id AND p.status = 'charging')",
+      [BILLING.askBeforeMs],
+    );
+    if (n) this.d.onEvent?.('account.early_card_dropped');
+  }
+
   async chargeDue(until = Infinity): Promise<{ paid: number; declined: number; uncertain: number }> {
     const out = { paid: 0, declined: 0, uncertain: 0 };
     if (!this.d.payments.billing) return out;
     const now = this.now();
+    await this.dropEarlyCards();
     const due = await this.db.all<{ pg_customer_ref: string }>(
       "SELECT pg_customer_ref FROM subscriptions WHERE billing_key_sealed IS NOT NULL AND status IN ('pending', 'active', 'past_due') AND renew_at IS NOT NULL AND renew_at <= $1 AND (next_charge_at IS NULL OR next_charge_at <= $1) ORDER BY COALESCE(next_charge_at, renew_at) LIMIT $2",
       [now, BILLING.chargeBatch],

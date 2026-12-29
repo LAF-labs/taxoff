@@ -46,7 +46,7 @@ const svc = (name: string, from: number, to: number): ExportService => ({ name, 
  * - 2026122200: 계정 019 백오피스(payments·admin_* 표, accounts.promo_until·admin_name, ADR-102). 칸·표 추가만이라 새 코드 배포 전에 넣는다
  * - 2026122300: 게이트웨이 007 회원·날짜별 AI 사용(usage_by_day, 표 추가만이라 새 코드 배포 전에 넣는다)
  * - 2026122301: 계정 020 회원 정보(member_info·member_businesses·payer_archive·left_phones, accounts.trial_until, ADR-108). 칸·표 추가와 이름 옮겨 적기만이라 새 코드 배포 전에 넣는다
- * - 2026122302: 계정 021 무료가 끝난다고 알린 끝 시각(accounts.free_notice_until, 칸 추가만이라 새 코드 배포 전에 넣는다)
+ * - 2026122302: 계정 021 무료가 끝난다고 알린 끝 시각·매월 결제하는 날·카드를 저장한 때(accounts.free_notice_until, subscriptions.bill_day·card_at, 칸 추가만이라 새 코드 배포 전에 넣는다)
  */
 export const SUPABASE_PHASES: readonly ExportPhase[] = [
   { prefix: '2026110600', rolesFile: '20261106000000_sax_roles.sql', limits: true, services: [svc('account', 1, 1), svc('gateway', 1, 1), svc('relay', 1, 1), svc('push', 1, 1)] },
