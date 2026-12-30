@@ -259,8 +259,13 @@ export function createBulk(ctx) {
   }
 
   // 묶음 카드(결정 3)
+  /**
+   * 카드의 건수, 줄, 합계는 발급할 줄만 센다(단추의 "N건 발급하기"와 같은 수). 뺀 줄은 줄로 보이지 않고 끝에 "N건 뺌" 한 줄로 남는다.
+   * 발급을 시작하기 전에는 아직 확인할 줄(꺼져 있고 까닭이 있는 줄)도 함께 보인다. 확인하고 넣을지 뺄지 정할 줄이라서다.
+   */
   function paintCard(b) {
-    const all = b.rows;
+    const all = b.rows.filter((r) => r.on || (!b.started && r.issues.length));
+    const out = b.rows.length - all.length;
     const s = summary(b);
     const withAmt = all.filter((r) => r.supply != null);
     const supply = withAmt.reduce((n, r) => n + r.supply, 0);
@@ -281,11 +286,12 @@ export function createBulk(ctx) {
           ]),
           h('span', { class: 'bk-sep' }),
           h('span', { class: 'bk-k' }, '모두'), h('span', { class: 'bk-n' }, num(supply)), h('span', { class: 'bk-n is-strong' }, num(total)),
+          ...(out ? [h('span', { class: 'bk-k', 'data-bulk-out': String(out) }, `${num(out)}건 뺌`), h('span'), h('span')] : []),
         ),
       );
     } else {
       const row = (k, v, strong) => h('div', { class: 'bk-kv' }, h('span', { class: 'bk-k' }, k), h('span', { class: `bk-v${strong ? ' is-strong' : ''}` }, v));
-      kids.push(h('div', { class: 'bk-rows', 'data-bulk-summary': '' }, row('거래처', `${num(parties)}곳`), row('작성일', periodLabel(dates[0], dates[dates.length - 1], b.today)), row('공급가액', won(supply)), row('합계', won(total), true)));
+      kids.push(h('div', { class: 'bk-rows', 'data-bulk-summary': '' }, row('거래처', `${num(parties)}곳`), row('작성일', periodLabel(dates[0], dates[dates.length - 1], b.today)), row('공급가액', won(supply)), row('합계', won(total), true), out ? h('div', { class: 'bk-kv', 'data-bulk-out': String(out) }, h('span', { class: 'bk-k' }, `${num(out)}건 뺌`)) : null));
     }
     if (b.started) {
       b.cardEl.replaceChildren(h('article', { class: 'sx-card bk-card', 'data-bulk-card': all.length <= CARD_ROWS ? 'rows' : 'summary', 'data-bulk-started': '' }, ...kids));
