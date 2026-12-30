@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto';
-import { hmacHex, safeEqual, sha256hex, type Limiter } from '@sax/svc-shared';
+import { hmacHex, safeEqual, type Limiter } from '@sax/svc-shared';
 import { MS, PASS, SMS } from './constants.ts';
 import { CSS, esc, passPageCsp, type PassPage, type PassPageOpts, type PassProvider } from './pass.ts';
 
@@ -25,8 +25,6 @@ export const phoneCi = (typed: string): string | null => {
   return d && `phone:${d}`;
 };
 
-export const REVIEW_CI = 'review-login';
-export const reviewLoginHash = (id: string, password: string): string => sha256hex(`${id}\u0000${password}`);
 
 const shown = (d: string) => (d.length === 11 ? `${d.slice(0, 3)}-${d.slice(3, 7)}-${d.slice(7)}` : `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}`);
 
@@ -42,14 +40,12 @@ export class SmsPassProvider implements PassProvider {
   private readonly now: () => number;
   private readonly onEvent: (name: string) => void;
   private readonly signupsToday: () => Promise<number>;
-  private readonly reviewLogin: string | undefined;
 
-  constructor(o: { sms: SmsSender; limiter: Limiter; ciKey: Buffer; signupsToday: () => Promise<number>; reviewLogin?: string; now?: () => number; onEvent?: (name: string) => void }) {
+  constructor(o: { sms: SmsSender; limiter: Limiter; ciKey: Buffer; signupsToday: () => Promise<number>; now?: () => number; onEvent?: (name: string) => void }) {
     this.sms = o.sms;
     this.limiter = o.limiter;
     this.key = o.ciKey;
     this.signupsToday = o.signupsToday;
-    this.reviewLogin = o.reviewLogin;
     this.now = o.now ?? Date.now;
     this.onEvent = o.onEvent ?? (() => undefined);
   }
@@ -65,10 +61,6 @@ export class SmsPassProvider implements PassProvider {
       if (o.ask === 'name' && !MEMBER_NAME.test(name)) return this.phonePage(o, name, (form.phone ?? '').slice(0, 13), '이름을 확인해 주세요');
       const r = await this.sendCode(o.txn, form.phone ?? '');
       return 'warn' in r ? this.phonePage(o, name, r.shown, r.warn) : this.codePage(o, name, r.phone, r.st, r.exp, '');
-    }
-    if (form.step === 'id') {
-      const r = this.checkReviewLogin(form.id ?? '', form.password ?? '');
-      return r && ('ci' in r ? { txn: o.txn, ci: r.ci } : this.phonePage(o, '', '', '', r.warn));
     }
     if (form.step !== 'verify') return null;
     const r = await this.checkCode(o.txn, { phone: form.phone ?? '', code: form.code ?? '', st: form.st ?? '', exp: form.exp ?? '' });
@@ -114,31 +106,17 @@ export class SmsPassProvider implements PassProvider {
     return { ci: phoneCi(f.phone)! };
   }
 
-  checkReviewLogin(id: string, password: string): { ci: string } | { warn: string } | null {
-    if (this.reviewLogin === undefined) return null;
-    const ok = safeEqual(this.reviewLogin, reviewLoginHash(id, password));
-    this.onEvent(ok ? 'account.review_login_ok' : 'account.review_login_failed');
-    return ok ? { ci: REVIEW_CI } : { warn: '아이디나 비밀번호가 달라요' };
-  }
-
   private seal(txn: string, phone: string, code: string, exp: string): string {
     return hmacHex(this.key, 'SAX-pass-sms-code-v1', '\u0000', txn, '\u0000', phone, '\u0000', code, '\u0000', exp);
   }
 
-  private phonePage(o: PassPageOpts, name: string, value: string, warn: string, idWarn = ''): PassPage {
+  private phonePage(o: PassPageOpts, name: string, value: string, warn: string): PassPage {
     return this.html(
       o,
       `<form method="post" action="${esc(o.returnUrl)}"><input type="hidden" name="txn" value="${esc(o.txn)}"><input type="hidden" name="step" value="send">
 ${o.ask === 'name' ? `<input name="name" value="${esc(name)}" required maxlength="40" autocomplete="name" placeholder="이름" aria-label="이름" autofocus>\n` : ''}<input name="phone" value="${esc(value)}" required maxlength="13" inputmode="numeric" autocomplete="tel" placeholder="휴대폰 번호" aria-label="휴대폰 번호"${o.ask === 'name' ? '' : ' autofocus'}>${warn ? `<p class="warn">${esc(warn)}</p>` : ''}
-${o.ask ? `<p class="note">${MEMBER_NOTE}</p>\n` : ''}<button type="submit">${o.ask ? '동의하고 인증번호 받기' : '인증번호 받기'}</button></form>${this.reviewLogin === undefined ? '' : this.idForm(o, idWarn)}`,
+${o.ask ? `<p class="note">${MEMBER_NOTE}</p>\n` : ''}<button type="submit">${o.ask ? '동의하고 인증번호 받기' : '인증번호 받기'}</button></form>`,
     );
-  }
-
-  private idForm(o: PassPageOpts, warn: string): string {
-    return `<details${warn ? ' open' : ''}><summary>아이디로 로그인</summary><form method="post" action="${esc(o.returnUrl)}"><input type="hidden" name="txn" value="${esc(o.txn)}"><input type="hidden" name="step" value="id">
-<input name="id" required maxlength="40" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="아이디" aria-label="아이디">
-<input name="password" type="password" required maxlength="80" autocomplete="current-password" placeholder="비밀번호" aria-label="비밀번호">${warn ? `<p class="warn">${esc(warn)}</p>` : ''}
-<button type="submit">로그인</button></form></details>`;
   }
 
   private codePage(o: PassPageOpts, name: string, phone: string, st: string, exp: string, warn: string): PassPage {

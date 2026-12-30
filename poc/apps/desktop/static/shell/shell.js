@@ -2251,6 +2251,19 @@ async function billingAskCheck() {
   if (r.ask) state.billingAsk = r.ask;
   renderModal();
 }
+async function termsNoticeCheck() {
+  if (document.hidden || state.termsNoticed || state.account?.step !== 'signed_in' || state.lock?.locked || onbActive() || topLayer) return;
+  const r = await call('terms.notice', {}).catch(() => null);
+  if (!r) return;
+  state.termsNoticed = true;
+  if (!r.from) return;
+  const [, m, d] = r.from.split('-').map(Number);
+  toast(`${m}월 ${d}일부터 이용약관과 개인정보 처리방침이 바뀌어요`, 'note', [btn('보기', () => openLegal('terms'), '', { 'data-act': 'terms-notice-open' })]);
+}
+async function askAndNotice() {
+  await billingAskCheck();
+  await termsNoticeCheck();
+}
 async function continueUse() {
   closeBillingAsk();
   await go('settings');
@@ -4061,7 +4074,7 @@ window.sax.onEvent((ev) => {
     }
     if (!state.lock?.locked && state.view === 'settings' && state.setTab === 'devices') render();
     renderModal();
-    void billingAskCheck();
+    void askAndNotice();
     return resumeAsk();
   }
   if (ev.type === 'pin-changed') return void (pinChanged() || toast('PIN을 바꿨어요', 'done'));
@@ -4252,7 +4265,7 @@ setInterval(() => {
   state.today = kstToday();
   renderToday();
   renderRail();
-  void billingAskCheck();
+  void askAndNotice();
 }, 60_000);
 
 function setBarHeight(px) {
@@ -4281,7 +4294,7 @@ async function boot() {
   if (state.boot.loginRequired) await refreshAccount();
   render();
   document.body.dataset.ready = '1';
-  void billingAskCheck();
+  void askAndNotice();
   void loadMonthSum();
 }
 

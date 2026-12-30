@@ -6,12 +6,10 @@ const $ = (s) => document.querySelector(s);
 const login = $('[data-login]');
 const plan = $('[data-plan]');
 const out = $('[data-out]');
-const swap = $('[data-swap]');
 const main = $('[data-main]');
 const quiet = $('[data-quiet]');
 const note = $('[data-note]');
 const back = $('[data-back]');
-let byId = location.hash === '#id';
 
 const day = (ms) => {
   const k = new Date(ms + 9 * 3600_000);
@@ -21,23 +19,14 @@ const REFUND_NOTE = { refunding: '환불을 확인하고 있어요.', refused: '
 const won = (n) => `${n.toLocaleString('ko-KR')}원`;
 
 const form = passForm({
-  idMode: () => byId,
-  onVerified: async (passId, id) => {
-    const r = await post('/v1/pass/redeem', id ? { passId } : { passId, login: true });
+  onVerified: async (passId) => {
+    const r = await post('/v1/pass/redeem', { passId, login: true });
     if (r.status === 404) return form.fail('가입하지 않은 번호예요');
     if (r.status !== 200) return form.fail();
     sessionStorage.setItem(KEY, r.body.session);
     await load();
   },
 });
-
-function mode() {
-  for (const el of document.querySelectorAll('[data-by="phone"]')) el.hidden = byId;
-  for (const el of document.querySelectorAll('[data-by="id"]')) el.hidden = !byId;
-  swap.textContent = byId ? '휴대폰으로 로그인' : '아이디로 로그인';
-  form.say('');
-  form.sync();
-}
 
 function signedOut() {
   sessionStorage.removeItem(KEY);
@@ -84,8 +73,8 @@ function buttons(v) {
   const failed = sub?.status === 'past_due' && !sub.checking;
   const live = failed || sub?.status === 'active' || (sub?.checking && sub.status !== 'canceled');
   note.textContent = REFUND_NOTE[sub?.refund?.state] ?? '';
-  main.hidden = !!sub?.checking || (live && !failed);
-  main.textContent = failed ? '다른 카드로 등록' : v.entitlement.state === 'paid' ? '다시 구독하기' : '구독하기';
+  main.hidden = !!sub?.checking || (live && !failed) || (v.entitlement.ask === false && !failed);
+  main.textContent = failed ? '다른 카드로 등록' : '계속 쓰기';
   main.onclick = subscribe;
   quiet.hidden = !live;
   quiet.textContent = '해지하기';
@@ -146,12 +135,8 @@ const refund = () =>
     return true;
   });
 
-swap.addEventListener('click', () => {
-  byId = !byId;
-  mode();
-});
 login.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && e.target.matches('[data-code], [data-id], [data-pw]')) $('[data-go]').click();
+  if (e.key === 'Enter' && e.target.matches('[data-code]')) $('[data-go]').click();
 });
 out.addEventListener('click', async (e) => {
   if (plan.hidden) return;
@@ -161,5 +146,4 @@ out.addEventListener('click', async (e) => {
 });
 window.addEventListener('pageshow', (e) => e.persisted && !plan.hidden && void load().catch(() => null));
 
-mode();
 if (sessionStorage.getItem(KEY)) load().catch(() => form.fail());

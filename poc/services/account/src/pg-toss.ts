@@ -234,7 +234,7 @@ btn.addEventListener('click', async () => {
 
 export const TERMS_URL = 'https://tax.laf-co.com/terms';
 export const PRIVACY_URL = 'https://tax.laf-co.com/privacy';
-export const TERMS_VERSION = 'terms-2026-12-21';
+export const TERMS_VERSION = 'terms-2027-02-04';
 /** 판매자 표시(전자상거래법 §10) */
 export const SELLER_INFO = '라프, 대표 김양균, 사업자등록번호 604-16-31024, 통신판매업 제2026-대전대덕-0171호, 대전광역시 대덕구 한남로18번길 11, 60동 2층 3호 한남대학교 창업존 왕돈까스 맞은편(오정동, 대전국제학교), 010-6285-4282, contact@laf-co.com';
 

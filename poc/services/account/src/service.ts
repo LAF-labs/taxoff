@@ -25,7 +25,7 @@ import { PLAN, type DeviceStopHook, type FeedbackMail, type InvoiceMail, type Ma
 import { ACCOUNT, BILLING, DEVICE, ISSUE_LOCK, MEMBER, MS, NOTICE, PASS, PROFILE, SMS } from './constants.ts';
 import type { MemberInfo } from './member-info.ts';
 import { isPassTxn, passDonePage, passPageCsp, type PassProvider } from './pass.ts';
-import { MEMBER_NAME, REVIEW_CI, phoneCi, type SmsPassProvider, type SmsSender } from './pass-sms.ts';
+import { MEMBER_NAME, phoneCi, type SmsPassProvider, type SmsSender } from './pass-sms.ts';
 import { hpkeSeal } from './hpke.ts';
 
 /** 세션을 준 수단. 계정 세션은 PASS로만 받는다(ADR-080 결정 7) */
@@ -303,14 +303,6 @@ export class AccountService {
     return {};
   }
 
-  async passWebId(txn: string, windowKey: string, f: { id: string; password: string }): Promise<{ warn?: string }> {
-    const r = (await this.smsForWeb(txn, windowKey)).checkReviewLogin(f.id, f.password);
-    if (!r) fail('request.not_found');
-    if ('warn' in r!) return r;
-    if (!(await this.verified(txn, r!.ci, null, this.now()))) fail('account.unauthorized');
-    return {};
-  }
-
   private ciHash(ci: string): string {
     return hmacHex(this.passOrFail().ciKey, 'SAX-pass-ci-v1', '\u0000', ci);
   }
@@ -322,7 +314,7 @@ export class AccountService {
   private async phoneIdentity(q: Sql, ciHmac: string, tagHash: string | null): Promise<string> {
     const ci = `phone:${ciHmac}`;
     const held = await q.one<HeldPhone>(`SELECT id, status, pass_at, promo_until FROM accounts WHERE pass_ci_hmac = $1${q.forUpdate}`, [ci]);
-    if (!tagHash || (held && held.pass_at !== null) || ciHmac === this.ciHash(REVIEW_CI)) return ci;
+    if (!tagHash || (held && held.pass_at !== null)) return ci;
     const old = await q.one<{ id: string }>(
       "SELECT a.id FROM unlock_pass_shares s JOIN accounts a ON a.id = s.account_id WHERE s.tag_hash = $1 AND a.status = 'active' AND a.pass_ci_hmac NOT LIKE 'phone:%' ORDER BY s.set_at DESC LIMIT 1",
       [tagHash],
