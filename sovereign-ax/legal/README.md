@@ -40,6 +40,9 @@
 - 약관 화면(④)의 판은 사이트 전문 판과 같이 간다: `terms-2027-02-04`. 전문을 바꾸면 `CONSENT_NOTICES.terms.version`을 올리고, 처리방침 14항·약관 제4조의 고지 기간을 지킨다.
 - 시행일은 출시하는 날 + 30일이다(대표 결정 2026-12-30). 지금 적힌 2027-02-04는 임시다. 출시일을 정하면 다시 맞춘다. 앱 안 알림은 PC마다 한 번만 뜬다.
 - 시행일과 판을 바꾸면 함께 바꿀 곳: 사이트 `terms/index.html` 머리글과 부칙, `privacy/index.html` 머리글과 14항, `signup.js`의 `CONSENTS`, `services/account/src/pg-toss.ts`의 `TERMS_VERSION`, `services/account/API.md`의 카드 등록 줄, `apps/desktop/src/terms-notice.ts`의 `TERMS_FROM`(PC 약관 판과 앱 안 알림이 이 값을 쓴다), 판을 적은 시험(`services-billing-toss.test.ts`, `shell-onboarding.test.ts`).
+- 사이트에는 게시했던 판을 모두 남긴다. `/terms`와 `/privacy`가 최신판이고, 맨 위 시행일 목록에서 지난 판을 고른다. 새 판을 낼 때는 지금 `index.html`을 그 판의 시행일 폴더(`terms/2027-02-04/index.html`)로 복사하고(`og:url`도 그 주소로), `versions.js` 목록 맨 앞에 새 시행일을 넣는다. 지난 판의 본문은 고치지 않는다.
+- 아직 게시하지 않은 판의 시행일만 바꿀 때는 폴더를 만들지 않고 `versions.js`의 첫 날짜를 바꾼다.
+- 2026-11-30 판은 "초안"이라고 적혀 있던 글이라 목록에 넣지 않았다.
 - 처리자 표 판(`CONSENT_CONFIG.processorsVersion`)은 처리방침 6항 표와 같이 바꾼다.
 - 서버의 `POST /v1/consents {version}`(계정 동의 이력)는 앱에서 아직 부르지 않는다. 결제 화면을 붙일 때 약관 판을 서버에도 남기는 것을 권한다(전자상거래법 계약 기록 5년).
 - 폰 앱: Phase 1은 계정 로그인이 없어 앱 안 동의 화면이 없다. 스토어 제출 때 처리방침 URL(https://tax.laf-co.com/privacy)을 넣고, 개인정보 표시는 R14 I-8을 따른다(사진·현금매출은 E2EE라 '수집 안 함', 계정·기기 식별자·진단은 '수집').
