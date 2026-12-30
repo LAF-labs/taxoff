@@ -394,7 +394,7 @@ export function rangesCover(ranges: ReadonlyArray<{ from: string; to: string }>,
   return to < from || coveredThrough(ranges, from, to) === to;
 }
 
-const neededThrough = (to: string, today: string) => (to >= today ? addDays(today, -7) : to);
+export const neededThrough = (to: string, today: string) => (to >= today ? addDays(today, -7) : to);
 
 export interface BankGap {
   known: boolean;

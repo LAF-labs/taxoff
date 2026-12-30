@@ -1092,6 +1092,8 @@ body:not(.browser-embedded) .bp-dock-now { display: none; }
 .bank-pane { display: flex; flex-direction: column; gap: var(--space-5); }
 .bank-pane > * { flex: none; }
 .bank-pane > .bank-card-back { align-self: flex-start; }
+.bank-got-from { display: flex; align-items: center; gap: var(--space-2); }
+.bank-got-from > .pg-row { flex: 1; min-width: 0; }
 .bank-pane-total { display: flex; justify-content: space-between; padding: var(--space-3) 0; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 .bank-pick-btn { justify-content: space-between; width: 100%; height: var(--control-height-lg); margin-top: var(--space-3); padding: 0 var(--space-4); border-radius: var(--radius-md); font-size: var(--text-body); line-height: var(--line-body); }
 .bank-pick-btn svg { width: 16px; height: 16px; color: var(--ink-3); }

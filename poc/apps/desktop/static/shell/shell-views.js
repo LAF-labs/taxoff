@@ -362,7 +362,7 @@ export const cpGroup = (title, action, attrs, ...body) =>
 
 export const iconBtn = (name, label, onclick, attrs = {}) => h('button', { type: 'button', class: 'bp-icon cp-ico', 'aria-label': label, title: label, onclick, ...attrs }, icon(name));
 
-export const listGroup = (title, first = false) => h('div', { class: first ? 'pg-group is-first' : 'pg-group', role: 'presentation' }, h('b', {}, title));
+export const listGroup = (title, first = false, end = null) => h('div', { class: first ? 'pg-group is-first' : 'pg-group', role: 'presentation' }, h('b', {}, title), end == null ? null : h('b', {}, end));
 
 const subLine = (sub) => {
   const parts = sub.filter(Boolean);
