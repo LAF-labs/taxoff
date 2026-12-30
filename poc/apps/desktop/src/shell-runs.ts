@@ -4,7 +4,7 @@ import type { AddressTurn } from '@sax/engine';
 import { attestSelfCheck, gateSelfCheck, type AttestRequest, type GateRequest } from '@sax/engine/gate';
 import { ISSUED_OR_UNKNOWN, kstToday, summarize, type BatchLine } from './approval-gate.ts';
 import type { AttestAnswerResult, AttestWithdrawn, EngineHost, GateAnswerResult } from './engine-host.ts';
-import { certChoices, certDocByCode, needsPersonalLogin, PORTAL_NAME, type CertCode, type CertPickKey } from '@sax/chat-core';
+import { certChoices, certDocByCode, needsPersonalLogin, PORTAL_NAME, type CertCode, type CertPickKey, type CertPortal } from '@sax/chat-core';
 import { AMEND_TEXT, cleanItem, issueDateRule, parseKrw, splitVat, type Vat } from '@sax/chat-core';
 import { dayOffset, draftExtraOf, SIGN_LABEL, emptyPending, hm, maybeIssued, partyOf, pastGate, RUN_STATUS_NEXT, type Counterparty, type Doc, type Drafts, type Pending, type RunStatus, type RunView, type StepState } from './shell-model.ts';
 import { emailOk } from './onboarding.ts';
@@ -38,7 +38,9 @@ export const STEP_NOW: Readonly<Record<RunView['doc'], readonly (string | null)[
 };
 const freshOf = (card: AmendCard, src: AmendSource): AmendCard => amendCardFresh(card, card.originals.map((o) => (o.approvalNo === src.approvalNo ? src : o)));
 const stepsOf = (r: Pick<RunView, 'doc' | 'cert'>) => STEP_LABELS[r.doc].map((label) => ({ label: portalText(r, label), state: 'todo' as StepState }));
-export const portalText = (r: Pick<RunView, 'cert'> | undefined, text: string): string => (r?.cert && r.cert.portal !== 'hometax' ? text.replaceAll(PORTAL_NAME.hometax, PORTAL_NAME[r.cert.portal]) : text);
+/** 홈택스로 쓴 문장을 그 서류를 떼는 포털 이름으로 바꾼다 */
+export const portalWords = (portal: CertPortal, text: string): string => (portal === 'hometax' ? text : text.replaceAll(PORTAL_NAME.hometax, PORTAL_NAME[portal]));
+export const portalText = (r: Pick<RunView, 'cert'> | undefined, text: string): string => (r?.cert ? portalWords(r.cert.portal, text) : text);
 
 export const REGATE_NOTE = {
   paused: '멈췄던 작업을 이어서 하려면 새로 승인해야 해요. 앞의 승인은 쓰지 않아요.',

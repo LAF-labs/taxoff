@@ -64,7 +64,7 @@ import { engineIntentResolver, INTENT_UNAVAILABLE_TEXT, MODEL_CONSENT_FIRST_TEXT
 import { CHAT_ERROR_TEXT, engineChatResponder, suggestChips, type ChatErrorCode, type ChatResponder } from './chat-reply.ts';
 import { answersPending, emptyDocStore, lastDocDay, NO_AUTH, SETUP_LABEL, setupMissing, setupText, type SetupItem, SIGN_LABEL, chatCardOf, interpret, parseRegex, QUICK, sentFromGateway, type Counterparty, type DocStore, g24DocOf, type Parsed, type Profile, type RunView, type SentTo, EMPTY_REQUEST_TEXT } from './shell-model.ts';
 import { engineDocsProvider, type DocsProvider } from './shell-docs.ts';
-import { AMEND_PLAYBOOK, readPastRuns, type PastRun } from './run-history.ts';
+import { AMEND_PLAYBOOK, readPastDocs, readPastRuns, type PastDoc, type PastRun } from './run-history.ts';
 import { IssueCheck, issueUnsure } from './issue-check.ts';
 import { pendingWork, resumePlan, RunResumeStore } from './run-resume.ts';
 import { BATCH_AUTO_NOTE, BATCH_CHANGED_NOTE, CERT_ISSUE_NOTE, DOC_REFRESH_NOTE, fatalText, handsInWindow, REHEARSAL, ShellRuns, vaultNotice, type SimpleIdentity } from './shell-runs.ts';
@@ -2488,6 +2488,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   };
 
   const pastNow = (): Promise<PastRun[]> => readPastRuns((m, p) => host.rpc(m, p), (n, d) => log.event(n, d));
+  const pastDocsNow = (): Promise<PastDoc[]> => readPastDocs((m, p) => host.rpc(m, p), (n, d) => log.event(n, d));
   const pack = new AccountantPack({
     rows: (month) => bank.call('db.query.bank.packRows', { month }) as never,
     payroll: async (month) => {
@@ -2966,6 +2967,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
       version: { app: runVersion(app.isPackaged, process.env, () => app.getVersion()), channel: opts.update?.channel ?? null },
       update: updater?.ready() === true,
       past: await pastNow(),
+      pastDocs: await pastDocsNow(),
       onboarding: await onbView(),
       phonePaired: pairedPhones() > 0,
       profileEdits: editLog.list(),

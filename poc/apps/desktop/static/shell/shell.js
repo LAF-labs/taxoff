@@ -2792,6 +2792,8 @@ const PAST = {
   not_issued: { status: 'stopped', result: '발급 안 함', hometax: '발급하지 않음' },
   stopped_before_gate: { status: 'stopped', result: '승인 전에 멈춤', hometax: '발급하지 않음(승인 전에 앱이 꺼짐)' },
 };
+/** 지난 증명서 실행은 세금계산서 판정에 신청함 하나를 더한다(신청은 나갔고 이 실행에 달린 서류는 없다) */
+const PAST_DOC = { ...PAST, applied: { status: 'done', result: '신청함' } };
 
 function activityRows() {
   const today = state.today;
@@ -2812,6 +2814,10 @@ function activityRows() {
   for (const p of state.boot.past ?? []) {
     if (state.runs.has(p.runId)) continue;
     rows.push({ id: `past-${p.runId}`, past: p, day: p.day, hm: p.time, what: [p.who, p.amendOf ? '수정세금계산서' : '세금계산서'].filter(Boolean).join(' '), portal: '홈택스', status: PAST[p.kind].status, result: p.amend ?? PAST[p.kind].result });
+  }
+  for (const p of state.boot.pastDocs ?? []) {
+    if (state.runs.has(p.runId)) continue;
+    rows.push({ id: `past-${p.runId}`, pastDoc: p, day: p.day, hm: p.time, what: p.name, portal: portalOf({ cert: p }), status: PAST_DOC[p.kind].status, result: PAST_DOC[p.kind].result });
   }
   return rows.sort((a, b) => `${b.day ?? ''} ${b.hm ?? ''}`.localeCompare(`${a.day ?? ''} ${a.hm ?? ''}`));
 }
@@ -2856,12 +2862,13 @@ function activityDetail(row) {
   const r = row.run;
   const when = [row.day ? mdKo(row.day) : null, actClock(row)].filter(Boolean).join(' ');
   const issued = row.result === '발급 완료';
+  const kept = row.past ?? row.pastDoc;
   const where = r?.result
     ? whereRows(r).filter((x) => x && x[0] !== '홈택스')
     : row.g24
       ? [['보관', row.g24.stage === 'saved' ? '이 PC 문서함' : '넣지 않음'], modelRow(row.g24.sent), serverRow(row.g24.sent)]
-      : row.past
-        ? [row.past.documentId ? ['보관', '이 PC 문서함'] : null]
+      : kept
+        ? [kept.documentId ? ['보관', '이 PC 문서함'] : null]
         : r
           ? [modelRow(r.sent), serverRow(r.sent)]
           : [];
@@ -2869,7 +2876,7 @@ function activityDetail(row) {
     'section',
     { class: 'pg-detail', 'data-panel-act': row.id, 'aria-label': row.what },
     detailHead(row.what, null, row.status === 'attention' ? [row.result, 'attention'] : row.result),
-    row.past?.kind === 'issued' ? (row.past.documentId ? h('div', { class: 'sx-actions' }, btn('PDF 열기', () => act.openDoc(row.past.documentId), '', { 'data-act': 'past-pdf' })) : h('p', { class: 'pg-none' }, NO_FILE_TEXT)) : null,
+    kept?.kind === 'issued' ? (kept.documentId ? h('div', { class: 'sx-actions' }, btn('PDF 열기', () => act.openDoc(kept.documentId), '', { 'data-act': 'past-pdf' })) : h('p', { class: 'pg-none' }, NO_FILE_TEXT)) : null,
     kv(
       [
         [issued ? '발급한 때' : '시각', when || '모름'],
@@ -2880,7 +2887,7 @@ function activityDetail(row) {
         ...where,
       ].filter((x) => x && x[1]),
     ),
-    noteGroup([r?.stoppedNote, row.past?.note].map(factsOf), r?.status === 'attention' || row.past?.kind === 'unsure'),
+    noteGroup([r?.stoppedNote, kept?.note].map(factsOf), r?.status === 'attention' || kept?.kind === 'unsure'),
     r && !['done', 'stopped', 'discarded'].includes(r.status) ? steps(runSteps(r)) : null,
   );
 }
