@@ -402,6 +402,7 @@ export function bankShellHandlers(b: BankHost, after: () => void): Handlers {
       ),
     'bank.attach': (p) => changed(b.call('bank.attach', { txnId: p.txnId, receivableId: p.receivableId })),
     'bank.detach': (p) => changed(b.call('bank.detach', { allocId: p.allocId })),
+    'bank.detachTxn': (p) => changed(b.call('bank.detachTxn', { txnId: p.txnId })),
     'bank.reject': (p) => changed(b.call('bank.reject', { txnId: p.txnId, receivableId: p.receivableId })),
     'bank.markReceived': (p) => changed(b.call('bank.markReceived', { receivableId: p.receivableId, method: p.method, amount: p.amount, on: p.on, memo: p.memo })),
     'bank.closeFee': (p) => changed(b.call('bank.closeFee', { receivableId: p.receivableId })),

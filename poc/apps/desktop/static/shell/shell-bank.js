@@ -173,7 +173,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       for (const a of s.data?.accounts ?? []) if (a.refresh && !['done', 'failed'].includes(a.refresh.state) && !s.refreshing[a.id]) watchRefresh(a.id, a.refresh);
       if (s.sel) s.detail = await call('bank.receivable', { id: s.sel }).catch(() => null);
       const logged = s.gotLog && gotRows().find((x) => x.id === s.gotLog.id);
-      s.gotLog = logged ? await readGotLog(logged) : null;
+      s.gotLog = logged ? await readGotLog(logged).catch(() => null) : null;
     } catch (e) {
       const fix = errText(e) === 'profile_not_found' ? setupTodo('biz') : null;
       tell(BANK_ERR[errText(e)] ?? LOAD_FAIL, { load: true, fix, retry: ['다시 시도', refresh] });
@@ -317,7 +317,13 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     return { pay: false, unpaid: d.unpaid ?? [], done: d.received ?? [], hidden: d.excluded ?? [], review: d.review ?? [], recent: d.recent ?? [], doneWord: '받은 돈', mark: '수금 처리', flow: '입금 내역', none: '아직 들어온 돈이 없어요.', allDone: '못 받은 돈이 없어요.' };
   };
   const gotRows = () => s.data?.got?.rows ?? [];
-  const sumOf = (xs) => xs.reduce((t, x) => t + x.amount, 0);
+  const sumOf = (xs) => xs.reduce((t, x) => t + (x.method === 'offset' ? 0 : x.amount), 0);
+  const monthGot = (ym) => sumOf(gotRows().filter((x) => x.day.startsWith(ym)));
+  const monthSeen = (ym) => {
+    const seen = s.data?.got?.seen;
+    return !seen || seen.includes(ym) || ym > (s.data.summary?.today ?? kstToday()).slice(0, 7);
+  };
+  const UNSEEN = '확인 못 함';
   const plus = (n, text) => (n < 0 ? text(n) : `+${text(n)}`);
   /** 거래처 묶음 열쇠(거래처를 모르면 이름으로) */
   const cpKey = (v) => v.counterpartyId ?? `name:${v.cpName ?? ''}`;
@@ -463,11 +469,11 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     const month = today.slice(0, 7);
     const [y, m] = month.split('-').map(Number);
     const lastMonth = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7);
-    const inMonth = (ym) => sumOf(gotRows().filter((x) => x.day.startsWith(ym)));
-    const now = inMonth(month);
-    const before = inMonth(lastMonth);
-    const last = s.data?.summary?.hasAccounts ? (s.data.got?.lastMonthSeen ? won(before) : '확인 못 함') : before ? won(before) : null;
-    return pageHero(now ? `이번 달 ${won(now)} 받았어요` : '이번 달 받은 돈이 없어요', last ? [['지난달', last]] : []);
+    const now = monthGot(month);
+    const before = monthGot(lastMonth);
+    const title = !monthSeen(month) ? `이번 달 받은 돈 ${UNSEEN}` : now ? `이번 달 ${won(now)} 받았어요` : '이번 달 받은 돈이 없어요';
+    const last = !monthSeen(lastMonth) ? UNSEEN : before || s.data?.summary?.hasAccounts ? won(before) : null;
+    return pageHero(title, last ? [['지난달', last]] : []);
   }
 
   // ---- 맞춰 볼 입금: 딱 맞음(미리 골라 둠) · 봐 주세요 · 모름. 고른 것을 한 번에 맞춘다 ----
@@ -736,7 +742,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     const sure = (v) => bucket(v) === 'owed';
     const toGot = (x) => () => ((s.view = 'list'), (s.q = ''), (s.got = x.id), rerender());
     const flows = got
-      ? gotRows().map((x) => ({ day: x.day, amount: x.amount, name: gotName(x), sub: [x.otherPayer || x.from !== 'bank' ? gotHow(x) : null, x.confirmed ? null : UNSURE], onclick: toGot(x) }))
+      ? gotRows().filter((x) => x.method !== 'offset').map((x) => ({ day: x.day, amount: x.amount, name: gotName(x), sub: [x.otherPayer || x.from !== 'bank' ? gotHow(x) : null, x.confirmed ? null : UNSURE], onclick: toGot(x) }))
       : sd.pay ? sd.recent.filter((t) => linked(t) > 0).map((t) => ({ day: t.day, amount: linked(t), name: t.payer ?? '이름 없음' })) : [];
     const inMap = new Map();
     const dueMap = new Map();
@@ -749,7 +755,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     }
     const monthDue = owed.filter((v) => dueOf(v)?.startsWith(ym)).reduce((t, v) => t + v.remaining, 0);
     const monthUnsure = due.filter((v) => !sure(v) && dueOf(v)?.startsWith(ym)).length;
-    const monthText = got ? won(sumOf(flows.filter((t) => t.day.startsWith(ym)))) : !monthUnsure ? won(monthDue) : monthDue ? `${won(monthDue)}, 입금 확인 전 ${monthUnsure}건` : `${monthUnsure}건, 입금 확인 전`;
+    const monthText = got ? (monthSeen(ym) ? won(monthGot(ym)) : UNSEEN) : !monthUnsure ? won(monthDue) : monthDue ? `${won(monthDue)}, 입금 확인 전 ${monthUnsure}건` : `${monthUnsure}건, 입금 확인 전`;
     const monthOf = (n) => new Date(Date.UTC(y, m - 1 + n, 1)).getUTCMonth() + 1;
     const first = new Date(Date.UTC(y, m - 1, 1));
     const lead = (first.getUTCDay() + 6) % 7;
@@ -872,7 +878,8 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
   };
   const readGotLog = async (x) => {
     const details = await Promise.all(x.bills.map((b) => call('bank.receivable', { id: b.id })));
-    return { id: x.id, events: details.flatMap((d) => d.events).sort((a, b) => a.seq - b.seq) };
+    const mine = (e) => (x.txnId ? e.txnId === x.txnId : x.allocIds.includes(e.allocId));
+    return { id: x.id, events: details.flatMap((d) => d.events.filter(mine)).sort((a, b) => a.seq - b.seq) };
   };
   async function toggleGotLog(x) {
     try {
@@ -892,22 +899,17 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     const on = shown.find((x) => x.id === s.got) ?? shown[0] ?? null;
     const months = Map.groupBy(shown, (x) => x.day.slice(0, 7));
     const label = (ym) => (ym.startsWith(today.slice(0, 4)) ? `${Number(ym.slice(5))}월` : `${ym.slice(0, 4)}년 ${Number(ym.slice(5))}월`);
-    const row = (x) => listRow({ name: gotName(x), sub: [gotWhen(x), x.confirmed ? null : UNSURE], end: won(x.amount), on: x === on, onclick: () => ((s.got = x.id), rerender()), attrs: { role: 'listitem', 'data-bank-got': x.id } });
+    const row = (x) => listRow({ name: gotName(x), sub: [gotWhen(x), x.confirmed ? null : UNSURE], end: x.method === 'offset' ? [won(x.amount), 'dim'] : won(x.amount), on: x === on, onclick: () => ((s.got = x.id), rerender()), attrs: { role: 'listitem', 'data-bank-got': x.id } });
     const rows = shown.length
-      ? h('div', { class: 'pg-rows', role: 'list' }, ...[...months].flatMap(([ym, xs], i) => [listGroup(label(ym), i === 0, won(sumOf(xs))), ...xs.map(row)]))
+      ? h('div', { class: 'pg-rows', role: 'list' }, ...[...months].flatMap(([ym, xs], i) => [listGroup(label(ym), i === 0, monthSeen(ym) ? won(sumOf(xs)) : UNSEEN), ...xs.map(row)]))
       : h('p', { class: 'bank-none bank-items-empty' }, `'${s.q}' 거래처가 없어요.`);
     return [gotHero(today), h('div', { class: 'pg-split' }, h('section', { class: 'pg-list', 'aria-label': '받은 돈' }, find(), rows), h('section', { class: 'pg-detail', 'aria-label': '상세' }, on ? gotCard(on) : null))];
   }
 
   function gotCard(x) {
-    if (!x.confirmed) return matchCard(matchItems().find((m) => m.key === x.id));
+    if (!x.confirmed) return matchCard(matchItems().find((m) => m.key === x.txnId));
     const log = s.gotLog?.id === x.id ? s.gotLog.events : null;
-    const detach = () =>
-      act(async () => {
-        const seqs = [];
-        for (const allocId of x.allocIds) seqs.push((await call('bank.detach', { allocId })).seq);
-        return { seqs };
-      }, null, '연결을 끊었어요');
+    const detach = () => (x.txnId ? act('bank.detachTxn', { txnId: x.txnId }, '연결을 끊었어요') : act('bank.detach', { allocId: x.allocIds[0] }, '연결을 끊었어요'));
     const from = x.from === 'bank' ? [x.payer ?? '이름 없음', [md(x.day), `${x.bank} ${x.accountLast4}`]] : [`${METHOD_LABEL[x.method] ?? '기타'}으로 받음`, [md(x.day)]];
     return h(
       'section',

@@ -7,7 +7,7 @@ import {
 } from '@sax/db';
 import { amendChain, amendLinks, amendStates, withLinks, type RunHistoryAmend } from '../amend-state.ts';
 import { SOURCE_NEEDS_USER, SourceError, type SourceProgress, type SourceRow, type TxnSource } from './source.ts';
-import { analyzeCashFlow, cashFlowMonths, classifyTxns, coveredThrough, HUMAN_CATEGORIES, isOwnerAccount, isPayout, isReturned, lastDay, onInvoices, paidPairs, rangesCover, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfCardTxn, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
+import { analyzeCashFlow, cashFlowMonths, classifyTxns, coveredThrough, HUMAN_CATEGORIES, isOwnerAccount, isPayout, isReturned, lastDay, neededThrough, onInvoices, paidPairs, rangesCover, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfCardTxn, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
 import { coveredTo, partnerStep, syncPlan, syncDue, SYNC_KINDS, type SyncRecord } from './hometax-sync.ts';
 import { analyzeReport, periodEnd, REPORT_WINDOWS, reportLines, reportMonthOk, vatDue, type LeftOut, type ReportLineRow, type ReportInput, type ReportPurchase, type VatRegime, type ReportResult, type ReportSales, type ReportWindow, type VatDue } from './report.ts';
 import { addDays, FEE_TOLERANCE, nearReceipt, otherPayer, runMatch, type Arrival, type Candidate, type SplitSuggestion, type MatchCounterparty, type MatchReceivable, type MatchTxn, type Side } from './match.ts';
@@ -196,6 +196,7 @@ export interface TxnView {
 export interface GotMoney {
   id: string;
   from: 'bank' | 'hand' | 'receipt';
+  txnId: string | null;
   day: string;
   amount: number;
   counterpartyId: string | null;
@@ -524,6 +525,8 @@ export class BankService {
         return this.attach(p);
       case 'bank.detach':
         return this.detach(p);
+      case 'bank.detachTxn':
+        return this.detachTxn(p);
       case 'bank.reject':
         return this.reject(p);
       case 'bank.markReceived':
@@ -1491,7 +1494,7 @@ export class BankService {
       const a = arrived.get(id);
       const t = a ? this.repo.txn(a.txnId) : null;
       if (!a || !t) return null;
-      return { txnId: t.id, day: t.day, amount: t.amount, payer: t.payer, otherPayer: otherPayer(t.payer, cpName), bank: acct.get(t.accountId)?.bank ?? '', accountLast4: acct.get(t.accountId)?.last4 ?? '', receivableIds: a.candidate.receivableIds, fit: a.candidate.fit };
+      return { txnId: t.id, day: t.day, amount: t.amount - allocs.reduce((n, x) => n + (x.txnId === t.id ? x.amount : 0), 0), payer: t.payer, otherPayer: otherPayer(t.payer, cpName), bank: acct.get(t.accountId)?.bank ?? '', accountLast4: acct.get(t.accountId)?.last4 ?? '', receivableIds: a.candidate.receivableIds, fit: a.candidate.fit };
     };
     const list = rows.map((r): ReceivableView => {
       const as = byRecv.get(r.id) ?? [];
@@ -1568,7 +1571,7 @@ export class BankService {
       const bills = [...new Set(ids)].map((id) => byId.get(id)!);
       return { counterpartyId: bills[0]!.counterpartyId, cpName: bills[0]!.cpName, bills: bills.map(({ id, item, writtenOn, total }) => ({ id, item, writtenOn, total })) };
     };
-    const offBank = { payer: null, otherPayer: null, bank: null, accountLast4: null, confirmed: true };
+    const offBank = { txnId: null, payer: null, otherPayer: null, bank: null, accountLast4: null, confirmed: true };
     for (const a of this.repo.liveAllocs(pid)) {
       if (!byId.has(a.receivableId)) continue;
       paid.set(a.receivableId, (paid.get(a.receivableId) ?? 0) + a.amount);
@@ -1576,11 +1579,14 @@ export class BankService {
       else if (a.method !== 'fee') rows.push({ id: a.id, from: 'hand', day: a.receivedOn ?? kstDay(new Date(a.createdAt)), amount: a.amount, ...billed([a.receivableId]), ...offBank, method: a.method, allocIds: [a.id] });
     }
     for (const t of recent) {
-      const arrival = arrivals.get(t.id);
+      const part = (amount: number, confirmed: boolean, allocIds: string[], ids: readonly string[]): GotMoney => {
+        const owner = billed(ids);
+        return { id: confirmed || !linked.length ? t.id : `${t.id}+`, from: 'bank', txnId: t.id, day: t.day, amount, ...owner, payer: t.payer, otherPayer: otherPayer(t.payer, owner.cpName), bank: t.bank, accountLast4: t.accountLast4, method: null, confirmed, allocIds };
+      };
       const linked = byTxn.get(t.id) ?? [];
-      if (!linked.length && !arrival) continue;
-      const owner = billed([...linked.map((a) => a.receivableId), ...(arrival?.receivableIds ?? [])]);
-      rows.push({ id: t.id, from: 'bank', day: t.day, amount: arrival ? t.amount : t.amount - t.unallocated, ...owner, payer: t.payer, otherPayer: otherPayer(t.payer, owner.cpName), bank: t.bank, accountLast4: t.accountLast4, method: null, confirmed: !arrival, allocIds: linked.map((a) => a.id) });
+      const arrival = arrivals.get(t.id);
+      if (arrival) rows.push(part(t.unallocated, false, [], arrival.receivableIds));
+      if (linked.length) rows.push(part(t.amount - t.unallocated, true, linked.map((a) => a.id), linked.map((a) => a.receivableId)));
     }
     for (const r of this.repo.receivables(pid, 'sale')) {
       const amount = r.receipt === '영수' && !r.excludedAt ? r.total - (paid.get(r.id) ?? 0) : 0;
@@ -1589,11 +1595,17 @@ export class BankService {
     return rows.sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0));
   }
 
-  private lastMonthSeen(pid: string): boolean {
-    const month = shiftMonth(this.today().slice(0, 7), -1);
-    const { accounts } = this.repo.coverage(pid, 'in');
+  /** 입금 계좌 모두의 거래내역을 받은 달들. 입금 계좌가 없으면 null */
+  private seenMonths(pid: string): string[] | null {
+    const today = this.today();
     const mine = this.repo.accounts(pid).filter((a) => a.usage !== 'out');
-    return mine.length > 0 && accounts.length === mine.length && accounts.every((rs) => rangesCover(rs, `${month}-01`, lastDay(month)));
+    if (!mine.length) return null;
+    const { accounts } = this.repo.coverage(pid, 'in');
+    const first = accounts.flat().map((r) => r.from).sort()[0];
+    const out: string[] = [];
+    if (!first || accounts.length !== mine.length) return out;
+    for (let m = first.slice(0, 7); m <= today.slice(0, 7); m = shiftMonth(m, 1)) if (accounts.every((rs) => rangesCover(rs, `${m}-01`, neededThrough(lastDay(m), today)))) out.push(m);
+    return out;
   }
 
   overview(pid: string) {
@@ -1615,7 +1627,7 @@ export class BankService {
     };
     return {
       consent: this.consentOf(pid), summary: this.summaryOf(pid, s.list, s.review, o.list, o.review, m.splits), unpaid: s.unpaid, received: s.received, excluded: s.excluded, review: s.review, recent: s.recent, splits: m.splits.map((x) => ({ ...x, otherPayer: lastPayer(x) })),
-      got: { rows: this.gotMoney(pid, s.list, s.recent), lastMonthSeen: this.lastMonthSeen(pid) },
+      got: { rows: this.gotMoney(pid, s.list, s.recent), seen: this.seenMonths(pid) },
       defaultTerms: this.defaultTerms(pid),
       payables: { unpaid: o.unpaid, paid: o.received, excluded: o.excluded, review: o.review, recent: o.recent, defaultTerms: this.defaultTerms(pid, 'purchase') },
     };
@@ -1800,18 +1812,27 @@ export class BankService {
     return { seqs, aliasOffer: this.aliasOffer(txn, this.ensureCounterparty(r)) };
   }
 
+  private detachAlloc(pid: string, a: Alloc): number {
+    const at = this.at();
+    this.repo.removeAlloc(a.id, 'user', at);
+    if (a.decidedBy === 'auto' && a.txnId) for (const f of this.repo.liveAllocs(pid)) if (f.receivableId === a.receivableId && f.method === 'fee' && f.decidedBy === 'auto') this.repo.removeAlloc(f.id, 'user', at);
+    if (a.txnId) this.repo.addReject(a.receivableId, a.txnId, at);
+    return this.event(pid, { receivableId: a.receivableId, txnId: a.txnId, allocId: a.id, action: 'detach', reason: a.decidedBy === 'auto' ? 'auto_wrong' : null, undoOf: null });
+  }
+
   private detach(p: Params) {
     const pid = this.profile(p.profileId);
     const a = typeof p.allocId === 'string' ? this.repo.alloc(p.allocId) : null;
     if (!a || a.profileId !== pid || a.removedAt) return fail('not_found');
-    const at = this.at();
-    const seq = this.db.transaction(() => {
-      this.repo.removeAlloc(a.id, 'user', at);
-      if (a.decidedBy === 'auto' && a.txnId) for (const f of this.repo.liveAllocs(pid)) if (f.receivableId === a.receivableId && f.method === 'fee' && f.decidedBy === 'auto') this.repo.removeAlloc(f.id, 'user', at);
-      if (a.txnId) this.repo.addReject(a.receivableId, a.txnId, at);
-      return this.event(pid, { receivableId: a.receivableId, txnId: a.txnId, allocId: a.id, action: 'detach', reason: a.decidedBy === 'auto' ? 'auto_wrong' : null, undoOf: null });
-    })();
-    return { seq };
+    return { seq: this.db.transaction(() => this.detachAlloc(pid, a))() };
+  }
+
+  private detachTxn(p: Params) {
+    const pid = this.profile(p.profileId);
+    const txn = this.ownTxn(pid, p.txnId);
+    const allocs = this.repo.liveAllocs(pid, { txnId: txn.id });
+    if (!allocs.length) return fail('not_found');
+    return { seqs: this.db.transaction(() => allocs.map((a) => this.detachAlloc(pid, a)))() };
   }
 
   private reject(p: Params) {
