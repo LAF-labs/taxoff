@@ -437,7 +437,8 @@ export interface RunViewBase {
   /** 지금 단계(steps의 now)가 시작된 시각(ms) */
   stepAt?: number;
   regate?: { reason: 'paused' | 'date_changed' | 'value_changed'; note: string };
-  handoff?: { phase: string; afterGate: boolean; kind?: 'login' | 'sign' | 'other'; code?: string } | null;
+  /** simpleUser: 간편인증을 쓰는 사장님의 홈택스 로그인 차례(인증서로 해 보고 실패한 것이 아니다). 카드는 인증서로 다시 하라고 권하지 않는다 */
+  handoff?: { phase: string; afterGate: boolean; kind?: 'login' | 'sign' | 'other'; code?: string; simpleUser?: true } | null;
   handUnchecked?: boolean;
   attest?: { state: 'ready' | 'sent' | 'refused'; note: string } | null;
   /** 수정세금계산서 카드(ADR-058). 있으면 이 실행은 hometax.invoice.amend이고, 금액은 나가는 장의 부호 있는 값이다. */

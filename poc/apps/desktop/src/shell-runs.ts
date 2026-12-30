@@ -4,7 +4,7 @@ import type { AddressTurn } from '@sax/engine';
 import { attestSelfCheck, gateSelfCheck, type AttestRequest, type GateRequest } from '@sax/engine/gate';
 import { ISSUED_OR_UNKNOWN, kstToday, summarize, type BatchLine } from './approval-gate.ts';
 import type { AttestAnswerResult, AttestWithdrawn, EngineHost, GateAnswerResult } from './engine-host.ts';
-import { certChoices, certDocByCode, needsPersonalLogin, PORTAL_NAME, type CertCode, type CertPickKey } from '@sax/chat-core';
+import { certChoices, certDocByCode, needsPersonalLogin, PORTAL_NAME, type CertCode, type CertPickKey, type CertPortal } from '@sax/chat-core';
 import { AMEND_TEXT, cleanItem, issueDateRule, parseKrw, splitVat, type Vat } from '@sax/chat-core';
 import { dayOffset, draftExtraOf, SIGN_LABEL, emptyPending, hm, maybeIssued, partyOf, pastGate, RUN_STATUS_NEXT, type Counterparty, type Doc, type Drafts, type Pending, type RunStatus, type RunView, type StepState } from './shell-model.ts';
 import { emailOk } from './onboarding.ts';
@@ -38,7 +38,9 @@ export const STEP_NOW: Readonly<Record<RunView['doc'], readonly (string | null)[
 };
 const freshOf = (card: AmendCard, src: AmendSource): AmendCard => amendCardFresh(card, card.originals.map((o) => (o.approvalNo === src.approvalNo ? src : o)));
 const stepsOf = (r: Pick<RunView, 'doc' | 'cert'>) => STEP_LABELS[r.doc].map((label) => ({ label: portalText(r, label), state: 'todo' as StepState }));
-export const portalText = (r: Pick<RunView, 'cert'> | undefined, text: string): string => (r?.cert && r.cert.portal !== 'hometax' ? text.replaceAll(PORTAL_NAME.hometax, PORTAL_NAME[r.cert.portal]) : text);
+/** 홈택스로 쓴 문장을 그 서류를 떼는 포털 이름으로 바꾼다 */
+export const portalWords = (portal: CertPortal, text: string): string => (portal === 'hometax' ? text : text.replaceAll(PORTAL_NAME.hometax, PORTAL_NAME[portal]));
+export const portalText = (r: Pick<RunView, 'cert'> | undefined, text: string): string => (r?.cert ? portalWords(r.cert.portal, text) : text);
 
 export const REGATE_NOTE = {
   paused: '멈췄던 작업을 이어서 하려면 새로 승인해야 해요. 앞의 승인은 쓰지 않아요.',
@@ -469,6 +471,14 @@ export const SIMPLE_SENT = 'login.simple_sent';
 const SIMPLE_AUTH_MS = 5 * 60_000;
 const SIMPLE_APP_LABEL: Readonly<Record<string, string>> = { kakao: '카카오톡', naver: '네이버', toss: '토스', pass: 'PASS 앱', kb: 'KB국민은행 앱', shinhan: '신한 앱', woori: '우리은행 앱', hana: '하나은행 앱', nh: 'NH 앱', ibk: 'IBK 앱', kakaobank: '카카오뱅크', samsung: '삼성패스', banksalad: '뱅크샐러드' };
 export const CERT_FAILED_TWICE = { text: '공동인증서 로그인이 두 번 안 됐어요', note: '인증서로 다시 하거나 간편인증으로 로그인해 주세요.' };
+/**
+ * 간편인증을 쓰는 사장님의 홈택스 로그인 차례인가. 플레이북은 이때도 인증서 실패와 같은 코드(login.simple_auth)로 넘기지만,
+ * 인증서로 해 본 것이 아니므로 인증서로 다시 시도하지 않고 인증서가 안 됐다고 말하지 않는다. 정부24는 따로 정보를 받는다(SIMPLE_ASK).
+ */
+const simpleUserTurn = (r: Pick<RunView, 'auth' | 'cert'>, code: string | undefined): boolean => code === CERT_LOGIN_FAILED && r.auth === SIGN_LABEL.simple_auth && r.cert?.portal !== 'gov24';
+/** 홈택스 간편인증 로그인 차례에 보일 글. 간편인증 사장님에게는 로그인해 달라는 말과 하는 법만, 인증서 사장님에게는 인증서가 두 번 안 됐다는 말 */
+const simpleLoginTurn = (r: Pick<RunView, 'auth' | 'cert'>): { text: string; note: string } =>
+  simpleUserTurn(r, CERT_LOGIN_FAILED) ? { text: HANDOFF_LOGIN.text, note: HANDOFF_BY_CODE[CERT_LOGIN_FAILED]!.note } : { text: CERT_FAILED_TWICE.text, note: CERT_FAILED_TWICE.note };
 /** 승인 전에 화면이 늦거나 예상과 달라 멈춘 코드. 같은 내용으로 한 번 다시 하면 대개 지나간다. 입력값 문제·사람이 멈춤·차단·점검은 아니다. */
 const TRANSIENT_END = /^(step\.(timeout|selector_miss|target_not_found|port_error|assert_failed|loop_guard)|wait\.timeout|checkpoint\.expect_failed|portal\.(unexpected_page|unknown_screen|unobservable|busy)|verify\.baseline_missing)$/;
 export const AUTO_RETRY_NOTE = '화면이 늦어 한 번 더 하고 있어요';
@@ -1511,7 +1521,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
   async retryCert(id: string): Promise<RunView> {
     const r = this.runs.get(id);
     if (!r) throw new Error('no_run');
-    if (r.status !== 'turn' || (r.handoff?.code !== CERT_LOGIN_FAILED && r.handoff?.code !== SIMPLE_SENT) || r.handoff.afterGate || r.cert?.portal === 'gov24') throw new Error('not_cert_turn');
+    if (r.status !== 'turn' || (r.handoff?.code !== CERT_LOGIN_FAILED && r.handoff?.code !== SIMPLE_SENT) || r.handoff.afterGate || r.handoff.simpleUser || r.cert?.portal === 'gov24') throw new Error('not_cert_turn');
     this.certRetry.add(id);
     try {
       return await this.stop(id);
@@ -1638,7 +1648,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
         const gov24 = r.cert?.portal === 'gov24';
         r.handoff = { ...r.handoff!, code: gov24 ? SIMPLE_ASK : CERT_LOGIN_FAILED };
         r.simpleAuth = undefined;
-        r.turn = gov24 ? HANDOFF_BY_CODE[SIMPLE_ASK]! : CERT_FAILED_TWICE;
+        r.turn = gov24 ? HANDOFF_BY_CODE[SIMPLE_ASK]! : simpleLoginTurn(r);
         this.emit('update', r);
         await this.simpleAskKnown(id);
         return r;
@@ -1802,7 +1812,8 @@ export class ShellRuns extends EventEmitter implements Drafts {
       this.to(r, 'turn');
       if (!afterGate) r.approvedPending = false;
       if ((afterGate || e.formOpen) && !r.cert) r.handUnchecked = true;
-      r.handoff = { phase: e.phase, afterGate, kind: t.kind, ...(code ? { code } : {}) };
+      const simpleUser = simpleUserTurn(r, e.code);
+      r.handoff = { phase: e.phase, afterGate, kind: t.kind, ...(code ? { code } : {}), ...(simpleUser ? { simpleUser: true as const } : {}) };
       r.turn = { text: portalText(r, t.text), note: portalText(r, t.note) };
       if (simpleOnly) {
         this.step(r, e.phase, 'attention');
@@ -1810,7 +1821,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
         void this.simpleAskKnown(r.id);
         return;
       }
-      if (e.code === CERT_LOGIN_FAILED && !r.certRetryOf && !r.batch && !r.rehearsal && i < PHASES.indexOf('gate')) {
+      if (e.code === CERT_LOGIN_FAILED && !simpleUser && !r.certRetryOf && !r.batch && !r.rehearsal && i < PHASES.indexOf('gate')) {
         this.to(r, 'preparing');
         r.handoff = null;
         r.turn = null;
@@ -1825,7 +1836,7 @@ export class ShellRuns extends EventEmitter implements Drafts {
         return;
       }
       if (e.code === CERT_LOGIN_FAILED) {
-        r.turn = { text: CERT_FAILED_TWICE.text, note: CERT_FAILED_TWICE.note };
+        r.turn = simpleLoginTurn(r);
         if (r.info === CERT_RETRY_NOTE) r.info = undefined;
       }
       this.step(r, e.phase, 'attention', t.kind === 'sign' ? '홈택스 창에서 서명 중' : e.code === CERT_LOGIN_FAILED || e.code === ADDRESS_ASK ? undefined : '직접 해 주세요');
