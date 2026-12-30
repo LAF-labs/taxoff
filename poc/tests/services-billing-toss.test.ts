@@ -104,7 +104,7 @@ describe('카드 정기결제(빌링키 PG)', () => {
     assert.deepEqual((await sub(e, s)), { plan: 'standard', status: 'active', renewAt: addMonthKst(t0), amountKrw: 19900, period: 'month', refund: { amountKrw: 19900, refundableUntil: t0 + 7 * D } });
     assert.equal(e.pg.charges.length, 1);
     assert.equal(e.pg.charges[0]!.amountKrw, 19900);
-    assert.deepEqual((await e.req('GET', '/v1/me', { headers: bearer(s) })).json.consents, ['terms-2027-01-12']);
+    assert.deepEqual((await e.req('GET', '/v1/me', { headers: bearer(s) })).json.consents, ['terms-2027-02-04']);
     assert.equal(e.pg.charges[0]!.customerKey, ref);
     assert.match(e.pg.charges[0]!.orderId, /^[A-Za-z0-9_-]{6,64}$/);
     const row = await e.db.one<{ billing_key_sealed: Buffer }>('SELECT billing_key_sealed FROM subscriptions WHERE pg_customer_ref = $1', [ref]);
@@ -636,7 +636,7 @@ describe('청약철회 환불·유료 기능 권리(체험 1달)', () => {
     assert.ok(done.text.includes('카드를 등록했어요'));
     assert.equal(e.pg.charges.length, 0);
     assert.deepEqual(await st(e, ref), { status: 'active', renewAt: trialEnd });
-    assert.deepEqual((await e.req('GET', '/v1/me', { headers: bearer(s) })).json.consents, ['terms-2027-01-12']);
+    assert.deepEqual((await e.req('GET', '/v1/me', { headers: bearer(s) })).json.consents, ['terms-2027-02-04']);
     e.clock.t = trialEnd + H;
     assert.equal((await e.svc.chargeDue()).paid, 1);
     assert.equal(e.pg.charges[0]!.amountKrw, 19900);
@@ -1027,12 +1027,12 @@ describe('요금 페이지 구독(웹)', () => {
     assert.equal(v.status, 200);
     assert.equal(v.json.created, true);
     const s = v.json.session as string;
-    for (const version of ['terms-2027-01-12', 'privacy-2027-01-12']) assert.equal((await e.req('POST', '/v1/consents', { headers: bearer(s), body: { version } })).status, 204);
+    for (const version of ['terms-2027-02-04', 'privacy-2027-02-04']) assert.equal((await e.req('POST', '/v1/consents', { headers: bearer(s), body: { version } })).status, 204);
     const { ref, done } = await subscribe(e, s);
     assert.equal(done.status, 200);
     assert.equal(e.pg.charges.length, 0);
     assert.equal((await st(e, ref)).status, 'active');
-    assert.deepEqual((await e.req('GET', '/v1/me', { headers: bearer(s) })).json.consents, ['privacy-2027-01-12', 'terms-2027-01-12']);
+    assert.deepEqual((await e.req('GET', '/v1/me', { headers: bearer(s) })).json.consents, ['privacy-2027-02-04', 'terms-2027-02-04']);
     const again = await e.req('POST', '/v1/billing/checkout', { headers: bearer(s) });
     assert.deepEqual([again.status, again.json], [400, { error: 'request.param_rejected' }]);
   });

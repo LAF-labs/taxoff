@@ -1,7 +1,7 @@
 /* global document, location */
 import { LATER, bearer, passForm, post } from './pass.js';
 
-const CONSENTS = ['terms-2027-01-12', 'privacy-2027-01-12'];
+const CONSENTS = ['terms-2027-02-04', 'privacy-2027-02-04'];
 const $ = (s) => document.querySelector(s);
 const agrees = [...document.querySelectorAll('[data-agree]')];
 const name = $('[data-name]');
