@@ -18,7 +18,7 @@ import { createFeedback, FEEDBACK_DONE } from './shell-feedback.js';
 import { actions, isModalBackdrop, modal, pickModal } from './shell-ui.js';
 import { chipRow, cpState, docIssuer, docMark, findBox, findCps, findIn, firstSound, sortMenu } from './shell-lists.js';
 import { lockScreen } from './shell-lock.js';
-import { bizDigits, bizNoInput, checkFields, dateInput, emailInput, field, fieldBox, fieldError, keys, LIMITS, secretInput, selectInput, textInput, vaultSecret } from './fields.js';
+import { bizDigits, bizNoInput, checkFields, dateInput, emailInput, field, fieldBox, fieldError, keys, LIMITS, onScreen, secretInput, selectInput, shownFor, textInput, vaultSecret } from './fields.js';
 import { pressHold } from './press-hold.js';
 import { approvalText, dayText, historyCard, setMore, setWatch, DONE_MAIL_TEXT, GESTURE_TEXT, josa, batchCard, btn, cpGroup, setHead, setItem, setLink, setList, CHIP, emptyState, noteGroup, CHROME_GUIDE_TEXT, ISSUE_DATE_HELD_TEXT, securityBox, NO_FILE_TEXT, CERT_NO_FILE_TEXT, fileBtns, museStamp, ISSUE_AGE_TEXT, issuedLongAgo, fmtBiz, h, icon, kv, note, num, replyOptions, runPanel, runSteps, runTitle, settling, steps, browserPane, webPane, browserTabs, webNavButtons, webScreen, runDock, browserTabTitle, browserUrlParts, portalOf, taskCard, modelRow, serverRow, whereRows, amendWhatModal, certPickModal, won as wonText, bigWon, detailHead, listGroup, listRow, pageHead, clockText, hmText, pageBack, kstDay, kstToday, seenAgo } from './shell-views.js';
 
@@ -3603,12 +3603,21 @@ function keepFocus(cur, next, swap) {
   if (i >= 0) same(next)[i]?.focus({ preventScroll: true, focusVisible: shown });
 }
 const pairedWith = (c, keep) => !!keep.id && c.id?.startsWith(`${keep.id}-`);
+/**
+ * 글을 치던 칸(keep)과 거기까지 가는 틀은 옛 것을 남기고 나머지만 새로 그린 것으로 바꾼다.
+ * 남긴 것의 새 짝은 화면에 붙지 않으므로, 새로 그린 손잡이가 그 짝을 써도 화면의 것을 찾게 짝을 적어 둔다(fields.js onScreen).
+ */
 function graft(cur, next, keep) {
+  shownFor(next, cur);
   if (cur === keep) return;
   for (const a of [...cur.attributes]) if (!next.hasAttribute(a.name)) cur.removeAttribute(a.name);
   for (const a of [...next.attributes]) if (cur.getAttribute(a.name) !== a.value) cur.setAttribute(a.name, a.value);
   const nexts = [...next.children];
-  [...cur.children].forEach((c, i) => (c.contains(keep) ? graft(c, nexts[i], keep) : pairedWith(c, keep) ? null : c.replaceWith(nexts[i])));
+  [...cur.children].forEach((c, i) => {
+    if (c.contains(keep)) return graft(c, nexts[i], keep);
+    if (pairedWith(c, keep)) return shownFor(nexts[i], c);
+    c.replaceWith(nexts[i]);
+  });
 }
 
 function togglePop(name) {
@@ -3944,7 +3953,7 @@ function docReview(doc) {
   const held = () => Date.now() - draft.createdAt < DOC_CONFIRM_HOLD_MS;
   const save = () => {
     if (state.docUpdating || held()) return;
-    if (issued.validity.badInput) return fieldError(issued, '날짜를 끝까지 넣어 주세요.');
+    if (onScreen(issued).validity.badInput) return fieldError(issued, '날짜를 끝까지 넣어 주세요.');
     if (!draft.issuedOn && doc.issuedOn) return fieldError(issued, '발급일을 넣어 주세요.');
     draft.err = null;
     const patch = {};

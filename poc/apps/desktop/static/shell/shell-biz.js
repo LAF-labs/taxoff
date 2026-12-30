@@ -76,12 +76,14 @@ function editCard(ctx) {
         value: e.values[name] ?? '',
         oninput: (ev) => {
           e.values[name] = name === 'bizNo' ? bizDigits(ev.target.value) : ev.target.value;
+          const shown = ev.target.closest('[data-biz-form]');
           if (e.msg) {
             e.msg = null;
-            msgEl?.remove();
+            shown?.querySelector('[data-biz-msg]')?.remove();
           }
           if (name === 'bizNo') {
-            noteEl.hidden = !e.origNo || e.values.bizNo === e.origNo;
+            const noteNow = shown?.querySelector('[data-bizno-note]');
+            if (noteNow) noteNow.hidden = !e.origNo || e.values.bizNo === e.origNo;
             if (e.confirm) {
               e.confirm = null;
               ctx.rerender();

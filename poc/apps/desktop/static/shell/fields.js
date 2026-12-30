@@ -227,13 +227,28 @@ export function kvField({ label, input, help, error, after, attrs = {} }) {
   return [h('dt', {}, h('label', { class: 'sx-field-label', for: id }, label)), h('dd', { ...attrs, class: 'is-editing' }, after ? h('div', { class: 'sx-field-row' }, box, after) : box, helpEl, errEl)];
 }
 
+const stood = new WeakMap();
+/**
+ * 화면을 다시 그릴 때 글을 치던 칸과 그 틀은 옛 것이 화면에 남고(shell.js keepTyping), 새로 그린 짝은 화면에 붙지 않는다.
+ * drawn 자리에 지금 화면에 있는 것이 shown임을 적어 둔다.
+ */
+export function shownFor(drawn, shown) {
+  stood.set(drawn, shown);
+}
+/** 그릴 때 만든 요소가 화면에 붙지 않았으면 그 자리에 있는 화면의 요소를 준다. 손잡이가 그릴 때 만든 칸이나 틀을 쓸 때는 이것을 거친다 */
+export function onScreen(el) {
+  let e = el;
+  while (e && !e.isConnected && stood.has(e)) e = stood.get(e);
+  return e;
+}
+
 export function fieldError(input, text) {
-  setters.get(input)?.(text);
+  setters.get(onScreen(input))?.(text);
 }
 
 export function checkFields(root) {
   let first = null;
-  for (const el of Array.isArray(root) ? root : root.querySelectorAll('input, select, textarea')) {
+  for (const el of Array.isArray(root) ? root.map(onScreen) : onScreen(root).querySelectorAll('input, select, textarea')) {
     if (el.disabled || !checks.has(el)) continue;
     const t = checks.get(el)(el.value);
     if (!t) continue;

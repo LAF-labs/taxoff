@@ -5,7 +5,7 @@
 import { atText, bigWon, btn, clockText, cpGroup, dayText, detailHead, emptyState, h, icon, iconBtn, josa, kstToday, listGroup, listRow, monthStep, note, num, pageBack, pageHero, pageTabs, replyOptions, shortWon, won as exactWon } from './shell-views.js';
 import { actions, modal } from './shell-ui.js';
 import { findBox, findIn } from './shell-lists.js';
-import { accountInput, amountInput, amountOf, checkFields, dateInput, field, fieldBox, keys, LIMITS, selectInput, textInput } from './fields.js';
+import { accountInput, amountInput, amountOf, checkFields, dateInput, field, fieldBox, keys, LIMITS, onScreen, selectInput, textInput } from './fields.js';
 
 const won = bigWon;
 const md = (iso) => dayText(iso) ?? '—';
@@ -1386,6 +1386,11 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       onClose: closeCpAsk,
     });
   }
+  /** 폼을 열었거나 거절되어 다시 그렸을 때 칸에 포커스를 둔다. 어느 칸에서든 글을 치는 중이면(그 사이 화면이 다시 그려져도) 포커스를 옮기지 않는다 */
+  const focusFirst = (input) =>
+    setTimeout(() => {
+      if (!document.activeElement?.matches?.('input, textarea, select')) onScreen(input).focus();
+    }, 0);
   function cpSection(c) {
     const box = h('div', { class: 'cp-bank', 'data-bank-cp': c.id });
     // 상세 패널은 보는 자리다. 더하는 폼은 [더하기]에서 골랐을 때만 연다(빈 폼을 늘 펼쳐 두지 않는다, v2.0).
@@ -1394,7 +1399,11 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     let vals = cpAdd?.id === c.id ? cpAdd.vals : {};
     let formErr = null;
     let pickingTerms = false;
-    const draw = (info) => {
+    /**
+     * into = 그릴 상자. 사람이 누른 것(저장, 닫기, 고르기)은 화면에 있는 상자에 그린다(글을 치는 중에 화면이 다시 그려졌으면 이 상자가 아니라 옛 상자가 화면에 남아 있다).
+     * 처음 그릴 때와 뒤에서 다시 읽은 것은 제 상자에만 그려, 화면에 남은 폼에서 치던 글을 건드리지 않는다.
+     */
+    const draw = (info, into = onScreen(box)) => {
       const accounts = info?.accounts ?? [];
       const aliases = info?.aliases ?? [];
       const terms = info?.terms;
@@ -1424,13 +1433,15 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       const formLine = () => (formErr && !formErr.field ? h('p', { class: 'form-msg is-bad', role: 'alert' }, formErr.text) : null);
       const saved = () => ((cpAdd = null), (adding = null), (formErr = null), (vals = {}), reload());
       let form = null;
+      /** 저장할 값은 화면의 폼에서 읽는다(글을 치는 중에 화면이 다시 그려졌으면 그릴 때 만든 칸에는 그때까지 친 값만 있다) */
+      const typed = (name) => onScreen(form).querySelector(`[data-field="${name}"]`)?.value ?? '';
       if (adding === 'account') {
         const bankSel = selectInput(BANKS.map((b) => [b, b]), { value: vals.bank, name: 'bank', compact: true, 'data-field': 'cp-bank', onchange: (e) => (vals.bank = e.target.value) });
         const num_ = accountInput({ value: vals.number, name: 'account', compact: true, 'data-field': 'cp-number', oninput: (e) => (vals.number = e.target.value) });
         const holder = textInput({ value: vals.holder, max: LIMITS.holder, name: 'holder', compact: true, 'data-field': 'cp-holder', oninput: (e) => (vals.holder = e.target.value) });
         const submit = async () => {
-          if (!checkFields([num_, holder])) return;
-          const r = await call('bank.addCpAccount', { counterpartyId: c.id, bank: bankSel.value, number: num_.value, holder: holder.value || undefined }).catch((e) => (fail(e, '저장하지 못했어요. 계좌번호를 확인해 주세요.'), null));
+          if (!checkFields(form)) return;
+          const r = await call('bank.addCpAccount', { counterpartyId: c.id, bank: typed('cp-bank'), number: typed('cp-number'), holder: typed('cp-holder') || undefined }).catch((e) => (fail(e, '저장하지 못했어요. 계좌번호를 확인해 주세요.'), null));
           if (!r) return draw(cpCache.get(c.id));
           toast(r.holderOffer ? `저장했어요. 예금주 '${r.holderOffer}' 이름으로 온 입금도 이 거래처로 봐요.` : '저장했어요. 이 PC에만 저장돼요.', 'done');
           saved();
@@ -1445,12 +1456,12 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
           h('p', { class: 'sx-meta' }, '거래처 계좌번호와 예금주는 입금을 알아보는 데만 써요. 이 PC에만 저장돼요.'),
           h('div', { class: 'sx-actions' }, btn('저장', submit, 'sx-btn-primary', { 'data-act': 'bank-cp-account-add' }), btn('취소', close, 'sx-btn-quiet')),
         );
-        setTimeout(() => (errAt('holder') ? holder : num_).focus(), 0);
+        focusFirst(errAt('holder') ? holder : num_);
       } else if (adding === 'alias') {
         const alias = textInput({ value: vals.alias, max: LIMITS.payer, required: '입금자 이름을 넣어 주세요.', name: 'alias', compact: true, 'data-field': 'cp-alias', oninput: (e) => (vals.alias = e.target.value) });
         const submit = async () => {
-          if (!checkFields([alias])) return;
-          const ok = await call('bank.addAlias', { counterpartyId: c.id, name: alias.value }).then(() => true, (e) => (fail(e, '저장하지 못했어요. 이름을 확인해 주세요.'), false));
+          if (!checkFields(form)) return;
+          const ok = await call('bank.addAlias', { counterpartyId: c.id, name: typed('cp-alias') }).then(() => true, (e) => (fail(e, '저장하지 못했어요. 이름을 확인해 주세요.'), false));
           if (!ok) return draw(cpCache.get(c.id));
           saved();
         };
@@ -1461,7 +1472,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
           formLine(),
           h('div', { class: 'sx-actions' }, btn('저장', submit, 'sx-btn-primary', { 'data-act': 'bank-cp-alias-add' }), btn('취소', close, 'sx-btn-quiet')),
         );
-        setTimeout(() => alias.focus(), 0);
+        focusFirst(alias);
       }
       const popName = `cp-add-${c.id}`;
       const menuOn = pop.open() === popName;
@@ -1483,19 +1494,19 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       const accountRow = (a) => h('div', { class: 'cp-row', 'data-bank-cp-account': a.id }, h('span', { class: 'cp-row-main' }, `${a.bank ?? ''} 끝 ${a.last4}`), h('span', { class: 'cp-row-meta' }, a.holder ? `예금주 ${a.holder}` : ''), del('bank.deleteCpAccount', a.id, `${a.bank ?? ''} 끝 ${a.last4}`));
       const aliasRow = (a) => h('div', { class: 'cp-row', 'data-bank-alias': a.id }, h('span', { class: 'cp-row-main' }, a.nameRaw), h('span', { class: 'cp-row-meta' }, a.source === 'manual' ? '직접 입력' : a.source === 'learned' ? '확인에서 배움' : '계좌 예금주'), del('bank.deleteAlias', a.id, a.nameRaw));
       const empty = !accounts.length && !aliases.length && !form;
-      box.replaceChildren(
+      into.replaceChildren(
         cpGroup('계좌와 입금자 이름', form ? null : addBtn, {}, accounts.map(accountRow), aliases.map(aliasRow), empty ? h('p', { class: 'pg-none' }, '등록한 계좌와 입금자 이름이 없어요') : null, form),
         h('section', { class: 'cp-group', 'aria-label': '받기로 한 날' }, h('div', { class: 'cp-group-body' }, termsRow)),
       );
     };
-    const reload = async () => {
+    const reload = async (into) => {
       const info = await call('bank.cpBanking', { counterpartyId: c.id }).catch(() => null);
       cpCache.set(c.id, info);
       if (info) cpFresh.add(c.id);
-      draw(info);
+      draw(info, into);
     };
-    draw(cpCache.get(c.id));
-    if (!cpFresh.has(c.id)) void reload();
+    draw(cpCache.get(c.id), box);
+    if (!cpFresh.has(c.id)) void reload(box);
     return box;
   }
 
