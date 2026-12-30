@@ -2290,7 +2290,7 @@ async function billingAskCheck() {
   renderModal();
 }
 async function termsNoticeCheck() {
-  if (state.termsNoticed || state.account?.step !== 'signed_in' || state.lock?.locked || onbActive() || topLayer) return;
+  if (document.hidden || state.termsNoticed || state.account?.step !== 'signed_in' || state.lock?.locked || onbActive() || topLayer) return;
   const r = await call('terms.notice', {}).catch(() => null);
   if (!r) return;
   state.termsNoticed = true;
