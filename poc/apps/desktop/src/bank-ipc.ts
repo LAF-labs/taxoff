@@ -33,6 +33,7 @@ export const BANK_SHELL_METHODS = {
   'bank.acceptMany': { items: { t: 'string', max: 90000, required: true } },
   'bank.attach': { txnId: ID, receivableId: ID },
   'bank.detach': { allocId: ID },
+  'bank.detachTxn': { txnId: ID },
   'bank.reject': { txnId: ID, receivableId: ID },
   'bank.markReceived': { receivableId: ID, method: { t: 'enum', of: BANK_METHODS_LIST, required: true }, amount: { t: 'number' }, on: { t: 'string', max: 10 }, memo: { t: 'string', max: 200 } },
   'bank.closeFee': { receivableId: ID },
