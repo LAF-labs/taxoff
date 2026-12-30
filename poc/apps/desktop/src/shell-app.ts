@@ -182,6 +182,7 @@ const FILES: Record<string, string> = {
   '/shell-ui.js': 'text/javascript',
   '/shell-feedback.js': 'text/javascript',
   '/shell-screens.js': 'text/javascript',
+  '/shell-cps-import.js': 'text/javascript',
 };
 
 function serve(): void {
