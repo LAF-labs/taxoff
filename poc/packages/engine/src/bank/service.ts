@@ -192,6 +192,24 @@ export interface TxnView {
   candidates: Array<{ receivableIds: string[]; cpName: string | null; otherPayer: string | null; fit: Candidate['fit']; named: boolean; amounts: number[]; feeGap: number; reason: string; writtenOn: string; total: number }>;
 }
 
+/** 들어온 돈 하나. from: bank(입금 한 줄), hand(통장 밖에서 받았다고 적은 것), receipt(영수 계산서, 날은 작성일) */
+export interface GotMoney {
+  id: string;
+  from: 'bank' | 'hand' | 'receipt';
+  day: string;
+  amount: number;
+  counterpartyId: string | null;
+  cpName: string | null;
+  payer: string | null;
+  otherPayer: string | null;
+  bank: string | null;
+  accountLast4: string | null;
+  method: AllocMethod | null;
+  confirmed: boolean;
+  allocIds: string[];
+  bills: Array<Pick<ReceivableView, 'id' | 'item' | 'writtenOn' | 'total'>>;
+}
+
 export interface BankSummary {
   today: string;
   latestDay: string | null;
@@ -1540,10 +1558,48 @@ export class BankService {
     return { list, unpaid, received, excluded, review, recent };
   }
 
+  private gotMoney(pid: string, list: readonly ReceivableView[], recent: readonly TxnView[]): GotMoney[] {
+    const byId = new Map(list.map((v) => [v.id, v]));
+    const arrivals = new Map(list.flatMap((v) => (v.arrival ? [[v.arrival.txnId, v.arrival] as const] : [])));
+    const byTxn = new Map<string, Alloc[]>();
+    const paid = new Map<string, number>();
+    const rows: GotMoney[] = [];
+    const billed = (ids: readonly string[]) => {
+      const bills = [...new Set(ids)].map((id) => byId.get(id)!);
+      return { counterpartyId: bills[0]!.counterpartyId, cpName: bills[0]!.cpName, bills: bills.map(({ id, item, writtenOn, total }) => ({ id, item, writtenOn, total })) };
+    };
+    const offBank = { payer: null, otherPayer: null, bank: null, accountLast4: null, confirmed: true };
+    for (const a of this.repo.liveAllocs(pid)) {
+      if (!byId.has(a.receivableId)) continue;
+      paid.set(a.receivableId, (paid.get(a.receivableId) ?? 0) + a.amount);
+      if (a.txnId) byTxn.set(a.txnId, [...(byTxn.get(a.txnId) ?? []), a]);
+      else if (a.method !== 'fee') rows.push({ id: a.id, from: 'hand', day: a.receivedOn ?? kstDay(new Date(a.createdAt)), amount: a.amount, ...billed([a.receivableId]), ...offBank, method: a.method, allocIds: [a.id] });
+    }
+    for (const t of recent) {
+      const arrival = arrivals.get(t.id);
+      const linked = byTxn.get(t.id) ?? [];
+      if (!linked.length && !arrival) continue;
+      const owner = billed([...linked.map((a) => a.receivableId), ...(arrival?.receivableIds ?? [])]);
+      rows.push({ id: t.id, from: 'bank', day: t.day, amount: arrival ? t.amount : t.amount - t.unallocated, ...owner, payer: t.payer, otherPayer: otherPayer(t.payer, owner.cpName), bank: t.bank, accountLast4: t.accountLast4, method: null, confirmed: !arrival, allocIds: linked.map((a) => a.id) });
+    }
+    for (const r of this.repo.receivables(pid, 'sale')) {
+      const amount = r.receipt === '영수' && !r.excludedAt ? r.total - (paid.get(r.id) ?? 0) : 0;
+      if (amount) rows.push({ id: r.id, from: 'receipt', day: r.writtenOn, amount, ...billed([r.id]), ...offBank, method: null, allocIds: [] });
+    }
+    return rows.sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0));
+  }
+
+  private lastMonthSeen(pid: string): boolean {
+    const month = shiftMonth(this.today().slice(0, 7), -1);
+    const { accounts } = this.repo.coverage(pid, 'in');
+    const mine = this.repo.accounts(pid).filter((a) => a.usage !== 'out');
+    return mine.length > 0 && accounts.length === mine.length && accounts.every((rs) => rangesCover(rs, `${month}-01`, lastDay(month)));
+  }
+
   overview(pid: string) {
     const b = this.memoized('overview', pid, () => this.overviewBody(pid));
     return {
-      consent: b.consent, summary: b.summary, unpaid: b.unpaid, received: b.received, excluded: b.excluded, review: b.review, recent: b.recent, splits: b.splits,
+      consent: b.consent, summary: b.summary, unpaid: b.unpaid, received: b.received, excluded: b.excluded, review: b.review, recent: b.recent, splits: b.splits, got: b.got,
       accounts: this.accounts(pid), defaultTerms: b.defaultTerms, payables: b.payables,
     };
   }
@@ -1559,6 +1615,7 @@ export class BankService {
     };
     return {
       consent: this.consentOf(pid), summary: this.summaryOf(pid, s.list, s.review, o.list, o.review, m.splits), unpaid: s.unpaid, received: s.received, excluded: s.excluded, review: s.review, recent: s.recent, splits: m.splits.map((x) => ({ ...x, otherPayer: lastPayer(x) })),
+      got: { rows: this.gotMoney(pid, s.list, s.recent), lastMonthSeen: this.lastMonthSeen(pid) },
       defaultTerms: this.defaultTerms(pid),
       payables: { unpaid: o.unpaid, paid: o.received, excluded: o.excluded, review: o.review, recent: o.recent, defaultTerms: this.defaultTerms(pid, 'purchase') },
     };
