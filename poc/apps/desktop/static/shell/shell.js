@@ -11,6 +11,7 @@ import { createBankChat } from './shell-bank-chat.js';
 import { createReportScreen, neverFetched, SYNC_ERR } from './shell-report.js';
 import { simpleDraft, simpleForm, simpleIdentity, SIMPLE_ERR } from './shell-simple.js';
 import { createBulk } from './shell-bulk.js';
+import { CPS_ASK, createCpsImport } from './shell-cps-import.js';
 import { createAddressCards } from './shell-address.js';
 import { SCREEN_TARGET } from './shell-screens.js';
 import { createFeedback, FEEDBACK_DONE } from './shell-feedback.js';
@@ -803,7 +804,7 @@ const onbAct = {
   reply: async (step, choice, extra = {}) => {
     try {
       const r = await call('onboarding.reply', { step, choice, ...extra });
-      if (r.onboarding?.step === 'customers' && state.onb?.step !== 'customers') state.onbCps = await cpsAsk().catch(() => ({ ...CPS_ASK }));
+      if (r.onboarding?.step === 'customers' && state.onb?.step !== 'customers') state.onbCps = await cpsImport.ask().catch(() => ({ ...CPS_ASK }));
       applyOnb(r);
       return true;
     } catch (e) {
@@ -826,7 +827,7 @@ const onbAct = {
     return !!state.boot?.loginRequired;
   },
   cps: () => state.onbCps ?? CPS_ASK,
-  cpsStart: (askPw, cert) => cpsStart(askPw, cert),
+  cpsStart: (askPw, cert) => cpsImport.start(askPw, cert),
   cpsLater: () => cpsLater(),
   find: () => state.onbFind ?? FIND_ASK,
   findStart: (certId) => findStart(certId),
@@ -835,56 +836,17 @@ const onbAct = {
     return securityOps;
   },
 };
-const CPS_ASK = { state: 'ask', names: [], total: 0, error: null, reqId: null, busy: false };
-const cpsAsk = async () => ({ ...CPS_ASK, remembered: (await call('certMemory.status', {})).remembered });
-const setCps = (patch) => {
-  state.onbCps = { ...(state.onbCps ?? CPS_ASK), ...patch };
-  if (onbActive()) renderOnboarding();
-};
-const cpsWorking = () => state.onbCps?.state === 'working';
-async function cpsStart(askPw, cert) {
-  if (cpsWorking() || state.onbCps?.busy) return;
-  const reqId = state.onbCps?.reqId ?? null;
-  setCps({ busy: true });
-  try {
-    if (reqId) {
-      await call('secret.answer', { reqId });
-      return setCps({ state: 'working', error: null, reqId: null, busy: false });
-    }
-    if (askPw) await call('certMemory.save', {});
-  } catch (e) {
-    return setCps({ state: 'ask', error: errText(e) === 'empty' ? 'empty' : 'failed', busy: false });
-  }
-  setCps({ state: 'working', error: null, reqId: null, busy: false, background: !!cert });
-  const sync = call('bank.reportSync', {}).catch(() => null);
-  if (cert) await onbAct.reply('customers', 'started');
-  const r = await sync;
-  if (r?.result === 'busy' && reportUi.sync()) return;
-  if (!cpsWorking()) return;
-  if (state.onbCps.background) return cpsBackgroundEnd(r?.result === 'yielded' ? null : '거래처를 가져오지 못했어요. 거래처 화면에서 다시 해 주세요');
-  setCps({ state: 'ask', error: r?.result === 'yielded' ? null : r?.result === 'no_password' ? 'password' : 'failed' });
-}
-function cpsBackgroundEnd(msg) {
-  state.onbCps = null;
-  if (msg) toast(msg);
-  if (state.view === 'cps') void loadCps();
-}
-async function cpsSync(p) {
-  if (!cpsWorking()) return;
-  const k = p?.kinds?.find((x) => x.kind === 'partner_list');
-  if (!k || k.done < 1) return;
-  const bg = state.onbCps.background;
-  if (k.failed > 0) return bg ? cpsBackgroundEnd('거래처를 가져오지 못했어요. 거래처 화면에서 다시 해 주세요') : setCps({ state: 'ask', error: 'failed' });
-  const list = await call('counterparties.list').catch(() => null);
-  if (!cpsWorking()) return;
-  if (bg) return cpsBackgroundEnd(list ? (list.length ? `홈택스 거래처 ${list.length}곳을 가져왔어요` : '홈택스에 등록한 거래처가 없어요') : '거래처를 가져오지 못했어요. 거래처 화면에서 다시 해 주세요');
-  if (!list) return setCps({ state: 'ask', error: 'failed' });
-  setCps({ state: 'done', total: list.length, names: list.slice(0, 4).map((c) => c.name) });
-}
-function cpsSecret(ev) {
-  if (ev.state === 'open') return setCps({ state: 'ask', error: ev.wrong ? 'password' : null, reqId: ev.reqId });
-  if (state.onbCps?.reqId === ev.reqId) setCps({ reqId: null });
-}
+const cpsImport = createCpsImport({
+  call,
+  errText: (e) => errText(e),
+  toast: (text) => toast(text),
+  get: () => state.onbCps,
+  put: (v) => (state.onbCps = v),
+  redraw: () => onbActive() && renderOnboarding(),
+  moveOn: () => onbAct.reply('customers', 'started'),
+  reportBusy: () => reportUi.sync(),
+  listShown: () => state.view === 'cps' && void loadCps(),
+});
 const FIND_ASK = { state: 'ask', error: null, reqId: null, running: false, busy: false };
 const setFind = (patch) => {
   state.onbFind = { ...(state.onbFind ?? FIND_ASK), ...patch };
@@ -1035,7 +997,7 @@ async function reopenSetup(item) {
   if (item === 'chrome') return chromeGuide();
   if (item === 'security') return securityGuide();
   try {
-    if (item === 'customers') state.onbCps = await cpsAsk();
+    if (item === 'customers') state.onbCps = await cpsImport.ask();
     const r = await call('onboarding.reopen', { item });
     state.onb = r.onboarding;
     if (r.profiles) state.boot.profiles = r.profiles;
@@ -1110,7 +1072,7 @@ async function loadOlder() {
 function onSecretAsk(ev) {
   if (bankChat.onSecret(ev)) return;
   if (state.onb?.step === 'biz-find' && (ev.state === 'open' ? ev.find : state.onbFind?.reqId === ev.reqId)) return findSecret(ev);
-  if (state.onb?.step === 'customers' && (ev.state === 'open' ? ev.report && ev.kind === 'cert_password' : state.onbCps?.reqId === ev.reqId)) return cpsSecret(ev);
+  if (state.onb?.step === 'customers' && (ev.state === 'open' ? ev.report && ev.kind === 'cert_password' : state.onbCps?.reqId === ev.reqId)) return cpsImport.secret(ev);
   if (ev.state === 'open' ? ev.report && ev.kind === 'cert_password' : reportUi.asking(ev.reqId)) {
     if (ev.state === 'open' && state.view !== 'report') void go('report');
     return reportUi.onSecret(ev);
@@ -4058,7 +4020,7 @@ window.sax.onEvent((ev) => {
   if (ev.type === 'open' && ev.to === 'run' && typeof ev.id === 'string') return void openRun(ev.id);
   if (ev.type === 'say' && typeof ev.text === 'string') return void appendThread(h('div', { class: 'sx-app' }, ev.text.slice(0, 300)));
   if (ev.type === 'report-sync') {
-    void cpsSync(ev.sync);
+    void cpsImport.sync(ev.sync);
     reportUi.onSync(ev.sync);
     if (ev.sync?.auth && ((state.docChecking && state.view === 'docs') || (state.issueChecking && state.view === 'chat'))) void go('report');
     return renderRail();
