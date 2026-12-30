@@ -11,9 +11,10 @@ const TERMS_ICONS = ['lock', 'chat', 'doneCircle'];
 let intro = 0;
 export const introDone = () => intro >= 3;
 let shown = null;
-let ui = { step: null, editing: false, pick: null, busy: false };
-const uiFor = (step) => {
-  if (ui.step !== step) ui = { step, editing: false, pick: null, busy: false };
+let ui = { step: null, round: null, editing: false, pick: null, busy: false };
+/** 단계마다 화면 상태 한 벌. 끝낸 단계를 설정에서 다시 열 때마다(round = 그때의 redoFrom) 새로 시작해, 지난번에 눌러만 본 것이 남지 않는다 */
+const uiFor = (step, round = ui.round) => {
+  if (ui.step !== step || ui.round !== round) ui = { step, round, editing: false, pick: null, busy: false };
   return ui;
 };
 
@@ -76,7 +77,7 @@ export const stage = { draw, mark, spinner, ic, title, line, cta, hd, mcard, art
 
 export function onboardingView(o, act) {
   const key = o.step === 'terms' ? SCREENS[Math.min(intro, 3)] : o.step === 'biz-find' && act.find().state === 'working' ? 'find' : (STEP_SCREEN[o.step] ?? 'ready');
-  const u = uiFor(o.step);
+  const u = uiFor(o.step, o.redoFrom ?? null);
   const screenId = `${o.step}:${key}:${u.editing ? 'edit' : ''}:${key === 'phone' ? (act.pairStage?.() ?? '') : ''}`;
   const still = shown === screenId;
   shown = screenId;
@@ -91,6 +92,14 @@ export function onboardingView(o, act) {
     h('div', { class: 'onb-stage' }, h('div', { class: 'onb-left' }, ...left), right),
     o.redo ? null : flowDots(o.step === 'biz-find' ? 'find' : key, act.signup),
   );
+}
+
+/** 인증 고르기에서 처음 골라 둘 것. [바꾸기]로 다시 열었으면 지금 쓰는 인증이고, 그 인증서를 이 PC에서 못 쓰게 됐거나 처음 고르는 때면 쓸 수 있는 첫 인증서(없으면 간편인증) */
+export function firstAuthPick(o, find = false) {
+  const usable = (c) => c.usable !== false;
+  const now = o.redo === 'auth' ? o.redoPrev : null;
+  const inUse = now?.auth === 'simple' ? 'simple' : now?.auth === 'cert' ? o.certs.find((c) => c.id === now.certId && usable(c))?.id : null;
+  return inUse ?? o.certs.find(usable)?.id ?? (find ? null : 'simple');
 }
 
 function replyWith(o, u, act) {
@@ -311,7 +320,7 @@ const SCREEN = {
     const soon = (c) => (dday(c.expiresOn, kstToday()) ?? Infinity) <= 30;
     const usable = (c) => c.usable !== false;
     const WHY = { no_key: '이 PC에 개인키 파일이 없어 쓸 수 없어요', expired: '만료되어 쓸 수 없어요' };
-    u.pick ??= o.certs.find(usable)?.id ?? (find ? null : 'simple');
+    u.pick ??= firstAuthPick(o, find);
     const opt = (id, name, meta, warn, attrs) =>
       h(
         'button',
