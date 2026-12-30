@@ -755,6 +755,7 @@ export function taskCard(run, act) {
     fold(card, run, act, stepLine(now));
   } else if (st === 'turn' && run.handoff) {
     const kind = run.handoff.kind ?? 'other';
+    const certFailed = run.handoff.code === 'login.simple_auth' && !run.handoff.simpleUser;
     card.dataset.handoff = kind;
     fold(card, run, act, stepLine(now, false), btn('중지', () => act.stop(run.id), 'sx-btn-quiet', { 'data-act': 'stop' }));
     card.append(
@@ -765,8 +766,8 @@ export function taskCard(run, act) {
         kind === 'sign' ? showBrowserBtn(run, act, true) : null,
         run.handoff.code === 'login.simple_ask' ? btn('정보 넣기', () => act.simpleForm(run.id), 'sx-btn-primary', { 'data-act': 'simple-form' }) : null,
         run.handoff.code === 'login.simple_sent' ? btn('승인했어요', () => act.simpleDone(run.id), 'sx-btn-primary', { 'data-act': 'simple-done' }) : null,
-        run.cert?.portal === 'gov24' ? null : run.handoff.code === 'login.simple_auth' || run.handoff.code === 'login.simple_sent' ? btn('인증서로 다시 시도', () => act.retryCert(run.id), run.handoff.code === 'login.simple_auth' ? 'sx-btn-primary' : '', { 'data-act': 'retry-cert' }) : null,
-        run.handoff.code === 'login.simple_sent' || run.handoff.code === 'login.simple_ask' ? null : kind === 'login' ? btn(run.handoff.code === 'login.simple_auth' ? '간편인증 마치고 이어서' : '이어서', () => act.resume(run.id), run.handoff.code === 'login.simple_auth' ? '' : 'sx-btn-primary', { 'data-act': 'resume' }) : btn('다 했어요', () => act.resume(run.id), kind === 'sign' ? '' : 'sx-btn-primary', { 'data-act': 'resume' }),
+        run.cert?.portal === 'gov24' || run.handoff.simpleUser ? null : certFailed || run.handoff.code === 'login.simple_sent' ? btn('인증서로 다시 시도', () => act.retryCert(run.id), certFailed ? 'sx-btn-primary' : '', { 'data-act': 'retry-cert' }) : null,
+        run.handoff.code === 'login.simple_sent' || run.handoff.code === 'login.simple_ask' ? null : kind === 'login' ? btn(certFailed ? '간편인증 마치고 이어서' : '이어서', () => act.resume(run.id), certFailed ? '' : 'sx-btn-primary', { 'data-act': 'resume' }) : btn('다 했어요', () => act.resume(run.id), kind === 'sign' ? '' : 'sx-btn-primary', { 'data-act': 'resume' }),
         kind === 'other' ? btn('직접 발급함', () => act.manualDone(run.id), '', { 'data-act': 'manual-done' }) : null,
         kind === 'sign' || run.handoff.code === 'login.simple_ask' ? null : showBrowserBtn(run, act),
       ),
