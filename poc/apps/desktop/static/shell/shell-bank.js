@@ -375,10 +375,15 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
         { class: 'sx-actions' },
         fetched ? null : btn('홈택스 자료 받기', goReport, 'sx-btn-primary', { 'data-act': 'bank-hometax' }),
         sum.hasAccounts ? null : btn('계좌 연결', openConnect, fetched ? 'sx-btn-primary' : '', { 'data-act': 'bank-go-accounts' }),
+        accountsBtn(),
       ),
       { 'data-bank-empty': fetched ? 'none' : 'unfetched' },
     );
   }
+
+  /** 계좌가 없거나 아직 보일 돈이 없어도 계좌 관리로 가는 길은 늘 둔다. 파일로 쓸 계좌는 거기서만 더할 수 있다 */
+  const toAccounts = () => ((s.tab = 'accounts'), (s.sel = null), (s.detail = null), rerender());
+  const accountsBtn = () => btn('계좌 관리', toAccounts, 'sx-btn-quiet', { 'data-bank-tab': 'accounts' });
 
   function head() {
     const pickSide = (k) => (openSide(k), rerender());
@@ -397,13 +402,13 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       accounts.length ? h('button', { type: 'button', role: 'menuitem', 'data-act': 'bank-statement', onclick: run(pickStatement) }, h('b', {}, '은행 거래내역 파일')) : null,
       h('button', { type: 'button', role: 'menuitem', 'data-act': 'bank-invoices', onclick: run(pickInvoices) }, h('b', {}, '홈택스 발급목록 파일')),
     );
-    const toAccounts = () => ((s.tab = 'accounts'), (s.sel = null), (s.detail = null), rerender());
     const right = !d
       ? []
       : [
           refreshBtn(accounts),
           !sum?.hasAccounts ? h('span', { class: 'bank-basis', 'data-bank-basis': '' }, '통장을 연결하면 보여요') : sum?.stale && sum.latestDay ? h('span', { class: 'bank-basis is-attention', 'data-bank-basis': '' }, `${md(sum.latestDay)}까지만 반영`) : null,
-          !sum?.hasAccounts ? btn('계좌 연결', openConnect, '', { 'data-act': 'bank-go-accounts' }) : btn('계좌 관리', toAccounts, 'sx-btn-quiet', { 'data-bank-tab': 'accounts' }),
+          sum?.hasAccounts ? null : btn('계좌 연결', openConnect, '', { 'data-act': 'bank-go-accounts' }),
+          accountsBtn(),
           h('div', { class: 'bank-menu-wrap ls-pop', 'data-pop': 'bank-file' }, btn('파일 올리기', () => pop.toggle('bank-file'), 'sx-btn-quiet', { 'aria-haspopup': 'menu', 'aria-expanded': String(open), 'data-act': 'bank-file-menu' }), menu),
         ];
     return right;
