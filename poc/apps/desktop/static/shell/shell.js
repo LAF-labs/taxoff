@@ -682,6 +682,7 @@ async function setProfile(kind) {
   await call('profile.set', { kind });
   state.profile = kind;
   renderTitlebar();
+  void askDeposit();
   appendThread(h('div', { class: 'sx-app' }, `새 요청은 ${kind === 'business' ? '사업자' : '개인'} 프로필로 할게요.`));
 }
 
@@ -1572,8 +1573,12 @@ function renderAgent(r, again) {
 const depositAsk = { stale: true, sig: null, box: null };
 const NEXT_ASK_MS = 1_000;
 /** 확실하지 않은 입금을 먼저 묻는다(ADR-111). 대화가 비어 있을 때 한 번에 하나. 두 번 누른 것이 다음 카드에 닿지 않게 조금 쉬고 잇는다 */
-const canAskDeposit = () => state.view === 'chat' && !loginGate() && !onbActive() && !state.lock?.locked && !state.sending && !state.composing && !state.asking && !cardWork() && !state.boot.profiles.business.placeholder;
+const canAskDeposit = () => state.view === 'chat' && state.profile === 'business' && !loginGate() && !onbActive() && !state.lock?.locked && !state.sending && !state.composing && !state.asking && !cardWork() && !state.boot.profiles.business.placeholder;
 async function askDeposit() {
+  if (state.profile !== 'business') {
+    depositAsk.box?.remove();
+    return void Object.assign(depositAsk, { stale: true, sig: null, box: null });
+  }
   if (!depositAsk.stale || !canAskDeposit()) return;
   depositAsk.stale = false;
   const xs = await bankUi.asks().catch(() => null);

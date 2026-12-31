@@ -210,8 +210,7 @@ export function depositAskCard(x, { call, toast, errOf, onDone }) {
   );
   no.onclick = c.run(
     async () => {
-      const pairs = x.picks ? x.picks.map((p) => [x.txns[0].id, p.ids[0]]) : x.accept.map(([t, ids]) => [t, ids[0]]);
-      for (const [txnId, receivableId] of pairs) await call('bank.reject', { txnId, receivableId });
+      await call('bank.apart', { txnIds: x.txns.map((t) => t.id).join() });
       end('apart');
     },
     toast,

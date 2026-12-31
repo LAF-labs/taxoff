@@ -523,9 +523,8 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     const d = await call('bank.overview');
     const left = new Map((d.unpaid ?? []).map((v) => [v.id, v.remaining]));
     const seen = new Map((d.recent ?? []).map((t) => [t.id, t]));
-    const skip = new Set(d.noAsk ?? []);
     return matchItems(d)
-      .filter((x) => x.kind !== 'unknown' && !x.txns.some((t) => skip.has(t.id)))
+      .filter((x) => x.kind !== 'unknown' && !seen.get(x.txns[0].id).candidates.some((c) => c.held))
       .map((x) => {
         const all = x.kind === 'split' ? [] : seen.get(x.key).candidates;
         const cs = x.kind === 'exact' ? all.filter((c) => c.fit === 'exact') : all;

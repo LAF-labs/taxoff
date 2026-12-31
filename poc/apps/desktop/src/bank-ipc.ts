@@ -35,6 +35,7 @@ export const BANK_SHELL_METHODS = {
   'bank.detach': { allocId: ID },
   'bank.detachTxn': { txnId: ID },
   'bank.reject': { txnId: ID, receivableId: ID },
+  'bank.apart': { txnIds: { t: 'string', max: 1000, required: true } },
   'bank.markReceived': { receivableId: ID, method: { t: 'enum', of: BANK_METHODS_LIST, required: true }, amount: { t: 'number' }, on: { t: 'string', max: 10 }, memo: { t: 'string', max: 200 } },
   'bank.closeFee': { receivableId: ID },
   'bank.ignoreTxn': { txnId: ID, reason: { t: 'enum', of: ['unrelated', 'interest', 'own_transfer', 'card_sales', 'other'], nullable: true, required: true } },

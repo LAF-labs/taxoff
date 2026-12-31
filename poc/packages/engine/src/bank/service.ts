@@ -10,7 +10,7 @@ import { SOURCE_NEEDS_USER, SourceError, type SourceProgress, type SourceRow, ty
 import { analyzeCashFlow, cashFlowMonths, classifyTxns, coveredThrough, HUMAN_CATEGORIES, isOwnerAccount, isPayout, isReturned, lastDay, neededThrough, onInvoices, paidPairs, rangesCover, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfCardTxn, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
 import { coveredTo, partnerStep, syncPlan, syncDue, SYNC_KINDS, type SyncRecord } from './hometax-sync.ts';
 import { analyzeReport, periodEnd, REPORT_WINDOWS, reportLines, reportMonthOk, vatDue, type LeftOut, type ReportLineRow, type ReportInput, type ReportPurchase, type VatRegime, type ReportResult, type ReportSales, type ReportWindow, type VatDue } from './report.ts';
-import { addDays, FEE_TOLERANCE, nearReceipt, otherPayer, runMatch, type Arrival, type Candidate, type HandPaid, type SplitSuggestion, type MatchCounterparty, type MatchReceivable, type MatchTxn, type Side } from './match.ts';
+import { addDays, ASK_AHEAD_DAYS, FEE_TOLERANCE, nearReceipt, otherPayer, runMatch, type Arrival, type Candidate, type HandPaid, type SplitSuggestion, type MatchCounterparty, type MatchReceivable, type MatchTxn, type Side } from './match.ts';
 
 export class BankError extends Error {
   readonly code: string;
@@ -190,7 +190,7 @@ export interface TxnView {
   memo: string | null;
   ignoredReason: string | null;
   assignedCounterpartyId: string | null;
-  candidates: Array<{ receivableIds: string[]; cpName: string | null; otherPayer: string | null; fit: Candidate['fit']; named: boolean; amounts: number[]; feeGap: number; reason: string; writtenOn: string; total: number }>;
+  candidates: Array<{ receivableIds: string[]; cpName: string | null; otherPayer: string | null; fit: Candidate['fit']; named: boolean; held: boolean; amounts: number[]; feeGap: number; reason: string; writtenOn: string; total: number }>;
 }
 
 /** 들어온 돈 하나. from: bank(입금 한 줄), hand(통장 밖에서 받았다고 적은 것), receipt(영수 계산서, 날은 작성일) */
@@ -530,6 +530,8 @@ export class BankService {
         return this.detachTxn(p);
       case 'bank.reject':
         return this.reject(p);
+      case 'bank.apart':
+        return this.apart(p);
       case 'bank.markReceived':
         return this.markReceived(p);
       case 'bank.closeFee':
@@ -1367,6 +1369,7 @@ export class BankService {
       .filter(inBank)
       .map((r) => ({ id: r.id, cpKey: this.cpKeyOf(r), writtenOn: r.writtenOn, dueOn: r.promisedOn ?? this.dueOf(r, terms, def), remaining: r.total - (paid.get(r.id) ?? 0) - (credit.get(r.id) ?? 0), paidThrough: paidThrough.get(r.id) ?? null, receiptOn: receiptOn.get(r.id) ?? null }));
     const released = this.repo.releasedTxns(pid);
+    const apart = this.repo.apartTxns(pid);
     const listed = new Map<string, Set<string>>();
     const knows = (name: string | null, id: string) => {
       const n = normalizePayerName(name);
@@ -1398,7 +1401,7 @@ export class BankService {
     if (rest.length) for (const n of new Set(payerOf.values())) if (n.length >= 3) for (const c of rest) if (c.n.startsWith(n) || n.startsWith(c.n)) lean(n, c.id);
     const txns: MatchTxn[] = rows
       .filter((t) => !t.ignoredAt && cls.counted.has(t.id))
-      .map((t) => ({ id: t.id, day: t.day, amount: t.amount, unallocated: t.amount - (used.get(t.id) ?? 0), payer: t.payer, counterAccountHmac: t.counterAccountHmac, assignedCpKey: t.assignedCounterpartyId, unclassified: (cls.unclassified.has(t.id) && !(t.direction === 'in' && isReturned(t.payer))) || cutPayouts.has(t.id), released: released.has(t.id), askOnly: cutPayouts.has(t.id), listedAs: [...(listed.get(payerOf.get(t.id)!) ?? [])], leansTo: [...(leansTo.get(payerOf.get(t.id)!) ?? [])] }));
+      .map((t) => ({ id: t.id, day: t.day, amount: t.amount, unallocated: t.amount - (used.get(t.id) ?? 0), payer: t.payer, counterAccountHmac: t.counterAccountHmac, assignedCpKey: t.assignedCounterpartyId, unclassified: (cls.unclassified.has(t.id) && !(t.direction === 'in' && isReturned(t.payer))) || cutPayouts.has(t.id), released: released.has(t.id), apart: apart.has(t.id), askOnly: cutPayouts.has(t.id), listedAs: [...(listed.get(payerOf.get(t.id)!) ?? [])], leansTo: [...(leansTo.get(payerOf.get(t.id)!) ?? [])] }));
     return { recvs, receivables, handPaid, txns, cps: [...cpMap.values()], rejects: this.repo.rejects(pid) };
   }
 
@@ -1557,7 +1560,7 @@ export class BankService {
       payer: t.payer, memo: t.memo, ignoredReason: t.ignoredReason, assignedCounterpartyId: t.assignedCounterpartyId,
       candidates: cands.map((c) => {
         const v = views.get(c.receivableIds[0]!);
-        return { receivableIds: c.receivableIds, cpName: v?.cpName ?? null, otherPayer: otherPayer(t.payer, v?.cpName ?? null), fit: c.fit, named: !!c.signal && c.signal !== 'longer' && !c.held, amounts: c.amounts, feeGap: c.feeGap, reason: c.reason, writtenOn: v?.writtenOn ?? '', total: c.receivableIds.reduce((s, id) => s + (views.get(id)?.total ?? 0), 0) };
+        return { receivableIds: c.receivableIds, cpName: v?.cpName ?? null, otherPayer: otherPayer(t.payer, v?.cpName ?? null), fit: c.fit, named: !!c.signal && c.signal !== 'longer' && !c.held, held: !!c.held, amounts: c.amounts, feeGap: c.feeGap, reason: c.reason, writtenOn: v?.writtenOn ?? '', total: c.receivableIds.reduce((s, id) => s + (views.get(id)?.total ?? 0), 0) };
       }),
     };
   }
@@ -1635,7 +1638,7 @@ export class BankService {
   overview(pid: string) {
     const b = this.memoized('overview', pid, () => this.overviewBody(pid));
     return {
-      consent: b.consent, summary: b.summary, unpaid: b.unpaid, received: b.received, excluded: b.excluded, review: b.review, recent: b.recent, splits: b.splits, noAsk: b.noAsk, got: b.got,
+      consent: b.consent, summary: b.summary, unpaid: b.unpaid, received: b.received, excluded: b.excluded, review: b.review, recent: b.recent, splits: b.splits, got: b.got,
       accounts: this.accounts(pid), defaultTerms: b.defaultTerms, payables: b.payables,
     };
   }
@@ -1651,7 +1654,6 @@ export class BankService {
     };
     return {
       consent: this.consentOf(pid), summary: this.summaryOf(pid, s.list, s.review, o.list, o.review, m.splits), unpaid: s.unpaid, received: s.received, excluded: s.excluded, review: s.review, recent: s.recent, splits: m.splits.map((x) => ({ ...x, otherPayer: lastPayer(x) })),
-      noAsk: [...new Set([...[...this.repo.rejects(pid)].map((k) => k.slice(k.lastIndexOf('|') + 1)), ...[...m.candidates].flatMap(([id, cs]) => (cs.some((c) => c.held) ? [id] : []))])],
       got: { rows: this.gotMoney(pid, s.list, s.recent), seen: this.seenMonths(pid) },
       defaultTerms: this.defaultTerms(pid),
       payables: { unpaid: o.unpaid, paid: o.received, excluded: o.excluded, review: o.review, recent: o.recent, defaultTerms: this.defaultTerms(pid, 'purchase') },
@@ -1718,7 +1720,7 @@ export class BankService {
     });
     const used = new Map<string, number>();
     for (const a of this.repo.liveAllocs(pid)) if (a.txnId) used.set(a.txnId, (used.get(a.txnId) ?? 0) + a.amount);
-    const from = addDays(r.writtenOn, -30);
+    const from = addDays(r.writtenOn, -ASK_AHEAD_DAYS[SIDE[r.kind]]);
     const to = addDays(r.promisedOn ?? view.dueOn ?? r.writtenOn, 90);
     const attachable = this.repo
       .txns(pid, { direction: SIDE[r.kind], from, to })
@@ -1866,6 +1868,12 @@ export class BankService {
     const r = this.ownReceivable(pid, p.receivableId);
     this.repo.addReject(r.id, txn.id, this.at());
     return { seq: this.event(pid, { receivableId: r.id, txnId: txn.id, allocId: null, action: 'reject', reason: null, undoOf: null }) };
+  }
+
+  private apart(p: Params) {
+    const pid = this.profile(p.profileId);
+    const txns = Array.isArray(p.txnIds) && p.txnIds.length && p.txnIds.length <= ACCEPT_MAX ? (p.txnIds as unknown[]).map((id) => this.ownTxn(pid, id)) : fail('bad_request');
+    return { seqs: this.db.transaction(() => txns.map((t) => this.event(pid, { receivableId: null, txnId: t.id, allocId: null, action: 'apart', reason: null, undoOf: null })))() };
   }
 
   private markReceived(p: Params) {
