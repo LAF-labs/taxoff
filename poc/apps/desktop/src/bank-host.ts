@@ -179,10 +179,10 @@ export class BankHost {
       const last = o.received.filter(theirs).reduce<string | null>((d, v) => (v.lastReceivedOn && (!d || v.lastReceivedOn > d) ? v.lastReceivedOn : d), null);
       return last ? { receivedOn: last } : 'none';
     }
-    const hinted = new Set(o.review.flatMap((t) => t.candidates.flatMap((c) => c.receivableIds)));
+    const hinted = new Set(o.review.flatMap((t) => t.candidates.flatMap((c) => (c.held ? [] : c.receivableIds))));
     const r = open.find((v) => v.arrival) ?? open.find((v) => hinted.has(v.id)) ?? open.reduce((a, b) => (b.writtenOn < a.writtenOn ? b : a));
     const { attachable } = await this.call<{ attachable: TxnView[] }>('db.query.bank.receivable', { id: r.id });
-    const fitOf = (t: TxnView) => t.candidates.find((c) => c.fit !== 'lump' && c.receivableIds.includes(r.id));
+    const fitOf = (t: TxnView) => t.candidates.find((c) => !c.held && c.fit !== 'lump' && c.receivableIds.includes(r.id));
     const rank = (t: TxnView) => (t.id === r.arrival?.txnId ? 2 : fitOf(t) ? 1 : 0);
     const deposits = [...attachable].sort((a, b) => rank(b) - rank(a)).slice(0, DEPOSIT_ROWS).map((t) => {
       const c = fitOf(t);

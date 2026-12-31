@@ -1486,13 +1486,13 @@ export class BankService {
       if (res.candidates.get(t.id)?.length) this.repo.addEvent(pid, { receivableId: null, txnId: t.id, allocId: null, actor: 'auto', action: 'assign_fits', reason: null, undoOf: null }, at);
       else alone.add(t.id);
     }
-    const released = new Set(input.txns.flatMap((t) => (t.released ? [t.id] : [])));
+    const kept = new Set(input.txns.flatMap((t) => (t.released || t.apart ? [t.id] : [])));
     const review: string[] = [];
     const unknown: string[] = [];
     for (const [t, c] of res.candidates) {
       if (arrivedTxns.has(t)) continue;
       if (c.length || inSplit.has(t)) review.push(t);
-      else if ((cls.unclassified.has(t) || released.has(t)) && !alone.has(t)) unknown.push(t);
+      else if ((cls.unclassified.has(t) || kept.has(t)) && !alone.has(t)) unknown.push(t);
     }
     return { autoTxnIds: [...new Set(res.auto.map((a) => a.txnId))], review, unknown, candidates: res.candidates, arrived: res.arrived, splits: res.splits };
   }

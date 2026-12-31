@@ -527,7 +527,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       .filter((x) => x.kind !== 'unknown' && !seen.get(x.txns[0].id).candidates.some((c) => c.held))
       .map((x) => {
         const all = x.kind === 'split' ? [] : seen.get(x.key).candidates;
-        const cs = x.kind === 'exact' ? all.filter((c) => c.fit === 'exact') : all;
+        const cs = x.kind === 'exact' ? all.filter((c) => c.fit === x.v.arrival.fit) : all;
         const first = x.kind === 'exact' ? cs.find((c) => c.receivableIds[0] === x.v.id) : cs[0];
         const many = cs.length > 1 && !!first;
         const same = many && new Set(cs.map((c) => c.cpName)).size === 1;

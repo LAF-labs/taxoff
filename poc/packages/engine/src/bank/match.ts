@@ -306,13 +306,14 @@ function candidatesFor(txn: MatchTxn, receivables: MatchReceivable[], sig: Map<s
   const open = openFor(txn, receivables, rejected, NAMED_DAYS, ahead).filter((r) => sig.has(r.cpKey) || near(r));
   const byCp = new Map<string, MatchReceivable[]>();
   for (const r of open) byCp.set(r.cpKey, [...(byCp.get(r.cpKey) ?? []), r]);
+  const soon = addDays(txn.day, AHEAD_DAYS);
   const out: Candidate[] = [];
   const exactAll = open.filter((r) => r.remaining === amt);
   const known = knownAs(txn, sig);
-  for (const [key, list] of byCp) {
+  for (const [key, all] of byCp) {
     const s = sig.get(key) ?? null;
     const st: Strength | 0 = s ? STRENGTH[s] : 0;
-    const exact = list.filter((r) => r.remaining === amt);
+    const exact = all.filter((r) => r.remaining === amt);
     const why = s ? texts[s] : null;
     for (const r of exact) {
       if (!s && (!txn.unclassified || (known.size && !known.has(key)))) continue;
@@ -321,8 +322,9 @@ function candidatesFor(txn: MatchTxn, receivables: MatchReceivable[], sig: Map<s
       else out.push({ receivableIds: [r.id], cpKey: key, fit: 'exact', signal: null, strength: 0, amounts: [amt], feeGap: 0, reason: '금액이 같은 건이 여러 개예요. 작성일이 이른 건부터 보여 드려요' });
     }
     if (st < 1) continue;
+    const list = all.filter((r) => r.writtenOn <= soon);
     const runs = sumRuns([...list].sort((a, b) => (a.writtenOn < b.writtenOn ? -1 : a.writtenOn > b.writtenOn ? 1 : 0)), amt);
-    if (!exact.length)
+    if (!exact.some((r) => r.writtenOn <= soon))
       for (const r of list) {
         const gap = r.remaining - amt;
         if (gap > 0 && gap <= tol && r.remaining >= gap * FEE_MIN_RATIO) out.push({ receivableIds: [r.id], cpKey: key, fit: 'fee', signal: s, strength: st, amounts: [amt], feeGap: gap, reason: `수수료 ${won(gap)}을 빼고 받은 것 같아요. ${why}` });
@@ -334,8 +336,9 @@ function candidatesFor(txn: MatchTxn, receivables: MatchReceivable[], sig: Map<s
   }
   const byId = new Map(open.map((r) => [r.id, r]));
   const first = (c: Candidate) => byId.get(c.receivableIds[0]!)!.writtenOn;
+  const rank = (c: Candidate) => (c.fit === 'exact' && first(c) > soon ? FIT_RANK.lump : FIT_RANK[c.fit]);
   const gap = (c: Candidate) => dueGap(byId.get(c.receivableIds[0]!)!, txn.day);
-  out.sort((a, b) => b.strength - a.strength || FIT_RANK[b.fit] - FIT_RANK[a.fit] || gap(a) - gap(b) || (first(a) < first(b) ? -1 : first(a) > first(b) ? 1 : 0) || (a.receivableIds[0]! < b.receivableIds[0]! ? -1 : 1));
+  out.sort((a, b) => b.strength - a.strength || rank(b) - rank(a) || gap(a) - gap(b) || (first(a) < first(b) ? -1 : first(a) > first(b) ? 1 : 0) || (a.receivableIds[0]! < b.receivableIds[0]! ? -1 : 1));
   return out;
 }
 
@@ -373,25 +376,28 @@ function autoOf(txn: MatchTxn, all: Candidate[], named: Map<string, NameSignal>,
   return settle(nearest.id, named.get(cp) ?? 'amount');
 }
 
-function heldByHand(txns: readonly MatchTxn[], handPaid: readonly HandPaid[], sigOf: (t: MatchTxn) => ReadonlyMap<string, NameSignal>, rejectedOf: (t: MatchTxn) => ReadonlySet<string>, side: Side): Set<string> {
+/** 사람이 직접 받았다고 적은 건의 돈일 수 있는 줄. 다른 건을 닫지 않는다. true면 그 건의 돈으로 보고 묻지도 않는다(계산서보다 많이 이르고 적은 날과도 멀면 false) */
+function heldByHand(txns: readonly MatchTxn[], handPaid: readonly HandPaid[], sigOf: (t: MatchTxn) => ReadonlyMap<string, NameSignal>, rejectedOf: (t: MatchTxn) => ReadonlySet<string>, side: Side): Map<string, boolean> {
   const pairs = txns.flatMap((t) => {
     if (!t.unclassified || t.unallocated <= 0) return [];
     const sig = sigOf(t);
     const near = inWindow(t.day, NEAR_DAYS, ASK_AHEAD_DAYS[side]);
     return handPaid
       .filter((h) => h.amount === t.unallocated && (sig.size ? sig.has(h.cpKey) : !paysOther(t, h.cpKey)) && near(h) && t.day <= addDays(h.on, RECEIPT_NEAR_DAYS) && !rejectedOf(t).has(h.id))
-      .map((h) => ({ id: t.id, h, far: t.day === h.on ? -1 : dueGap(h, t.day), known: sig.size }));
+      .map((h) => ({ id: t.id, h, far: t.day === h.on ? -1 : dueGap(h, t.day), known: sig.size, close: h.writtenOn <= addDays(t.day, ADVANCE_DAYS) || dayGap(h.on, t.day) <= RECEIPT_NEAR_DAYS }));
   });
-  const held = new Set<string>();
+  const held = new Map<string, boolean>();
   const used = new Set<HandPaid>();
-  for (const { id, h } of pairs.sort((a, b) => a.far - b.far || b.known - a.known)) {
+  for (const { id, h, close } of pairs.sort((a, b) => a.far - b.far || b.known - a.known)) {
     if (held.has(id) || used.has(h)) continue;
-    held.add(id);
+    held.set(id, close);
     used.add(h);
   }
   return held;
 }
 
+const CHOICES = 3;
+const CHOICES_MAX = 12;
 const SPLIT_POOL = 12;
 
 function splitsOf(parts: MatchTxn[], amount: number): MatchTxn[][] {
@@ -404,6 +410,31 @@ function splitsOf(parts: MatchTxn[], amount: number): MatchTxn[][] {
       for (let k = j + 1; k < n && a < amount; k++) if (a + parts[k]!.unallocated === amount) out.push([parts[i]!, parts[j]!, parts[k]!]);
     }
   return out;
+}
+
+/** 그날에 가까운 것부터 SPLIT_POOL개. ts는 날짜순이고 돌려줄 때도 날짜순이다 */
+function nearest(ts: readonly MatchTxn[], day: string, from: string, to: string, ok: (t: MatchTxn) => boolean): MatchTxn[] {
+  let lo = 0;
+  let hi = ts.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (ts[mid]!.day < day) lo = mid + 1;
+    else hi = mid;
+  }
+  const before: MatchTxn[] = [];
+  const after: MatchTxn[] = [];
+  for (let i = lo - 1, j = lo; before.length + after.length < SPLIT_POOL; ) {
+    const a = i >= 0 && ts[i]!.day >= from ? ts[i]! : null;
+    const b = j < ts.length && ts[j]!.day <= to ? ts[j]! : null;
+    if (a && (!b || dayGap(a.day, day) <= dayGap(b.day, day))) {
+      if (ok(a)) before.push(a);
+      i--;
+    } else if (b) {
+      if (ok(b)) after.push(b);
+      j++;
+    } else break;
+  }
+  return [...before.reverse(), ...after];
 }
 
 export interface Arrival {
@@ -450,7 +481,6 @@ export function runMatch(input: MatchInput): MatchResult {
     for (const k of sigOf(t).keys()) for (const r of recvByCp.get(k) ?? []) pool.add(r);
     return [...pool].filter((r) => !skip?.has(r.id)).sort((a, b) => recvAt.get(a.id)! - recvAt.get(b.id)!);
   };
-  const order = new Map(txns.map((t, i) => [t.id, i]));
   const soleCp = new Map<string, MatchTxn[]>();
   const nameless: MatchTxn[] = [];
   for (const t of txns) {
@@ -458,16 +488,6 @@ export function runMatch(input: MatchInput): MatchResult {
     if (named.size === 1) soleCp.set([...named.keys()][0]!, [...(soleCp.get([...named.keys()][0]!) ?? []), t]);
     else if (!named.size && t.unclassified) nameless.push(t);
   }
-  const namelessFrom = (day: string) => {
-    let lo = 0;
-    let hi = nameless.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (nameless[mid]!.day < day) lo = mid + 1;
-      else hi = mid;
-    }
-    return lo;
-  };
   const held = heldByHand(txns, input.handPaid ?? [], sigOf, rejectedOf, side);
   const auto: AutoMatch[] = [];
   const take = (t: MatchTxn, r: MatchReceivable, amount: number, signal: NameSignal | 'amount') => {
@@ -551,7 +571,8 @@ export function runMatch(input: MatchInput): MatchResult {
   for (const t of txns) {
     if (t.unallocated <= 0) continue;
     const cands = candidatesFor(t, poolOf(t), sigOf(t), rejectedOf(t), tol, side, ASK_AHEAD_DAYS[side]);
-    candidates.set(t.id, cands.slice(0, 3).map((c) => (held.has(t.id) ? { ...c, held: true } : c)));
+    const alike = cands.filter((c) => c.fit === cands[0]!.fit && (c.fit === 'exact' || c.fit === 'fee')).length;
+    candidates.set(t.id, cands.slice(0, Math.min(CHOICES_MAX, Math.max(CHOICES, alike))).map((c) => (held.get(t.id) ? { ...c, held: true } : c)));
     if (side !== 'in') continue;
     const cs = arrived.size ? candidatesFor(t, poolOf(t, arrived), sigOf(t), rejectedOf(t), tol, side, ASK_AHEAD_DAYS[side]) : cands;
     const c = cs[0];
@@ -564,20 +585,23 @@ export function runMatch(input: MatchInput): MatchResult {
   const splits: SplitSuggestion[] = [];
   if (side === 'in') {
     const taken = new Set([...arrived.values()].map((a) => a.txnId));
+    const bySender = new Map<string, MatchTxn[]>();
+    for (const t of txns) {
+      if (t.unallocated <= 0) continue;
+      const sender = normalizePayerName(t.payer);
+      const ts = bySender.get(sender);
+      if (ts) ts.push(t);
+      else bySender.set(sender, [t]);
+    }
+    const strangers = new Set(nameless.map((t) => normalizePayerName(t.payer)));
+    const senders = [...bySender].flatMap(([sender, ts]) => (ts.length > 1 && strangers.has(sender) ? [ts] : []));
     const found = new Map<MatchReceivable, MatchTxn[][]>();
     for (const r of recv) {
       if (r.remaining <= 0 || arrived.has(r.id)) continue;
       const lo = addDays(r.writtenOn, -ASK_AHEAD_DAYS[side]);
       const hi = addDays(r.dueOn ?? r.writtenOn, NEAR_DAYS);
-      const ok = (t: MatchTxn) => t.unallocated > 0 && t.unallocated < r.remaining && t.day >= lo && fits.get(t.id)!(r) && fresh(r, t.day) && !paysOther(t, r.cpKey) && !taken.has(t.id) && !held.has(t.id) && !rejectedOf(t).has(r.id) && !candidates.get(t.id)?.some((c) => c.fit === 'exact');
-      const named = soleCp.get(r.cpKey) ?? [];
-      const known = named.filter(ok);
-      const senders = new Map<string, MatchTxn[]>();
-      const add = (t: MatchTxn) => senders.set(normalizePayerName(t.payer), [...(senders.get(normalizePayerName(t.payer)) ?? []), t]);
-      known.forEach(add);
-      for (let j = namelessFrom(lo); j < nameless.length && nameless[j]!.day <= hi; j++) if (ok(nameless[j]!)) add(nameless[j]!);
-      const near = (ts: MatchTxn[]) => (ts.length > SPLIT_POOL ? [...ts].sort((a, b) => dayGap(a.day, r.writtenOn) - dayGap(b.day, r.writtenOn)).slice(0, SPLIT_POOL) : ts).sort((a, b) => order.get(a.id)! - order.get(b.id)!);
-      const hits = new Map([known, ...senders.values()].flatMap((ts) => splitsOf(near(ts), r.remaining)).map((ts) => [ts.map((t) => t.id).join(), ts]));
+      const ok = (t: MatchTxn) => t.unallocated > 0 && t.unallocated < r.remaining && fits.get(t.id)!(r) && (!sigOf(t).size || sigOf(t).has(r.cpKey)) && fresh(r, t.day) && !paysOther(t, r.cpKey) && !taken.has(t.id) && !held.has(t.id) && !rejectedOf(t).has(r.id) && !candidates.get(t.id)?.some((c) => c.fit === 'exact');
+      const hits = new Map([soleCp.get(r.cpKey) ?? [], ...senders].flatMap((ts) => splitsOf(nearest(ts, r.writtenOn, lo, hi, ok), r.remaining)).map((ts) => [ts.map((t) => t.id).join(), ts]));
       if (hits.size) found.set(r, [...hits.values()]);
     }
     const claims = new Map<string, number>();

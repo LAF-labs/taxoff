@@ -1573,7 +1573,11 @@ function renderAgent(r, again) {
 const depositAsk = { stale: true, sig: null, box: null };
 const NEXT_ASK_MS = 1_000;
 /** 확실하지 않은 입금을 먼저 묻는다(ADR-111). 대화가 비어 있을 때 한 번에 하나. 두 번 누른 것이 다음 카드에 닿지 않게 조금 쉬고 잇는다 */
-const canAskDeposit = () => state.view === 'chat' && state.profile === 'business' && !loginGate() && !onbActive() && !state.lock?.locked && !state.sending && !state.composing && !state.asking && !cardWork() && !state.boot.profiles.business.placeholder;
+const otherCardOpen = () => {
+  const last = chat.thread?.lastElementChild;
+  return !!last && last !== depositAsk.box && !!last.querySelector('[data-chat-card]:not([data-chat-card=doc], [data-chat-card=report], :has([data-card-done]))');
+};
+const canAskDeposit = () => state.view === 'chat' && state.profile === 'business' && !loginGate() && !onbActive() && !state.lock?.locked && !state.sending && !state.composing && !state.asking && !cardWork() && !otherCardOpen() && !state.boot.profiles.business.placeholder;
 async function askDeposit() {
   if (state.profile !== 'business') {
     depositAsk.box?.remove();

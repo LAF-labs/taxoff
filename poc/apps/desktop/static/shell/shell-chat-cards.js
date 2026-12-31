@@ -181,7 +181,9 @@ const billText = (day, more) => `${dayText(day)} ${more ? `외 ${more}장 ` : ''
 
 /** 앱이 먼저 묻는 입금 하나(ADR-111). x = 받을 돈의 asks() 한 줄 */
 export function depositAskCard(x, { call, toast, errOf, onDone }) {
-  const paid = `${x.txns.map((t) => dayText(t.day)).join(', ')} ${x.payer ?? '입금'} ${won(x.amount)}`;
+  const mixed = new Set(x.txns.map((t) => t.payer)).size > 1;
+  const from = (t) => (mixed ? t.payer : x.payer) ?? '입금';
+  const paid = `${x.txns.map((t) => dayText(t.day)).join(', ')} ${mixed ? '입금' : (x.payer ?? '입금')} ${won(x.amount)}`;
   const split = x.txns.length > 1;
   const c = chatCard('deposit_ask', { iconName: 'coin', title: x.name, sub: x.picks ? paid : null });
   const yes = btn('합치기', null, 'sx-btn-primary', { 'data-act': 'deposit-ask-yes' });
@@ -190,7 +192,7 @@ export function depositAskCard(x, { call, toast, errOf, onDone }) {
   const bills = x.bills.length > BILL_ROWS ? [row(billText(x.bills[0].writtenOn, x.bills.length - 1), won(x.bills.reduce((n, v) => n + v.remaining, 0)))] : x.bills.map((v) => row(`${billText(v.writtenOn)}${v.remaining < v.total ? ' 남은 돈' : ''}`, won(v.remaining)));
   const fee = x.accept?.some((a) => a[2]);
   const gap = x.gap > 0 ? row(fee ? '수수료' : '더 받을 돈', won(x.gap)) : x.gap < 0 ? row('더 들어온 돈', won(-x.gap)) : null;
-  const body = picks ? picks.el : h('div', { class: 'sx-cc-rows' }, ...x.txns.map((t) => row(`${dayText(t.day)} ${x.payer ?? '입금'}`, won(t.amount), 'is-strong')), ...bills, gap);
+  const body = picks ? picks.el : h('div', { class: 'sx-cc-rows' }, ...x.txns.map((t) => row(`${dayText(t.day)} ${from(t)}`, won(t.amount), 'is-strong')), ...bills, gap);
   const text = split ? `${x.txns.length === 2 ? '두' : '세'} 번에 나눠 들어온 것 같아요. 합칠까요?` : picks ? '어느 계산서와 합칠까요?' : '이 입금, 계산서와 합칠까요?';
   const box = h('div', { class: 'sx-app', 'data-deposit-ask': '' }, h('p', {}, text), c.card);
   const end = (state) => {
