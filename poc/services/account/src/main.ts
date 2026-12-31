@@ -8,7 +8,8 @@ import { SolapiSms } from './sms-solapi.ts';
 import { BILLING, MS, SMS } from './constants.ts';
 import { TossPaymentGateway } from './pg-toss.ts';
 import { accountRouter } from './app.ts';
-import { AccountService } from './service.ts';
+import { MemberInfo } from './member-info.ts';
+import { AccountService, signupsSince, type UsedDays } from './service.ts';
 
 export const MIGRATIONS_DIR = fileURLToPath(new URL('../migrations/', import.meta.url));
 
@@ -38,6 +39,7 @@ export interface AccountBuildDeps {
   payments?: PaymentGateway;
   pass?: PassProvider;
   stopHooks?: DeviceStopHook[];
+  usedDays?: UsedDays;
   logger?: Logger;
 }
 
@@ -58,15 +60,13 @@ export async function buildAccount(env: NodeJS.ProcessEnv = process.env, deps: A
   const internalKey = key32(env.INTERNAL_CALL_KEY, 'INTERNAL_CALL_KEY');
   if (env.INTERNAL_CALL_KEY === env.TOKEN_SIGNING_SEED) fail('INTERNAL_CALL_KEY');
   if (env.PASS_PROVIDER !== undefined && env.PASS_PROVIDER !== 'mock' && env.PASS_PROVIDER !== 'sms') fail('PASS_PROVIDER');
-  const reviewLogin = env.REVIEW_LOGIN_SHA256 || undefined;
-  if (reviewLogin && (env.PASS_PROVIDER !== 'sms' || !/^[0-9a-f]{64}$/.test(reviewLogin))) fail('REVIEW_LOGIN_SHA256');
   const limits = sqlLimits(db, Date.now, key32(env.LIMIT_ID_KEY, 'LIMIT_ID_KEY'));
   const sms = env.PASS_PROVIDER === 'sms' && !deps.pass ? SolapiSms.fromEnv(env, internalKey, { onEvent: (n) => logger.event(n) }) : undefined;
   let pass: { provider: PassProvider; ciKey: Buffer } | undefined;
   if (deps.pass || env.PASS_PROVIDER) {
     const ciKey = key32(env.PASS_CI_KEY, 'PASS_CI_KEY');
     if ([env.TOKEN_SIGNING_SEED, env.INTERNAL_CALL_KEY, env.LIMIT_ID_KEY, env.BILLING_KEY_SEAL_KEY].includes(env.PASS_CI_KEY)) fail('PASS_CI_KEY');
-    const provider = deps.pass ?? (sms ? new SmsPassProvider({ sms, limiter: limits.limiter, ciKey, ...(reviewLogin ? { reviewLogin } : {}), onEvent: (n) => logger.event(n) }) : new MockPassProvider());
+    const provider = deps.pass ?? (sms ? new SmsPassProvider({ sms, limiter: limits.limiter, ciKey, signupsToday: () => signupsSince(db, Date.now() - MS.D), onEvent: (n) => logger.event(n) }) : new MockPassProvider());
     pass = { provider, ciKey };
     logger.event(`account.pass_mode.${provider.mode}`);
   }
@@ -78,17 +78,28 @@ export async function buildAccount(env: NodeJS.ProcessEnv = process.env, deps: A
     if (others.includes(env.BILLING_KEY_SEAL_KEY!)) fail('BILLING_KEY_SEAL_KEY');
     logger.event(`account.pg_mode.${payments.billing.mode}`);
   }
+  let member: MemberInfo | undefined;
+  if (env.MEMBER_INFO_FROM) {
+    const from = Date.parse(`${env.MEMBER_INFO_FROM}T00:00:00+09:00`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(env.MEMBER_INFO_FROM) || Number.isNaN(from)) fail('MEMBER_INFO_FROM');
+    if ([env.TOKEN_SIGNING_SEED, env.INTERNAL_CALL_KEY, env.LIMIT_ID_KEY, env.PASS_CI_KEY, env.BILLING_KEY_SEAL_KEY].includes(env.MEMBER_INFO_KEY)) fail('MEMBER_INFO_KEY');
+    member = new MemberInfo({ key: key32(env.MEMBER_INFO_KEY, 'MEMBER_INFO_KEY'), from });
+  }
   const svc = new AccountService({
     db,
     mail,
     payments,
     billingKeySealKey,
+    usedDays: deps.usedDays,
     tokens: new TokenIssuer(kid, signKey),
     publicOrigin,
     billingReturnUrl: env.BILLING_RETURN_URL ?? fail('BILLING_RETURN_URL'),
     stopHooks: [...(deps.stopHooks ?? []), ...(env.STOP_HOOK_URLS ?? '').split(',').filter(Boolean).map((u) => httpStopHook(u, internalKey))],
     pairing: env.RELAY_INTERNAL_URL ? httpPairingRooms(env.RELAY_INTERNAL_URL, internalKey) : undefined,
     pass,
+    sms,
+    askBeforeFreeEnds: env.FREE_TO_PAID_ASK === '1',
+    member,
     onEvent: (n) => logger.event(n),
   });
   const router = accountRouter({ svc, verifier: new TokenVerifier({ [kid]: ed25519RawPublic(signKey) }), publicOrigin, internal: new InternalAuth({ key: internalKey, nonces: new SqlNonceStore(db), now: svc.now }), limits });
@@ -98,7 +109,12 @@ export async function buildAccount(env: NodeJS.ProcessEnv = process.env, deps: A
     await limits.limiter.hit('solapi:balance', 1, MS.D);
     logger.event(won < SMS.lowBalanceWon ? 'account.solapi.balance_low' : 'account.solapi.balance_ok');
   };
-  const charge = async (startedAt: number) => void (await svc.runCharges(startedAt + BILLING.chargeRunMs));
+  const charge = async (startedAt: number): Promise<void> => {
+    const until = startedAt + BILLING.chargeRunMs;
+    await svc.runCharges(until);
+    await svc.noticeFreeEnding();
+    await svc.drainNotices(until);
+  };
   const sweep = async () => void (await Promise.all([svc.sweep(), limits.limiter.sweep(), keepSolapiKey()]));
   return { db, svc, router, sweep, charge, logger, limits, smsBalance: sms ? () => sms.balance() : null };
 }

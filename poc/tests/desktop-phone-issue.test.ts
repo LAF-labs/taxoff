@@ -7,7 +7,7 @@ import {
   CAP, MemoryRelay, b64, fromB64, hpkeOpen, issueCmd, MAX_INNER, vatDefaultCmd, encodeEnvelope, makeEnvelope, monotonicClock, openMobileSession, ulid, x25519Keygen,
   type CmdAckBody, type Link, type PhoneCopyBody, type RelayLink, type RunEventBody,
 } from '@sax/remote';
-import { certDocByCode, certInputsFor } from '@sax/chat-core';
+import { certDocByCode, certInputsFor, splitVat } from '@sax/chat-core';
 import { kstToday } from '../apps/desktop/src/approval-gate.ts';
 import { alertOf, bizNoOf, buildPhoneCopy, copyCounterparties, issueCounts, copyMoney, lastIssues, maskEmail, type BankSummaryLike, type CashFlowLike } from '../apps/desktop/src/phone-copy.ts';
 import { CmdLog, eventOf, parseIssueInputs, phaseOf, PHONE_CMDS_PER_DAY, PhoneIssue, type PhoneIssuePorts, type PhoneSink } from '../apps/desktop/src/phone-issue.ts';
@@ -78,12 +78,12 @@ async function issueWorld(over: Partial<PhoneIssuePorts> = {}) {
   const dir = await tmp();
   const runs = new Map<string, RunView>();
   const prepared: string[] = [];
-  const drafts: Array<{ supply: number; item: string }> = [];
+  const drafts: Array<{ amount: number; vat: string; item: string }> = [];
   const p = new PhoneIssue({
     counterparty: (ref) => (ref === CP.id ? CP : null),
-    createDraft: (cp, supply, item) => {
-      drafts.push({ supply, item });
-      const r = run({ id: `run-${drafts.length}`, status: 'draft', counterparty: { id: cp.id, name: cp.name, bizNo: cp.bizNo }, item, supply });
+    createDraft: (cp, amount, vat, item) => {
+      drafts.push({ amount, vat, item });
+      const r = run({ id: `run-${drafts.length}`, status: 'draft', counterparty: { id: cp.id, name: cp.name, bizNo: cp.bizNo }, item, supply: amount });
       runs.set(r.id, r);
       return r;
     },
@@ -198,7 +198,7 @@ describe('PhoneIssue', () => {
     const ack = await x.p.handle('pair-1', sink, body);
     assert.equal(ack.state, 'pc_only');
     assert.ok(ack.runId);
-    assert.deepEqual(x.drafts, [{ supply: 800_000, item: '과일' }]);
+    assert.deepEqual(x.drafts, [{ amount: 800_000, vat: 'separate', item: '과일' }]);
     await until(() => x.prepared.length === 1);
     const file = JSON.parse(await fs.readFile(path.join(x.dir, 'remote-cmds.json'), 'utf8'));
     assert.equal(file.cmds[0].cmdId, body.cmdId);
@@ -251,6 +251,12 @@ describe('PhoneIssue', () => {
     assert.equal(await send({ purpose: '아무 용도' }), 'input_invalid');
   });
 
+  it('부가세 포함 100,000원은 나누지 않은 합계 그대로 카드를 만든다', async () => {
+    const x = await issueWorld();
+    await x.p.handle('p', new Sink(), issueCmd(ulid(), { ...req, ...splitVat(100_000, 'included') }));
+    assert.deepEqual(x.drafts, [{ amount: 100_000, vat: 'included', item: '과일' }]);
+  });
+
   it('거절 이유', async () => {
     const x = await issueWorld();
     const s = new Sink();
@@ -259,7 +265,7 @@ describe('PhoneIssue', () => {
     const corp = await issueWorld({ createCert: () => assert.fail('법인에게 지방세 납세증명서 카드를 만들면 안 된다'), certOffered: (code) => code !== 'G-03' });
     assert.equal((await corp.p.handle('p', s, { ...issueCmd(ulid(), req), playbookId: 'gov24.localtax.cert', inputs: {} })).reason, 'playbook_unavailable', 'PC가 떼지 않는 서류(법인의 지방세 납세증명서)');
     assert.equal(await ack(issueCmd(ulid(), { ...req, counterpartyRef: 'cp_99' })), 'counterparty_unknown');
-    assert.equal(await ack(issueCmd(ulid(), { ...req, tax: 79_999 })), 'input_invalid', '세액은 공급가액의 10%');
+    assert.equal(await ack(issueCmd(ulid(), { ...req, tax: 79_999 })), 'input_invalid', '세액은 별도나 포함으로 나눈 값만');
     assert.equal(await ack(issueCmd(ulid(), { ...req, day: '2026-11-18' })), 'input_invalid', '작성일자는 오늘만');
     const busy = await issueWorld({ anyActive: () => true });
     assert.equal((await busy.p.handle('p', s, issueCmd(ulid(), req))).reason, 'pc_busy');
@@ -432,7 +438,7 @@ describe('라이브 세션(phone-link + phone-session)', () => {
       hello: { appVersion: 'm', deviceListVersion: 2, capabilities: [CAP.receipt, CAP.issue, CAP.copy] },
     });
     assert.ok(sess);
-    assert.ok(sess.peerHello.capabilities.includes(CAP.issue) && sess.peerHello.capabilities.includes(CAP.copy));
+    assert.ok(sess.peerHello.capabilities.includes(CAP.issue) && sess.peerHello.capabilities.includes(CAP.issueV2) && sess.peerHello.capabilities.includes(CAP.copy));
     const copy = await sess.channel.recv(3000);
     assert.equal(copy?.type, 'phone.copy');
     assert.deepEqual((copy!.body as PhoneCopyBody).counterparties.map((c) => c.ref), ['cp_12']);

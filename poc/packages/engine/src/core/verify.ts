@@ -335,6 +335,7 @@ export interface VerifyOptions {
   /** 지금 읽은 목록이 발급했을 수 있는 때를 모두 보여 주는가. 아니면 목록에 없는 것이 커밋 없음의 근거가 아니다. */
   covers?: () => boolean;
   signal?: AbortSignal;
+  own?: (ref: string) => Promise<boolean>;
   onPass?: (p: VerifyPass) => void;
 }
 
@@ -378,7 +379,8 @@ async function judge(d: VerifyDeps, s: StepOf<'verify'>, o: VerifyOptions): Prom
   let fails = 0;
   let n = 0;
   let open: { ref: string; rows: readonly LookupRow[] } | null = null;
-  const commit = (ref: string, rows: readonly LookupRow[]): VerifyJudgement => {
+  const commit = async (ref: string, rows: readonly LookupRow[]): Promise<VerifyJudgement> => {
+    if (o.own && !(await released(d, o.signal).then(() => o.own!(ref)))) return { result: 'unknown' };
     bindRow(d, s, ref, rows);
     d.book.setRef(s.id, ref);
     return { result: 'committed', ref };
@@ -464,14 +466,6 @@ export async function judgeReverify(d: ReverifyDeps, s: StepOf<'verify'>, want: 
     if (verdict === 'not_sent') return { result: 'unknown' };
   }
   return { result: absent ? 'absent' : 'unknown' };
-}
-
-/** 실행 조율기 밖(커밋 구간이 아닌 verify)에서 쓰는 핸들러: 판정 → on[결과]. 커밋 구간은 RunController가 상태 머신에 결과를 넣는다. */
-export function verifyHandler(d: VerifyDeps): Handler<'verify'> {
-  return async (s) => {
-    const j = await judgeVerify(d, s).catch((): VerifyJudgement => ({ result: 'unknown' }));
-    return { t: 'jump', to: s.on[j.result] };
-  };
 }
 
 /** prior가 읽은 목록에서 고른 것: 앞서 낸 신청의 행, 실행을 끝낼 코드, 없으면 null(새로 신청한다). */

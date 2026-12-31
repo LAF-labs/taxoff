@@ -100,6 +100,9 @@ export async function startDevStack(): Promise<DevStack> {
     accountDeletion: async (auth) => (await call('GET', '/v1/account/deletion', await auth('GET', ORIGIN + '/v1/account/deletion'))) as { deleteAfter: number | null },
     requestAccountDelete: async (auth) => (await call('POST', '/v1/account/delete-request', await auth('POST', ORIGIN + '/v1/account/delete-request'), {})) as { deleteAfter: number },
     cancelAccountDelete: async (auth) => void (await call('POST', '/v1/account/delete-cancel', await auth('POST', ORIGIN + '/v1/account/delete-cancel'), {})),
+    changePhone: async (auth, passId) => void (await call('POST', '/v1/account/phone', await auth('POST', ORIGIN + '/v1/account/phone'), { passId })),
+    wantsBusiness: async (auth) => ((await call('GET', '/v1/account/business', await auth('GET', ORIGIN + '/v1/account/business'))) as { collect: boolean }).collect,
+    putBusiness: async (auth, regNo) => void (await call('PUT', '/v1/account/business', await auth('PUT', ORIGIN + '/v1/account/business'), { regNo })),
   };
   return { clock, mail, svc, server, base, rooms, client, http, close: () => server.close() };
 }

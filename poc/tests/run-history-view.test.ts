@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
-import type { RunHistoryRow } from '@sax/engine';
-import { pastRun, pastRuns, readPastRuns } from '../apps/desktop/src/run-history.ts';
+import { ColumnCipher, openDatabase, ProfileRepo, RunRepo, syntheticBizNo } from '@sax/db';
+import { issuedParties, playbookList, RUN_HISTORY_MAX, runHistory, type RunHistoryRow } from '@sax/engine';
+import { pastDoc, pastDocs, pastRun, pastRuns, readPastDocs, readPastRuns } from '../apps/desktop/src/run-history.ts';
 
 const UNSURE = '홈택스 자료를 받으면 앱이 알아서 정리해요. 정리될 때까지 다시 발급하지 마세요.';
 const BEFORE_GATE = '승인 전에 앱이 꺼져 멈췄어요. 아무것도 발급하지 않았어요.';
@@ -135,7 +138,146 @@ describe('지난 실행 읽기는 기동을 막지 않는다(이력 한 줄이 �
 
   it('기동(shell.bootstrap)의 past는 엔진 이력(readPastRuns + host.rpc)에서 온다. 시연 씨앗만 넘기면 재시작 뒤 활동 기록이 빈다', () => {
     const src = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../apps/desktop/src/shell-app.ts'), 'utf8');
-    assert.match(src, /'shell\.bootstrap': async \(\) => \((?:[^\n]*?, )?\{[\s\S]*?\bpast: await pastNow\(\),/);
+    assert.match(src, /'shell\.bootstrap': async \(\) => \((?:[^\n]*?, )?(?:\w+\()?\{[\s\S]*?\bpast: await pastNow\(\),/);
     assert.match(src, /const pastNow = \(\): Promise<PastRun\[\]> => readPastRuns\(\(m, p\) => host\.rpc\(m, p\)/);
+    assert.match(src, /\bpast: await pastNow\(\),\n\s+pastDocs: await pastDocsNow\(\),/, '지난 증명서도 같은 기동 묶음에 실려 간다');
+    assert.match(src, /const pastDocsNow = \(\): Promise<PastDoc\[\]> => readPastDocs\(\(m, p\) => host\.rpc\(m, p\)/);
+  });
+});
+
+const CERT = 'hometax.cert.biz_registration';
+const cert = (o: Partial<RunHistoryRow> = {}): RunHistoryRow => row({ runId: 'c1', playbookId: CERT, approvalNo: null, mailConfirmed: null, counterpartyId: null, counterpartyName: null, supply: null, tax: null, ...o });
+
+describe('지난 증명서 실행(앱을 다시 켠 뒤 활동 기록)', () => {
+  it('이 실행이 넣은 서류가 문서함에 있으면 발급 완료, 서류 이름과 포털, KST 날짜와 시각', () => {
+    assert.deepEqual(pastDoc(cert()), { runId: 'c1', kind: 'issued', name: '사업자등록증명', portal: 'hometax', day: '2026-11-12', time: '00:30', documentId: 'doc-1', note: null });
+    assert.equal(pastDoc(cert({ ledger: 'in_doubt', status: 'in_doubt' }))!.kind, 'issued', '서류가 있으면 원장이 덜 닫혔어도 발급 완료');
+  });
+
+  it('포털이 거절했으면 발급 안 함이고 이유를 적는다', () => {
+    const none = pastDoc(cert({ documentId: null, ledger: null, status: 'failed', code: 'cert.not_issued' }))!;
+    assert.deepEqual([none.kind, none.note], ['not_issued', '홈택스에서 발급할 수 없대요.']);
+    const personal = pastDoc(cert({ documentId: null, ledger: null, status: 'failed', code: 'portal.personal_login_required' }))!;
+    assert.deepEqual([personal.kind, personal.note], ['not_issued', '홈택스에서 발급할 수 없대요. 개인사업자는 대표자 개인 인증서로 받아야 해요.']);
+  });
+
+  it('신청이 나갔는지 모르면 확인 필요, 나갔는데 이 실행에 달린 서류가 없으면 신청함(받고 지웠는지 못 받았는지는 가르지 않는다)', () => {
+    for (const ledger of ['in_doubt', 'armed', 'dispatched', 'observed_manual', 'some_new_state']) {
+      const p = pastDoc(cert({ documentId: null, ledger, status: 'in_doubt', code: 'in_doubt' }))!;
+      assert.deepEqual([p.kind, p.note], ['unsure', '증명서를 받지 못했어요.'], ledger);
+    }
+    const applied = pastDoc(cert({ documentId: null, ledger: 'committed', status: 'success' }))!;
+    assert.deepEqual([applied.kind, applied.note, applied.documentId], ['applied', null, null]);
+    const settled = pastDoc(cert({ documentId: null, ledger: 'committed', status: 'in_doubt', code: 'in_doubt' }))!;
+    assert.equal(settled.kind, 'applied', '뒤 실행이 원장을 닫아 준 앞 실행');
+  });
+
+  it('신청하지 않고 찾아 받기만 한 실행: 못 받고 끝났으면 발급 안 함, 서류 없이 잘 끝났으면 말할 것이 없어 넣지 않는다', () => {
+    for (const code of ['cert.not_applied', 'cert.not_ready', 'cert.earlier_unconfirmed', 'cert.result_page_moved']) {
+      const p = pastDoc(cert({ documentId: null, ledger: null, status: 'failed', code }))!;
+      assert.deepEqual([p.kind, p.note], ['not_issued', '증명서를 받지 못했어요.'], code);
+    }
+    assert.equal(pastDoc(cert({ documentId: null, ledger: null, status: 'success', code: null })), null);
+    assert.equal(pastDoc(cert({ documentId: null, ledger: null, status: 'completed_with_issues', code: 'post_commit.error' })), null);
+  });
+
+  it('신청 전에 멈춘 실행은 발급 안 함, 승인 대기에서 앱이 꺼졌으면 승인 전에 멈춤', () => {
+    const stopped = pastDoc(cert({ documentId: null, ledger: null, status: 'stopped', code: 'run.stopped', gated: false }))!;
+    assert.equal(stopped.kind, 'not_issued');
+    const closed = pastDoc(cert({ documentId: null, ledger: 'not_committed', status: 'failed', code: 'portal.rejected' }))!;
+    assert.deepEqual([closed.kind, closed.note], ['not_issued', '발급되지 않은 것으로 판정됐어요. 홈택스에는 아무것도 발급되지 않았어요.']);
+    const cut = pastDoc(cert({ documentId: null, ledger: null, status: 'interrupted', code: null, gated: true }))!;
+    assert.deepEqual([cut.kind, cut.note], ['stopped_before_gate', '승인 전에 앱이 꺼져 멈췄어요. 아무것도 발급하지 않았어요.']);
+  });
+
+  it('정부24 서류는 문장의 포털 이름이 정부24다', () => {
+    const p = pastDoc(cert({ playbookId: 'gov24.localtax.cert', documentId: null, ledger: null, status: 'failed', code: 'cert.not_issued' }))!;
+    assert.deepEqual([p.portal, p.kind, p.note], ['gov24', 'not_issued', '정부24에서 발급할 수 없대요.']);
+  });
+
+  it('세금계산서와 증명서 목록에 없는 플레이북(발급목록 조회 같은 앱 속 일)은 넣지 않고, 망가진 줄은 그 줄만 건너뛴다', () => {
+    assert.equal(pastDoc(row()), null);
+    assert.equal(pastDoc(cert({ playbookId: 'hometax.cert.issued_list' })), null);
+    const skipped: unknown[] = [];
+    const out = pastDocs([cert({ runId: 'a' }), row({ runId: 'inv' }), cert({ runId: 'bad', startedAt: Symbol('x') as unknown as string }), cert({ runId: 'b', startedAt: 'garbage' })], (id) => skipped.push(id));
+    assert.deepEqual(out.map((p) => [p.runId, p.day]), [['a', '2026-11-12'], ['b', null]]);
+    assert.deepEqual(skipped, ['bad']);
+  });
+
+  it('readPastDocs: 증명서 플레이북 안에서 세어 달라고 엔진에 묻는다. 거절은 빈 목록으로 받고 던지지 않는다', async () => {
+    const calls: Array<[string, Record<string, unknown>]> = [];
+    const events: string[] = [];
+    const out = await readPastDocs(async (m, p) => (calls.push([m, p]), [cert({ runId: 'a' })]), (n) => events.push(n));
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]![0], 'db.query.runs.history');
+    assert.equal(calls[0]![1].limit, 50);
+    const asked = calls[0]![1].playbooks as string[];
+    assert.ok(asked.includes(CERT) && asked.includes('gov24.localtax.cert') && !asked.includes('hometax.invoice.issue'));
+    assert.deepEqual(out.map((p) => p.runId), ['a']);
+    assert.deepEqual(await readPastDocs(async () => { throw new Error('db_not_ready'); }, (n) => events.push(n)), []);
+    assert.deepEqual(events, ['main.past_failed']);
+  });
+});
+
+
+describe('발급한 세금계산서가 있는 거래처(고칠 계산서의 거래처를 추릴 때)', () => {
+  it('앱으로 낸 것은 줄 수 상한 없이 받는 곳을 모으고 앱 밖에서 낸 것과 합친다. 받는 곳을 읽지 못한 건이 있으면 모른다(null)', () => {
+    const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'sax-parties-'));
+    try {
+      const db = openDatabase(path.join(dir, 'db.sqlite'), new Uint8Array(randomBytes(32)));
+      const cipher = new ColumnCipher(new Uint8Array(randomBytes(32)));
+      const profileId = new ProfileRepo(db).upsert({ kind: 'business', displayName: '하늘상회', bizNo: syntheticBizNo(1), corpNo: null, repName: '김하늘', bizType: null, bizItem: null, address: null, email: null, signMethod: null }).id;
+      const runs = new RunRepo(db);
+      const issue = (id: string, cp: string | null, state: string, playbookId = 'hometax.invoice.issue') => {
+        runs.create({ id, playbookId, playbookVersion: '1', packageDigest: 'd', profileId, trigger: 'local', inputsHash: 'i' });
+        if (cp) db.prepare('UPDATE runs SET inputs_json_enc = ? WHERE id = ?').run(cipher.seal(JSON.stringify({ v: 1, counterpartyId: cp, supply: 100, tax: 10 }), `runs.inputs_json_enc|${id}`), id);
+        db.prepare(`INSERT INTO irreversible_log (intent_id, step_id, attempt, run_id, business_key, playbook_id, inputs_hash, package_digest, action_hash, state, armed_at, device_id, verify_ref)
+          VALUES (?, 's1', 1, ?, ?, ?, 'ih', 'pd', 'ah', ?, '2026-11-11T09:00:00Z', 'dev', ?)`).run(`i-${id}`, id, `bk-${id}`, playbookId, state, state === 'committed' ? `20261111-41000012-${id.padStart(8, '0')}` : null);
+      };
+      for (let n = 0; n < RUN_HISTORY_MAX + 5; n++) issue(String(n), `cp-${n % 3}`, 'committed');
+      issue('9001', 'cp-amend', 'committed', 'hometax.invoice.amend');
+      issue('9002', 'cp-doubt', 'in_doubt');
+      issue('9003', 'cp-never', 'not_committed');
+      const got = issuedParties(db, cipher, { ids: ['cp-out'], names: ['밖상사'] });
+      assert.deepEqual([...got!.ids].sort(), ['cp-0', 'cp-1', 'cp-2', 'cp-amend', 'cp-out']);
+      assert.deepEqual([...got!.names], ['밖상사']);
+      assert.equal(issuedParties(db, null, { ids: [], names: [] }), null, '봉인을 열 수 없으면 모른다');
+      issue('9004', null, 'committed');
+      assert.equal(issuedParties(db, cipher, { ids: [], names: [] }), null, '받는 곳을 적지 않은 발급 건이 있으면 모른다');
+      db.close();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('엔진 실행 이력을 플레이북으로 좁히기', () => {
+  it('플레이북 목록을 주면 그 안에서 최근부터 센다. 뒤에 한 세금계산서 실행에 밀려 빠지지 않는다', () => {
+    const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'sax-history-'));
+    try {
+      const db = openDatabase(path.join(dir, 'db.sqlite'), new Uint8Array(randomBytes(32)));
+      const profileId = new ProfileRepo(db).upsert({ kind: 'business', displayName: '하늘상회', bizNo: syntheticBizNo(1), corpNo: null, repName: '김하늘', bizType: null, bizItem: null, address: null, email: null, signMethod: null }).id;
+      const runs = new RunRepo(db);
+      const made: Array<[string, string]> = [['c-old', CERT], ['g-1', 'gov24.localtax.cert'], ['list-1', 'hometax.cert.issued_list'], ['c-new', CERT], ['i-1', 'hometax.invoice.issue'], ['i-2', 'hometax.invoice.amend']];
+      made.forEach(([id, playbookId], n) => {
+        runs.create({ id, playbookId, playbookVersion: '1', packageDigest: 'd', profileId, trigger: 'local', inputsHash: 'i' });
+        db.prepare('UPDATE runs SET started_at = ? WHERE id = ?').run(`2026-11-11T09:0${n}:00.000Z`, id);
+      });
+      const only = [CERT, 'gov24.localtax.cert'];
+      assert.deepEqual(runHistory(db, null, 50, false, false, only).map((r) => r.runId), ['c-new', 'g-1', 'c-old']);
+      assert.deepEqual(runHistory(db, null, 1, false, false, only).map((r) => r.runId), ['c-new']);
+      assert.deepEqual(runHistory(db, null, 50, false, false, []).map((r) => r.runId), []);
+      assert.deepEqual(runHistory(db, null, 2).map((r) => r.runId), ['i-2', 'i-1'], '목록을 주지 않으면 전과 같다');
+      assert.deepEqual(runHistory(db, null, 50, false, true).map((r) => r.runId), ['i-2', 'i-1']);
+      db.close();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('RPC로 받은 목록: 없으면 거르지 않고, 모양이 다르면 거절한다', () => {
+    assert.equal(playbookList(undefined), null);
+    assert.deepEqual(playbookList([CERT, 'gov24.localtax.cert']), [CERT, 'gov24.localtax.cert']);
+    for (const bad of [null, 'hometax.cert.biz_registration', [1], ['a b'], ["x' OR 1=1"], [''], Array.from({ length: 101 }, () => CERT)]) assert.throws(() => playbookList(bad), /bad_params/, JSON.stringify(bad)?.slice(0, 40));
   });
 });

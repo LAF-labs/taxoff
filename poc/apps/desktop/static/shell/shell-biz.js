@@ -21,7 +21,6 @@ const FIELDS = [
   ['주소', 'address'],
   ['이메일', 'email'],
 ];
-const BIZ_TEXT_KEYS = ['name', 'rep', 'bizType', 'bizItem', 'address', 'email'];
 const INPUT = {
   name: (o) => textInput({ ...o, max: LIMITS.name, required: '상호를 넣어 주세요.' }),
   bizNo: (o) => bizNoInput({ ...o, required: true }),
@@ -41,30 +40,22 @@ export function bizProfileCard(ctx) {
 function viewCard(ctx) {
   const { b } = ctx;
   const has = !!b.bizNo;
-  const filled = BIZ_TEXT_KEYS.filter((k) => (k === 'name' ? has && !b.nameMissing : !!b[k]));
-  const mixed = !!b.fromHometax?.length && filled.some((k) => !b.fromHometax.includes(k));
-  const ht = (k) => (mixed && b.fromHometax.includes(k) ? { tag: '홈택스에서 가져옴' } : {});
-  const empty = filled.length < BIZ_TEXT_KEYS.length;
-  const source = b.fromHometax?.length && empty ? '빈 칸은 발급할 때 홈택스 화면에서 채워요' : null;
-  return h(
+  return setGroup(setHead('사업자 정보', btn(has ? '수정' : '등록', ctx.onEdit, 'sx-btn-quiet', { 'data-act': 'biz-edit' })), h(
     'article',
     { class: 'sx-card', 'data-biz-card': 'view' },
-    h('div', { class: 'sx-card-hd' }, h('div', { class: 'sx-card-title' }, '사업자 정보'), btn(has ? '수정' : '등록', ctx.onEdit, 'sx-btn-quiet', { 'data-act': 'biz-edit' })),
     kv(
       [
-        ['상호', has && !b.nameMissing ? b.name : null, ht('name')],
+        ['상호', has && !b.nameMissing ? b.name : null],
         ['사업자번호', fmtBiz(b.bizNo), { mono: true }],
-        ['대표자', b.rep || null, ht('rep')],
-        ['업태', b.bizType || null, ht('bizType')],
-        ['종목', b.bizItem || null, ht('bizItem')],
-        ['주소', b.address || null, ht('address')],
-        ['이메일', b.email || null, ht('email')],
+        ['대표자', b.rep || null],
+        ['업태', b.bizType || null],
+        ['종목', b.bizItem || null],
+        ['주소', b.address || null],
+        ['이메일', b.email || null],
       ],
-      true,
     ),
     has && b.nameMissing ? note(BIZ_NAME_MISSING_NOTE, true) : null,
-    source ? h('div', { class: 'sx-source' }, source) : null,
-  );
+  ));
 }
 
 function editCard(ctx) {
@@ -81,12 +72,14 @@ function editCard(ctx) {
         value: e.values[name] ?? '',
         oninput: (ev) => {
           e.values[name] = name === 'bizNo' ? bizDigits(ev.target.value) : ev.target.value;
+          const shown = ev.target.closest('[data-biz-form]');
           if (e.msg) {
             e.msg = null;
-            msgEl?.remove();
+            shown?.querySelector('[data-biz-msg]')?.remove();
           }
           if (name === 'bizNo') {
-            noteEl.hidden = !e.origNo || e.values.bizNo === e.origNo;
+            const noteNow = shown?.querySelector('[data-bizno-note]');
+            if (noteNow) noteNow.hidden = !e.origNo || e.values.bizNo === e.origNo;
             if (e.confirm) {
               e.confirm = null;
               ctx.rerender();
@@ -152,7 +145,7 @@ function editCard(ctx) {
         if (checkFields(form)) void save(false);
       },
     },
-    h('div', { class: 'sx-actions cp-cert-row' }, btn('파일에서 읽기', readCert, '', { 'data-act': 'biz-cert' })),
+    h('div', { class: 'cp-cert-row' }, btn('파일에서 읽기', readCert, '', { 'data-act': 'biz-cert' })),
     FIELDS.map(([label, name]) => input(label, name)),
     noteEl,
     msgEl,

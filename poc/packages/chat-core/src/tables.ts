@@ -40,6 +40,7 @@ export const NOTIFY_KEYS = ['inbox.invoice', 'inbox.doc', 'inbox.recv', 'inbox.d
 export type NotifyKey = (typeof NOTIFY_KEYS)[number];
 /** 대화가 바꾸는 설정(ADR-088 결정 7, ADR-097): 부가세 기본은 separate나 included, 나머지는 on이나 off. doc_refresh는 doc 칸의 서류를 석 달마다 새로 떼기, phone_approve는 연결한 폰으로 발급 승인하기 */
 export const SETTING_KEYS = ['vat_default', ...NOTIFY_KEYS, 'doc_refresh', 'phone_approve'] as const;
+const CHAT_SETTINGS = SETTING_KEYS.filter((k) => k !== 'phone_approve');
 export type SettingKey = (typeof SETTING_KEYS)[number];
 export const SETTING_VALUES = ['separate', 'included', 'on', 'off'] as const;
 export type SettingValue = (typeof SETTING_VALUES)[number];
@@ -47,6 +48,7 @@ export type SettingValue = (typeof SETTING_VALUES)[number];
 export const OPEN_SITES = [...TAB_SITES, 'search'] as const;
 export type OpenSite = (typeof OPEN_SITES)[number];
 export const CARD_KINDS = ['document', 'document_delete', 'report_pdf', 'counterparty_add', 'email', 'my_email', 'deposit_match', 'auth', 'cert_password', 'phone_pair', 'pin_change', 'feedback'] as const;
+const CHAT_CARDS = CARD_KINDS.filter((k) => k !== 'phone_pair');
 export type CardKind = (typeof CARD_KINDS)[number];
 /** 기억 노트 층(ADR-088 결정 3): situation은 사장님이 말한 할 일과 그 날, preference는 말투, 순서, 확인 습관, 기본값 */
 export const MEMORY_LAYERS = ['situation', 'preference'] as const;
@@ -79,7 +81,7 @@ export const CHAT_AGENT_TOOLS = [
   { name: 'counterparty_remark_set', parameters: obj({ scope: { type: 'string', enum: REMARK_SCOPES }, counterparties: { type: 'array', items: { type: 'string' } }, remark: NULLABLE_STRING }) },
   { name: 'deadlines', parameters: obj({}) },
   { name: 'documents', parameters: obj({ doc: NULLABLE_STRING }) },
-  { name: 'setting_set', parameters: obj({ setting: { type: 'string', enum: SETTING_KEYS }, value: { type: 'string', enum: SETTING_VALUES }, doc: NULLABLE_STRING }) },
+  { name: 'setting_set', parameters: obj({ setting: { type: 'string', enum: CHAT_SETTINGS }, value: { type: 'string', enum: SETTING_VALUES }, doc: NULLABLE_STRING }) },
   { name: 'expected_date_set', parameters: obj({ counterparty: { type: 'string' }, date_month_offset: AHEAD_MONTH, date_day: { type: 'string' } }) },
   { name: 'memory_write', parameters: obj({ layer: { type: 'string', enum: MEMORY_LAYERS }, text: { type: 'string' }, due_month_offset: { ...AHEAD_MONTH, type: ['integer', 'null'] }, due_day: NULLABLE_STRING, replaces: NULLABLE_STRING }) },
   { name: 'memory_forget', parameters: obj({ note: { type: 'string' } }) },
@@ -87,7 +89,7 @@ export const CHAT_AGENT_TOOLS = [
   { name: 'task_retry', parameters: obj({ task: { type: 'string' } }) },
   { name: 'report_sync', parameters: obj({}) },
   { name: 'lock_now', parameters: obj({}) },
-  { name: 'card', parameters: obj({ kind: { type: 'string', enum: CARD_KINDS }, doc: NULLABLE_STRING, month_offset: { type: ['integer', 'null'], minimum: -12, maximum: 0 }, counterparty: NULLABLE_STRING, biz_no: NULLABLE_STRING, email: NULLABLE_STRING, note: NULLABLE_STRING }) },
+  { name: 'card', parameters: obj({ kind: { type: 'string', enum: CHAT_CARDS }, doc: NULLABLE_STRING, month_offset: { type: ['integer', 'null'], minimum: -12, maximum: 0 }, counterparty: NULLABLE_STRING, biz_no: NULLABLE_STRING, email: NULLABLE_STRING, note: NULLABLE_STRING }) },
   { name: 'reply', parameters: obj({ kind: { type: 'string', enum: ['answer', 'ask', 'smalltalk', 'cannot', 'tax_advice'] }, text: { type: 'string' }, ask: { type: ['string', 'null'], enum: [...AGENT_ASKS, null] }, reason: { type: ['string', 'null'], enum: [...CANNOT_REASONS, null] } }) },
 ] as const;
 export type ChatAgentToolName = (typeof CHAT_AGENT_TOOLS)[number]['name'];
@@ -163,6 +165,15 @@ export function calcParts(expr: string): { unit: 'money' | 'count'; parts: Array
 
 export type AgentReplyKind = (typeof AGENT_REPLY_KINDS)[number];
 export type AgentAsk = (typeof AGENT_ASKS)[number];
+/** 앱이 직접 되묻는 고정 문장(되묻기 칸별) */
+export const CHAT_AGENT_ASK_TEXT: Record<AgentAsk, string> = {
+  amount: '얼마로 할까요? 부가세 포함이면 같이 알려 주세요.',
+  item: '품목은 뭐라고 적을까요? 디자인 용역처럼 짧게 주시면 돼요.',
+  counterparty: '어느 거래처로 할까요? 아래에서 골라 주셔도 돼요.',
+  vat: '부가세는 별도예요, 포함이에요?',
+  which_card: '어느 건 말씀이세요? 아래에서 골라 주세요.',
+  date: '작성일은 며칠로 할까요?',
+};
 /** 답과 같이 보일 ref 상한 */
 export const AGENT_SHOW_MAX = 3;
 /** 답 문장 글자 상한(chat_reply·chat_agent·chat_phone 공통) */

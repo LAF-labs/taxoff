@@ -8,7 +8,33 @@ export const LEGAL_FORMS = /주식회사|유한책임회사|유한회사|합자�
 /** 사장님이 흔히 부르는 상호: 법인 표기를 빼고 공백을 하나로 줄인 이름("주식회사 케이리뷰" → "케이리뷰"). */
 export const nameCore = (name: string): string => normalizeForRedaction(name).replace(LEGAL_FORMS, ' ').replace(/\s+/g, ' ').trim();
 
-export const nameKey = (name: string): string => nameCore(name).replace(/ /g, '').toLowerCase();
+function perName(read: (name: string) => string): (name: string) => string {
+  const known = new Map<string, string>();
+  return (name) => {
+    let v = known.get(name);
+    if (v === undefined) {
+      if (known.size >= 20000) known.clear();
+      v = read(name);
+      known.set(name, v);
+    }
+    return v;
+  };
+}
+
+export const nameKey = perName((name) => nameCore(name).replace(/ /g, '').toLowerCase());
+
+const FORM_SHORT: Record<string, string> = { 주식회사: '(주)', 유한회사: '(유)', 합자회사: '(합)', 사단법인: '(사)', 재단법인: '(재)' };
+const formsOf = perName((name) => (normalizeForRedaction(name).replace(/\s/g, '').match(LEGAL_FORMS) ?? []).map((f) => FORM_SHORT[f] ?? f).sort().join());
+
+/** 법인 표기가 어긋나지 않는다. 한쪽에 표기가 없으면 맞고, (주)와 유한회사는 어긋난다 */
+export const sameForms = (a: string, b: string): boolean => !formsOf(a) || !formsOf(b) || formsOf(a) === formsOf(b);
+
+/** 표에 적은 이름이 가리키는 거래처들: 법인 표기까지 같은 곳, 없으면 상호가 같은 곳. 둘 이상이면 부르는 쪽이 묻는다. */
+export function partiesNamed<T extends { name: string }>(said: string, cps: readonly T[]): T[] {
+  const hits = nameKey(said) ? cps.filter((c) => nameKey(c.name) === nameKey(said) && sameForms(c.name, said)) : [];
+  const exact = hits.filter((c) => formsOf(c.name) === formsOf(said));
+  return exact.length ? exact : hits;
+}
 
 /** 이름으로 고르게 띄우는 거래처 수의 끝. 이보다 많이 맞으면 상호를 더 묻는다. */
 export const CP_CHOICES_MAX = 8;
@@ -65,3 +91,20 @@ export function choicesNote(red: Redactor, cps: ReadonlyArray<{ name: string; bi
 }
 
 export const choiceLabel = (c: { name: string; bizNo?: string | null }): string => `${c.name} ${bizNoText(c.bizNo ?? '')}`.trim();
+
+/** 되물은 말 아래 붙이는 고르기 단추. counterpartyId는 단추가 가리키는 거래처로, 같은 이름이 있어도 고른 곳으로 간다 */
+export interface AskChip {
+  label: string;
+  text: string;
+  counterpartyId?: string;
+}
+
+const CHIP_CP_MAX = 8;
+/** 고를 거래처 단추. choices가 없으면 목록 앞에서 몇 곳을 보인다. 이름이 겹치는 곳은 사업자번호를 붙여 보인다 */
+export function counterpartyChips(book: ReadonlyArray<{ id: string; name: string; bizNo?: string | null }>, choices?: readonly string[]): AskChip[] {
+  const shared = (c: { id: string; name: string }) => book.some((x) => x.id !== c.id && nameKey(x.name) === nameKey(c.name));
+  return (choices ? book.filter((c) => choices.includes(c.id)) : book.slice(0, CHIP_CP_MAX)).map((c) => {
+    const label = choices || shared(c) ? choiceLabel(c) : c.name;
+    return { label, text: label, counterpartyId: c.id };
+  });
+}

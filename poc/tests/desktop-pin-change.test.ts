@@ -82,6 +82,23 @@ describe('설정에서 PIN 바꾸기', () => {
     assert.equal(await p.opensWith(OLD), false);
   });
 
+  it('번호 바꾸기는 지금 PIN을 맞힌 뒤에만 이어지고 PIN은 그대로다', async () => {
+    const p = await withPin();
+    let went = 0;
+    await p.host.startChange(() => void went++);
+    await p.type('pin.enter', { pin: '000000' });
+    assert.equal(went, 0);
+    await p.type('pin.enter', { pin: OLD });
+    assert.deepEqual([went, p.host.view().change, p.host.view().locked, p.window(), p.seen.changed], [1, false, false, null, 0]);
+    await p.host.startChange(() => void went++);
+    p.host.cancelChange();
+    await p.host.startChange();
+    await p.type('pin.enter', { pin: OLD });
+    assert.deepEqual([went, p.host.view().step], [1, 'repin']);
+    p.host.cancelChange();
+    assert.equal(await p.opensWith(OLD), true);
+  });
+
   it('취소하면 어느 단계에서든 설정으로 돌아가고 PIN은 그대로다', async () => {
     const p = await withPin();
     await p.host.startChange();

@@ -6,37 +6,27 @@ const $ = (s) => document.querySelector(s);
 const login = $('[data-login]');
 const plan = $('[data-plan]');
 const out = $('[data-out]');
-const swap = $('[data-swap]');
 const main = $('[data-main]');
 const quiet = $('[data-quiet]');
 const note = $('[data-note]');
 const back = $('[data-back]');
-let byId = location.hash === '#id';
 
 const day = (ms) => {
   const k = new Date(ms + 9 * 3600_000);
   return `${k.getUTCFullYear()}년 ${k.getUTCMonth() + 1}월 ${k.getUTCDate()}일`;
 };
+const REFUND_NOTE = { refunding: '환불을 확인하고 있어요.', refused: '환불을 처리하지 못했어요. 잠시 뒤 다시 해 주세요. 계속 안 되면 contact@laf-co.com으로 알려 주세요.' };
 const won = (n) => `${n.toLocaleString('ko-KR')}원`;
 
 const form = passForm({
-  idMode: () => byId,
-  onVerified: async (passId, id) => {
-    const r = await post('/v1/pass/redeem', id ? { passId } : { passId, login: true });
+  onVerified: async (passId) => {
+    const r = await post('/v1/pass/redeem', { passId, login: true });
     if (r.status === 404) return form.fail('가입하지 않은 번호예요');
     if (r.status !== 200) return form.fail();
     sessionStorage.setItem(KEY, r.body.session);
     await load();
   },
 });
-
-function mode() {
-  for (const el of document.querySelectorAll('[data-by="phone"]')) el.hidden = byId;
-  for (const el of document.querySelectorAll('[data-by="id"]')) el.hidden = !byId;
-  swap.textContent = byId ? '휴대폰으로 로그인' : '아이디로 로그인';
-  form.say('');
-  form.sync();
-}
 
 function signedOut() {
   sessionStorage.removeItem(KEY);
@@ -49,7 +39,9 @@ async function load() {
   const r = await fetch('/v1/billing/subscription', { headers: auth(), cache: 'no-store' });
   if (r.status === 401) return signedOut();
   if (!r.ok) throw new Error('subscription');
-  show(await r.json());
+  const v = await r.json();
+  show(v);
+  return v;
 }
 
 function rowsOf({ subscription: sub, entitlement: e }) {
@@ -80,9 +72,9 @@ function buttons(v) {
   const sub = v.subscription;
   const failed = sub?.status === 'past_due' && !sub.checking;
   const live = failed || sub?.status === 'active' || (sub?.checking && sub.status !== 'canceled');
-  note.textContent = '';
-  main.hidden = !!sub?.checking || (live && !failed);
-  main.textContent = failed ? '다른 카드로 등록' : v.entitlement.state === 'paid' ? '다시 구독하기' : '구독하기';
+  note.textContent = REFUND_NOTE[sub?.refund?.state] ?? '';
+  main.hidden = !!sub?.checking || (live && !failed) || (v.entitlement.ask === false && !failed);
+  main.textContent = failed ? '다른 카드로 등록' : '계속 쓰기';
   main.onclick = subscribe;
   quiet.hidden = !live;
   quiet.textContent = '해지하기';
@@ -90,7 +82,7 @@ function buttons(v) {
   back.hidden = !sub?.refund;
   if (!sub?.refund) return;
   back.textContent = `청약철회(${day(sub.refund.refundableUntil)}까지)`;
-  back.onclick = () => ask(v, '환불받고 끝내기', `구독이 바로 끝나고 ${won(sub.refund.amountKrw)}을 돌려받아요.`, refund);
+  back.onclick = () => void askRefund();
 }
 
 function ask(v, label, text, run) {
@@ -101,6 +93,18 @@ function ask(v, label, text, run) {
   main.onclick = () => buttons(v);
   quiet.textContent = label;
   quiet.onclick = (e) => e.detail < 2 && run();
+}
+
+async function askRefund() {
+  main.disabled = quiet.disabled = back.disabled = true;
+  try {
+    const v = await load();
+    if (v?.subscription?.refund) ask(v, '환불받고 끝내기', `구독이 바로 끝나고 ${won(v.subscription.refund.amountKrw)}을 돌려받아요.`, refund);
+  } catch {
+    note.textContent = LATER;
+  } finally {
+    main.disabled = quiet.disabled = back.disabled = false;
+  }
 }
 
 async function act(path, done) {
@@ -125,18 +129,14 @@ const cancel = () =>
   });
 const refund = () =>
   act('/v1/billing/refund', async (r) => {
-    if (r.status !== 200) return false;
+    if (r.status !== 200 && r.status !== 202) return false;
     await reload();
-    note.textContent = `${won(r.body.amountKrw)} 환불을 요청했어요.`;
+    if (r.status === 200) note.textContent = `${won(r.body.amountKrw)} 환불을 요청했어요.`;
     return true;
   });
 
-swap.addEventListener('click', () => {
-  byId = !byId;
-  mode();
-});
 login.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && e.target.matches('[data-code], [data-id], [data-pw]')) $('[data-go]').click();
+  if (e.key === 'Enter' && e.target.matches('[data-code]')) $('[data-go]').click();
 });
 out.addEventListener('click', async (e) => {
   if (plan.hidden) return;
@@ -146,5 +146,4 @@ out.addEventListener('click', async (e) => {
 });
 window.addEventListener('pageshow', (e) => e.persisted && !plan.hidden && void load().catch(() => null));
 
-mode();
 if (sessionStorage.getItem(KEY)) load().catch(() => form.fail());

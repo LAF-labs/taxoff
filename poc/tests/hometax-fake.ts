@@ -39,6 +39,8 @@ export interface FakeRequest {
 export interface FakeKnobs extends FakeReportKnobs {
   renderDelayMs: number;
   xhrDelayMs: number;
+  /** 공급가액이나 세액 칸을 떠난 뒤 홈택스가 세액과 합계를 다시 셀 때까지 걸리는 시간. 0이면 바로 센다. */
+  sumDelayMs: number;
   registry: Record<string, string>;
   /** 등록번호 [확인]이 정상일 때 홈택스가 공급받는자 성명·사업장 칸에 채우는 등록 값(등록번호별). */
   lookup: Record<string, { repName?: string; address?: string }>;
@@ -48,7 +50,7 @@ export interface FakeKnobs extends FakeReportKnobs {
   /** 목록 화면 자료에 당초 승인번호 열이 없다(홈택스가 화면을 바꾼 것을 흉내 낸다). */
   noAmendLink?: boolean;
   /** 발급목록 조회 요청이 실패한다(500). 화면 표는 비어 보인다. */
-  listDown: boolean;
+  listDown: boolean | number;
   /** 발급목록 조회 요청에 답하기 직전마다 부른다. 조회하는 사이 다른 곳에서 발급한 것을 흉내 낸다. */
   onList: (() => void) | null;
   mail: 'done' | 'sending';
@@ -66,6 +68,8 @@ export interface FakeKnobs extends FakeReportKnobs {
   maintenance: boolean;
   /** 건별발급 화면에서 다른 메뉴를 누르면 떠날지 묻는다(취소하면 그대로 있다). 실화면이 묻는지는 모른다. */
   leaveAsk: boolean;
+  /** 수정발급 미리보기의 [발급하기]가 이 글로 한 번 더 묻는다(취소하면 아무것도 보내지 않는다). 앱이 모르는 물음을 흉내 낸다. */
+  amendAsk?: string;
   /** 일괄발급: 이 줄(1부터)의 공급받는자가 폐업이라 [일괄발급] 때 줄 확인창이 뜬다(취소하면 그 줄이 빠진다). */
   bulkClosedRow: number;
   /** 일괄발급: 변환할 때 이 줄(1부터)의 공급가액을 1원 바꾼다(변환 목록 대조가 잡아야 한다). */
@@ -175,6 +179,7 @@ const CLIENT = String.raw`
   const perm = (screenId) => call('/permission.do?screenId=' + screenId, {});
   const act = (actionId, screenId, body, popup) => call('/wqAction.do?actionId=' + actionId + '&screenId=' + screenId + '&popupYn=' + (popup ? 'true' : 'false') + '&realScreenId=', body);
   const comma = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  const later = (f) => { if (C.sumDelayMs) setTimeout(f, C.sumDelayMs); else f(); };
   const digits = (s) => String(s || '').replace(/[^0-9]/g, '');
   const bizFmt = (d) => d.length === 10 ? d.slice(0, 3) + '-' + d.slice(3, 5) + '-' + d.slice(5) : d;
   const menuUrl = (extra) => location.pathname + '?w2xPath=/ui/pp/index_pp.xml' + extra;
@@ -289,7 +294,7 @@ ${REPORT_CLIENT}
       const g = 'genEtxivLsatTop_' + n + '_';
       rows += '<tr>' + '<td>' + ro(g + 'edtLsatSplMmTop', (n + 1) + '행 월') + '</td><td>' + tx(g + 'edtLsatSplDdTop', (n + 1) + '행 일') + '</td><td>' + tx(g + 'edtLsatNmTop', (n + 1) + '행 품목') +
         '</td><td>' + tx(g + 'edtLsatRszeNmTop', (n + 1) + '행 규격') + '</td><td>' + tx(g + 'edtLsatQtyTop', (n + 1) + '행 수량') + '</td><td>' + tx(g + 'edtLsatUtprcTop', (n + 1) + '행 단가') +
-        '</td><td>' + tx(g + 'edtLsatSplCftTop', (n + 1) + '행 공급가액') + '</td><td>' + ro(g + 'edtLsatTxamtTop', (n + 1) + '행 세액') + '</td><td>' + tx(g + 'edtLsatRmrkCntnTop', (n + 1) + '행 비고') + '</td></tr>';
+        '</td><td>' + tx(g + 'edtLsatSplCftTop', (n + 1) + '행 공급가액') + '</td><td>' + tx(g + 'edtLsatTxamtTop', (n + 1) + '행 세액') + '</td><td>' + tx(g + 'edtLsatRmrkCntnTop', (n + 1) + '행 비고') + '</td></tr>';
     }
     wrap.innerHTML = header() + '<div id="mf_txppWframe"><h2 id="' + P + 'lblTtl">전자세금계산서</h2>' +
       '<div><a id="' + P + 'tabControl1_tab_tabs1_tabHTML">세금계산서(영세율포함)</a> <a id="' + P + 'tabControl1_tab_tabs2_tabHTML">계산서(면세)</a></div>' +
@@ -334,19 +339,22 @@ ${REPORT_CLIENT}
         if (r.pfbAdr) v('edtDmnrPfbAdrTop').value = r.pfbAdr;
       }
     });
-    // 공급가액: 칸을 떠나야(blur) 쉼표·세액·합계를 계산한다.
+    const sums = () => {
+      let sp = 0; let tx = 0;
+      for (let k = 0; k < 4; k++) { sp += Number(digits(v('genEtxivLsatTop_' + k + '_edtLsatSplCftTop').value) || 0); tx += Number(digits(v('genEtxivLsatTop_' + k + '_edtLsatTxamtTop').value) || 0); }
+      v('edtSumSplCftTop').textContent = comma(sp); v('edtSumTxamtTop').textContent = comma(tx); v('edtTotaAmtTop').textContent = comma(sp + tx);
+    };
+    // 공급가액: 칸을 떠나야(blur) 쉼표·세액·합계를 계산한다. 세액 칸은 고칠 수 있다(아래쪽은 실측 2026-12-23, 위쪽은 녹화 2026-12-22의 칸이 잠겨 있지 않다. 합계가 따라오는 것은 가정).
     for (let n = 0; n < 4; n++) {
       const c = v('genEtxivLsatTop_' + n + '_edtLsatSplCftTop');
       c.addEventListener('blur', () => {
         const a = Number(digits(c.value) || 0);
         if (!digits(c.value)) return;
         c.value = comma(a);
-        v('genEtxivLsatTop_' + n + '_edtLsatTxamtTop').value = comma(Math.floor(a / 10));
-        let sp = 0; let tx = 0;
-        for (let k = 0; k < 4; k++) { sp += Number(digits(v('genEtxivLsatTop_' + k + '_edtLsatSplCftTop').value) || 0); tx += Number(digits(v('genEtxivLsatTop_' + k + '_edtLsatTxamtTop').value) || 0); }
-        v('edtSumSplCftTop').textContent = comma(sp); v('edtSumTxamtTop').textContent = comma(tx); v('edtTotaAmtTop').textContent = comma(sp + tx);
+        later(() => { v('genEtxivLsatTop_' + n + '_edtLsatTxamtTop').value = comma(Math.floor(a / 10)); sums(); });
         setTimeout(() => v('genEtxivLsatTop_' + n + '_edtLsatTxamtTop').focus(), 0);
       });
+      v('genEtxivLsatTop_' + n + '_edtLsatTxamtTop').addEventListener('change', (e) => { e.target.value = comma(Number(digits(e.target.value) || 0)); later(sums); });
     }
     const form = () => {
       const lines = [];
@@ -420,6 +428,10 @@ ${REPORT_CLIENT}
       const close = () => w.remove();
       $(Q + 'btnCancelView2').onclick = close; $(Q + 'btnCancelView').onclick = close;
       $(Q + 'btnProcessView').onclick = async () => {
+        /** 실화면(2026-12-30): 줄이는 금액이 당초분 공급가액보다 크면 발급 전에 묻는다. [취소]면 확인 창을 띄우지 않고 아무것도 보내지 않는다. */
+        const cut = -Number(String(top.spl).replace(/[^0-9-]/g, ''));
+        if (C.amend.what === 'amount_changed' && C.amend.dir === 'decrease' && cut > C.amend.origSpl && !confirm('감소금액이 당초분의 공급가액을 초과합니다.\n발급하시겠습니까?')) return;
+        if (C.amendAsk && !confirm(C.amendAsk)) return;
         close();
         await act('ATEETBAA002R04', 'UTEETBAA01', {});
         await perm('UTEETZZA89');
@@ -634,7 +646,7 @@ ${REPORT_CLIENT}
     for (const b of buttons) $(id + '_wframe_' + b[0]).onclick = () => { w.remove(); if (b[2]) b[2](); };
   }
   function amendForm(orig, what, rsn, dir) {
-    C.amend = { etan: orig.etan, what, dir };
+    C.amend = { etan: orig.etan, what, dir, origSpl: Number(digits(orig.sumSplCftStr)) };
     C.amendSheet = null; C.amendTop = null;
     issueScreen();
     const v = (id) => $(P + id);
@@ -681,15 +693,18 @@ ${REPORT_CLIENT}
     if (what === 'wrong_entry' || what === 'duplicate' || what === 'deal_cancelled') setTotals('Top', -os, -ot);
     if (what === 'wrong_entry' || what === 'duplicate') for (const id of [g + 'edtLsatSplDdTop', g + 'edtLsatNmTop', g + 'edtLsatSplCftTop']) lock(id);
     // 공급가액 칸은 음(-) 부호를 받는다. 칸을 떠나면 부호를 살린 채 세액(10%, 원 미만 버림)과 합계를 계산한다.
+    const num = (c) => (c.value.trim().startsWith('-') ? -1 : 1) * Number(digits(c.value));
     const signed = (side) => {
       const c = v('genEtxivLsat' + side + '_0_edtLsatSplCft' + side);
       c.addEventListener('blur', (e) => {
         e.stopImmediatePropagation();
         const d = digits(c.value);
         if (!d) return;
-        const a = (c.value.trim().startsWith('-') ? -1 : 1) * Number(d);
-        setTotals(side, a, Math.trunc(a / 10));
+        const a = num(c);
+        later(() => setTotals(side, a, Math.trunc(a / 10)));
       }, true);
+      const t = v('genEtxivLsat' + side + '_0_edtLsatTxamt' + side);
+      t.addEventListener('change', (e) => { e.stopImmediatePropagation(); later(() => setTotals(side, num(c), num(t))); }, true);
     };
     signed('Top');
     C.amendSheet = () => ({ rmrk, rsn });
@@ -906,7 +921,7 @@ const t = setInterval(() => fetch(MAIN + '/_fx/cert').then((r) => r.json()).then
 
 export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: boolean; supplier?: Partial<typeof SUPPLIER>; invoices?: FakeInvoice[]; report?: Partial<FakeReportData> } = {}): Promise<HometaxFake> {
   const knobs: FakeKnobs = {
-    renderDelayMs: 1500, xhrDelayMs: 120, registry: { '2148651233': '정상적인 사업자번호입니다.' }, lookup: { '2148651233': { repName: '이대표', address: '부산광역시 가짜구 1' } }, tamperPreview: false, hangC05: false, listLagMs: 0, listDown: false, onList: null, mail: 'done', fieldLabels: false, syncConfirmAlert: false,
+    renderDelayMs: 1500, xhrDelayMs: 120, sumDelayMs: 0, registry: { '2148651233': '정상적인 사업자번호입니다.' }, lookup: { '2148651233': { repName: '이대표', address: '부산광역시 가짜구 1' } }, tamperPreview: false, hangC05: false, listLagMs: 0, listDown: false, onList: null, mail: 'done', fieldLabels: false, syncConfirmAlert: false,
     certPassword: 'fake-cert-pw-0000', certs: [{ cn: '가나다컴퍼니()0001234567891', policy: '사업자범용' }], certNoticePopup: true, mainNotice: false, realLoginNav: false, drives: ['HardDisk', 'Macintosh HD (0)'], maintenance: false, leaveAsk: false, certPwType: 'password', bulkClosedRow: 0, bulkTamperRow: 0,
     today: null, reportEmptyAlert: false, reportAlert: null, reportPagerStuck: false, reportLateInit: false, reportSumOff: 0,
     ...o,
@@ -962,7 +977,7 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
       state.lastScreen = { screen, at: Date.now() };
       const today = knobs.today ?? kstToday();
       if (screen === 'issue') state.issueDay = today;
-      return send(res, 200, 'text/html; charset=utf-8', page({ screen, teet: teetOrigin, uuid: 100 + Math.floor(Math.random() * 900), notice: knobs.certNoticePopup, mainNotice: knobs.mainNotice, renderDelayMs: knobs.renderDelayMs, formInitMs: Math.min(800, knobs.renderDelayMs), today, loggedIn: state.loggedIn, tamperPreview: knobs.tamperPreview, fieldLabels: knobs.fieldLabels, syncConfirmAlert: knobs.syncConfirmAlert, bulkClosedRow: knobs.bulkClosedRow, reportEmptyAlert: knobs.reportEmptyAlert, reportAlert: knobs.reportAlert, reportPagerStuck: knobs.reportPagerStuck, reportLateInit: knobs.reportLateInit, reportSumOff: knobs.reportSumOff, noAmendLink: knobs.noAmendLink, leaveAsk: knobs.leaveAsk }));
+      return send(res, 200, 'text/html; charset=utf-8', page({ screen, teet: teetOrigin, uuid: 100 + Math.floor(Math.random() * 900), notice: knobs.certNoticePopup, mainNotice: knobs.mainNotice, renderDelayMs: knobs.renderDelayMs, formInitMs: Math.min(800, knobs.renderDelayMs), today, sumDelayMs: knobs.sumDelayMs, loggedIn: state.loggedIn, tamperPreview: knobs.tamperPreview, fieldLabels: knobs.fieldLabels, syncConfirmAlert: knobs.syncConfirmAlert, bulkClosedRow: knobs.bulkClosedRow, reportEmptyAlert: knobs.reportEmptyAlert, reportAlert: knobs.reportAlert, reportPagerStuck: knobs.reportPagerStuck, reportLateInit: knobs.reportLateInit, reportSumOff: knobs.reportSumOff, noAmendLink: knobs.noAmendLink, leaveAsk: knobs.leaveAsk, amendAsk: knobs.amendAsk }));
     }
     if (u.pathname === '/MagicLine4XML/ML4Web/Child.html') return send(res, 200, 'text/html; charset=utf-8', CHILD(origin, knobs.certs, knobs.realLoginNav, knobs.certPwType, knobs.drives));
     if (u.pathname === '/_fx/certpw') {
@@ -1087,7 +1102,7 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
         return { etans };
       }
       case 'ATEETBDA001R01': {
-        if (knobs.listDown) return DOWN;
+        if (knobs.listDown === true || (typeof knobs.listDown === 'number' && knobs.listDown-- > 0)) return DOWN;
         knobs.onList?.();
         const from = String(body.from ?? today);
         const to = String(body.to ?? today);
@@ -1152,7 +1167,7 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
     origin, teetOrigin, knobs, state, supplier,
     login: () => void (state.loggedIn = true),
     cert: (a) => {
-      if (state.stage === 'cert') certAction = a;
+      if (state.stage === 'cert' && state.certActedAt < state.certAt) certAction = a;
     },
     requests: () => reqs.map((r) => ({ ...r })),
     bulkUploads: () => [...bulkUploads],

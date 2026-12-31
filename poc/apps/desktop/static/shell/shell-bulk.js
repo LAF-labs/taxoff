@@ -1,6 +1,6 @@
 // 여러 건 발급 화면(ADR-059, 캔버스 "대량 발급 화면" PC 1~6): 입력창 파일 칩, 묶음 카드, 목록 모달, 승인 카드, 자세히 보기 모달.
 // [승인하고 발급]은 main bulk.issue로 홈택스 발급을 시작한다. 홈택스가 읽은 값의 승인은 언제나 앱 승인 카드(별도 창)에서 한 번 더 받는다.
-import { applyStatus, batchDigest, dateLabel, editRow, issuePayload, isHard, makeBatch, parseAmountInput, parseDateInput, periodLabel, REASON, setOn, summary, totalOf } from './bulk-model.js';
+import { applyStatus, batchDigest, dateLabel, editRow, issuePayload, isHard, makeBatch, parseAmountInput, parseDateInput, periodLabel, REASON, reviveBatch, setOn, summary, totalOf } from './bulk-model.js';
 import { btn, GESTURE_TEXT, h, icon, num, replyOptions, titleWithIcon } from './shell-views.js';
 import { findIn } from './shell-lists.js';
 import { actions, listModal } from './shell-ui.js';
@@ -144,7 +144,7 @@ export function createBulk(ctx) {
     } finally {
       wait.remove();
     }
-    if (r?.kind === 'pick' && a.kind === 'file') {
+    if (r?.kind === 'pick') {
       askColumns(a, r);
       return true;
     }
@@ -168,12 +168,11 @@ export function createBulk(ctx) {
       withdraw(b);
       b.cardEl.remove();
       st.batches.delete(id);
+      save(id);
     }
     if (!r.rows.length) return null;
     showRows(r);
-    const batch = [...st.batches.values()].at(-1);
-    batch.again = true;
-    return batch;
+    return [...st.batches.values()].at(-1);
   }
   const templateBtn = () => h('div', { class: 'sx-actions' }, btn('양식 받기', () => void saveTemplate(), '', { 'data-act': 'bulk-template' }));
 
@@ -183,12 +182,27 @@ export function createBulk(ctx) {
       return;
     }
     const batch = makeBatch(r.rows, ctx.cps(), ctx.today(), undefined, r.status ?? {});
-    batch.source = r.source;
-    st.batches.set(batch.id, batch);
+    batch.again = r.source === 'again';
+    batch.at = Date.now();
     if (r.assumed) ctx.appendThread(h('div', { class: 'sx-app' }, h('p', {}, r.assumed === 'total' ? '금액 칸은 부가세 포함으로 봤어요. 다르면 목록에서 고쳐 주세요.' : '금액 칸은 부가세를 뺀 값으로 봤어요. 다르면 목록에서 고쳐 주세요.')));
-    batch.cardEl = h('div', { class: 'sx-app bk-wrap', 'data-bulk': batch.id });
-    paintCard(batch);
-    ctx.appendThread(batch.cardEl);
+    ctx.appendThread(cardFor(batch));
+    keep(batch);
+  }
+  function cardFor(b) {
+    b.cps = ctx.cps();
+    st.batches.set(b.id, b);
+    b.cardEl = h('div', { class: 'sx-app bk-wrap', 'data-bulk': b.id });
+    paintCard(b);
+    return b.cardEl;
+  }
+
+  const save = (id, list) => void ctx.call('bulk.keep', { id, ...(list ? { list } : {}) }).catch((e) => ctx.toast(ctx.human(e)));
+  const keep = (b) => save(b.id, JSON.stringify({ id: b.id, at: b.at, rows: b.rows, status: b.status, again: b.again }));
+  function restore(lists) {
+    for (const list of lists) {
+      const b = reviveBatch(JSON.parse(list), ctx.cps(), ctx.today());
+      ctx.placeAt(cardFor(b), b.at);
+    }
   }
 
   /**
@@ -221,16 +235,16 @@ export function createBulk(ctx) {
       ctx.appendThread(box, true);
     };
     const reread = async (role) => {
-      const amt = picked.amount;
+      const { amount: amt, ...party } = picked;
       const first = (r.sample[0]?.[amt] ?? '').trim();
       // 첫 줄 금액 칸이 글자면 머리글 줄이다. 비었거나 숫자면 머리글 없는 표로 읽는다(빈 칸을 머리글로 보면 첫 건을 잃는다).
       const looksHead = first !== '' && !/^[\d,.\s원₩()-]+$/.test(first);
-      const mapping = { sheet: r.sheet, headerRow: looksHead ? 0 : -1, columns: { name: picked.name, [role]: amt } };
+      const mapping = { sheet: r.sheet, headerRow: looksHead ? 0 : -1, columns: { ...party, [role]: amt } };
       const wait = h('div', { class: 'sx-app sx-typing', role: 'status', 'aria-label': '표를 읽고 있어요' }, h('i'), h('i'), h('i'));
       ctx.appendThread(wait);
       let res;
       try {
-        res = await ctx.call('bulk.read', { data: a.data, mapping: JSON.stringify(mapping) });
+        res = await ctx.call('bulk.read', { ...(a.kind === 'file' ? { data: a.data } : { text: a.text }), mapping: JSON.stringify(mapping) });
       } catch {
         res = null;
       } finally {
@@ -238,12 +252,20 @@ export function createBulk(ctx) {
       }
       showRows(res);
     };
-    ask('표에서 거래처 칸을 찾지 못했어요. 거래처는 어느 칸인가요?', 'name', () => ask('금액은 어느 칸인가요?', 'amount', basis));
+    const askAmount = () => ask('금액은 어느 칸인가요?', 'amount', basis);
+    if (!r.party) return ask('표에서 거래처 칸을 찾지 못했어요. 거래처는 어느 칸인가요?', 'name', askAmount);
+    picked[r.party.role] = r.party.index;
+    askAmount();
   }
 
   // 묶음 카드(결정 3)
+  /**
+   * 카드의 건수, 줄, 합계는 발급할 줄만 센다(단추의 "N건 발급하기"와 같은 수). 뺀 줄은 줄로 보이지 않고 끝에 "N건 뺌" 한 줄로 남는다.
+   * 발급을 시작하기 전에는 아직 확인할 줄(꺼져 있고 까닭이 있는 줄)도 함께 보인다. 확인하고 넣을지 뺄지 정할 줄이라서다.
+   */
   function paintCard(b) {
-    const all = b.rows;
+    const all = b.rows.filter((r) => r.on || (!b.started && r.issues.length));
+    const out = b.rows.length - all.length;
     const s = summary(b);
     const withAmt = all.filter((r) => r.supply != null);
     const supply = withAmt.reduce((n, r) => n + r.supply, 0);
@@ -264,11 +286,12 @@ export function createBulk(ctx) {
           ]),
           h('span', { class: 'bk-sep' }),
           h('span', { class: 'bk-k' }, '모두'), h('span', { class: 'bk-n' }, num(supply)), h('span', { class: 'bk-n is-strong' }, num(total)),
+          ...(out ? [h('span', { class: 'bk-k', 'data-bulk-out': String(out) }, `${num(out)}건 뺌`), h('span'), h('span')] : []),
         ),
       );
     } else {
       const row = (k, v, strong) => h('div', { class: 'bk-kv' }, h('span', { class: 'bk-k' }, k), h('span', { class: `bk-v${strong ? ' is-strong' : ''}` }, v));
-      kids.push(h('div', { class: 'bk-rows', 'data-bulk-summary': '' }, row('거래처', `${num(parties)}곳`), row('작성일', periodLabel(dates[0], dates[dates.length - 1], b.today)), row('공급가액', won(supply)), row('합계', won(total), true)));
+      kids.push(h('div', { class: 'bk-rows', 'data-bulk-summary': '' }, row('거래처', `${num(parties)}곳`), row('작성일', periodLabel(dates[0], dates[dates.length - 1], b.today)), row('공급가액', won(supply)), row('합계', won(total), true), out ? h('div', { class: 'bk-kv', 'data-bulk-out': String(out) }, h('span', { class: 'bk-k' }, `${num(out)}건 뺌`)) : null));
     }
     if (b.started) {
       b.cardEl.replaceChildren(h('article', { class: 'sx-card bk-card', 'data-bulk-card': all.length <= CARD_ROWS ? 'rows' : 'summary', 'data-bulk-started': '' }, ...kids));
@@ -290,8 +313,17 @@ export function createBulk(ctx) {
     b.cardEl.replaceChildren(h('article', { class: 'sx-card bk-card', 'data-bulk-card': all.length <= CARD_ROWS ? 'rows' : 'summary' }, ...kids));
   }
 
+  function asOfNow(b) {
+    const cps = ctx.cps();
+    if (b.today === ctx.today() && b.cps === cps) return;
+    Object.assign(b, reviveBatch(b, cps, ctx.today()), { cps });
+    paintCard(b);
+    keep(b);
+  }
+
   // 승인 카드(결정 5): 단추는 [승인하고 발급] [자세히 보기] [중지]
   function askApproval(b) {
+    asOfNow(b);
     const s = summary(b);
     if (!s.ready) return ctx.toast('발급할 건이 없어요');
     withdraw(b);
@@ -303,7 +335,7 @@ export function createBulk(ctx) {
       h(
         'article',
         { class: 'sx-card bk-appr' },
-        h('div', { class: 'sx-card-hd' }, titleWithIcon('doc', `세금계산서 ${s.ready}건`, 'wait'), h('span', { class: 'bk-state' }, '승인 대기')),
+        h('div', { class: 'sx-card-hd' }, titleWithIcon('doc', `세금계산서 ${s.ready}건`, 'wait')),
         h('p', { class: 'bk-sum' }, won(s.total)),
         h(
           'div',
@@ -320,7 +352,7 @@ export function createBulk(ctx) {
           { class: 'sx-actions' },
           btn('승인하고 발급', () => approve(b), 'sx-btn-approve', { 'data-act': 'bulk-approve' }),
           btn('자세히 보기', () => openDetail(b), '', { 'data-act': 'bulk-detail' }),
-          btn('중지', () => stop(b), '', { 'data-act': 'bulk-stop' }),
+          btn('취소', () => stop(b), '', { 'data-act': 'bulk-stop' }),
         ),
       ),
     );
@@ -332,17 +364,22 @@ export function createBulk(ctx) {
     b.digest = null;
   }
   async function approve(b) {
+    asOfNow(b);
     if (b.digest !== batchDigest(b)) {
+      closeModal();
       withdraw(b);
       askApproval(b);
-      return ctx.toast('값이 바뀌어 승인 카드를 다시 띄웠어요');
+      if (b.approvalEl) ctx.toast('값이 바뀌어 승인 카드를 다시 띄웠어요');
+      return;
     }
     if (b.starting) return;
     closeModal();
     b.starting = true;
+    const cards = [b.cardEl, b.approvalEl];
+    for (const el of cards) el.inert = true;
     let r;
     try {
-      r = await ctx.call('bulk.issue', { rows: JSON.stringify(issuePayload(b)), ...(b.again ? { again: true } : {}) });
+      r = await ctx.call('bulk.issue', { list: b.id, rows: JSON.stringify(issuePayload(b)), ...(b.again ? { again: true } : {}) });
     } catch (e) {
       withdraw(b);
       if (ctx.errText(e) === 'bulk.again_changed') {
@@ -355,6 +392,7 @@ export function createBulk(ctx) {
       return;
     } finally {
       b.starting = false;
+      for (const el of cards) el.inert = false;
     }
     if (r?.kind === 'status') {
       const sent = b.rows.filter((x) => x.on);
@@ -362,6 +400,7 @@ export function createBulk(ctx) {
       const out = [...new Map(sent.filter((x) => !x.on).map((x) => [x.bizNo, x.name])).values()];
       withdraw(b);
       paintCard(b);
+      keep(b);
       ctx.appendThread(h('div', { class: 'sx-app', 'data-bulk-status': String(n) }, h('p', {}, `폐업했거나 없는 번호라 뺐어요: ${out[0]}${out.length > 1 ? ` 외 ${out.length - 1}곳` : ''}.${summary(b).ready ? ' 나머지를 다시 발급해 주세요.' : ''}`)));
       return;
     }
@@ -382,6 +421,7 @@ export function createBulk(ctx) {
 
   // 모달 공통: scrim + 가운데 면, 닫기 단추와 바깥 누르기와 Esc(shell.js dismissModal)
   function openList(b, filter) {
+    asOfNow(b);
     withdraw(b);
     st.modal = { kind: 'list', b, filter, q: '' };
     st.modalEl = editModal(st.modal);
@@ -408,12 +448,16 @@ export function createBulk(ctx) {
   const numBox = (label, value, attr) => h('div', { class: 'bk-num' }, h('span', {}, label), h('b', attr ?? {}, value));
   function tools(m, segs, onChange) {
     const seg = h('div', { class: 'sx-seg bk-seg', role: 'group', 'aria-label': '거르기' });
-    const paintSeg = () =>
-      seg.replaceChildren(
-        ...segs().map(([id, label]) =>
-          h('button', { type: 'button', class: m.filter === id ? 'is-on' : null, 'aria-pressed': String(m.filter === id), 'data-filter': id, onclick: () => ((m.filter = id), paintSeg(), onChange()) }, label),
-        ),
-      );
+    seg.append(...segs().map(([id]) => h('button', { type: 'button', 'data-filter': id, onclick: () => ((m.filter = id), paintSeg(), onChange()) })));
+    /** 칸을 고치고 바로 누른 단추가 바뀌어 사라지지 않게 단추는 그대로 두고 글만 고친다 */
+    const paintSeg = () => {
+      for (const [i, [id, label]] of segs().entries()) {
+        const b = seg.children[i];
+        b.classList.toggle('is-on', m.filter === id);
+        b.setAttribute('aria-pressed', String(m.filter === id));
+        b.textContent = label;
+      }
+    };
     paintSeg();
     const find = h('input', { type: 'search', class: 'bk-find-in', placeholder: '거래처 찾기', 'aria-label': '거래처 찾기', spellcheck: 'false' });
     find.addEventListener('input', () => ((m.q = find.value.trim()), onChange()));
@@ -424,12 +468,11 @@ export function createBulk(ctx) {
   // 목록 모달(결정 4): 모든 칸이 언제나 테두리 없는 입력 칸
   function editModal(m) {
     const b = m.b;
-    const flagged = b.rows.filter((r) => r.flagged).length;
     const nums = h('div', { class: 'bk-nums' });
     const issue = btn('', () => {
       closeModal();
       askApproval(b);
-    }, 'sx-btn-primary sx-btn-lg', { 'data-act': 'bulk-list-issue' });
+    }, 'sx-btn-primary', { 'data-act': 'bulk-list-issue' });
     const excluded = h('span', { class: 'bk-foot-line' });
     const foot = actions(issue, excluded);
     const body = h('div', { class: 'bk-tbody', role: 'rowgroup' });
@@ -443,10 +486,11 @@ export function createBulk(ctx) {
       excluded.textContent = why;
       if (why) excluded.dataset.bulkExcluded = String(s.excluded);
       else delete excluded.dataset.bulkExcluded;
+      t.paintSeg();
     };
-    const t = tools(m, () => [['all', `전체 ${num(b.rows.length)}`], ['check', `확인할 ${num(flagged)}`]], () => paintBody());
+    const t = tools(m, () => [['all', `전체 ${num(b.rows.length)}`], ['check', `확인할 ${num(summary(b).attention)}`]], () => paintBody());
     const paintBody = () => {
-      const list = find(m, b.rows.filter((r) => m.filter !== 'check' || r.flagged));
+      const list = find(m, b.rows.filter((r) => m.filter !== 'check' || (r.issues.length && !r.on)));
       body.replaceChildren(...(list.length ? list.map((r) => editRowEl(b, r, paintTop)) : [h('p', { class: 'bk-empty' }, m.q ? '찾는 거래처가 없어요' : '확인할 건이 없어요')]));
     };
     paintTop();
@@ -487,12 +531,14 @@ export function createBulk(ctx) {
         }
       }
       editRow(b, r, field, v, ctx.cps());
+      keep(b);
       paint();
       paintTop();
     };
     const chk = h('button', { type: 'button', class: 'bk-chk', role: 'checkbox', 'data-act': 'bulk-toggle' });
     chk.addEventListener('click', () => {
       if (!setOn(b, r, !r.on)) return ctx.toast(`${REASON[r.issues.find((c) => isHard([c]))]}. 고치면 넣을 수 있어요`);
+      keep(b);
       paint();
       paintTop();
     });
@@ -537,14 +583,15 @@ export function createBulk(ctx) {
     paintBody();
     const head = h('div', { class: 'bk-tr bk-th is-ro', role: 'row' }, h('span', {}, '거래처'), h('span', {}, '작성일'), h('span', {}, '품목'), h('span', { class: 'bk-n' }, '공급가액'), h('span', { class: 'bk-n' }, '부가세'), h('span', { class: 'bk-n' }, '합계'));
     const foot = actions(
-      btn('승인하고 발급', () => approve(b), 'sx-btn-approve sx-btn-lg', { 'data-act': 'bulk-detail-approve' }),
-      btn('고치기', () => openList(b, 'all'), 'sx-btn-lg', { 'data-act': 'bulk-fix' }),
+      btn('승인하고 발급', () => approve(b), 'sx-btn-approve', { 'data-act': 'bulk-detail-approve' }),
+      btn('고치기', () => openList(b, 'all'), '', { 'data-act': 'bulk-fix' }),
     );
     return bulkList(s.ready, [h('div', { class: 'bk-nums' }, numBox('공급가액', won(s.supply)), numBox('부가세', won(s.vat)), numBox('합계', won(s.total))), t.el], h('div', { class: 'bk-tbl', role: 'table', 'aria-label': '발급할 세금계산서' }, head, body), foot, { 'data-bulk-detail': b.id });
   }
 
   return {
     again,
+    restore,
     onPaste,
     wireDrop,
     pending,

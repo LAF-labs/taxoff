@@ -1,7 +1,7 @@
 import { ABORT, buildCfg, commitWindow, dominates, END, FALLOFF, hNode, IRREVERSIBLE_TYPES, isSynthetic, reachable, sccs, type Cfg, type EdgeKind } from './cfg.ts';
 import { compileRe2, isAnchored, re2Problem } from './re2.ts';
 import { schemaViolations } from './schema.ts';
-import { FIXTURE_PORTAL, isSecretEntry, type Cond, type Effect, type From, type PackageFiles, type PlaybookIR, type SelectorDict, type SelectorEntry, type Step, type StepOf, type Violation } from './types.ts';
+import { FIXTURE_PORTAL, isSecretEntry, type Cond, type Effect, type From, type PackageFiles, type PlaybookIR, type SelectorDict, type Step, type StepOf, type Violation } from './types.ts';
 import { SAVE_PDF_STRATEGIES } from './savepdf.ts';
 import { fillConfirmPattern } from './bulk.ts';
 
@@ -946,5 +946,3 @@ export function lookupViolations(pkg: PackageFiles, cfg = buildCfg(pkg.playbook)
   }
   return v;
 }
-
-export type { SelectorEntry };

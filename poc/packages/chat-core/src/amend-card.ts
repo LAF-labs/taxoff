@@ -29,6 +29,8 @@ import type { Vat } from './tables.ts';
 /** 말에서 읽은 수정 값. delta면 금액은 줄이거나 늘린 만큼이고, 아니면 고친 뒤의 값이다. unclear면 금액을 말했는데 무슨 뜻인지 몰라 채우지 않는다. */
 export interface AmendSaid {
   issueDate?: string;
+  /** issueDate를 작성일로 하라고 분명히 말했다 */
+  dateTo?: true;
   supply?: number;
   tax?: number;
   item?: string;
@@ -40,6 +42,10 @@ export interface AmendSaid {
   repeated?: true;
   /** 고를 계산서의 작성일 끝자리("-11-05", "-05") */
   issued?: string;
+  /** 취소해 달라고 한 장 수. 0이면 "모두" */
+  many?: number;
+  /** 분명히 말한 사유. 계산서를 고르면 미리 골라 둔다 */
+  what?: AmendWhat;
 }
 
 /** 말한 금액과 그 뜻을 카드에 넘길 값으로 바꾼다. fallback은 말에 없을 때 쓰는 부가세 별도/포함 설정이다. 모델이 준 부가세 값은 사장님이 하지 않은 말일 수 있어 받지 않는다. */
@@ -48,6 +54,28 @@ export function amendSaidMoney(amount: number, read: AmendAmountSaid, fallback: 
   if (read.means === 'unclear') return { unclear: true, ...repeated };
   const v = splitVat(amount, read.vat ?? fallback);
   return { supply: v.supply, tax: v.tax, ...(read.means === 'new' ? {} : { delta: read.means }), ...(read.vat ? {} : { bare: amount }), ...repeated };
+}
+
+/** 말한 날짜가 그날 끊은 계산서를 부른 것일 수 있으면 작성일로 쓰지 않는다. */
+export function settleDay(rows: readonly { issueDate?: string | null; issuedOn?: string | null; date?: string }[], said: AmendSaid): AmendSaid {
+  const { issueDate, ...rest } = said;
+  return issueDate && !said.dateTo && rows.some((r) => [r.issueDate, r.issuedOn, r.date].includes(issueDate)) ? rest : said;
+}
+
+/**
+ * 고치거나 취소할 수 있는 장인가. 수정분은 잘못 적음으로 새로 끊은 계산서만이고, 취소분과 금액만 바꾼 장은 아니다.
+ * rows에 당초분이 없거나 어느 장이 새 계산서인지 하나로 정해지지 않으면 아니다.
+ */
+export function amendable(x: AmendRow, rows: readonly AmendRow[]): boolean {
+  if (typeof x.supply !== 'number' || x.supply <= 0) return false;
+  if (!x.amendOf) return true;
+  return rows.some((r) => r.approvalNo === x.amendOf && r.amend?.replaced) && new Set(rows.filter((r) => r.amendOf === x.amendOf && (r.supply ?? 0) > 0).map((r) => r.approvalNo)).size === 1;
+}
+interface AmendRow {
+  approvalNo?: string | null;
+  amendOf?: string | null;
+  supply?: number | null;
+  amend?: { replaced: boolean } | null;
 }
 
 export interface AmendSource extends AmendOriginal {
@@ -64,7 +92,13 @@ export function heardFor(heard: AmendAmountSaid, open: readonly Pick<AmendSource
 
 export interface AmendCard {
   originals: AmendSource[];
+  /** originals 앞에서부터 말로 부른 것의 수. 목록에서 위에 따로 보인다 */
+  named?: number;
   pick: number | null;
+  /** 여러 장 고르기를 켰을 때 체크한 자리 */
+  ticks?: number[];
+  /** 체크한 여러 장으로 정했다. 사유는 전부 취소뿐이다 */
+  set?: true;
   what: AmendWhat | null;
   values: AmendValues | null;
   /** 대화에서 읽은 값(사유를 고르면 미리 채운다). */
@@ -80,8 +114,16 @@ export interface AmendView {
   /** 제목 앞 아이콘: pencil(고치기) 또는 cancel(전부 취소) */
   icon: 'pencil' | 'cancel';
   stage: 'which' | 'what' | 'values';
-  which: Array<{ date: string; item: string; total: number }>;
-  original: { date: string; total: number } | null;
+  which: Array<{ date: string; item: string; total: number; tag: string | null; off: boolean; on: boolean }>;
+  /** which 앞에서부터 말로 부른 것의 수 */
+  named: number;
+  original: { date: string; item: string; total: number } | null;
+  /** 원래 계산서를 다시 고를 수 있는가 */
+  repick: boolean;
+  /** 여러 장 고르기를 켤 수 있는가(고를 수 있는 것이 둘 이상이고 거래처가 하나) */
+  canMany: boolean;
+  /** 여러 장 고르기: 고른 장 수와 취소할 금액. picked는 정한 뒤의 목록이다 */
+  many: { count: number; total: number; picked: Array<{ date: string; item: string; total: number }> } | null;
   groups: Array<Array<{ what: AmendWhat; label: string; hint: string }>>;
   /** groups와 같은 순서의 묶음 이름 */
   groupLabels: readonly string[];
@@ -93,7 +135,8 @@ export interface AmendView {
   ready: boolean;
 }
 
-const MAX_ORIGINALS = 5;
+/** 한 번에 취소할 수 있는 장 수. PC의 묶음 승인 상한과 같다(ADR-059) */
+export const AMEND_MANY_MAX = 10;
 
 const nameOf = (os: readonly AmendSource[]) => {
   const names = [...new Set(os.map((o) => o.counterpartName))];
@@ -117,39 +160,59 @@ export const bizNoText = (v: string) => (/^\d{10}$/.test(v) ? `${v.slice(0, 3)}-
 export const mdText = (d: string) => (/^\d{4}-\d{2}-\d{2}$/.test(d) ? `${Number(d.slice(5, 7))}월 ${Number(d.slice(8, 10))}일` : d);
 
 export function amendCardOriginal(card: Pick<AmendCard, 'originals' | 'pick'>): AmendSource | null {
-  if (card.pick !== null) return card.originals[card.pick] ?? null;
-  return card.originals.length === 1 ? card.originals[0]! : null;
+  return card.pick === null ? null : (card.originals[card.pick] ?? null);
 }
+
+/** 여러 장으로 정한 카드의 당초분들. 아니면 빈 목록이다 */
+export const amendCardMany = (card: Pick<AmendCard, 'originals' | 'ticks' | 'set'>): AmendSource[] => (card.set ? card.ticks!.map((i) => card.originals[i]!) : []);
 
 export function amendCardPlan(card: AmendCard): AmendPlan | null {
   const o = amendCardOriginal(card);
   return o && card.what && card.values ? amendPlan(o, card.what, card.values, card.today) : null;
 }
 
+const closed = (o: AmendSource): boolean => o.cancelled === true || o.replaced === true || amendCurrent(o).total <= 0;
+const reduced = (o: AmendSource): boolean => !!o.adjusted && (o.adjusted.supply !== 0 || o.adjusted.tax !== 0);
+/** 여러 장 고르기에 넣을 수 있는가. 금액을 이미 고친 것은 전부 취소로 낼 수 없고, 앞서 낸 수정이 확인되지 않은 것은 아직 다시 낼 수 없어 한 장씩 한다 */
+const tickable = (o: AmendSource): boolean => !closed(o) && !reduced(o) && !o.unconfirmed;
+const manyOk = (os: readonly AmendSource[]): boolean => new Set(os.map((o) => o.counterpartyId)).size === 1 && os.filter(tickable).length > 1;
+const sum = (ns: readonly number[]): number => ns.reduce((a, b) => a + b, 0);
+const line = (o: AmendSource) => ({ date: o.issueDate, item: o.item });
+
 function viewOf(card: Omit<AmendCard, 'view'>): AmendView {
   const o = amendCardOriginal(card);
-  const what = o ? card.what : null;
-  const name = o ? o.counterpartName : nameOf(card.originals);
-  const plan = o && what && card.values ? amendPlan(o, what, card.values, card.today) : null;
+  const all = amendCardMany(card);
+  const one = o ?? all[0] ?? null;
+  const what = one ? card.what : null;
   const v = card.values;
+  const plans = what && v ? (o ? [o] : all).map((x) => amendPlan(x, what, v, card.today)) : [];
+  const plan = plans.find((p) => !p.ready) ?? plans[0] ?? null;
   const ask = what ? ASKS[what] : null;
+  const ticked = card.ticks?.map((i) => card.originals[i]!) ?? [];
+  const groups = AMEND_GROUPS.map((g) => g.filter((w) => !card.set || AMEND_FULL_CANCEL.has(w)).map((w) => ({ what: w, label: AMEND_LABEL[w], hint: AMEND_HINT[w] })));
   return {
-    title: titleOf(name, what),
+    title: titleOf(one ? one.counterpartName : nameOf(card.originals), what),
     icon: what && AMEND_FULL_CANCEL.has(what) ? 'cancel' : 'pencil',
-    stage: !o ? 'which' : !what ? 'what' : 'values',
-    which: o ? [] : card.originals.map((x) => ({ date: x.issueDate, item: x.item, total: x.supply + x.tax })),
-    original: o ? { date: o.issueDate, total: o.supply + o.tax } : null,
-    groups: AMEND_GROUPS.map((g) => g.map((w) => ({ what: w, label: AMEND_LABEL[w], hint: AMEND_HINT[w] }))),
+    stage: !one ? 'which' : !what ? 'what' : 'values',
+    which: one ? [] : card.originals.map((x, i) => ({ ...line(x), total: x.supply + x.tax, tag: amendStateText({ cancelled: x.cancelled === true || amendCurrent(x).total <= 0, replaced: x.replaced === true, adjusted: x.adjusted ?? { supply: 0, tax: 0 } }), off: card.ticks ? !tickable(x) : closed(x), on: card.ticks?.includes(i) === true })),
+    named: card.named ?? 0,
+    original: o ? { ...line(o), total: o.supply + o.tax } : null,
+    repick: card.originals.length > 1,
+    canMany: manyOk(card.originals),
+    many: card.ticks ? { count: ticked.length, total: plans.length ? -sum(plans.map((p) => p.main.total)) : sum(ticked.map((x) => amendCurrent(x).total)), picked: all.map((x, i) => ({ ...line(x), total: plans[i] ? -plans[i].main.total : amendCurrent(x).total })) } : null,
+    groups,
     groupLabels: AMEND_GROUP_LABEL,
     label: what ? AMEND_LABEL[what] : null,
     rows:
-      ask && v && o
-        ? ask.rows.map((f) => ({
-            field: f,
-            label: ROW_LABEL[f],
-            value: f === 'issueDate' ? mdText(AMEND_DATE[what!] === 'original' ? o.issueDate : v.issueDate) : f === 'counterpartBizNo' ? bizNoText(v.counterpartBizNo) : v.item,
-            edit: f !== 'issueDate' || AMEND_DATE[what!] !== 'original',
-          }))
+      ask && v && one
+        ? ask.rows
+            .filter(() => !card.set || AMEND_DATE[what!] !== 'original')
+            .map((f) => ({
+              field: f,
+              label: ROW_LABEL[f],
+              value: f === 'issueDate' ? mdText(AMEND_DATE[what!] === 'original' ? one.issueDate : v.issueDate) : f === 'counterpartBizNo' ? bizNoText(v.counterpartBizNo) : v.item,
+              edit: f !== 'issueDate' || AMEND_DATE[what!] !== 'original',
+            }))
         : [],
     amounts:
       ask?.amounts && plan
@@ -160,20 +223,39 @@ function viewOf(card: Omit<AmendCard, 'view'>): AmendView {
   };
 }
 
-/** 말한 날짜에 끊은 계산서가 하나뿐이면 그 자리 */
-function pickIssued(os: readonly AmendSource[], issued: string | undefined): number | null {
-  const at = issued ? os.flatMap((o, i) => (o.issueDate.endsWith(issued) ? [i] : [])) : [];
-  return at.length === 1 ? at[0]! : null;
+const withView = (c: Omit<AmendCard, 'view'>): AmendCard => {
+  const o = amendCardOriginal(c);
+  const card = o && c.what && AMEND_FULL_CANCEL.has(c.what) && reduced(o) ? { ...c, ...rewhat(o, c, c.what, c.today) } : c;
+  return { ...card, view: viewOf(card) };
+};
+
+/** 말로 부른 것을 앞에 둔다. 부른 것이 없거나 전부면 그대로다. */
+function nameFirst(os: readonly AmendSource[], named: ReadonlySet<string>): Pick<AmendCard, 'originals' | 'named'> {
+  const top = os.filter((o) => named.has(o.approvalNo));
+  return top.length && top.length < os.length ? { originals: [...top, ...os.filter((o) => !named.has(o.approvalNo))], named: top.length } : { originals: [...os] };
+}
+/** 말한 날 끊은 것들의 승인번호. 날을 말하지 않았으면 빈 목록이다 */
+export const onDay = (os: readonly AmendSource[], issued: string | null | undefined): string[] => (issued ? os.filter((o) => [o.issueDate, o.issuedOn].some((d) => d?.endsWith(issued))).map((o) => o.approvalNo) : []);
+
+/** 장 수를 말했으면 여러 장 고르기로 연다. 고를 수 있는 것이 꼭 그만큼일 때만 미리 체크한다. */
+function ticksFor(c: Pick<AmendCard, 'originals' | 'named'>, many: number | undefined): Pick<AmendCard, 'ticks'> {
+  if (many === undefined || !manyOk(c.originals)) return {};
+  const at = c.originals.flatMap((o, i) => (tickable(o) && i < (c.named || c.originals.length) ? [i] : []));
+  return { ticks: at.length === many && many <= AMEND_MANY_MAX ? at : [] };
 }
 
-const withView = (c: Omit<AmendCard, 'view'>): AmendCard => ({ ...c, view: viewOf(c) });
-
-/** 대화에서 찾은 당초분(최신이 앞)으로 카드를 만든다. 사유는 비워 둔다(결정 2: 사장님이 카드에서 고른다). */
-export function amendCardNew(originals: readonly AmendSource[], said: AmendSaid, today: string): AmendCard {
-  const os = originals.slice(0, MAX_ORIGINALS);
-  if (!os.length) throw new Error('amend.not_amendable');
-  return withView({ originals: os, pick: os.length === 1 ? 0 : pickIssued(os, said.issued), what: null, values: null, said, today });
+/**
+ * 대화에서 찾은 당초분(최신이 앞)으로 카드를 만든다. 말 한마디로 한 장이 정해져도 계산서는 사장님이 고른다(대표 2026-12-28). 사유도 비워 둔다(결정 2).
+ * named는 말로 부른 계산서의 승인번호다.
+ */
+export function amendCardNew(originals: readonly AmendSource[], said: AmendSaid, today: string, named: readonly string[] = []): AmendCard {
+  if (!originals.length) throw new Error('amend.not_amendable');
+  const list = nameFirst(originals, new Set([...named, ...onDay(originals, said.issued)]));
+  return withView({ ...list, pick: null, ...ticksFor(list, said.many), what: null, values: null, said: settleDay(originals, said), today });
 }
+
+/** 사장님이 이미 그 계산서에서 누른 단추로 온 카드(폰 기록의 [고치기], 문서함의 [고치기]). */
+export const amendCardOf = (o: AmendSource, today: string): AmendCard => withView({ originals: [o], pick: 0, what: null, values: null, said: {}, today });
 
 /**
  * 말에서 읽은 값을 고른 사유에 맞춘다. 줄이거나 늘린 만큼을 말했으면 금액 바뀜과 반품은 지금 남은 값에 더하고 빼 "고친 뒤" 값으로 바꾸고,
@@ -197,7 +279,7 @@ function saidFor(o: AmendSource, what: AmendWhat, said: AmendSaid): Partial<Amen
 /** 폰이 보낸 수정(사유와 고친 뒤 값)을 그대로 카드에 둔다(ADR-058 결정 8). 막는 것은 카드 계산과 엔진이 다시 본다. */
 export function amendCardWith(card: AmendCard, what: AmendWhat, values: AmendValues, today: string = card.today): AmendCard {
   if (!amendCardOriginal(card)) throw new Error('bad_pick');
-  return withView({ originals: card.originals, pick: card.pick, what, values: { ...values }, said: card.said, today });
+  return withView({ ...card, what, values: { ...values }, today });
 }
 
 const AMOUNT_WHATS: ReadonlySet<AmendWhat> = new Set(['wrong_entry', 'amount_changed', 'returned']);
@@ -205,7 +287,7 @@ const AMOUNT_WHATS: ReadonlySet<AmendWhat> = new Set(['wrong_entry', 'amount_cha
  * 사유를 (다시) 고른다. 새 사유의 기본값을 채우되, 앞 사유에서 사장님이 고친 날짜와 금액은 새 사유에도 그 칸이 있으면 그대로 둔다
  * (대표 2026-11-24: 사유를 잘못 골랐을 수 있으니 고른 뒤에도 바꿀 수 있어야 한다).
  */
-function rewhat(o: AmendSource, card: Pick<AmendCard, 'what' | 'values' | 'said'>, what: AmendWhat, today: string): AmendValues {
+function valuesFor(o: AmendSource, card: Pick<AmendCard, 'what' | 'values' | 'said'>, what: AmendWhat, today: string): AmendValues {
   const fresh = amendStart(o, what, today, saidFor(o, what, card.said));
   const prevWhat = card.what;
   const prev = card.values;
@@ -220,13 +302,49 @@ function rewhat(o: AmendSource, card: Pick<AmendCard, 'what' | 'values' | 'said'
   return out;
 }
 
-/** 날이 바뀌었을 수 있을 때(준비 직전) 오늘만 새로 정해 다시 계산한다. 고친 값은 그대로다. */
-export function amendCardToday(card: AmendCard, today: string): AmendCard {
-  return withView({ originals: card.originals, pick: card.pick, what: card.what, values: card.values, said: card.said, today });
+/**
+ * 사유를 고른 카드의 사유와 값. 금액을 이미 고친 계산서는 홈택스의 전부 취소(당초 금액 전액의 음수)로 남은 금액을 맞출 수 없어,
+ * 거래 취소나 두 번 발급을 고르면 실제로 나갈 "금액이 바뀌었어요" 0원으로 둔다.
+ */
+function rewhat(o: AmendSource, card: Pick<AmendCard, 'what' | 'values' | 'said'>, what: AmendWhat, today: string): Pick<AmendCard, 'what' | 'values'> {
+  const zero = AMEND_FULL_CANCEL.has(what) && reduced(o);
+  const as = zero ? 'amount_changed' : what;
+  return { what: as, values: { ...valuesFor(o, card, as, today), ...(zero ? { supply: 0, tax: 0 } : {}) } };
 }
 
-/** 같은 계산서를 고치는 카드인가를 가르는 값(당초분 승인번호들) */
-export const amendKey = (card: AmendCard): string => card.originals.map((x) => x.approvalNo).join();
+/** 계산서를 골랐고 사유를 분명히 말했으면 그 사유를 골라 둔다. 카드에서 바꿀 수 있다. */
+function sayWhy(card: AmendCard, what: AmendWhat | undefined): AmendCard {
+  const o = amendCardOriginal(card) ?? amendCardMany(card)[0];
+  return !o || !what || what === card.what || (card.set && !AMEND_FULL_CANCEL.has(what)) ? card : withView({ ...card, ...rewhat(o, card, what, card.today) });
+}
+
+/** 날이 바뀌었을 수 있을 때(준비 직전) 오늘만 새로 정해 다시 계산한다. 고친 값은 그대로다. */
+export function amendCardToday(card: AmendCard, today: string): AmendCard {
+  return withView({ ...card, today });
+}
+
+/** 이 말이 가리키는 거래처의 수정 카드인가. 거래처가 같아도 서로 다른 계산서를 집어 부른 것이면 다른 카드다("첫 번째는 90만원으로, 두 번째는 80만원으로"). */
+export function amendCardFits(card: AmendCard, originals: readonly AmendSource[], named: readonly string[] = []): boolean {
+  const o = amendCardOriginal(card);
+  if (new Set([...card.originals, ...originals].map((x) => x.counterpartyId)).size !== 1 || !(o ? [o] : card.originals).some((x) => originals.some((y) => y.approvalNo === x.approvalNo))) return false;
+  const has = (o ? [o] : card.originals.slice(0, card.named ?? 0)).map((x) => x.approvalNo);
+  const want = originals.filter((x) => named.includes(x.approvalNo)).map((x) => x.approvalNo);
+  return !has.length || !want.length || want.length === originals.length || has.sort().join() === want.sort().join();
+}
+
+/** 카드의 계산서들을 새로 읽은 것으로 바꾼다. 고르거나 체크한 계산서가 그 사이 취소되거나 고쳐졌으면 다시 고르게 한다. */
+export function amendCardFresh(card: AmendCard, now: readonly AmendSource[]): AmendCard {
+  const at = (n: string) => now.findIndex((x) => x.approvalNo === n);
+  const same = now.length === card.originals.length && card.originals.every((o) => at(o.approvalNo) >= 0);
+  const originals = same ? card.originals.map((o) => now[at(o.approvalNo)]!) : [...now];
+  const state = (o: AmendSource | undefined) => o && JSON.stringify([!!o.cancelled, !!o.replaced, !!o.unconfirmed, o.adjusted?.supply ?? 0, o.adjusted?.tax ?? 0]);
+  const to = (i: number) => originals.findIndex((o) => o.approvalNo === card.originals[i]!.approvalNo);
+  const moved = (card.pick === null ? (card.ticks ?? []) : [card.pick]).some((i) => state(card.originals[i]) !== state(originals[to(i)]));
+  const next: AmendCard = { ...card, originals, ...(card.ticks ? { ticks: moved ? [] : card.ticks.map(to).sort((a, b) => a - b) } : {}), pick: card.pick === null || moved ? null : to(card.pick), ...(moved ? { what: null, values: null } : {}) };
+  if (moved) delete next.set;
+  if (!same) delete next.named;
+  return withView(next);
+}
 
 const tellsMoney = (said: AmendSaid): boolean => said.supply !== undefined || !!said.unclear;
 const sameMoney = (a: AmendSaid, b: AmendSaid): boolean => a.supply === b.supply && a.tax === b.tax && a.delta === b.delta && a.unclear === b.unclear;
@@ -240,24 +358,46 @@ function moneyMoved(card: AmendCard, today: string): boolean {
   return card.values.supply !== start.supply || card.values.tax !== start.tax;
 }
 
+/** 고른 것과 다른 날이나 장 수를 말했으면 목록을 다시 연다. */
+function relist(was: AmendCard, said: AmendSaid, named: readonly string[]): AmendCard {
+  const at = [...onDay(was.originals, said.issued), ...named.filter((n) => was.originals.some((o) => o.approvalNo === n))];
+  const o = amendCardOriginal(was);
+  if (said.many === undefined && (!at.length || (o && at.includes(o.approvalNo)))) return was;
+  const list = at.length ? nameFirst(was.originals, new Set(at)) : { originals: was.originals, named: was.named };
+  return withView({ ...list, pick: null, ...ticksFor(list, said.many), what: null, values: null, said: was.said, today: was.today });
+}
+
 /**
  * 이미 띄운 카드에 새로 말한 값을 더한다("금액만 120만"). 고른 계산서와 사유, 카드에서 고친 다른 값은 그대로다.
  * 금액을 말했는데 채울 수 없으면 앞서 채운 금액을 남기지 않고 지금 금액으로 되돌려 사장님이 넣게 한다.
  */
-export function amendCardSay(was: AmendCard, heard: AmendSaid, today: string = was.today): AmendCard {
-  const pick = pickIssued(was.originals, heard.issued);
-  const card = pick === null || pick === was.pick ? was : amendCardUpdate(was, { pick }, today);
+export function amendCardSay(was: AmendCard, words: AmendSaid, today: string = was.today, named: readonly string[] = []): AmendCard {
+  const heard = settleDay(was.originals, words);
+  const card = sayWhy({ ...relist(was, words, named), today }, words.what);
+  const what = words.what ?? card.said.what;
   const others: AmendSaid = { ...(heard.issueDate ? { issueDate: heard.issueDate } : {}), ...(heard.item ? { item: heard.item } : {}) };
   const said: AmendSaid = heard.repeated && sameMoney(card.said, heard) ? others : !heard.repeated && heard.delta && moneyMoved(card, today) ? { ...others, unclear: true } : heard;
   const { issueDate, item } = card.said;
   const told: AmendSaid = !tellsMoney(said) ? { ...card.said, ...said } : { ...(issueDate ? { issueDate } : {}), ...(item ? { item } : {}), ...said };
-  const next = { originals: card.originals, pick: card.pick, what: card.what, values: card.values, said: told, today };
-  const o = amendCardOriginal(card);
+  const next = { ...card, said: { ...told, ...(what ? { what } : {}) }, today };
+  const o = amendCardOriginal(card) ?? amendCardMany(card)[0];
   if (!o || !card.what || !card.values) return withView(next);
   const v = saidFor(o, card.what, said);
   const put = amendStart(o, card.what, today, v);
   const money = tellsMoney(said) ? { supply: put.supply, tax: put.tax } : {};
   return withView({ ...next, values: { ...card.values, ...money, ...(v.issueDate ? { issueDate: put.issueDate } : {}), ...(v.item ? { item: put.item } : {}) } });
+}
+
+/**
+ * 열린 카드가 있는데 그 거래처의 계산서를 다시 고치거나 취소해 달라고 했다. 새로 말한 값이 있으면 카드에 더하고, 없으면 계산서 고르기부터 다시 연다.
+ * now는 새로 읽은 그 거래처의 계산서들이다.
+ */
+export function amendCardAgain(was: AmendCard, now: readonly AmendSource[], said: AmendSaid, today: string, named: readonly string[] = []): AmendCard {
+  if (tellsMoney(said) || said.item || said.issueDate || said.what) return amendCardSay(amendCardFresh(was, now), said, today, named);
+  const kept = { ...was.said };
+  delete kept.issued;
+  delete kept.many;
+  return amendCardNew(now, { ...kept, ...said }, today, named);
 }
 
 /** 새로 말한 값대로 카드가 바뀌었는가. 말을 알아듣지 못해 처음 금액으로 되돌린 것은 아니다. */
@@ -268,23 +408,45 @@ export function amendCardMoved(was: AmendCard, now: AmendCard): boolean {
 
 export type AmendPatch =
   | { pick: number }
+  | { many: boolean }
+  | { tick: number }
+  /** 체크한 것으로 정한다 */
+  | { set: true }
+  /** 계산서를 다시 고른다 */
+  | { reopen: true }
   | { what: string }
   | { repick: true }
   | { field: AmendField; value: string | number };
 
 /** 카드에서 누른 것 하나를 반영한다. 값이 맞지 않으면 bad_* 오류를 던지고 카드는 그대로다. */
 export function amendCardUpdate(card: AmendCard, p: AmendPatch, today: string = card.today): AmendCard {
-  const base = { originals: card.originals, pick: card.pick, what: card.what, values: card.values, said: card.said, today };
+  const { set, ticks, ...rest } = card;
+  const base = { ...card, today };
+  const open = { ...rest, today, pick: null, what: null, values: null };
+  const ok = (i: number, can: (o: AmendSource) => boolean) => !!card.originals[i] && can(card.originals[i]);
   if ('pick' in p) {
-    if (!Number.isInteger(p.pick) || p.pick < 0 || p.pick >= card.originals.length) throw new Error('bad_pick');
-    return withView({ ...base, pick: p.pick, what: null, values: null });
+    if (!ok(p.pick, (o) => !closed(o))) throw new Error('bad_pick');
+    return sayWhy(withView({ ...open, pick: p.pick }), card.said.what);
+  }
+  if ('reopen' in p) return withView({ ...open, ...(ticks ? { ticks } : {}) });
+  if ('many' in p && p.many && !manyOk(card.originals)) throw new Error('bad_pick');
+  if ('many' in p) return withView({ ...open, ...(p.many ? { ticks: [] } : {}) });
+  if ('tick' in p) {
+    if (!ticks || set || !ok(p.tick, tickable)) throw new Error('bad_pick');
+    const on = ticks.includes(p.tick) ? ticks.filter((i) => i !== p.tick) : [...ticks, p.tick].sort((a, b) => a - b);
+    if (on.length > AMEND_MANY_MAX) throw new Error('too_many');
+    return withView({ ...open, ticks: on });
+  }
+  if ('set' in p) {
+    if (!ticks?.length || !ticks.every((i) => ok(i, tickable))) throw new Error('bad_pick');
+    return sayWhy(withView(ticks.length === 1 ? { ...open, pick: ticks[0]! } : { ...open, ticks, set: true }), card.said.what);
   }
   if ('repick' in p) return withView({ ...base, what: null, values: null });
-  const o = amendCardOriginal(card);
+  const o = amendCardOriginal(card) ?? amendCardMany(card)[0];
   if (!o) throw new Error('bad_pick');
   if ('what' in p) {
-    if (!isAmendWhat(p.what)) throw new Error('bad_what');
-    return withView({ ...base, what: p.what, values: rewhat(o, card, p.what, today) });
+    if (!isAmendWhat(p.what) || (set && !AMEND_FULL_CANCEL.has(p.what))) throw new Error('bad_what');
+    return withView({ ...base, ...rewhat(o, card, p.what, today) });
   }
   if (!card.what || !card.values) throw new Error('bad_what');
   const v = card.values;

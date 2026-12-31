@@ -137,8 +137,3 @@ export interface RespondResult {
   usage: Usage;
   reason?: string;
 }
-
-export interface ModelLayer {
-  decide(req: DecideRequest): Promise<DecideResult>;
-  respond(req: RespondRequest): Promise<RespondResult>;
-}

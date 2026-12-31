@@ -4,7 +4,8 @@ import { passArt, pinCells } from './shell-lock.js';
 
 const ERR = {
   'account.pass_failed': '본인 확인을 마치지 못했어요. 다시 해 주세요',
-  'account.device_limit': 'PC는 3대까지 쓸 수 있어요. 쓰던 PC의 설정 > 기기에서 하나를 끊어 주세요.',
+  'account.device_limit': 'PC는 2대까지 연결할 수 있어요. 하나를 끊은 뒤 다시 해 주세요.',
+  'account.phone_taken': '이미 다른 계정에서 쓰는 번호예요',
   'account.device_churn_limit': '최근에 PC를 여러 번 바꿨어요. 며칠 뒤에 다시 해 주세요',
   'account.keys_unavailable': '앱을 껐다 켠 뒤 다시 해 주세요.',
   'policy.rate_limited': '요청이 많아요. 잠시 뒤에 다시 해 주세요',
@@ -16,7 +17,7 @@ const ERR = {
 };
 export const accountErrText = (code) => (code ? (ERR[code] ?? (code.startsWith('net.') ? '연결하지 못했어요. 인터넷 연결을 확인해 주세요' : '잠시 뒤에 다시 해 주세요')) : null);
 
-const { mark, spinner, ic, cta, mcard, art } = stage;
+const { mark, spinner, ic, cta, mcard, art, factArt } = stage;
 const head = (a, b, sub, attrs) => h('div', { class: 'acct-head', ...(attrs ?? {}) }, h('h1', { class: 'onb-h', id: 'acct-title' }, `${a} `, h('br'), b), sub ? h('p', { class: 'onb-line', ...(sub.attrs ?? {}) }, ...sub.kids) : null);
 const sub = (kids, attrs) => ({ kids: Array.isArray(kids) ? kids : [kids], attrs });
 const quiet = (label, onClick, act) => btn(label, onClick, 'sx-btn-quiet', { 'data-act': act });
@@ -63,7 +64,7 @@ export function loginScreen(ctx) {
       screen === 'pin' ? head('이 PC에서 쓸', 'PIN 6자리를 만들어요') : head('한 번 더', '눌러 주세요'),
       pinCells(() => ctx.pinOpen(), 'account-pin-cells', ctx.pin.mismatch),
       ctx.pin.mismatch ? h('p', { class: 'acct-err sx-body-sm', role: 'alert', 'data-pin-mismatch': '' }, icon('warn'), '두 번 넣은 PIN이 달라요') : errNote(ctx.error),
-      screen === 'pin2' ? h('div', { class: 'acct-q' }, quiet('처음부터', () => ctx.pinRestart(), 'account-pin-restart')) : null,
+      screen === 'pin2' ? h('div', { class: 'acct-q' }, quiet('처음부터', () => ctx.pinOpen(), 'account-pin-restart')) : null,
     ];
     side = lockedArt();
   } else {
@@ -79,7 +80,7 @@ export function loginScreen(ctx) {
     { class: `onb acct-screen${still ? ' is-still' : ''}`, role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'acct-title', 'data-account-login': v.step, 'data-acct-screen': screen },
     h('div', { class: 'onb-top' }, h('div', { class: 'onb-brand' }, mark(), '택스오프'), ctx.onClose ? btn('닫기', ctx.onClose, 'sx-btn-quiet', { 'data-act': 'account-close' }) : null),
     h('div', { class: 'onb-stage' }, h('div', { class: 'onb-left' }, ...body.filter(Boolean)), side),
-    signup ? flowDots(screen, true) : null,
+    signup ? flowDots(screen, true, v.pairable !== false) : null,
   );
 }
 
@@ -98,12 +99,12 @@ export function wipeScreen(at, act) {
       ? [
           head('다른 계정이 쓰던', 'PC예요', sub('로그인하면 이 PC의 기록이 지워져요')),
           errNote(act.error),
-          cta(primary('지우고 로그인', () => act.wipe(), 'account-wipe', act.busy), quiet('그만두기', () => act.keep(), 'account-wipe-cancel')),
+          cta(primary('지우고 로그인', () => act.wipe(), 'account-wipe', act.busy), quiet('취소', () => act.keep(), 'account-wipe-cancel')),
         ]
       : [head('이 PC를 새로', '준비하고 있어요', sub('잠시만 기다려 주세요'))];
   const side =
     at === 'warn'
-      ? art(
+      ? factArt(
           '발급 기록, 문서함, 거래처, 저장한 인증서 비밀번호, 홈택스 로그인은 지워지고 공동인증서는 남아요',
           mcard('is-roomy wipe-list', h('div', { class: 'sx-card-hd' }, ic('pc'), h('span', { class: 'sx-card-title' }, '이 PC')), ...WIPE_GONE.map(([n, l]) => row(n, l, '지워져요', 'is-gone')), h('i', { class: 'wipe-sep' }), row('shield', '공동인증서', '남아요', 'is-keep')),
         )

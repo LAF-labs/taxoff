@@ -158,8 +158,8 @@ export function cloudPorts(o: CloudPortsOptions): CloudPorts {
       const rf = sub && isObj(sub.refund) ? (sub.refund as Record<string, unknown>) : null;
       if (rf && (!int(rf.refundableUntil) || !int(rf.amountKrw))) shape();
       return {
-        entitlement: { state: e.state as 'trial' | 'paid' | 'none', until: e.until as number | null },
-        subscription: sub ? { status: sub.status as 'pending' | 'active' | 'past_due' | 'canceled', renewAt: sub.renewAt as number | null, amountKrw: sub.amountKrw as number, refund: rf ? { refundableUntil: rf.refundableUntil as number, amountKrw: rf.amountKrw as number } : null } : null,
+        entitlement: { state: e.state as 'trial' | 'paid' | 'none', until: e.until as number | null, ...(typeof e.ask === 'boolean' ? { ask: e.ask } : {}) },
+        subscription: sub ? { status: sub.status as 'pending' | 'active' | 'past_due' | 'canceled', renewAt: sub.renewAt as number | null, amountKrw: sub.amountKrw as number, refund: rf ? { refundableUntil: rf.refundableUntil as number, amountKrw: rf.amountKrw as number, state: rf.state === 'refunding' || rf.state === 'refused' ? rf.state : null } : null } : null,
       };
     },
     async billingCheckout(auth) {
@@ -174,7 +174,7 @@ export function cloudPorts(o: CloudPortsOptions): CloudPorts {
     },
     async billingRefund(auth) {
       const url = `${accountOrigin}/v1/billing/refund`;
-      const b = (await call('POST', url, [200], { headers: await authed(auth, 'POST', url), body: {} })) as Record<string, unknown> | null;
+      const b = (await call('POST', url, [200, 202], { headers: await authed(auth, 'POST', url), body: {} })) as Record<string, unknown> | null;
       if (!isObj(b) || !int(b.amountKrw)) shape();
       return { amountKrw: (b as Record<string, unknown>).amountKrw as number };
     },
@@ -281,6 +281,20 @@ export function cloudPorts(o: CloudPortsOptions): CloudPorts {
     async cancelAccountDelete(auth) {
       const url = `${accountOrigin}/v1/account/delete-cancel`;
       await call('POST', url, [204], { headers: await authed(auth, 'POST', url), body: {} });
+    },
+    async changePhone(auth, passId) {
+      const url = `${accountOrigin}/v1/account/phone`;
+      await call('POST', url, [204], { headers: await authed(auth, 'POST', url), body: { passId } });
+    },
+    async wantsBusiness(auth) {
+      const url = `${accountOrigin}/v1/account/business`;
+      const b = await call('GET', url, [200], { headers: await authed(auth, 'GET', url) });
+      if (!isObj(b) || typeof b.collect !== 'boolean') shape();
+      return (b as { collect: boolean }).collect;
+    },
+    async putBusiness(auth, regNo) {
+      const url = `${accountOrigin}/v1/account/business`;
+      await call('PUT', url, [204], { headers: await authed(auth, 'PUT', url), body: { regNo } });
     },
   };
 

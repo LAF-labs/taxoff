@@ -94,7 +94,7 @@ export async function startLoginFixture(o: { supplier?: { bizNo: string; name: s
       res.writeHead(302, { location: '/' });
       return res.end();
     }
-    const up = http.request({ hostname: innerUrl.hostname, port: innerUrl.port, path: req.url, method: req.method, headers: { ...req.headers, host: innerUrl.host } }, (r) => {
+    const up = http.request({ hostname: innerUrl.hostname, port: innerUrl.port, path: req.url, method: req.method, agent: false, headers: { ...req.headers, host: innerUrl.host } }, (r) => {
       const form = url.pathname === '/invoice/issue' && req.method === 'GET' && r.statusCode === 200;
       if (!form) {
         res.writeHead(r.statusCode ?? 502, r.headers);

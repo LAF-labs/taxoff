@@ -34,7 +34,7 @@
 1. **클라이언트는 내려가지 않는다.** 설치본보다 낮거나 같은 버전은 설치하지 않고, 본 적 있는 최고 버전보다 낮은 매니페스트는 롤백 공격으로 거부한다(동결·되감기). 저장값은 낮아지지 않는다.
 2. **문제 릴리스를 되돌릴 때는 앞으로 간다.** 이전 코드로 버전을 올린 새 릴리스(예: 1.2.0이 나쁘면 1.1.0 내용으로 1.2.1)를 같은 절차(로그 선기록·릴리스 키 서명)로 낸다. 레지스트리도 같은 버전·낮은 버전 게시를 거부한다(API.md `PUT /admin/v1/releases`).
 3. **확산 멈춤**은 `rolloutPercent`를 낮춘 같은 버전·같은 파일의 재발행으로 한다(신선도 재발행과 같은 규칙이라 받아들여진다). 이미 설치한 기기는 2번으로만 고친다.
-4. **설치 실패**(다운로드 해시·크기 불일치, 피드 불일치, 설치 중단)는 설치본을 그대로 둔다. 받은 파일은 지우고 다음 확인 주기에 처음부터 다시 받는다.
+4. **설치 실패**(다운로드 해시·크기 불일치, 피드 불일치, 설치 중단)는 설치본을 그대로 둔다. 받은 파일은 지우고 다음 확인 주기에 처음부터 다시 받는다. 받아 둔 판이 있었으면 그 판은 남아 계속 깔 수 있다.
 5. **동결 공격**(낡은 유효 매니페스트만 계속 보여 줌)은 14일 만료와 14일 미확인 알림이 드러낸다.
 6. 앱 데이터(DB·보관함)는 버전 사이에서 앞으로만 마이그레이션한다(D07). 앱 롤백이 없으므로 내려가는 마이그레이션은 두지 않는다.
 
@@ -42,11 +42,11 @@
 
 main(데스크톱 트랙)이 이 순서로 부른다. 모두 `app.isPackaged`일 때만.
 
-1. 조회 주기에(D09 §8.1과 같이 15분·기동·절전 복귀) `latest.json`을 egress로 받는다. 엔진에서 폐기 목록(`keyIds`·신선도), 투명성 확인 결과를 받는다.
+1. 조회 주기에(D09 §8.1과 같이 15분·기동·절전 복귀) `latest.json`을 egress로 받는다. 엔진에서 폐기 목록(`keyIds`·신선도), 투명성 확인 결과를 받는다. 받아 둔 판이 기다리는 동안에도 확인하고, 이때 `installedVersion`에는 받아 둔 판의 버전을 넣는다.
 2. `decideUpdate(...)` → 상태 저장 → `download`가 아니면 끝.
 3. electron-updater `checkForUpdates()`(`autoDownload = false`)의 `updateInfo`를 `matchFeed(release, info)`로 대조. 다르면 받지 않는다(`update.feed_mismatch`, 보안 이벤트).
-4. `downloadUpdate()` → `update-downloaded`의 `downloadedFile`을 `verifyDownloadedFile(path, decision.file)`로 확인. 실패면 파일을 지우고 끝.
-5. 받아 둔 판은 바로 깔지 않는다. 셸 제목줄에 [업데이트]를 띄우고, 다음 셋 중 하나일 때 깐다.
+4. `downloadUpdate()` → `update-downloaded`의 `downloadedFile`을 `verifyDownloadedFile(path, decision.file)`로 확인. 실패면 파일을 지우고 끝. 받아 둔 판이 있었으면 먼저 옆 폴더로 옮겨 두고, 새 판이 확인을 통과하면 지우고 통과하지 못하면 되돌린다(ADR-028 2026-12-28 개정).
+5. 받아 둔 판은 바로 깔지 않는다. 셸 제목줄에 [업데이트]를 띄우고, 다음 셋 중 하나일 때 깐다. 그때 더 새 판을 받는 중이면 받기를 멈추고 받아 둔 판을 깐다.
    - 사장님이 [업데이트]를 눌렀다: `installGate({runActive, commitZone, daemonRunning})`가 `install: true`이면 `quitAndInstall()` 후 다시 연다. 발급 중이면 1분마다 다시 보고 끝나면 깐다.
    - 앱을 끝낸다: 다시 열지 않고 깐다(`installOnQuit`). 맥은 Squirrel.Mac이 받을 때까지 창을 숨기고 기다린다(최대 2분).
    - 자리를 비웠다(창이 앞에 없고 화면 잠금 또는 30분 입력 없음): 관문이 열려 있으면 깔고 다시 연다. 게이트웨이와 판이 오래 어긋나지 않게 한다.
@@ -70,6 +70,7 @@ main(데스크톱 트랙)이 이 순서로 부른다. 모두 `app.isPackaged`일
 | `update.transparency_unverified` | 로그 포함 증명·미러 확인 못 함 | 아니오 |
 | `update.feed_mismatch` | electron-updater가 읽은 latest.yml ≠ 검증한 매니페스트 | 예 |
 | `update.size_mismatch` / `update.digest_mismatch` | 받은 설치본 크기 / sha512 불일치 | 아니오 / 예 |
+| `update.file_unreadable` | 받은 설치본을 읽지 못함(지워짐·잠김) | 아니오 |
 
 ## 클라우드에 제안하는 계약 변경(팀장 경유)
 

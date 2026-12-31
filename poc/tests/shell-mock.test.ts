@@ -83,7 +83,8 @@ describe('셸 목업', () => {
     assert.ok(fix.kind === 'draft' && fix.run.counterparty.name === 'C테크' && fix.run.amount === 500_000);
     assert.equal(other.updateDraft(fix.run.id, { amountText: '1억 2천만원' }).amount, 120_000_000, '[금액 수정]도 같은 규칙');
     assert.equal(other.updateDraft(fix.run.id, { amountText: '3300000' }).amount, 3_300_000);
-    assert.throws(() => other.updateDraft(fix.run.id, { amountText: '1억 2천' }), /bad_amount/);
+    for (const [text, n] of [['10만오천원', 105_000], ['만5천', 15_000], ['2천오백만원', 25_000_000], ['1억 오천만원', 150_000_000], ['1억 2천', 120_000_000]] as const) assert.equal(other.updateDraft(fix.run.id, { amountText: text }).amount, n, `카드 금액 칸도 대화와 같은 값으로 읽는다: ${text}`);
+    for (const text of ['3만 5', '330만원 부가세 포함', '100만원 10만원', '5만원 4개']) assert.throws(() => other.updateDraft(fix.run.id, { amountText: text }), /bad_amount/, text);
     assert.equal(parseRegex('주민등록초본 떼 줘', []).cert, 'G-02');
     const g = interpret('주민등록초본 떼 줘', null, 'business', runs);
     assert.ok(g.kind === 'draft' && g.text === '주민등록표 초본을 정부24에서 발급해요.');
@@ -135,7 +136,6 @@ describe('셸 목업', () => {
     const r = runs.get(a.run.id)!;
     assert.equal(r.status, 'waiting');
     assert.equal(r.email.value, 'new@asangsa.example');
-    assert.equal(r.readbackDiffers, true, '이메일이 초안과 달라졌다');
     assert.equal(r.warnings.length, 1);
     assert.match(r.warnings[0]!, /이미 발급돼 있어요\(승인번호 있음\)/);
     assert.deepEqual(gates, [[a.run.id, req]]);
@@ -227,9 +227,10 @@ describe('셸 목업', () => {
     };
     const q = runs.prepare(b.run.id);
     await new Promise((r) => setImmediate(r));
-    await runs.stop(b.run.id);
+    const stopped = runs.stop(b.run.id);
     releaseStart();
     await q;
+    await stopped;
     const calls = host.calls.map(([m]) => m);
     assert.deepEqual(calls.slice(calls.lastIndexOf('run.start')), ['run.start', 'run.stop']);
   });
@@ -317,6 +318,22 @@ describe('셸 목업', () => {
     assert.deepEqual([runs.get(a.run.id)!.status, runs.get(a.run.id)!.redo], ['stopped', true]);
     const d = runs.redraft(a.run.id);
     assert.deepEqual([d.status, d.amount, d.counterparty.id], ['draft', 120_000, 'cp-a']);
+    await runs.prepare(d.id);
+    host.emit('run', { runId: d.id, type: 'end', status: 'stopped', code: 'gate.expired' });
+    const last = runs.redraft(a.run.id);
+    await runs.prepare(last.id);
+    host.emit('run', { runId: last.id, type: 'end', status: 'success', approvalNo: '20261101-41000012-00000125' });
+    assert.deepEqual([runs.get(last.id)!.status, runs.redraft(a.run.id).id, runs.redraft(d.id).id], ['done', last.id, last.id], '이미 발급한 건을 앞 카드에서 또 만들지 않는다');
+    const c = interpret('C테크에 40만원 세금계산서', null, 'business', runs);
+    assert.ok(c.kind === 'draft');
+    await runs.prepare(c.run.id);
+    host.emit('run', { runId: c.run.id, type: 'end', status: 'stopped', code: 'gate.expired' });
+    const sent = runs.redraft(c.run.id);
+    await runs.prepare(sent.id);
+    host.emit('gate', gateFor(sent.id, {}));
+    runs.approved(sent.id);
+    host.emit('run', { runId: sent.id, type: 'end', status: 'in_doubt', code: 'verify.unknown' });
+    assert.deepEqual([runs.get(sent.id)!.redo, runs.redraft(c.run.id).id], [false, sent.id], '승인한 뒤 발급됐을 수 있는 건은 앞 카드에서 또 만들지 않는다');
     await runs.prepare(b.run.id);
     host.emit('run', { runId: b.run.id, type: 'end', status: 'stopped', code: 'run.stopped' });
     assert.ok(!runs.get(b.run.id)!.redo);
@@ -388,8 +405,10 @@ describe('셸 목업', () => {
 
   it('사람 차례(#278 셸 계약): 로그인·서명·그 밖 문구, 서명 차례는 [다 했어요]만, 엔진이 거절하면 그대로', async () => {
     assert.deepEqual(handoffTurn('login', 'step.timeout'), { kind: 'login', ...HANDOFF_LOGIN });
+    assert.equal(handoffTurn('gate', 'verify.baseline_missing').text, "'사장님 승인'은 홈택스 창에서 직접 해 주세요");
     assert.deepEqual(handoffTurn('login', undefined), { kind: 'login', ...HANDOFF_LOGIN });
     assert.equal(handoffTurn('login', 'portal.captcha').kind, 'login');
+    for (const code of ['step.assert_failed', 'portal.unexpected_page']) assert.deepEqual([handoffTurn('login', code).kind, handoffTurn('login', code).note, handoffTurn('form', code).note.includes('[다 했어요]')], ['login', HANDOFF_LOGIN.note, true], code);
     assert.match(handoffTurn('login', 'portal.captcha').text, /자동입력방지/);
     assert.equal(handoffTurn('login', 'cert.pick_needed').kind, 'login');
     assert.match(handoffTurn('login', 'cert.pick_needed').text, /인증서 목록에서 쓸 인증서를 한 번/);

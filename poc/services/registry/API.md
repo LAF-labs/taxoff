@@ -162,7 +162,7 @@
 
 ## 오류 코드
 
-엔진 로더(#52)와 같은 이름을 쓴다(D16, 서버 표에 없는 것은 `PROPOSED_D16`).
+엔진 로더(#52)와 같은 이름을 쓴다(D16).
 
 - 422: `registry.schema_invalid`·`registry.signature_insufficient`·`registry.key_epoch_mismatch`·`registry.key_epoch_rollback`·`registry.version_rollback`·`registry.version_jump_rejected`·`registry.timestamp_invalid`·`registry.issued_in_future`·`registry.expired_on_arrival`·`registry.index_validity_too_long`·`registry.status_validity_too_long`·`registry.revoked_validity_too_long`·`registry.release_validity_too_long`·`registry.revoked_shrunk`·`registry.portal_blocked`·`registry.content_digest_mismatch`·`policy.rejected_not_conservative`·`policy.validity_too_long`·`policy.issued_in_future`·`policy.expired_on_arrival`·`hotfix.validity_too_long`·`hotfix.expired`·`sxp.too_large`·`sxp.malformed`·`sxp.not_canonical`·`sxp.unknown_format`
 - 404 `registry.not_found`, 401 `registry.unauthorized`, 400 `request.param_rejected`(경로 이름·본문 형식)

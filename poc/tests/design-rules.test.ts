@@ -10,6 +10,6 @@ describe('화면 확정 규칙', () => {
       `${w.rule} ${w.file}: ${w.base} → ${w.now}곳. ${RULES[w.rule as keyof typeof RULES]}`,
       ...hits.filter((h) => h.rule === w.rule && h.file === w.file).map((h) => `  ${h.file}:${h.line}  ${h.text}`),
     ]);
-    assert.deepEqual(lines, [], `sovereign-ax/design-system/README.md "v3.0 확정 기준"을 따라 주세요.\n${lines.join('\n')}`);
+    assert.deepEqual(lines, [], `sovereign-ax/design-system/README.md "v4.0 값"과 "v3.0 확정 기준"을 따라 주세요.\n${lines.join('\n')}`);
   });
 });

@@ -31,7 +31,7 @@ import { VaultPdfPort } from './driver/pdf.ts';
 import { VaultBulkPort } from './driver/bulk.ts';
 import { VaultReportPort } from './driver/report.ts';
 import { hometaxReportSink, type SyncTrigger } from './bank/report-sink.ts';
-import { issuedHistory, recordCertInputs, recordRunInputs, runHistory, runInputsOf } from './run-history.ts';
+import { issuedHistory, issuedParties, playbookList, recordCertInputs, recordRunInputs, runHistory, runInputsOf } from './run-history.ts';
 import { PHONE_COMMANDS } from './protocol.ts';
 import { PhoneIntake } from '@sax/bundle';
 import { PcFileIntake } from '@sax/bundle';
@@ -197,7 +197,18 @@ async function init(msg: EngineInit, vaultPort: MessagePortMain, gatePort: Messa
   void retireCodef(db, vault, log).catch((e: Error) => log.event('engine.codef_retire_failed', { error: e.message.slice(0, 80) }));
   bankKey.fill(0);
   intent = new IntentResolver(db, { model: gatewayIntentModel(egress) });
-  chatAgent = new ChatAgent(db, { model: gatewayChatAgentModel(egress), closeOnCards: true });
+  const soldBank = bank;
+  chatAgent = new ChatAgent(db, {
+    model: gatewayChatAgentModel(egress),
+    closeOnCards: true,
+    issuedParties: (profileId) => {
+      try {
+        return issuedParties(db, cipher, soldBank.soldOutside(profileId));
+      } catch {
+        return null;
+      }
+    },
+  });
   const bankData = data;
   const bankWebPorts = {
     open: async () => ({ targetId: (await slot.open()).targetId }),
@@ -301,7 +312,7 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
   if (!ALLOWED.has(method)) throw new Error('unknown_method');
   if (method === 'db.query.runs.history') {
     if (!history) throw new Error('db_not_ready');
-    return runHistory(history.db, history.cipher, typeof params.limit === 'number' ? params.limit : 50, params.issuedOnly === true, params.invoices === true);
+    return runHistory(history.db, history.cipher, typeof params.limit === 'number' ? params.limit : 50, params.issuedOnly === true, params.invoices === true, playbookList(params.playbooks));
   }
   if (method === 'db.query.runs.issued') {
     if (!history) throw new Error('db_not_ready');

@@ -6,7 +6,7 @@ import { bigWon } from '@sax/remote';
 import type { BoardItem } from './board.ts';
 import type { ParamsOf } from './ipc.ts';
 import type { DepositMatch, DepositPaid, InvoiceBook } from './agent-chat.ts';
-import type { OutsideSale, ReceivableView, ReportResult, ReportWindow, TxnView, VatDue } from '@sax/engine';
+import type { LeftOut, OutsideSale, ReceivableView, ReportResult, ReportWindow, TxnView, VatDue } from '@sax/engine';
 
 export type EngineRpc = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 export type PickKind = 'statement' | 'invoices';
@@ -17,7 +17,6 @@ interface BankHostPorts {
   pick: (kind: PickKind) => Promise<Uint8Array | null>;
   readSheet: (bytes: Uint8Array) => Promise<SheetOutput>;
   log: (name: string, data?: Record<string, string | number | boolean>) => void;
-  now?: () => number;
 }
 
 const PENDING_MS = 5 * 60_000;
@@ -51,10 +50,6 @@ export class BankHost {
 
   constructor(ports: BankHostPorts) {
     this.ports = ports;
-  }
-
-  private now(): number {
-    return this.ports.now?.() ?? Date.now();
   }
 
   private async pid(): Promise<string> {
@@ -92,14 +87,14 @@ export class BankHost {
     }
     this.drop();
     const token = randomBytes(8).toString('hex');
-    this.pending = { token, at: this.now(), bytes, out, signature: r.signature, ext: extOf(bytes) };
+    this.pending = { token, at: Date.now(), bytes, out, signature: r.signature, ext: extOf(bytes) };
     this.ports.log('bank.statement_read', { rows: r.rows.length, skipped: r.skipped, auto: r.mapping ? 'yes' : 'no' });
     return preview(token, r, await this.call<Array<{ id: string; last4: string }>>('db.query.bank.accounts'));
   }
 
   private held(token: unknown) {
     const p = this.pending;
-    if (!p || p.token !== token || this.now() - p.at > PENDING_MS) {
+    if (!p || p.token !== token || Date.now() - p.at > PENDING_MS) {
       this.drop();
       throw new Error('preview_expired');
     }
@@ -184,10 +179,10 @@ export class BankHost {
       const last = o.received.filter(theirs).reduce<string | null>((d, v) => (v.lastReceivedOn && (!d || v.lastReceivedOn > d) ? v.lastReceivedOn : d), null);
       return last ? { receivedOn: last } : 'none';
     }
-    const hinted = new Set(o.review.flatMap((t) => t.candidates.flatMap((c) => c.receivableIds)));
+    const hinted = new Set(o.review.flatMap((t) => t.candidates.flatMap((c) => (c.held ? [] : c.receivableIds))));
     const r = open.find((v) => v.arrival) ?? open.find((v) => hinted.has(v.id)) ?? open.reduce((a, b) => (b.writtenOn < a.writtenOn ? b : a));
     const { attachable } = await this.call<{ attachable: TxnView[] }>('db.query.bank.receivable', { id: r.id });
-    const fitOf = (t: TxnView) => t.candidates.find((c) => c.fit !== 'lump' && c.receivableIds.includes(r.id));
+    const fitOf = (t: TxnView) => t.candidates.find((c) => !c.held && c.fit !== 'lump' && c.receivableIds.includes(r.id));
     const rank = (t: TxnView) => (t.id === r.arrival?.txnId ? 2 : fitOf(t) ? 1 : 0);
     const deposits = [...attachable].sort((a, b) => rank(b) - rank(a)).slice(0, DEPOSIT_ROWS).map((t) => {
       const c = fitOf(t);
@@ -206,14 +201,16 @@ export class BankHost {
     return o.payables.unpaid.map((v) => ({ ...unpaidRow(v), dueOn: v.promisedOn ?? v.dueOn }));
   }
 
-  /** 그달 매출이나 매입 세금계산서 칸(리포트와 같은 숫자, ADR-072). amount가 null이면 홈택스 목록을 아직 못 받았다 */
-  async invoices(kind: 'sale' | 'purchase', month: string): Promise<InvoiceMonth> {
+  /** 그 기간의 매출이나 매입(리포트와 같은 숫자, ADR-072). line(세금계산서 칸)의 amount가 null이면 홈택스 목록을 아직 못 받았다 */
+  async invoices(kind: 'sale' | 'purchase', month: string, months: ReportWindow, ofPartner: boolean): Promise<InvoicePeriod> {
     type L = { amount: number | null; partial: boolean };
-    const r = await this.call<{ line: L; side: Record<string, L> & { total: L }; lastAt: string | null; rows: Array<{ counterpartyId: string | null; counterparty: string | null; writtenOn: string; total: number; tax: number | null; item: string | null }> }>('db.query.bank.invoices', { kind, month });
+    const r = await this.call<{ side: Record<string, L> & { total: L; invoices: L }; byMonth: Array<Record<string, L>>; without: LeftOut | null; lastAt: string | null; rows: Array<{ counterpartyId: string | null; counterparty: string | null; writtenOn: string; total: number; tax: number | null; item: string | null }> }>('db.query.bank.invoices', { kind, month, months, ofPartner });
     const names = kind === 'sale' ? BOOK_SALE_PARTS : BOOK_PURCHASE_PARTS;
+    const lineOf = (key: string): L => (OPTIONAL_PARTS.has(key) || r.byMonth.every((m) => m[key]!.amount !== null) ? r.side[key]! : { amount: null, partial: false });
     return {
-      line: r.line,
-      book: { total: r.side.total, parts: names.map(([key, name]) => ({ name, line: r.side[key]!, ...(OPTIONAL_PARTS.has(key) ? { optional: true } : {}) })) },
+      line: r.side.invoices,
+      book: { total: r.side.total, parts: names.map(([key, name]) => ({ name, line: lineOf(key), ...(OPTIONAL_PARTS.has(key) ? { optional: true } : {}) })) },
+      without: r.without,
       asOf: r.lastAt,
       rows: r.rows.map((v) => ({ counterpartyId: v.counterpartyId, counterparty: v.counterparty ?? '거래처', date: v.writtenOn, total: v.total, supply: v.tax === null ? null : v.total - v.tax, tax: v.tax, item: v.item })),
     };
@@ -285,15 +282,16 @@ const unpaidRow = (v: UnpaidView): UnpaidRow => ({
   ...(v.status === 'unknown' ? { unconfirmed: true as const } : {}),
 });
 
-/** 리포트 그달 칸의 이름(세금계산서 다음 갈래들). 순서대로 보인다 */
+/** 리포트 칸의 이름(세금계산서 다음 갈래들). 순서대로 보인다 */
 const BOOK_SALE_PARTS = [['invoices', '세금계산서'], ['cardSales', '카드'], ['cashReceipts', '현금영수증'], ['cashSales', '현금']] as const;
 const BOOK_PURCHASE_PARTS = [['invoices', '세금계산서'], ['card', '카드'], ['cashReceipts', '현금영수증'], ['receipts', '영수증'], ['payroll', '급여']] as const;
 /** 사장님이 넣은 달만 있는 갈래(현금 매출, 급여). 비어 있으면 모름이 아니라 없음이다 */
 const OPTIONAL_PARTS = new Set<string>(['cashSales', 'payroll']);
 
-export interface InvoiceMonth {
+export interface InvoicePeriod {
   line: { amount: number | null; partial: boolean };
   book: InvoiceBook;
+  without: LeftOut | null;
   /** 마지막으로 홈택스 자료를 받은 시각 */
   asOf: string | null;
   rows: Array<ReceivableRow & { supply: number | null; tax: number | null; item: string | null }>;
@@ -346,9 +344,8 @@ interface CashFlowBrief {
 }
 
 export interface BankSummaryLike {
-  latestDay: string | null;
-  stale: boolean;
   linkBlocked: string | null;
+  staleAccounts: Array<{ id: string; bank: string; last4: string; until: string }>;
   unconfirmedCount: number;
   overdueCount: number;
   overdueTotal: number;
@@ -361,7 +358,7 @@ export function bankBoardItems(s: BankSummaryLike): BoardItem[] {
   const items: BoardItem[] = [];
   const target = { to: 'view' as const, view: 'bank' as const };
   if (s.linkBlocked) items.push({ id: 'bank-link', kind: 'bank', label: '통장', detail: s.linkBlocked === 'source.cert_expired' ? '인증서가 만료돼 통장 내역을 못 받고 있어요.' : '통장 내역을 못 받고 있어요.', tone: 'attention', target: { ...target, tab: 'accounts' } });
-  else if (s.latestDay && s.stale && s.unconfirmedCount > 0) items.push({ id: 'bank-stale', kind: 'recv', label: '받을 돈', detail: '거래내역이 오래됐어요. 새로 받아 주세요.', tone: 'attention', target });
+  for (const a of s.staleAccounts) items.push({ id: `bank-stale:${a.id}:${a.until}`, kind: 'bank', label: '통장', detail: `${a.bank} ${a.last4} 거래내역이 ${Number(a.until.slice(5, 7))}월 ${Number(a.until.slice(8, 10))}일까지만 있어요.`, tone: 'attention', target: { ...target, tab: 'accounts' } });
   if (s.overdueCount > 0) items.push({ id: 'bank-overdue', kind: 'recv', label: '받을 돈', detail: `기한이 지난 돈이 ${bigWon(s.overdueTotal)} 있어요.`, tone: 'late', target: { ...target, filter: 'overdue' }, about: s.overdueIds });
   if (s.reviewCount > 0) items.push({ id: 'bank-review', kind: 'deposit', label: '입금 확인', detail: `맞춰 볼 입금이 ${s.reviewCount}건 있어요.`, tone: null, target: { ...target, filter: 'review' }, about: s.reviewIds });
   return items;
@@ -405,7 +402,9 @@ export function bankShellHandlers(b: BankHost, after: () => void): Handlers {
       ),
     'bank.attach': (p) => changed(b.call('bank.attach', { txnId: p.txnId, receivableId: p.receivableId })),
     'bank.detach': (p) => changed(b.call('bank.detach', { allocId: p.allocId })),
+    'bank.detachTxn': (p) => changed(b.call('bank.detachTxn', { txnId: p.txnId })),
     'bank.reject': (p) => changed(b.call('bank.reject', { txnId: p.txnId, receivableId: p.receivableId })),
+    'bank.apart': (p) => changed(b.call('bank.apart', { txnIds: p.txnIds.split(',').filter(Boolean) })),
     'bank.markReceived': (p) => changed(b.call('bank.markReceived', { receivableId: p.receivableId, method: p.method, amount: p.amount, on: p.on, memo: p.memo })),
     'bank.closeFee': (p) => changed(b.call('bank.closeFee', { receivableId: p.receivableId })),
     'bank.ignoreTxn': (p) => changed(b.call('bank.ignoreTxn', { txnId: p.txnId, reason: p.reason })),

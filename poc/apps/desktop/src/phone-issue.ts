@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import type { AddressTurn } from '@sax/engine';
 import { retryingOnWindows } from '@sax/platform';
-import { certChoices, certDocByCode, certInputsFor, CERT_PERIOD_VALUE, CERT_PICK_KEYS, type CertCode } from '@sax/chat-core';
+import { certChoices, certDocByCode, certInputsFor, CERT_PERIOD_VALUE, CERT_PICK_KEYS, splitOf, type CertCode, type Vat } from '@sax/chat-core';
 import { AMEND_PLAYBOOK, CERT_PLAYBOOK, checkIssueRequest, COUNTERPARTY_SAVE, ISSUE_PLAYBOOK, parseAmendInputs, parseCounterpartySave, parseVatDefault, ulid, VAT_DEFAULT_PLAYBOOK, type VatDefault, type CmdAckBody, type CmdRejectReason, type CmdRunBody, type PhoneAmendRequest, type PhoneCounterpartySave, type PhoneIssueRequest, type RunEventBody, type RunPhase } from '@sax/remote';
 import { kstToday } from './approval-gate.ts';
 import { issueUnsure } from './issue-check.ts';
@@ -90,7 +90,12 @@ export function eventOf(r: RunView, runId: string, cmdId: string, at: number, ap
 }
 
 const TURN_CODE = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+){1,3}$/;
-const SIMPLE_ASK_TURNS: ReadonlySet<string> = new Set(['login.simple_auth', 'login.simple_ask']);
+/**
+ * 간편인증 사장님의 홈택스 로그인 차례. 플레이북은 인증서 로그인 실패와 같은 코드(login.simple_auth)로 넘기지만 뜻이 다르다.
+ * 폰은 이 코드로 인증서 실패 글 대신 "간편인증으로 홈택스에 로그인해 주세요"를 보인다(PC 카드와 같다).
+ */
+export const SIMPLE_USER_TURN = 'login.simple_user';
+const SIMPLE_ASK_TURNS: ReadonlySet<string> = new Set(['login.simple_auth', 'login.simple_ask', SIMPLE_USER_TURN]);
 const CERT_TURN: ReadonlySet<string> = new Set([...SIMPLE_ASK_TURNS, 'login.simple_sent']);
 const SA_REQ = /^sa1:req:([a-z]{2,10})(?:-(s|k|l|sa|ka|la))?:(\d{8}):(01\d{8,9}):([^:]{1,20})$/;
 export function parseSimpleAnswer(v: unknown): { op: 'request'; d: { provider: string; birth: string; phone: string; name: string; carrier?: string } } | { op: 'complete' } | null {
@@ -108,6 +113,7 @@ export function parseAddressAnswer(v: unknown): { op: 'find'; search: string } |
 
 function turnCode(h: NonNullable<RunView['handoff']>, r?: RunView): string {
   if (h.code === 'login.simple_sent' && r?.simpleAuth && /^[a-z]{2,10}$/.test(r.simpleAuth.provider)) return `login.simple_sent.${r.simpleAuth.provider}`;
+  if (h.code === 'login.simple_auth' && h.simpleUser) return SIMPLE_USER_TURN;
   if (h.code && TURN_CODE.test(h.code) && h.code.length <= 40) return h.code;
   return `turn.${h.kind ?? 'other'}`;
 }
@@ -170,7 +176,7 @@ export interface PhoneIssuePorts {
   counterparty: (ref: string) => Counterparty | null;
   /** 폰이 보낸 거래처 넣기, 고치기(ADR-066). 저장한 거래처 ID, 고칠 거래처가 없으면 'unknown', 값이 맞지 않으면 'invalid'. */
   putCounterparty?: (s: PhoneCounterpartySave, o: { blanksOnly: boolean }) => Promise<string | 'unknown' | 'invalid'>;
-  createDraft: (cp: Counterparty, supply: number, item: string) => RunView;
+  createDraft: (cp: Counterparty, amount: number, vat: Vat, item: string) => RunView;
   /** 폰에서 바꾼 금액 부가세 기본값(prefs.v1). 저장한 뒤 바뀐 사본이 폰에 간다. */
   setVatDefault?: (vat: VatDefault) => Promise<void>;
   /** 폰이 고른 수정세금계산서(ADR-058 결정 8): 승인번호로 당초분을 찾아 사유와 값을 채운 수정 카드를 만든다. 당초분이 없으면 null. */
@@ -310,13 +316,14 @@ export class PhoneIssue {
 
   update(r: RunView): void {
     const t = this.#runs.get(r.id);
-    if (t && !(r.replaced && phaseOf(r) === 'stopped')) this.#emit(r, t, false);
+    if (t && !((r.replaced || r.restarting) && phaseOf(r) === 'stopped')) this.#emit(r, t, false);
   }
 
   relink(from: string, to: string): void {
     const t = this.#runs.get(from);
     if (!t) return;
     this.#runs.delete(from);
+    t.doneTold = false;
     this.#track(to, t);
     const r = this.#o.get(to);
     if (r) this.#emit(r, t, false);
@@ -514,7 +521,8 @@ export class PhoneIssue {
     const seen = await this.#o.cmds.get(body.cmdId);
     if (seen) return reject('duplicate', seen);
     const req = parseIssueInputs(body.inputs);
-    if (!req || req.day !== kstToday(this.#now()) || req.tax !== Math.floor(req.supply / 10)) return reject('input_invalid');
+    const said = req && splitOf(req.supply, req.tax);
+    if (!req || !said || req.day !== kstToday(this.#now())) return reject('input_invalid');
     let cp: Counterparty | null;
     if (req.newCounterparty) {
       if (!this.#o.putCounterparty) return reject('counterparty_unknown');
@@ -525,7 +533,7 @@ export class PhoneIssue {
     if (!cp) return reject('counterparty_unknown');
     if (this.#o.anyActive()) return reject('pc_busy');
     const runId = ulid(this.#now());
-    const draft = this.#o.createDraft(cp, req.supply, req.item.trim());
+    const draft = this.#o.createDraft(cp, said.amount, said.vat, req.item.trim());
     await this.#o.cmds.put(body.cmdId, runId, this.#now());
     return this.#start(pairId, body, runId, draft);
   }

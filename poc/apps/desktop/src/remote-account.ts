@@ -153,10 +153,11 @@ export class DesktopAccount {
   }
 
   view(): AccountView {
-    if (!this.#o.client) return { step: 'unavailable', error: null, phones: 0 };
-    if (this.#id && this.#o.passed?.() !== false) return { step: 'signed_in', error: null, phones: this.#id.phones, ...(this.#o.pairing === false ? { pairable: false as const } : {}) };
-    if (this.#working) return { step: 'working', error: null, phones: 0 };
-    return { step: 'signed_out', error: this.#error, phones: 0 };
+    const pairable = this.#o.pairing === false ? { pairable: false as const } : {};
+    if (!this.#o.client) return { step: 'unavailable', error: null, phones: 0, ...pairable };
+    if (this.#id && this.#o.passed?.() !== false) return { step: 'signed_in', error: null, phones: this.#id.phones, ...pairable };
+    if (this.#working) return { step: 'working', error: null, phones: 0, ...pairable };
+    return { step: 'signed_out', error: this.#error, phones: 0, ...pairable };
   }
 
   get identity(): RemoteIdentity | null {
@@ -177,10 +178,8 @@ export class DesktopAccount {
           if (!bound || keep || codeOf(e) !== 'request.param_rejected') throw e;
           return this.#enroll(client, session, accountId, null);
         });
-        if (id) {
-          this.#id = id;
-          this.#log('main.account_enroll', { result: 'ok' });
-        }
+        this.#id = id;
+        this.#log('main.account_enroll', { result: 'ok' });
       } finally {
         if (!keep) await client.logout(session).catch(() => {});
       }
@@ -307,6 +306,12 @@ export class DeviceSession {
   }
   async cancelDelete(): Promise<void> {
     return this.#retry(() => this.#client.cancelAccountDelete(this.auth));
+  }
+  async changePhone(passId: string): Promise<void> {
+    return this.#retry(() => this.#client.changePhone(this.auth, passId));
+  }
+  async tellBusiness(regNo: string): Promise<void> {
+    if (await this.#retry(() => this.#client.wantsBusiness(this.auth))) await this.#client.putBusiness(this.auth, regNo);
   }
   async #retry<T>(f: () => Promise<T>): Promise<T> {
     try {

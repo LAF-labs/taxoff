@@ -49,6 +49,12 @@ describe('앱이 만드는 세금계산서 PDF: 양식 값', () => {
     assert.equal(f.supplier.address, '서울 강남구');
   });
 
+  it('되읽은 값이 없으면(앱이 다시 켜진 뒤 발급 완료가 된 건) 비고도 실행 값으로 채운다', () => {
+    const paid = { ...run, remark: '국민은행 000000-00-000000' };
+    assert.equal(formFromRun(paid, undefined, me, null)!.remark, paid.remark);
+    assert.equal(formFromRun(paid, new Map([['remark', '홈택스에 적힌 비고']]), me, null)!.remark, '홈택스에 적힌 비고');
+  });
+
   it('승인번호가 없으면 만들지 않는다', () => {
     assert.equal(formFromRun({ ...run, result: null }, undefined, me, null), null);
   });

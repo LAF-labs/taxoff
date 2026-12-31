@@ -1,4 +1,4 @@
-// 화면 확정 규칙(sovereign-ax/design-system/README.md "v3.0 확정 기준") 검사.
+// 화면 확정 규칙(sovereign-ax/design-system/README.md "v4.0 값" "v3.0 확정 기준") 검사.
 // 사용: node scripts/design-check.mjs            어긋난 곳이 기준선보다 늘면 실패
 //       node scripts/design-check.mjs --list     어긋난 곳을 모두 찍는다
 //       node scripts/design-check.mjs --update   줄었을 때 기준선을 낮춘다(늘었으면 쓰지 않고 실패)
@@ -17,8 +17,28 @@ export const RULES = {
   'actions-order': '단추 줄의 맨 앞은 가장 중요한 단추다.',
   'modal-adhoc': `모달과 단추 줄은 ${UI_FILE}의 공용 부품으로만 만든다.`,
   'raw-color': '색은 토큰(var(--이름))으로만 쓴다.',
+  'raw-type': '글자 크기, 줄 높이, 자간은 토큰(--text-*, --line-*, --track-*)으로만 쓰고, 굵기는 400과 600, 700은 text-hero와 text-title에만 쓴다.',
+  'raw-space': '48 이하 여백은 토큰(--space-0~7)으로만 쓴다.',
+  'raw-radius': '모서리는 토큰(--radius-*)으로만 쓴다.',
+  'raw-control': '단추와 입력 칸 높이는 토큰(--control-height-sm, --control-height, --control-height-lg)으로만 쓴다.',
   'middle-dot': '화면 글에 가운데점을 쓰지 않는다.',
 };
+
+const SPACE_MAX = 48;
+const raw = (v) => {
+  const next = v.replace(/var\([^()]*\)/g, '');
+  return next === v ? v : raw(next);
+};
+const px = (v) => [...raw(v).matchAll(/(\d*\.?\d+)px/g)].map((m) => Number(m[1])).filter((n) => n > 0);
+
+function scanValue(sel, prop, value, body) {
+  if (prop === 'font-size' || prop === 'line-height' || prop === 'letter-spacing') return /[1-9]/.test(raw(value)) ? 'raw-type' : null;
+  if (prop === 'font-weight') return /^(?:400|600|inherit)$/.test(value) || (value === '700' && /--text-(?:hero|title)\b/.test(body)) ? null : 'raw-type';
+  if (/^(?:margin|padding|gap|row-gap|column-gap)(?:-|$)/.test(prop)) return px(value).some((n) => n <= SPACE_MAX) ? 'raw-space' : null;
+  if (/radius$/.test(prop)) return px(value).length ? 'raw-radius' : null;
+  if (/^(?:min-)?height$/.test(prop) && /\.sx-(?:btn|field-input|reply)[\w.:()-]*$/.test(sel)) return px(value).length ? 'raw-control' : null;
+  return null;
+}
 
 const stripCss = (s) => s.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '));
 const lineOf = (s, i) => s.slice(0, i).split('\n').length;
@@ -35,6 +55,11 @@ function scanCss(file, rel, out) {
       for (const d of body.matchAll(/(?:^|;)\s*((?:border(?:-(?:top|right|bottom|left|color))?|outline)\s*:\s*(?!\s|0\b|none\b)[^;]+|box-shadow\s*:\s*inset[^;]+)/g)) hit('card-border', d[1]);
     }
     for (const d of body.matchAll(/[a-z-]+\s*:[^;]*#[0-9a-fA-F]{3,8}\b[^;]*/g)) hit('raw-color', d[0]);
+    for (const d of body.split(';')) {
+      const at = d.indexOf(':');
+      const rule = at < 0 ? null : scanValue(sel, d.slice(0, at).trim(), d.slice(at + 1).trim(), body);
+      if (rule) hit(rule, d);
+    }
   }
 }
 

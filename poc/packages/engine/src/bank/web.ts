@@ -92,7 +92,6 @@ export interface BankWebPorts {
   /** 실행 브라우저 탭을 연다. 다른 실행이 돌고 있으면 열지 않는다(busy) */
   open(): Promise<{ targetId: string }>;
   vault: { rpc<T>(method: string, params: Record<string, unknown>): Promise<T> };
-  /** 빠른조회 본인 확인 칸에 넣는 사업자등록번호 */
   /** 빠른조회 1단계 본인 확인 칸: 법인은 사업자등록번호 10자리, 개인사업자는 'birth'(대표 생년월일, 금고가 묻는다). 모르면 null */
   ownerNo(profileId: string): string | null;
   busy(): boolean;
@@ -246,10 +245,10 @@ interface BankHandle {
  * 은행이 계좌 비밀번호를 받아 첫 받기가 끝나기 전에는 연결이 덜 끝난 것이다: 이미 이 원천으로 받고 있던 계좌가 아니면 자동 오류(source.needs_user)로 두고,
  * 첫 받기가 성공하면 BankService가 자동 연결로 바꾼다. 그 전에는 하루 한 번 받기가 은행에 가지 않는다(2026-12-22: 비밀번호를 못 넣은 계좌가 "자동으로 가져와요"로 보였다).
  */
-export async function bankWebConnect(bank: BankHandle, profileId: string, p: { bank?: unknown; account?: unknown; accountId?: unknown }): Promise<{ ok: true; accountId: string } | { ok: false; code: string }> {
+export async function bankWebConnect(bank: BankHandle, profileId: string, p: { bank?: unknown; account?: unknown; accountId?: unknown; mistyped?: unknown }): Promise<{ ok: true; accountId: string } | { ok: false; code: string }> {
   const code = typeof p.bank === 'string' ? bankWebCode(p.bank) : null;
   if (!code || !BANK_WEB_BANKS[code]?.quick) return { ok: false, code: 'source.unsupported_bank' };
-  const accounts = (await bank.handle('db.query.bank.accounts', { profileId })) as Array<{ id: string; linkState?: string; linkProvider?: string | null }>;
+  const accounts = (await bank.handle('db.query.bank.accounts', { profileId })) as Array<{ id: string; linkState?: string; linkProvider?: string | null; linkError?: string | null; txnCount?: number; lastImportAt?: string | null }>;
   let number = typeof p.account === 'string' ? p.account.replace(/[\s-]/g, '') : '';
   let accountId: string | null = null;
   if (typeof p.accountId === 'string') {
@@ -266,6 +265,8 @@ export async function bankWebConnect(bank: BankHandle, profileId: string, p: { b
   const had = accounts.find((a) => a.id === accountId);
   accountId ??= ((await bank.handle('bank.addAccount', { profileId, bank: BANK_WEB_BANKS[code]!.name, number })) as { id: string }).id;
   if (!(had?.linkState === 'auto_connected' && had.linkProvider === BANK_WEB_PROVIDER)) await bank.handle('bank.setLink', { profileId, accountId, state: 'auto_error', provider: BANK_WEB_PROVIDER, error: 'source.needs_user' });
+  const wrong = accounts.find((a) => a.id === p.mistyped && a.id !== accountId);
+  if (wrong?.linkError === 'source.login_unclear' && wrong.txnCount === 0 && wrong.lastImportAt === null) await bank.handle('bank.deleteAccount', { profileId, id: wrong.id });
   await bank.handle('bank.refresh', { profileId, accountId });
   return { ok: true, accountId };
 }

@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import { describe, it } from 'node:test';
 import { REPLACING_NOTE, ShellRuns } from '../apps/desktop/src/shell-runs.ts';
 
@@ -40,14 +39,5 @@ describe('ShellRuns: 바꿔도 되는 진행 중 실행', () => {
     assert.equal(runs.get(b.id)?.info, REPLACING_NOTE);
     assert.equal(runs.get(b.id)?.notices, undefined);
     assert.equal(runs.get(a.id)?.info, undefined);
-  });
-});
-
-describe('shell-app: 바쁠 때 [중지] 없이 바꾸거나 이어서 준비한다(배선)', () => {
-  const src = fs.readFileSync(new URL('../apps/desktop/src/shell-app.ts', import.meta.url), 'utf8');
-  it('같은 거래처의 승인 전 준비는 멈추고 바꾸고, 그 밖에는 앞 건이 끝나면 이어서 시작한다', () => {
-    assert.match(src, /runs\.replaceable\(active\.id\) && active\.counterparty\.id === d\.counterparty\.id/);
-    assert.match(src, /runs\.stop\(active\.id\)/);
-    assert.match(src, /if \(!nextUp \|\| runs\.anyActive\(\)\) return;/);
   });
 });

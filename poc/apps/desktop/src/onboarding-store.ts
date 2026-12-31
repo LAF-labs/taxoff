@@ -4,8 +4,6 @@ import { bizCheckOf, parseOnbState, type AppConsentRecord, type BizCheck, type B
 
 export type EngineRpc = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 
-export const ONB_STORE_METHODS = ['consent.record', 'consent.attach', 'onboarding.load', 'onboarding.save', 'profile.upsert', 'profile.setSignMethod', 'profile.setCertName'] as const;
-
 const PROFILE_KIND = 'business';
 
 export class EngineOnboardingStore {
@@ -39,14 +37,21 @@ export class EngineOnboardingStore {
     });
   }
 
+  /**
+   * signMethod가 null이면 사장님이 발급 인증을 아직 고르지 않은 것이다. 이번에 처음 만드는 프로필만 비워 두고,
+   * 이미 있던 프로필의 인증과 인증서 이름은 건드리지 않는다.
+   */
   async saveProfile(p: OnbProfile, certName: string | null = null, authOnly = false): Promise<DbProfile> {
     const { certId, ...row } = p;
+    const fresh = row.signMethod === null && !((await this.rpc('db.query.profiles.list', {})) as DbProfile[]).some((x) => x.kind === row.kind);
     let saved = authOnly && row.signMethod !== null
       ? (await this.rpc('profile.setSignMethod', { profileKind: row.kind, signMethod: row.signMethod })) as DbProfile | null
       : null;
     saved ??= (await this.rpc('profile.upsert', { ...row, corpNo: null })) as DbProfile;
+    if (fresh && saved.signMethod !== null) saved = ((await this.rpc('profile.setSignMethod', { profileKind: row.kind, signMethod: null })) as DbProfile | null) ?? saved;
     this.profileId = saved.id;
     await this.rpc('consent.attach', { profileId: saved.id });
+    if (row.signMethod === null) return saved;
     if (row.signMethod !== 'cert') {
       if (saved.certName) saved = (await this.rpc('profile.setCertName', { id: saved.id, name: null })) as DbProfile;
     } else if (certId && certName) saved = (await this.rpc('profile.setCertName', { id: saved.id, name: certName })) as DbProfile;

@@ -6,6 +6,7 @@ import { ColumnCipher, type Db } from '@sax/db';
 import { CERT_DOC_NAME, type CertFixture } from './cert-fixture.ts';
 import type { CertCode } from './cert-fixture-package.ts';
 import { certRuns, ID, INPUTS } from './cert-run-setup.ts';
+import { pastDoc } from '../apps/desktop/src/run-history.ts';
 
 const CARD: Readonly<Record<CertCode, [string, string, string, string]>> = {
   'H-03': [CERT_DOC_NAME['H-03'], '금융기관제출용', '금융기관', '비공개'],
@@ -16,7 +17,7 @@ const CARD: Readonly<Record<CertCode, [string, string, string, string]>> = {
 };
 describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이지)', () => {
   const t = certRuns();
-  const { svc, start, gateFor, endOf, approval, card, diag, row, noApply, now, events, gateMsgs, pdfCalls } = t;
+  const { svc, start, next, gateFor, endOf, approval, card, diag, row, noApply, now, events, gateMsgs, pdfCalls } = t;
   let fx: CertFixture;
   let db: Db;
   let data: DataService;
@@ -162,6 +163,25 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
   });
 
 
+  it('승인한 뒤 신청 직전에 읽는 목록이 한 번 실패하면 다시 읽고 한 번만 신청한다', async () => {
+    const runId = start(runs, 'H-08', { ...INPUTS['H-08'], purpose: '신용카드발급용' });
+    try {
+      const req = await gateFor(runId);
+      const [lists, posts] = [fx.lists(), fx.posts()];
+      fx.knobs.lookupDown = true;
+      assert.deepEqual(runs.answer(approval(req)), { ok: true });
+      await next(() => (fx.lists() > lists ? true : undefined));
+      fx.knobs.lookupDown = false;
+      const end = await endOf(runId);
+      assert.deepEqual([end.status, fx.posts()], ['success', posts + 1]);
+    } catch (e) {
+      await diag(runs, runId);
+      throw e;
+    } finally {
+      fx.knobs.lookupDown = false;
+    }
+  });
+
   it('접수 뒤 처리결과 조회가 안 되면 in_doubt. 다음 같은 신청은 목록에서 앞 신청을 찾아 새로 신청하지 않고 원본을 받고, 앞 실행의 원장도 정리한다', async () => {
     const inputs = { ...INPUTS['H-08'], purpose: '수금용' };
     const runId = start(runs, 'H-08', inputs);
@@ -219,6 +239,28 @@ describe('민원증명 제품 실행(run.startCert, 가짜 민원증명 페이�
     assert.equal(runHistory(db, new ColumnCipher(new Uint8Array(randomBytes(32))), 200).find((r) => r.runId === row0.runId)!.certInputs, null);
     recordCertInputs(db, cipher, row0.runId, { 'bad key': 'x' });
     assert.ok(runHistory(db, cipher, 200).find((r) => r.runId === row0.runId)!.certInputs);
+  });
+
+  it('앱을 다시 켠 뒤 활동 기록: 엔진 이력의 증명서 실행을 플레이북으로 좁혀 읽고, 줄마다 원장과 끝 코드에 맞는 말이 나온다', () => {
+    const cipher = new ColumnCipher(new Uint8Array(randomBytes(32)));
+    const all = runHistory(db, cipher, 200);
+    const only = runHistory(db, cipher, 200, false, false, [ID('H-03')]);
+    assert.deepEqual(only.map((r) => r.runId), all.filter((r) => r.playbookId === ID('H-03')).map((r) => r.runId));
+    assert.ok(only.length > 0);
+    const kinds = new Map<string, number>();
+    for (const r of all) {
+      const d = pastDoc({ ...r, playbookId: 'hometax.cert.biz_registration' });
+      if (!d) continue;
+      kinds.set(d.kind, (kinds.get(d.kind) ?? 0) + 1);
+      assert.equal(d.kind === 'issued', r.documentId !== null, r.runId);
+      if (r.documentId !== null) continue;
+      if (r.code === 'portal.personal_login_required') assert.deepEqual([d.kind, d.note], ['not_issued', '홈택스에서 발급할 수 없대요. 개인사업자는 대표자 개인 인증서로 받아야 해요.'], r.runId);
+      else if (r.ledger === 'not_committed') assert.equal(d.kind, 'not_issued', r.runId);
+      else if (r.ledger === 'committed') assert.deepEqual([d.kind, d.note], ['applied', null], r.runId);
+      else if (r.ledger !== null) assert.deepEqual([d.kind, d.note], ['unsure', '증명서를 받지 못했어요.'], r.runId);
+    }
+    console.log(`  past doc kinds: ${[...kinds].map(([k, n]) => `${k} ${n}`).join(', ')}`);
+    assert.ok((kinds.get('applied') ?? 0) > 0, '이 모둠은 PDF 저장을 흉내만 내서 신청이 나간 실행은 신청함으로 나온다(플레이북 이름은 가짜 포털 것이라 제품 이름으로 바꿔 넣는다)');
   });
 
   it('입력·프로필·서류 검사: 브라우저를 열기 전에 사람 말로 옮길 수 있는 코드로 거절한다', () => {

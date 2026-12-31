@@ -3,14 +3,11 @@ import { NOTIFY_KEYS, type NotifyPrefs } from '@sax/engine/notify-prefs';
 import type { WebFrameMain } from 'electron';
 import { PACK_SHELL_METHODS } from './accountant-pack.ts';
 import { BANK_SHELL_METHODS } from './bank-ipc.ts';
-import { BULK_DATA_MAX, BULK_ROWS_MAX, BULK_TEXT_MAX } from './bulk-issue.ts';
+import { BULK_DATA_MAX, BULK_LIST_MAX, BULK_ROWS_MAX, BULK_TEXT_MAX } from './bulk-issue.ts';
 import { BIZ_FIELD_KEYS, BIZ_FIELD_MAX, ONB_ALL_CHOICES, ONB_STEPS, ONB_TASKS } from './onboarding.ts';
 import { PANEL_KINDS, TOP_LAYERS } from './native-surfaces.ts';
 import { THEMES } from './theme-pref.ts';
 
-export type { GatePortMessage, GateRequest, LocalApproval } from '@sax/engine/gate';
-export type { EngineInit, EnginePortal } from '@sax/engine/protocol';
-export type { ConsentRecord, OneShotBind, ProfileScope, RunBeginParams, SecretInputBind, SecretStoreResult, StoreBind, VaultEventName } from '@sax/vault';
 import type { ProfileScope } from '@sax/vault';
 import type { ReportSyncProgress } from './report-sync.ts';
 import type { WebTab } from './web-browser.ts';
@@ -75,7 +72,7 @@ export const SHELL_METHODS = {
   'vatDefault.set': { vat: { t: 'enum', of: ['separate', 'included'], required: true } },
   'theme.set': { theme: { t: 'enum', of: THEMES, required: true } },
   'notify.set': { key: { t: 'enum', of: NOTIFY_KEYS, required: true }, on: { t: 'boolean', required: true } },
-  'request.send': { text: { t: 'string', max: CHAT_TEXT_MAX, required: true }, vat: { t: 'enum', of: ['separate', 'included'], nullable: true }, retry: { t: 'boolean' } },
+  'request.send': { text: { t: 'string', max: CHAT_TEXT_MAX, required: true }, vat: { t: 'enum', of: ['separate', 'included'], nullable: true }, retry: { t: 'boolean' }, counterpartyId: { ...ID, required: false } },
   'doc.request': { doc: { t: 'string', max: 64, required: true } },
   'board.again': { counterpartyId: { t: 'string', max: 128, required: true } },
   'board.againAll': {},
@@ -85,7 +82,8 @@ export const SHELL_METHODS = {
   'run.redraft': { id: ID },
   'issue.check': { id: ID },
   'draft.update': { id: ID, vat: { t: 'enum', of: ['separate', 'included'] }, amount: { t: 'number' }, amountText: { t: 'string', max: 200 }, item: { t: 'string', max: 200 }, email: { t: 'string', max: 320 }, remark: { t: 'string', max: 300 }, counterpartyId: { t: 'string', max: 128 } },
-  'amend.update': { id: ID, pick: { t: 'number' }, what: { t: 'string', max: 32 }, repick: { t: 'boolean' }, field: { t: 'enum', of: ['issueDate', 'counterpartBizNo', 'item', 'supply', 'tax', 'total'] }, value: { t: 'string', max: 200 } },
+  'amend.open': { approvalNo: { t: 'string', max: 64, required: true } },
+  'amend.update': { id: ID, pick: { t: 'number' }, tick: { t: 'number' }, many: { t: 'boolean' }, set: { t: 'boolean' }, reopen: { t: 'boolean' }, what: { t: 'string', max: 32 }, repick: { t: 'boolean' }, field: { t: 'enum', of: ['issueDate', 'counterpartBizNo', 'item', 'supply', 'tax', 'total'] }, value: { t: 'string', max: 200 } },
   'cert.update': { id: ID, key: { t: 'enum', of: ['purpose', 'submitTo', 'rrnDisclosure'], required: true }, value: { t: 'string', max: 100, required: true } },
   'amend.preview': { id: ID, field: { t: 'enum', of: ['supply', 'tax', 'total'], required: true }, value: { t: 'string', max: 200, required: true } },
   'run.prepare': { id: ID },
@@ -141,7 +139,8 @@ export const SHELL_METHODS = {
   'incident.close': { id: ID },
   'bulk.read': { data: { t: 'string', max: BULK_DATA_MAX }, text: { t: 'string', max: BULK_TEXT_MAX }, mapping: { t: 'string', max: 4_000 } },
   'bulk.template': {},
-  'bulk.issue': { rows: { t: 'string', max: BULK_ROWS_MAX, required: true }, again: { t: 'boolean' } },
+  'bulk.keep': { id: { t: 'string', max: 40, required: true }, list: { t: 'string', max: BULK_LIST_MAX } },
+  'bulk.issue': { list: { t: 'string', max: 40, required: true }, rows: { t: 'string', max: BULK_ROWS_MAX, required: true }, again: { t: 'boolean' } },
   'docs.list': {},
   'docs.refresh': {},
   'docs.refreshSet': { code: { t: 'string', max: 8, required: true }, on: { t: 'boolean', required: true } },
@@ -181,9 +180,9 @@ export const SHELL_METHODS = {
   'account.signOut': {},
   'account.deletion': {},
   'account.delete': {},
+  'account.phone': {},
   'account.deleteCancel': {},
   'pair.open': {},
-  'pair.view': {},
   'pair.submit': { code: { t: 'string', max: 6, required: true } },
   'pair.retry': {},
   'pair.cancel': {},
@@ -191,7 +190,6 @@ export const SHELL_METHODS = {
   'lock.step': { step: { t: 'enum', of: ['start', 'pass'], required: true } },
   'lock.pin': {},
   'lock.pinCreate': {},
-  'lock.pinGone': {},
   'lock.pinChange': {},
   'lock.pinChangeCancel': {},
   'lock.idleSet': { min: { t: 'number', required: true } },
@@ -201,6 +199,8 @@ export const SHELL_METHODS = {
   'devices.px': { deviceId: { t: 'string', max: 36, required: true }, on: { t: 'boolean', required: true } },
   'devices.leave': {},
   'billing.view': {},
+  'billing.ask': {},
+  'terms.notice': {},
   'chat.usage': {},
   'billing.subscribe': {},
   'billing.cancel': {},
@@ -212,7 +212,7 @@ export const SHELL_METHODS = {
   'profile.edit': { fields: { t: 'object', required: true, fields: ONB_ANSWER.fields.fields }, confirmUnverified: { t: 'boolean' } },
   'profile.readCert': {},
   'bankChat.start': {},
-  'bankWeb.connect': { bank: { t: 'enum', of: WEB_BANKS, required: true }, account: { t: 'string', max: 16, required: true } },
+  'bankWeb.connect': { bank: { t: 'enum', of: WEB_BANKS, required: true }, account: { t: 'string', max: 16, required: true }, mistyped: { t: 'string', max: 128 } },
   'bankWeb.register': { bank: { t: 'enum', of: WEB_BANKS, required: true }, account: { t: 'string', max: 16, required: true }, method: { t: 'enum', of: ['idpw'], required: true }, loginId: { t: 'string', max: 40, required: true } },
   ...BANK_SHELL_METHODS,
   ...PACK_SHELL_METHODS,
@@ -220,13 +220,13 @@ export const SHELL_METHODS = {
 
 export const SHELL_METHODS_WHILE_LOCKED: ReadonlySet<string> = new Set<keyof typeof SHELL_METHODS>([
   'shell.bootstrap', 'shell.surface', 'update.view', 'account.view', 'account.pass', 'account.wipe',
-  'lock.view', 'lock.step', 'lock.pin', 'lock.pinCreate', 'lock.pinGone', 'lock.pinChange', 'lock.pinChangeCancel', 'lock.idleSet', 'lock.now',
+  'lock.view', 'lock.step', 'lock.pin', 'lock.pinCreate', 'lock.pinChange', 'lock.pinChangeCancel', 'lock.idleSet', 'lock.now',
 ]);
 
 export type ShellMethod = keyof typeof SHELL_METHODS;
 export type ShellHandlers = { [M in ShellMethod]: (p: ParamsOf<(typeof SHELL_METHODS)[M]>) => unknown };
 
-export const USER_ACTION_METHODS: Readonly<Partial<Record<ShellMethod, number>>> = { 'run.prepare': 2_000, 'issue.check': 3_000, 'docs.import': 3_000, 'docs.open': 3_000, 'docs.reveal': 3_000, 'docs.delete': 3_000, 'chat.file': 3_000, 'docs.refreshSet': 3_000, 'onboarding.reply': 3_000, 'onboarding.reopen': 3_000, 'onboarding.findBiz': 3_000, 'onboarding.findStop': 3_000, 'profile.edit': 3_000, 'profile.readCert': 3_000, 'counterparty.readCert': 3_000, 'counterparty.delete': 3_000, 'account.pass': 3_000, 'account.wipe': 3_000, 'account.signOut': 3_000, 'account.delete': 3_000, 'account.deleteCancel': 3_000, 'pair.open': 3_000, 'pair.submit': 3_000, 'pair.retry': 3_000, 'devices.unlink': 3_000, 'lock.pin': 2_000, 'lock.pinCreate': 2_000, 'lock.now': 3_000, 'lock.pinChange': 2_000, 'lock.idleSet': 3_000, 'update.check': 3_000, 'devices.leave': 3_000, 'devices.px': 3_000, 'billing.subscribe': 3_000, 'billing.cancel': 3_000, 'billing.refund': 3_000, 'run.resume': 3_000, 'run.retryCert': 3_000, 'run.resendMail': 3_000, 'run.simpleDone': 3_000, 'run.simpleRequest': 3_000, 'run.addressPick': 3_000, 'run.manualDone': 3_000, 'incident.open': 3_000, 'bankChat.start': 3_000, 'run.showBrowser': 3_000, 'browser.toggle': 3_000, 'web.open': 3_000, 'web.go': 3_000, 'certName.clear': 3_000, 'certMemory.save': 3_000, 'auth.pick': 3_000, 'secret.answer': 3_000, 'security.install': 3_000, 'chrome.install': 3_000, 'security.start': 3_000, 'legal.open': 3_000, 'feedback.send': 3_000, 'bank.pickStatement': 3_000, 'bank.pickInvoices': 3_000, 'bank.refresh': 3_000, 'bank.reportPdf': 3_000, 'bank.reportFile': 3_000, 'bank.reportSync': 3_000, 'bank.reportStop': 3_000, 'bank.reportCertUse': 3_000, 'pack.reveal': 3_000, 'pack.share': 3_000, 'pack.paperAdd': 3_000, 'pack.paperSave': 3_000, 'pack.paperRemove': 3_000, 'doc.request': 3_000, 'bulk.template': 3_000, 'bulk.issue': 3_000, 'certMemory.forget': 3_000, 'bank.reportSimpleAuth': 3_000, 'update.install': 3_000, 'clipboard.copy': 3_000 };
+export const USER_ACTION_METHODS: Readonly<Partial<Record<ShellMethod, number>>> = { 'run.prepare': 2_000, 'issue.check': 3_000, 'docs.import': 3_000, 'docs.open': 3_000, 'docs.reveal': 3_000, 'docs.delete': 3_000, 'chat.file': 3_000, 'docs.refreshSet': 3_000, 'onboarding.reply': 3_000, 'onboarding.reopen': 3_000, 'onboarding.findBiz': 3_000, 'onboarding.findStop': 3_000, 'profile.edit': 3_000, 'profile.readCert': 3_000, 'counterparty.readCert': 3_000, 'counterparty.delete': 3_000, 'account.pass': 3_000, 'account.wipe': 3_000, 'account.signOut': 3_000, 'account.delete': 3_000, 'account.phone': 2_000, 'account.deleteCancel': 3_000, 'pair.open': 3_000, 'pair.submit': 3_000, 'pair.retry': 3_000, 'devices.unlink': 3_000, 'lock.pin': 2_000, 'lock.pinCreate': 2_000, 'lock.now': 3_000, 'lock.pinChange': 2_000, 'lock.idleSet': 3_000, 'update.check': 3_000, 'devices.leave': 3_000, 'devices.px': 3_000, 'billing.subscribe': 3_000, 'billing.cancel': 3_000, 'billing.refund': 3_000, 'run.resume': 3_000, 'run.retryCert': 3_000, 'run.resendMail': 3_000, 'run.simpleDone': 3_000, 'run.simpleRequest': 3_000, 'run.addressPick': 3_000, 'run.manualDone': 3_000, 'incident.open': 3_000, 'bankChat.start': 3_000, 'run.showBrowser': 3_000, 'browser.toggle': 3_000, 'web.open': 3_000, 'web.go': 3_000, 'certName.clear': 3_000, 'certMemory.save': 3_000, 'auth.pick': 3_000, 'secret.answer': 3_000, 'security.install': 3_000, 'chrome.install': 3_000, 'security.start': 3_000, 'legal.open': 3_000, 'feedback.send': 3_000, 'bank.pickStatement': 3_000, 'bank.pickInvoices': 3_000, 'bank.refresh': 3_000, 'bank.reportPdf': 3_000, 'bank.reportFile': 3_000, 'bank.reportSync': 3_000, 'bank.reportStop': 3_000, 'bank.reportCertUse': 3_000, 'pack.reveal': 3_000, 'pack.share': 3_000, 'pack.paperAdd': 3_000, 'pack.paperSave': 3_000, 'pack.paperRemove': 3_000, 'doc.request': 3_000, 'bulk.template': 3_000, 'bulk.issue': 3_000, 'certMemory.forget': 3_000, 'bank.reportSimpleAuth': 3_000, 'update.install': 3_000, 'clipboard.copy': 3_000 };
 
 /** 다른 앱에서 돌아오며 누른 첫 클릭으로는 하지 않는 일(ADR-094): 승인, 발급, 결제, 비밀번호 보내기, 지우기 */
 export const WAKE_PRESS_REFUSED: ReadonlySet<string> = new Set<ShellMethod>([
@@ -238,7 +238,7 @@ export const WAKE_PRESS_REFUSED: ReadonlySet<string> = new Set<ShellMethod>([
   'certMemory.forget', 'certName.clear', 'devices.unlink', 'devices.leave', 'account.wipe', 'account.delete',
 ]);
 
-/** 그만두는 답([취소], [그만두기])은 보내거나 지우는 것이 없어 첫 클릭으로도 받는다 */
+/** 그만두는 답([취소])은 보내거나 지우는 것이 없어 첫 클릭으로도 받는다 */
 export function refusedOnWakePress(method: string, params: unknown): boolean {
   if (!WAKE_PRESS_REFUSED.has(method)) return false;
   const p = isPlain(params) ? params : {};
@@ -312,6 +312,7 @@ export type ShellEvent =
   | { type: 'account'; account: unknown }
   | { type: 'lock'; lock: unknown }
   | { type: 'pin-changed' }
+  | { type: 'phone-changed'; error: string | null }
   | { type: 'pair'; pair: unknown }
   | { type: 'phones'; paired: boolean }
   | { type: 'chat-progress'; phase: 'thinking' | 'reading' | 'drafting' }

@@ -1,6 +1,6 @@
 import { createHash, createHmac } from 'node:crypto';
 import { randomBytes } from 'node:crypto';
-import type { FeedbackMail, InvoiceMail, MailSender, NoticeKind } from './adapters.ts';
+import type { FeedbackMail, InvoiceMail, MailSender, MailNoticeKind } from './adapters.ts';
 import { FEEDBACK } from './constants.ts';
 
 /** 허용 리전. Phase 1은 서울만(D09 §1, 국내 처리 원칙) */
@@ -65,13 +65,13 @@ export function sigv4(i: SigV4Input): string {
 
 export const amzDate = (ms: number) => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
 
-export type MailKind = NoticeKind;
+export type MailKind = MailNoticeKind;
 
-const NOTICE_TEXT: Record<NoticeKind, { subject: string; body: string }> = {
+const NOTICE_TEXT: Record<MailNoticeKind, { subject: string; body: string }> = {
   device_enrolled: { subject: '새 기기가 등록됐어요', body: '계정에 새 기기가 등록됐어요. 직접 한 일이 아니면 PC 앱에서 그 기기를 긴급 정지하세요.' },
   device_suspended: { subject: '기기를 긴급 정지했어요', body: '계정의 기기 하나를 긴급 정지했어요. 그 기기는 더 이상 연결되지 않아요.' },
   device_delete_pending: { subject: '기기 삭제를 요청했어요', body: '기기 삭제를 요청했어요. 7일 뒤에 삭제돼요. 직접 한 일이 아니면 PC 앱에서 취소하세요.' },
-  account_delete_pending: { subject: '탈퇴를 요청했어요', body: '탈퇴를 요청했어요. 구독은 해지돼 다음 결제가 없고, 7일 뒤에 계정 정보가 삭제돼요. 직접 한 일이 아니면 그 전에 PC 앱 설정에서 탈퇴를 취소하세요. 이 Mac에 있는 자료는 앱을 지우기 전까지 남아요.' },
+  account_delete_pending: { subject: '탈퇴를 요청했어요', body: '탈퇴를 요청했어요. 구독은 해지돼 다음 결제가 없고, 7일 뒤에 계정 정보가 삭제돼요. 직접 한 일이 아니면 그 전에 PC 앱 설정에서 탈퇴를 취소하세요. PC에 있는 자료는 앱을 지우기 전까지 남아요.' },
   device_revoked: { subject: '기기가 계정에서 빠졌어요', body: '기기 하나가 계정에서 폐기됐어요. 그 기기는 더 이상 연결되지 않아요.' },
   subscription_canceled: { subject: '구독 해지를 접수했어요', body: '구독을 해지했어요. 다음 결제는 없고, 이미 낸 기간이 끝날 때까지 쓸 수 있어요.' },
   subscription_refunded: { subject: '청약철회 환불을 접수했어요', body: '구독을 철회하고 환불을 접수했어요. 카드사에 따라 3~7영업일 안에 결제가 취소돼요.' },
@@ -214,7 +214,7 @@ export class SesMailSender implements MailSender {
     return { provider: 'ses', region: this.#o.region };
   }
 
-  async sendNotice(to: string, kind: NoticeKind): Promise<void> {
+  async sendNotice(to: string, kind: MailNoticeKind): Promise<void> {
     await this.send(to, mailContent(kind));
   }
 

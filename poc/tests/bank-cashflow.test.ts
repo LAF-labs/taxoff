@@ -122,7 +122,7 @@ describe('현금흐름 지표(11 §3.4, 순수 함수)', () => {
       receipts: [{ day: '2026-10-11', amount: 33_000, merchantBizNo: '1234567890' }, { day: '2026-10-15', amount: 7_000, merchantBizNo: null }],
       payroll: [{ month: '2026-10', gross: 3_000_000, net: 2_700_000 }],
     }));
-    assert.deepEqual(r.month.accrual, { salesInvoices: 2_209_999, cashSales: 200_000, purchaseInvoices: 550_000, invoicesKnown: { sale: false, purchase: false }, card: 33_000, receipts: 7_000, payroll: 3_000_000, cashReceiptsIn: null, cashReceiptsOut: null, cardSales: null, cardSalesKnown: false });
+    assert.deepEqual(r.month.accrual, { salesInvoices: 2_209_999, cashSales: 200_000, purchaseInvoices: 550_000, invoicesKnown: { sale: false, purchase: false }, card: 33_000, receipts: 7_000, payroll: 3_000_000, cashReceiptsIn: null, cashReceiptsOut: null, cashReceiptsKnown: { in: false, out: false }, cardSales: null, cardSalesKnown: false });
   });
 
   it('지금 모습: 잔액, 앞으로 30일(기한 정해진 것만, 기한 지난 받을 돈은 넣지 않음), 묵은 받을 돈', () => {
@@ -322,14 +322,14 @@ describe('현금흐름 조회(엔진, 실제 DB)', () => {
     ], '받은 적 없는 달을 메우고, 오늘 받은 것은 어제까지 덮으니 이번 달을 다시');
     assert.deepEqual(plan.steps.findLast((x) => x.kind === 'cash_receipt_in'), { kind: 'cash_receipt_in', from: '2026-11-01', to: '2026-11-16' });
     assert.deepEqual(plan.steps.filter((x) => x.kind === 'sale_invoice').map((x) => [x.from, x.to]), [
-      ['2025-11-17', '2026-02-16'], ['2026-02-17', '2026-05-16'], ['2026-05-17', '2026-08-16'], ['2026-08-17', '2026-11-16'],
-    ], '처음이면 지난 12개월을 3개월씩');
+      ['2025-11-01', '2026-01-31'], ['2026-02-01', '2026-04-30'], ['2026-05-01', '2026-07-31'], ['2026-08-01', '2026-10-31'], ['2026-11-01', '2026-11-16'],
+    ], '처음이면 12개월 전 그 달 1일부터 3개월씩');
     assert.deepEqual(plan.steps.filter((x) => x.kind === 'card_sales').map((x) => [x.from, x.to]), [
       ['2025-10-01', '2025-12-31'], ['2026-01-01', '2026-03-31'], ['2026-04-01', '2026-06-30'], ['2026-07-01', '2026-09-30'], ['2026-10-01', '2026-11-16'],
     ], '카드 매출자료는 분기 단위');
     assert.equal(plan.steps.filter((x) => x.kind === 'business_card').length, 13, '사업용 카드는 달 단위, 2025-11부터');
     assert.deepEqual(plan.steps[0], { kind: 'partner_list', from: '2026-11-16', to: '2026-11-16' }, '거래처 목록은 기간 없이 맨 앞에 한 번');
-    assert.equal(plan.steps.length, 4 + 4 + 11 + 13 + 5 + 13 + 1);
+    assert.equal(plan.steps.length, 5 + 5 + 11 + 13 + 5 + 13 + 1);
 
     const sync = (p: Record<string, unknown>) => call<Sync>('bank.hometaxSync', { trigger: 'unlock', from: '2026-08-17', to: '2026-11-16', ...p });
     const sale = { approvalNo: approval(31), writtenOn: '2026-11-09', supplierBizNo: me, buyerBizNo: syntheticBizNo(63), buyerName: '비상사', item: '컨설팅', supply: 1_000_000, tax: 100_000, total: 1_100_000 };
@@ -364,8 +364,8 @@ describe('현금흐름 조회(엔진, 실제 DB)', () => {
 
     await sync({ kind: 'purchase_invoice', code: 'hometax.busy' });
     plan = await call<Plan>('db.query.bank.hometaxPlan', { firstUnlock: true });
-    assert.equal(plan.steps.filter((x) => x.kind === 'purchase_invoice').length, 4, '실패한 받기는 덮음으로 치지 않아 다음에 같은 구간을 받는다');
-    assert.deepEqual(plan.steps.filter((x) => x.kind === 'sale_invoice').map((x) => x.from), ['2025-11-17', '2026-02-17', '2026-05-17', '2026-11-01'], '받은 구간 앞의 빈 곳을 받고, 이번 달 세금계산서는 늦게 발급될 수 있어 달 처음부터 다시 받는다');
+    assert.equal(plan.steps.filter((x) => x.kind === 'purchase_invoice').length, 5, '실패한 받기는 덮음으로 치지 않아 다음에 같은 구간을 받는다');
+    assert.deepEqual(plan.steps.filter((x) => x.kind === 'sale_invoice').map((x) => x.from), ['2025-11-01', '2026-02-01', '2026-05-01', '2026-08-01', '2026-11-01'], '받은 구간 앞의 빈 곳을 받고, 이번 달 세금계산서는 늦게 발급될 수 있어 달 처음부터 다시 받는다');
 
     db.prepare(`INSERT INTO runs (id, playbook_id, playbook_version, package_digest, profile_id, trigger, status, started_at, inputs_hash) VALUES ('sync-1', 'hometax.report.sync', '1', 'd', ?, 'local', 'done', '2026-11-16T00:30:00Z', 'i')`).run(pid);
     const card = (usedOn: string, amount: number) => ({ usedOn, merchant: '문구점', merchantBizNo: syntheticBizNo(66), cardLast4: '1234', approvalNo: '30001', amount, supplyAmount: null, vatAmount: null });
@@ -417,6 +417,12 @@ describe('현금흐름 조회(엔진, 실제 DB)', () => {
     const b = await call<{ rows: OutsideSale[] }>('db.query.bank.outsideSales', { counterpartyId: cpB });
     assert.deepEqual(b.rows.map((r) => [r.counterpartyId, r.total]), [[cpB, 440_000]]);
     assert.ok((BANK_READ_QUERIES as readonly string[]).includes('db.query.bank.outsideSales'));
+    const sold = svc.soldOutside(pid);
+    const linked = all.rows.flatMap((r) => (r.counterpartyId ? [r.counterpartyId] : []));
+    assert.deepEqual([...sold.ids].sort(), [...new Set(linked)].sort(), '거래처에 이어진 줄은 그 거래처 ID로');
+    assert.deepEqual([...sold.names].sort(), [...new Set(all.rows.flatMap((r) => (r.counterpartyId ? [] : [r.counterparty!])))].sort(), '이어지지 않은 줄은 적힌 상호로');
+    assert.ok(sold.ids.has(cpB) && !sold.names.has('비상사'));
+    assert.throws(() => svc.soldOutside('nope'), /profile_not_found/);
   });
 
   it('앱 밖 매출에는 승인번호와, 홈택스에서 직접 낸 수정분으로 본 수정 상태가 붙는다', async () => {
@@ -425,6 +431,7 @@ describe('현금흐름 조회(엔진, 실제 DB)', () => {
     const row = (n: number, supply: number | null, amendOf?: number) => ({ approvalNo: approval(n), writtenOn: '2026-11-07', supplierBizNo: me, buyerBizNo: biz, buyerName: '한국상사', supply, tax: supply === null ? null : supply / 10, total: supply === null ? -11_000 : supply + supply / 10, ...(amendOf ? { amendOf: approval(amendOf) } : {}) });
     await call('bank.importInvoices', { rows: [
       row(41, 100_000), row(42, 200_000), row(43, -200_000, 42), row(44, 300_000), row(45, -300_000, 44), row(46, 250_000, 44), row(47, 400_000), row(48, -50_000, 47), row(49, 500_000), row(50, null, 49),
+      row(51, 600_000), row(52, 100_000, 51), row(53, -30_000, 52), row(54, 700_000), row(55, 100_000, 54), row(56, -800_000, 55),
     ] });
     const { rows } = await call<{ rows: OutsideSale[] }>('db.query.bank.outsideSales', { counterpartyId: cp });
     const no = (n: number) => portalApprovalNo(approval(n));
@@ -434,6 +441,7 @@ describe('현금흐름 조회(엔진, 실제 DB)', () => {
     assert.deepEqual(of(42).amend, { cancelled: true, replaced: false, unconfirmed: false, adjusted });
     assert.deepEqual(of(44).amend, { cancelled: false, replaced: true, unconfirmed: false, adjusted });
     assert.deepEqual(of(47).amend, { cancelled: false, replaced: false, unconfirmed: false, adjusted: { supply: -50_000, tax: -5_000 } });
+    assert.deepEqual([of(51).amend?.adjusted, of(54).amend?.cancelled], [{ supply: 70_000, tax: 7_000 }, true], '올린 뒤 그 장을 고치거나 취소해도 당초 계산서에 모인다');
     assert.equal(of(49).amend?.unconfirmed, true, '금액을 모르는 수정분이 있으면 아는 척하지 않는다');
     assert.deepEqual([of(46).amendOf, of(42).supply, of(42).tax], [no(44), 200_000, 20_000]);
   });
@@ -465,6 +473,7 @@ describe('카드로 낸 매입과 다음 달 이체', () => {
 });
 
 describe('월 리포트(ADR-068, 순수 함수)', () => {
+  const RECEIVED = (['sale_invoice', 'purchase_invoice'] as const).map((kind) => ({ kind, from: '2025-12-01', to: '2026-11-15' }));
   it('수정세금계산서로 0 아래가 된 거래처: 비율은 0 위 금액끼리 나눠 0~100%이고, 0 아래가 된 달과 마이너스 통장 잔액은 report.v4 폰 사본에 부호 그대로 싣는다', async () => {
     const input = {
       ...base({
@@ -474,6 +483,7 @@ describe('월 리포트(ADR-068, 순수 함수)', () => {
           inv('c', { writtenOn: '2026-11-04', total: 2_200_000, counterpartyKey: 'C', cpName: 'C테크' }),
           inv('b', { writtenOn: '2026-11-10', total: -4_400_000, remaining: 0, counterpartyKey: 'B', cpName: 'B물산' }),
         ],
+        hometax: RECEIVED,
       }),
       hometaxLastAt: '2026-11-15T22:00:00Z',
     };
@@ -498,21 +508,21 @@ describe('월 리포트(ADR-068, 순수 함수)', () => {
     assert.equal(v3.balances[0]!.a, null);
   });
 
-  it('report.v6 폰 사본의 앞 기간: PC가 비교하는 값이면 이번 달 카드 자료가 아직 없어도 비교할 수 있다고 싣고, PC가 비교하지 않으면 p가 true다', async () => {
+  it('report.v6 폰 사본의 앞 기간: PC가 비교하는 값이면 비교할 수 있다고 싣고, 이번 달 카드가 아직 없어 PC가 앞 기간에서 카드를 빼고 비교하면 p가 true다', async () => {
     const { copyReport } = await import('../apps/desktop/src/phone-copy.ts');
     const all = [{ from: '2026-01-01', to: '2026-12-31' }];
     const input = {
       ...base({
-        today: '2026-11-16', accounts: [], cardRanges: all,
-        invoices: [inv('a', { writtenOn: '2026-10-05', total: 1_000_000 }), inv('b', { writtenOn: '2026-10-28', total: 5_000_000 }), inv('c', { writtenOn: '2026-11-05', total: 1_100_000 })],
+        today: '2026-11-16', accounts: [], cardRanges: all, cardTxns: [{ day: '2026-10-08', amount: 300_000 }],
+        invoices: [inv('p', { kind: 'purchase', writtenOn: '2026-10-06', total: 700_000 }), inv('q', { kind: 'purchase', writtenOn: '2026-11-06', total: 770_000 }), inv('a', { writtenOn: '2026-10-05', total: 1_000_000 }), inv('b', { writtenOn: '2026-10-28', total: 5_000_000 }), inv('c', { writtenOn: '2026-11-05', total: 1_100_000 })],
       }),
       hometax: (['sale_invoice', 'purchase_invoice', 'cash_receipt_in', 'cash_receipt_out', 'card_sales'] as const).map((kind) => ({ kind, ...all[0]! })),
       hometaxLastAt: '2026-11-15T22:00:00Z',
     };
     const one = analyzeReport(input, '2026-11', 1);
-    assert.deepEqual([one.prev.comparable, one.change.sales?.diff, one.change.purchase], [{ sales: true, purchase: false }, 100_000, null], '10월 사업용 카드는 다 왔고 11월은 아직이라 매입은 비교하지 않는다');
+    assert.deepEqual([one.prev.comparable, one.prev.cardless, one.change.sales?.diff, one.prev.purchase, one.change.purchase], [{ sales: true, purchase: true }, { sales: false, purchase: true }, 100_000, { amount: 700_000, partial: false }, { diff: 70_000, pct: 10 }], '10월 사업용 카드는 다 왔고 11월은 아직이라 매입은 카드를 빼고 비교한다');
     const w1 = copyReport(new Map([[1, one]]), null, true, true, analyzeReport(input, '2026-11', 12), true, true, true)!.windows.find((w) => w.months === 1)!;
-    assert.deepEqual(w1.prev, { s: { a: 1_000_000, p: false }, p: { a: 0, p: true }, sd: { from: '2026-10-01', to: '2026-10-16' } });
+    assert.deepEqual(w1.prev, { s: { a: 1_000_000, p: false }, p: { a: 700_000, p: true }, sd: { from: '2026-10-01', to: '2026-10-16' } });
   });
   it('내 다른 계좌로 보낸 돈: report.v7 폰 사본의 달 값 합이 PC 통장 카드와 같고, 받은 돈이 많은 달은 음수, 0인 달과 report.v6 폰에는 칸이 없다', async () => {
     const input = {
@@ -551,6 +561,7 @@ describe('월 리포트(ADR-068, 순수 함수)', () => {
           inv('d', { writtenOn: '2026-11-06', total: 220_000, kind: 'purchase', counterpartyKey: 'S', cpName: 'S자재', item: '자재' }),
           inv('x', { writtenOn: '2026-11-07', total: 999_000, state: 'excluded' }),
         ],
+        hometax: RECEIVED,
       }),
       hometaxLastAt: '2026-11-15T22:00:00Z',
     };
@@ -656,9 +667,117 @@ describe('월 리포트(ADR-068, 순수 함수)', () => {
     assert.deepEqual([corp.final, corp.from, corp.to], [false, '2027-01-01', '2027-03-31'], '법인 4월은 1기 예정');
     assert.equal(analyzeReport(at('2027-01-20'), '2026-11', 1).vat.to, '2026-11-30', '지난 달을 고르면 그 달까지');
   });
+
+  it('현금영수증은 다음 받기 전 아침에도 받은 만큼 합계에 들고, 다시 받으면 한 번만 센다', () => {
+    const kinds = ['sale_invoice', 'purchase_invoice', 'cash_receipt_in', 'cash_receipt_out', 'card_sales', 'business_card'] as const;
+    const receipt = (day: string, amount: number) => ({ side: 'in' as const, day, amount });
+    const sales = (today: string, through: string, cashReceipts: Array<ReturnType<typeof receipt>>) => {
+      const r = analyzeReport({ ...base({ today, invoices: [inv('a', { writtenOn: '2026-12-02', total: 1_100_000 })], cashReceipts, hometax: kinds.map((kind) => ({ kind, from: '2026-01-01', to: through })) }), hometaxLastAt: `${through}T23:00:00Z` }, '2026-12', 1);
+      return [r.sales.cashReceipts, r.sales.total.amount, r.prev.comparable.sales];
+    };
+    const received = [receipt('2026-12-10', 5_500_000)];
+    assert.deepEqual(sales('2026-12-27', '2026-12-26', received), [{ amount: 5_500_000, partial: false }, 6_600_000, true]);
+    assert.deepEqual(sales('2026-12-28', '2026-12-26', received), [{ amount: 5_500_000, partial: true }, 6_600_000, false]);
+    assert.deepEqual(sales('2026-12-28', '2026-12-27', [...received, receipt('2026-12-27', 110_000)]), [{ amount: 5_610_000, partial: false }, 6_710_000, true]);
+  });
+
+  it('받지 못한 달은 합계와 순위에서 통째로 빼고 그 달을 말한다. 아직 들어올 때가 아닌 것은 빼지 않는다', async () => {
+    const { copyReport } = await import('../apps/desktop/src/phone-copy.ts');
+    const { reportDoc } = await import('../apps/desktop/src/report-pdf.ts');
+    const daily = ['sale_invoice', 'purchase_invoice', 'cash_receipt_in', 'cash_receipt_out'] as const;
+    const all = (from: string, to: string) => daily.map((kind) => ({ kind: kind as 'sale_invoice' | 'card_sales', from, to }));
+    const saleOnly = (...ranges: Array<[string, string]>) => [...all('2026-01-01', '2026-12-27').slice(1), ...ranges.map(([from, to]) => ({ kind: 'sale_invoice' as const, from, to }))];
+    const card = (...ranges: Array<[string, string]>) => [...all('2026-01-01', '2026-12-27'), ...ranges.map(([from, to]) => ({ kind: 'card_sales' as const, from, to }))];
+    const invoices = [inv('a', { writtenOn: '2026-05-10', total: 3_000_000 }), inv('b', { writtenOn: '2026-12-10', total: 1_000_000 })];
+    const cashReceipts = [{ side: 'in' as const, day: '2026-05-20', amount: 200_000 }];
+    const input = (hometax: ReturnType<typeof all>, today = '2026-12-28') => ({ ...base({ today, invoices, cashReceipts, hometax }), hometaxLastAt: '2026-12-28T01:00:00Z' });
+    const sales = (hometax: ReturnType<typeof all>, month: string, months: 1 | 3 | 6 | 12, today?: string) => {
+      const r = analyzeReport(input(hometax, today), month, months);
+      return [r.sales.total.amount, r.without.sales?.name ?? null, r.partners.sale.total];
+    };
+    const year = [4_200_000, null, 4_000_000];
+    assert.deepEqual(sales(all('2026-01-01', '2026-12-27'), '2026-12', 12), year);
+    assert.deepEqual(sales(all('2026-01-01', '2026-12-26'), '2026-12', 12), year, '어제분만 아직 못 받았다');
+    assert.deepEqual(sales(all('2026-01-01', '2026-12-27'), '2026-12', 12, '2027-01-02'), year, '해가 바뀌고 아직 다시 받지 않았다');
+    assert.deepEqual(sales(card(['2026-01-01', '2026-09-30']), '2026-12', 12), year, '10월부터의 카드 매출은 1월 18일에 다 들어온다');
+    assert.deepEqual(sales(card(['2026-01-01', '2026-03-31']), '2026-12', 12), [1_000_000, '4~9월', 1_000_000]);
+    const middle = saleOnly(['2026-01-01', '2026-01-31'], ['2026-03-01', '2026-03-31'], ['2026-07-01', '2026-12-27']);
+    assert.deepEqual(sales(middle, '2026-12', 12), [1_000_000, '2월, 4~6월', 1_000_000]);
+    assert.deepEqual(sales(middle, '2026-12', 6), [1_000_000, null, 1_000_000]);
+    assert.deepEqual(sales(middle, '2026-05', 1), [200_000, '세금계산서', 3_000_000], '한 달만 보면 그 자료를 뺀 나머지다');
+    assert.deepEqual(sales(middle, '2026-04', 1), [null, null, 0], '나머지도 없으면 합계를 모른다');
+    assert.deepEqual(sales(saleOnly(['2026-01-06', '2026-12-27']), '2026-12', 12), [4_200_000, '1월', 4_000_000], '첫 달을 달 가운데부터 받았다');
+    assert.deepEqual(sales(saleOnly(['2026-01-01', '2026-11-30']), '2026-12', 1), [null, null, 1_000_000], '이번 달을 못 받았다');
+    assert.deepEqual(sales(saleOnly(['2026-01-01', '2026-12-24']), '2026-12', 12), year, '이번 달을 하루 이틀 못 받은 것은 다음 받기에서 들어온다');
+    assert.deepEqual(sales(saleOnly(['2026-01-01', '2026-12-23']), '2026-12', 12), [3_200_000, '12월', 3_000_000], '다른 자료는 받는데 이 자료만 며칠째 못 받는다');
+    assert.deepEqual(sales(saleOnly(), '2026-12', 12), [200_000, '세금계산서', 4_000_000], '한 번도 못 받은 자료');
+
+    const year12 = analyzeReport(input(middle), '2026-12', 12);
+    const quarter = analyzeReport(input(middle), '2026-09', 3);
+    assert.deepEqual([year12.change.sales, quarter.change.sales, quarter.sales.total.amount, quarter.prev.sales.amount], [null, null, 0, null], '빠진 달이 든 기간과는 견주지 않는다');
+    const noOctober = analyzeReport(input(saleOnly(['2026-01-01', '2026-09-30'], ['2026-11-01', '2026-12-27'])), '2026-12', 3);
+    const doc = reportDoc(noOctober, { name: '나', bizNo: null, bankTo: null, hometaxTo: null }, Date.parse('2026-12-28T01:00:00Z'));
+    assert.equal(noOctober.prev.sales.amount, 0);
+    assert.deepEqual([doc.salesTrend, doc.headline, doc.salesRows], ['10월\u00a0빼고', '4분기 매출은 10월\u00a0빼고 100만원이에요', [{ label: '한 달 평균', amount: 500_000 }]], '앞 분기 줄은 없다');
+    const noDecember = reportDoc(analyzeReport(input(saleOnly(['2026-01-01', '2026-11-30'])), '2026-12', 1), { name: '나', bizNo: null, bankTo: null, hometaxTo: null }, Date.parse('2026-12-28T01:00:00Z'));
+    assert.deepEqual(noDecember.salesRows, [{ label: '지난달 1~28일', amount: 0 }, { label: '평균', amount: null }], '이번 달을 모르면 화면처럼 지난달만 보인다');
+    const copy = copyReport(new Map(([1, 3, 6, 12] as const).map((n) => [n, n === 12 ? year12 : analyzeReport(input(middle), '2026-12', n)] as const)), null, true, true)!;
+    assert.deepEqual(copy.months.filter((m) => Object.values(m.sales).every((l) => l.a === null)).map((m) => m.month), ['2026-02', '2026-04', '2026-05', '2026-06'], '폰에는 뺀 달을 모름으로 보낸다');
+  });
+
+  it('받는 도중이거나 한 자료만 하루 이틀 늦은 달은 빼지 않는다. 그 자료만 사흘이 넘도록 못 받으면 뺀다', () => {
+    const daily = ['sale_invoice', 'purchase_invoice', 'cash_receipt_in', 'cash_receipt_out'] as const;
+    const invoices = [inv('a', { writtenOn: '2026-10-10', total: 1_000_000 }), inv('b', { writtenOn: '2026-11-10', total: 1_000_000 }), inv('c', { writtenOn: '2026-11-10', total: 400_000, kind: 'purchase' })];
+    const cashReceipts = [{ side: 'in' as const, day: '2026-11-12', amount: 55_000 }];
+    const quarter = (today: string, saleTo: string, restTo: string, cards: Partial<Record<'card_sales' | 'business_card', string>> = {}) => {
+      const hometax = [...daily.map((kind) => ({ kind, from: '2026-01-01', to: kind === 'sale_invoice' ? saleTo : restTo })), ...Object.entries(cards).map(([kind, to]) => ({ kind: kind as 'card_sales', from: '2026-01-01', to }))];
+      const r = analyzeReport({ ...base({ today, invoices, cashReceipts, hometax }), hometaxLastAt: `${today}T01:00:00Z` }, today.slice(0, 7), 3);
+      return [r.sales.total.amount, r.without.sales?.name ?? null, r.purchase.total.amount, r.without.purchase?.name ?? null];
+    };
+    const whole = [2_055_000, null, 400_000, null];
+    assert.deepEqual(quarter('2026-12-01', '2026-11-30', '2026-11-29'), whole, '1일에 매출 목록만 먼저 받았다');
+    assert.deepEqual(quarter('2026-12-02', '2026-12-01', '2026-11-30'), whole, '2일에 매출 목록만 먼저 받았다');
+    assert.deepEqual(quarter('2026-12-03', '2026-12-02', '2026-11-29'), whole, '이틀째 나머지를 못 받았다');
+    assert.deepEqual(quarter('2026-12-04', '2026-12-03', '2026-11-29'), [1_000_000, '11월', 0, '11월'], '나머지를 사흘 넘게 못 받았다');
+    assert.deepEqual(quarter('2026-12-16', '2026-12-15', '2026-12-15', { business_card: '2026-10-31' }), whole, '카드가 다 들어오는 날 아직 카드를 못 받았다');
+    assert.deepEqual(quarter('2026-12-19', '2026-12-18', '2026-12-18', { business_card: '2026-10-31' }), [2_055_000, null, 0, '11월']);
+    const year = (today: string) => analyzeReport({ ...base({ today, invoices, hometax: [...daily.map((kind) => ({ kind, from: '2026-01-01', to: '2027-01-15' })), { kind: 'card_sales', from: '2026-01-01', to: '2026-09-30' }] }), hometaxLastAt: `${today}T01:00:00Z` }, '2026-12', 12).without.sales?.name ?? null;
+    assert.deepEqual([year('2027-01-18'), year('2027-01-21')], [null, '10~12월'], '카드 매출이 다 들어오는 날과 사흘 뒤');
+  });
 });
 
 describe('BankHost 대화 포트(낼 돈·돈 흐름 요약)', () => {
+  it('invoices: 한 해 매출은 받지 못한 달을 줄까지 빼고 말하고, 거래처 하나의 매출은 세금계산서를 못 받은 달만 뺀다. 아직 안 들어온 달이 있는 카드 매출은 받은 만큼을 다 받은 것처럼 말하지 않는다', async () => {
+    const { BankHost } = await import('../apps/desktop/src/bank-host.ts');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sax-chat-year-'));
+    const db = openDatabase(path.join(dir, 'a.db'), new Uint8Array(randomBytes(32)));
+    const [me, buyer] = [syntheticBizNo(70), syntheticBizNo(63)];
+    const pid = new ProfileRepo(db).upsert({ kind: 'business', displayName: '나', bizNo: me, corpNo: null, repName: '김', bizType: null, bizItem: null, address: null, email: null, signMethod: null }).id;
+    const svc = new BankService(db, new ColumnCipher(new Uint8Array(randomBytes(32))), new Uint8Array(randomBytes(32)), { vaultDir: path.join(dir, 'v'), files: new FileCipher(new Uint8Array(randomBytes(32))), now: () => new Date('2026-12-28T01:00:00Z') });
+    const sync = (p: Record<string, unknown>) => svc.handle('bank.hometaxSync', { profileId: pid, trigger: 'unlock', ...p });
+    const sale = (day: string, i: number) => ({ approvalNo: `${day.replaceAll('-', '')}410000${10000001 + i}00`, writtenOn: day, supplierBizNo: me, buyerBizNo: buyer, buyerName: '비상사', item: '컨설팅', supply: 1_000_000, tax: 100_000, total: 1_100_000 });
+    await sync({ kind: 'sale_invoice', from: '2026-01-01', to: '2026-03-31', rows: [sale('2026-02-10', 1)] });
+    await sync({ kind: 'sale_invoice', from: '2026-04-01', to: '2026-06-30', code: 'hometax.busy' });
+    await sync({ kind: 'sale_invoice', from: '2026-07-01', to: '2026-12-27', rows: [sale('2026-08-10', 2), sale('2026-12-10', 3)] });
+    await svc.handle('bank.importInvoices', { profileId: pid, rows: [{ ...sale('2026-05-10', 4), receipt: '청구' }] });
+    await sync({ kind: 'card_sales', from: '2026-01-01', to: '2026-09-30', rows: [{ month: '2026-03', issuer: '신한', count: 1, amount: 200_000 }] });
+    await sync({ kind: 'cash_receipt_in', from: '2026-07-01', to: '2026-12-27', rows: [] });
+    const host = new BankHost({ rpc: (m, p) => svc.handle(m, { profileId: pid, ...p }), profileId: async () => pid, pick: async () => null, readSheet: async () => { throw new Error('unused'); }, log: () => {} });
+    const asked = async (ofPartner: boolean) => {
+      const got = await host.invoices('sale', '2026-12', 12, ofPartner);
+      return [got.without?.name, got.rows.map((x) => x.date).sort()];
+    };
+    assert.deepEqual(await asked(false), ['1~6월', ['2026-08-10', '2026-12-10']]);
+    assert.deepEqual(await asked(true), ['4~6월', ['2026-02-10', '2026-08-10', '2026-12-10']]);
+    await sync({ kind: 'cash_receipt_in', from: '2026-01-01', to: '2026-06-30', rows: [] });
+    const year = await host.invoices('sale', '2026-12', 12, false);
+    assert.deepEqual([year.without, year.book.total], [{ months: ['2026-04', '2026-05', '2026-06'], name: '4~6월' }, { amount: 3_500_000, partial: true }]);
+    assert.deepEqual(year.rows.map((x) => x.date).sort(), ['2026-02-10', '2026-08-10', '2026-12-10']);
+    assert.deepEqual(year.book.parts.map((x) => [x.name, x.line.amount]), [['세금계산서', 3_300_000], ['카드', null], ['현금영수증', 0], ['현금', null]]);
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
   it('payables: 아직 내지 않은 건만, 계좌가 없으면 null. cashFlowBrief: 계좌 끝 4자리·줄 id·거래처 열쇠가 없다', async () => {
     const { BankHost } = await import('../apps/desktop/src/bank-host.ts');
     const overview = { accounts: [{ id: 'a' }], payables: { unpaid: [{ counterpartyId: 'c1', cpName: '에스자재', writtenOn: '2026-11-03', total: 330_000, tax: 30_000, remaining: 330_000, dueOn: '2026-12-03', promisedOn: null }] } };

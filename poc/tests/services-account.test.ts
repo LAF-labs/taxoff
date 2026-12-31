@@ -5,7 +5,6 @@ import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import {
   FORBIDDEN_COLUMN,
   Logger,
-  PROPOSED_D16,
   TokenIssuer,
   TokenVerifier,
   createServer,
@@ -113,6 +112,30 @@ async function fleet(e: Env, email: string, phones = 2): Promise<{ s: string; pc
   const state = async (id: string) => ((await pc.call('GET', '/v1/devices')).json.devices as Array<Record<string, unknown>>).find((x) => x.deviceId === id)!;
   return { s, pc, d2, ps, state };
 }
+
+describe('계정당 PC 2대(ADR-108)', () => {
+  it('셋째 PC는 막고, 이미 3대인 계정은 셋 다 그대로 쓴다', async () => {
+    const e = await start();
+    try {
+      const s = await login(e, 'pcs@example.com');
+      const add = (d: Device) => e.req('POST', '/v1/devices/enroll', { headers: bearer(s), body: { deviceId: d.id, role: 'desktop', platform: 'windows', name: 'PC', Sx: d.S.b64, Vx: d.V.b64 } });
+      const ds = Array.from({ length: 3 }, () => device('desktop', e.clock.now()));
+      assert.deepEqual([(await add(ds[0]!)).status, (await add(ds[1]!)).status], [201, 201]);
+      assert.equal((await add(ds[2]!)).json.error, 'account.device_limit');
+      const { accountId } = await e.svc.session(`Bearer ${s}`);
+      await e.db.run("INSERT INTO devices (device_id, account_id, role, platform, name, sx, vx, registered_at, state) VALUES ($1, $2, 'desktop', 'windows', 'PC', $3, $4, $5, 'active')", [ds[2]!.id, accountId, ds[2]!.S.b64, ds[2]!.V.b64, e.clock.now()]);
+      for (const d of ds) {
+        assert.equal((await tokenReq(e, d)).status, 200);
+        assert.ok((await add(d)).status < 300);
+      }
+      assert.equal((await caller(e, ds[0]!)('GET', '/v1/account/business')).json.collect, false);
+      assert.equal((await caller(e, ds[0]!)('PUT', '/v1/account/business', { regNo: '1234500001' })).status, 204);
+      assert.deepEqual(await e.db.all('SELECT * FROM member_businesses'), []);
+    } finally {
+      e.server.close();
+    }
+  });
+});
 
 describe('M4-5 계정: 세션', () => {
   let e: Env;
@@ -581,6 +604,23 @@ describe('M4-5 계정: 구독(19,900원 한 플랜, 모의 PG)', () => {
     assert.ok(e.events.includes('account.deleted'));
   });
 
+  it('지우는 순간에 탈퇴를 취소하면 계정도 기기도 그대로다', async () => {
+    const s = await login(e, 'stay@example.com');
+    const { accountId } = await e.svc.session(`Bearer ${s}`);
+    const pc = await desktop(e, s);
+    await e.svc.requestAccountDelete(accountId);
+    e.clock.advance(7 * D);
+    const tx = e.db.tx.bind(e.db);
+    e.db.tx = async (fn) => {
+      e.db.tx = tx;
+      await e.svc.cancelAccountDelete(accountId);
+      return tx(fn);
+    };
+    await e.svc.sweep();
+    assert.equal((await e.svc.accountDeletion(accountId)).deleteAfter, null);
+    assert.ok(!e.stopped.includes(pc.d.id));
+  });
+
   it('웹훅 순서는 PG 이벤트 시각: 늦은·재전송 이벤트 무시, 결제 실패 뒤 같은 기간 재결제는 active, 해지는 끝 상태', async () => {
     const s = await login(e, 'order@example.com');
     const t0 = e.clock.now();
@@ -651,6 +691,10 @@ describe('유료 기능 권리(체험 1달): 체험이 끝나고 구독이 없�
     assert.deepEqual(pt.json.scopes, ['relay', 'push', 'devices', 'share']);
     const pg = await ptok(['chat']);
     assert.deepEqual([pg.status, pg.json.error], [402, 'account.subscription_required']);
+    const byPhone = caller(e, phone);
+    assert.equal(((await byPhone('GET', '/v1/billing/subscription')).json.entitlement as { state: string }).state, 'none');
+    assert.equal((await byPhone('POST', '/v1/billing/checkout')).status, 200);
+    for (const p of ['cancel', 'refund']) assert.equal((await byPhone('POST', `/v1/billing/${p}`)).json.error, 'account.scope_denied', '해지와 환불은 PC에서만');
     const s2 = await login(e, 'gate@example.com');
     await e.req('POST', '/v1/billing/checkout', { headers: bearer(s2) });
     const ref = e.pg.checkouts.at(-1)!.pgCustomerRef;
@@ -701,7 +745,4 @@ describe('M4-5 계정: 내부 API·로그·저장 컬럼(D09 §1.1)', () => {
     }
   });
 
-  it('D16 추가 제안 코드는 형식 <영역>.<코드>', () => {
-    for (const c of PROPOSED_D16) assert.match(c, /^[a-z_]+\.[a-z_]+$/);
-  });
 });

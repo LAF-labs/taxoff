@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, it } from 'node:test';
+import { FileCipher, openDatabase } from '@sax/db';
+import { BizVerifier, DataService } from '@sax/engine';
+import { Egress } from '@sax/net';
 import { pendingWork, resumePlan, RunResumeStore } from '../apps/desktop/src/run-resume.ts';
 import { dayOffset, type Counterparty, type RunView } from '../apps/desktop/src/shell-model.ts';
 import { ShellRuns } from '../apps/desktop/src/shell-runs.ts';
@@ -20,10 +27,10 @@ const at = (r: RunView, status: 'waiting' | 'issuing') => Object.assign(r, { sta
 const HOUR = 3_600_000;
 async function reopened(list: RunView[], after = 1_000) {
   let kept: string | null = null;
-  const port = { save: async (v: string | null) => void (kept = v), take: async () => kept };
+  const port = { save: async (v: string | null) => void (kept = v), load: async () => kept };
   const now = Date.now();
   await new RunResumeStore(port).save(pendingWork(list, () => false, () => CP), now);
-  return new RunResumeStore(port).take(now + after);
+  return new RunResumeStore(port).load(now + after);
 }
 
 describe('앱이 꺼졌다 켜진 뒤 이어하기', () => {
@@ -40,6 +47,82 @@ describe('앱이 꺼졌다 켜진 뒤 이어하기', () => {
     assert.deepEqual((await reopened(after.list(), 80 * HOUR)).items, []);
   });
 
+  it('카드를 되살리다가 저장하기 전에 다시 꺼져도 카드가 남고, 되살린 뒤 남은 카드가 없으면 기록도 비운다', async () => {
+    const dir = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'sax-resume-'));
+    const db = openDatabase(path.join(dir, 'db.sqlite'), new Uint8Array(randomBytes(32)));
+    const data = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));
+    const start = () => new RunResumeStore({ save: async (value) => data.handle('resume.save', { value }), load: async () => data.handle('resume.load', {}) });
+    const run = make();
+    run.createDraft(CP, 400_000, 'separate', null);
+    await start().save(pendingWork(run.list(), () => false, () => CP), Date.now());
+    const amounts = async (s: RunResumeStore) => (await s.load(Date.now())).items.map((it) => it.amount);
+    assert.deepEqual(await amounts(start()), [400_000]);
+    const next = start();
+    assert.deepEqual(await amounts(next), [400_000]);
+    await next.save(pendingWork([], () => false, () => CP), Date.now());
+    assert.deepEqual(await amounts(start()), []);
+    db.close();
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it('저장에 실패해 옛 기록이 남았을 수 있으면 다음 저장이 꼭 덮어써, 이미 발급한 옛 카드를 되살리지 않는다', async () => {
+    const run = make();
+    const work = (amount: number | null) => {
+      if (amount) run.createDraft(CP, amount, 'separate', null);
+      return pendingWork(amount ? run.list() : [], () => false, () => CP);
+    };
+    for (const queued of [false, true]) {
+      let disk: string | null = null;
+      let fails = 0;
+      const port = { save: async (v: string | null) => (fails-- > 0 ? Promise.reject(new Error('disk full')) : void (disk = v)), load: async () => disk };
+      await new RunResumeStore(port).save(work(100_000), Date.now());
+      const store = new RunResumeStore(port);
+      assert.ok((await store.load(Date.now())).items.length);
+      fails = queued ? 1 : 2;
+      const first = store.save(work(200_000), Date.now());
+      if (queued) await store.save(work(300_000), Date.now());
+      await first;
+      await store.save(work(null), Date.now());
+      assert.deepEqual((await new RunResumeStore(port).load(Date.now())).items, [], queued ? '실패한 저장 뒤에 줄 선 저장' : '두 번 다 실패');
+    }
+  });
+
+  it('묶음이 멈춘 뒤에 다시 켜거나 PC 시계가 뒤로 가도 남은 건은 작성 카드로 돌아온다', async () => {
+    const host = new FakeHost();
+    const before = make(host);
+    const [first] = [1, 2, 3].map((n) => before.createDraft(CP, n * 100_000, 'separate', null));
+    before.makeBatch(before.list().map((r) => r.id));
+    await before.prepare(first!.id);
+    host.emit('run', { runId: first!.id, type: 'end', status: 'stopped', code: 'run.stopped' });
+    const left = before.list().filter((r) => r.status === 'draft');
+    assert.ok(left.length === 2 && left.every((r) => r.batch?.halted));
+    for (const later of [HOUR, -HOUR]) {
+      const after = make();
+      assert.equal(after.restore((await reopened(before.list(), later)).items), null);
+      assert.deepEqual(after.list().map((r) => [r.status, r.supply, r.batch]), [['draft', 200_000, undefined], ['draft', 300_000, undefined]]);
+    }
+  });
+
+  it('묶음의 첫 건을 멈추라고 하고 엔진이 멈추기 전에 앱이 꺼지면, 남은 건은 스스로 이어 하지 않고 작성 카드로 돌아온다', async () => {
+    const before = make();
+    const [first] = [1, 2, 3].map((n) => before.createDraft(CP, n * 100_000, 'separate', null));
+    before.makeBatch(before.list().map((r) => r.id));
+    await before.prepare(first!.id);
+    const left = () => pendingWork(before.list(), (r) => before.batchWaiting(r), () => CP).items.map((it) => [it.amount, it.draft === true, it.batch !== undefined]);
+    assert.deepEqual(left(), [[100_000, false, true], [200_000, false, true], [300_000, false, true]]);
+    await before.stop(first!.id);
+    assert.equal(first!.status, 'preparing');
+    assert.deepEqual(left(), [[200_000, true, false], [300_000, true, false]]);
+  });
+
+  it('승인한 건은 그 뒤 부가세 기본값이나 거래처 이메일이 바뀌어도 승인한 값 그대로 보인다', async () => {
+    const run = at(make().createDraft(CP, 100_000, null, null), 'issuing');
+    const { unsure } = resumePlan(await reopened([run]), [{ runId: run.id, kind: 'issued', approvalNo: '20261222-10000001-00000001' }]);
+    const after = new ShellRuns(new FakeHost(), { counterparties: () => [{ ...CP, email: 'moved@ctech.example' }], auth: () => '공동인증서', vatDefault: () => 'included' });
+    after.restoreUnsure(unsure);
+    assert.deepEqual(after.list().map((r) => [r.status, r.supply, r.tax, r.total, r.email.value]), [['done', 100_000, 10_000, 110_000, CP.email]]);
+  });
+
   it('준비를 기다리던 카드와 준비 중이던 건은 이어서 하고, 여섯 시간이 지났으면 작성 카드로만 돌아온다', async () => {
     for (const change of [{ starting: true }, { status: 'waiting' as const }]) {
       const before = make();
@@ -52,6 +135,85 @@ describe('앱이 꺼졌다 켜진 뒤 이어하기', () => {
       assert.equal(late.restore((await reopened(before.list(), 7 * HOUR)).items), null);
       assert.deepEqual(late.list().map((r) => [r.status, r.supply]), [['draft', 400_000], ['draft', 200_000]]);
     }
+  });
+
+  it('홈택스 점검이 끝나기를 기다리던 건은 이어서 하고, 다른 건이 돌고 있었으면 작성 카드로 돌아온다', async () => {
+    for (const busy of [false, true]) {
+      const before = make();
+      const held = Object.assign(before.createDraft(CP, 400_000, 'separate', null), { status: 'attention' as const, maintenance: { until: '12:45' } });
+      if (busy) at(before.createDraft(CP, 200_000, 'separate', null), 'waiting');
+      const after = make();
+      const first = after.restore((await reopened(before.list())).items);
+      assert.deepEqual([first?.supply, after.list().map((r) => [r.supply, r.resumedFrom ?? null])], busy ? [200_000, [[400_000, null], [200_000, first?.resumedFrom]]] : [400_000, [[400_000, held.id]]]);
+      assert.deepEqual((await reopened([{ ...held, maintenance: { until: '12:45' }, restartedAs: 'r2' }])).items, [], '이미 다시 시작한 건은 되살리지 않는다');
+    }
+  });
+
+  it('보내기 전에 멈춘 건은 혼자든 묶음이든 작성 카드로 돌아오고, 이미 이어 만든 건은 두 장이 되지 않는다', async () => {
+    const host = new FakeHost();
+    const before = make(host);
+    const ids = [1, 2, 3].map((n) => before.createDraft(CP, n * 100_000, 'separate', null).id);
+    before.makeBatch(ids);
+    await before.prepare(ids[0]!);
+    host.emit('run', { runId: ids[0]!, type: 'end', status: 'failed', code: 'portal.blocked' });
+    const single = before.createDraft(CP, 400_000, 'separate', null);
+    await before.prepare(single.id);
+    host.emit('run', { runId: single.id, type: 'end', status: 'failed', code: 'portal.blocked' });
+    const kept = async () => {
+      const after = make();
+      const { items } = await reopened(before.list());
+      assert.equal(after.restore(items), null);
+      return after.list().map((r) => [r.status, r.supply, r.batch]);
+    };
+    assert.deepEqual(before.list().map((r) => r.status), ['attention', 'draft', 'draft', 'attention']);
+    assert.deepEqual(await kept(), [100_000, 200_000, 300_000, 400_000].map((supply) => ['draft', supply, undefined]));
+    const again = before.redraft(single.id);
+    const store = pendingWork(before.list(), () => false, () => CP, (r) => before.followed(r.id));
+    assert.deepEqual(store.items.filter((it) => it.amount === 400_000).map((it) => it.from), [again.id]);
+  });
+
+  it('금액을 고쳐 대신할 카드가 생긴 앞 건은 되살리지 않는다', async () => {
+    const before = make();
+    Object.assign(at(before.createDraft(CP, 100_000, 'separate', null), 'waiting'), { replaced: true });
+    before.createDraft(CP, 105_000, 'separate', null);
+    assert.deepEqual((await reopened(before.list())).items.map((it) => it.amount), [105_000]);
+  });
+
+  it('보내기 전에 멈춘 뒤 같은 거래처와 금액을 새로 부탁했으면 앞 건은 되살리지 않는다. 금액이나 품목이 다르면 되살린다', async () => {
+    const back = async (again: number, item = '9월 관리비') => {
+      const before = make();
+      const was = before.createDraft(CP, 100_000, 'separate', null);
+      Object.assign(was, { item: '9월 관리비', status: 'attention', redo: true, endedAt: was.madeAt + 1_000 });
+      Object.assign(before.createDraft(CP, again, 'separate', null), { item, madeAt: was.madeAt + 2_000, status: 'done' });
+      return (await reopened(before.list())).items.map((it) => it.amount);
+    };
+    assert.deepEqual([await back(100_000), await back(200_000), await back(100_000, '10월 관리비')], [[], [100_000], [100_000]]);
+  });
+
+  it('사장님이 멈춘 건은 엔진이 멈추기 전에 앱이 꺼져도 이어 하지 않고 다음 건부터 한다. 멈추지 못했거나 브라우저만 닫혔으면 이어 하고, 보냈을 수 있으면 확인한다', async () => {
+    const work = async (halt: (runs: ShellRuns, host: FakeHost, r: RunView) => Promise<unknown> | void) => {
+      const host = new FakeHost();
+      const before = make(host);
+      const run = before.createDraft(CP, 100_000, 'separate', null);
+      await before.prepare(run.id);
+      Object.assign(before.createDraft(CP, 200_000, 'separate', null), { starting: true });
+      await halt(before, host, run);
+      return reopened(before.list());
+    };
+    const items = async (halt: Parameters<typeof work>[0]) => (await work(halt)).items.map((it) => [it.amount, it.draft === true]);
+    assert.deepEqual(await items((runs, _host, r) => runs.stop(r.id)), [[200_000, false]]);
+    const both = [[100_000, false], [200_000, true]];
+    assert.deepEqual(await items(() => {}), both);
+    assert.deepEqual(await items((runs) => runs.browserClosed()), both);
+    assert.deepEqual(await items((runs, host, r) => {
+      host.rpc = async () => Promise.reject(new Error('engine_exit'));
+      return assert.rejects(runs.stop(r.id));
+    }), both);
+    const sent = await work(async (runs, _host, r) => {
+      await runs.stop(r.id);
+      at(r, 'issuing');
+    });
+    assert.deepEqual([sent.items.map((it) => it.amount), sent.approved.map((a) => a.from).length], [[200_000], 1]);
   });
 
   it('수정 발급은 고치던 수정 카드로 돌아오고, 같은 금액의 새 세금계산서가 되지 않는다', async () => {
@@ -153,7 +315,7 @@ describe('앱이 꺼졌다 켜진 뒤 이어하기', () => {
   it('증명서는 세금계산서 안내에 섞지 않는다', async () => {
     const cert = at(make().createCertDraft('H-03', {}), 'issuing');
     const { items, approved, certs } = await reopened([cert]);
-    assert.deepEqual([items, approved, certs], [[], [], [{ from: cert.id, code: 'H-03', inputs: {} }]]);
+    assert.deepEqual([items, approved, certs], [[], [], [{ from: cert.id, madeAt: cert.madeAt, code: 'H-03', inputs: {} }]]);
   });
 
   it('받지 못한 증명서는 사흘까지 이어 받는다', async () => {

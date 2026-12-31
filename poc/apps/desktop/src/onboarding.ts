@@ -1,6 +1,6 @@
-
 import { EMAIL_SHAPE, isValidBizNo, type TaxKind } from '@sax/db';
 import { certDocByCode } from '@sax/chat-core';
+import { TERMS_VERSION } from './terms-notice.ts';
 
 export const ONB_STEPS = ['terms', 'welcome', 'biz-number', 'biz-find', 'biz-confirm', 'auth', 'model', 'telemetry', 'tasks', 'counterparties', 'summary', 'customers', 'phone', 'first', 'done'] as const;
 export type OnbStep = (typeof ONB_STEPS)[number];
@@ -52,7 +52,7 @@ export const CONSENT_NOTICES: Readonly<Record<ConsentKind, ConsentNotice>> = {
   terms: {
     kind: 'terms',
     key: 'consent.terms',
-    version: 'terms-2026-12-21',
+    version: TERMS_VERSION,
     title: '내 정보는 이 PC에만 둬요',
     rows: TERMS_ROWS,
     lines: TERMS_ROWS.map((r) => `${r.title}. ${r.text}`),
@@ -153,7 +153,6 @@ export interface NpkiCert {
   why?: 'no_key' | 'expired';
   kind?: 'corp' | 'personal';
 }
-const CERT_EXPIRY_WARN_DAYS = 30;
 
 export type AuthKind = 'simple' | 'cert' | 'fincert';
 export const AUTH_SIGN_METHOD: Record<AuthKind, 'simple_auth' | 'cert'> = { simple: 'simple_auth', cert: 'cert', fincert: 'cert' };
@@ -253,6 +252,7 @@ export interface OnboardingPorts {
   recordConsent(rec: AppConsentRecord): Promise<void>;
   saveProfile(p: OnbProfile, authOnly?: boolean): Promise<void>;
   save(s: OnbState): Promise<void>;
+  pairing?: boolean;
 }
 
 export interface OnbAnswer {
@@ -286,7 +286,9 @@ export class OnboardingFlow {
   constructor(ports: OnboardingPorts, initial: OnbState | null = null, now: () => Date = () => new Date()) {
     this.ports = ports;
     this.now = now;
-    this.s = initial ? reaskModel({ ...initialOnbState(), ...structuredClone(initial) }) : initialOnbState();
+    const saved = initial ? { ...initialOnbState(), ...structuredClone(initial) } : initialOnbState();
+    this.s = reaskModel(saved.step === 'phone' ? { ...saved, step: this.phoneStep() } : saved);
+    if (this.s.resumeStep === 'phone') this.s.resumeStep = this.phoneStep();
   }
 
   get state(): OnbState {
@@ -482,9 +484,12 @@ export class OnboardingFlow {
     if (s.redo) this.endRedo();
     else s.step = this.afterSetup();
   }
+  private phoneStep(): OnbStep {
+    return this.ports.pairing === false ? 'first' : 'phone';
+  }
   private afterSetup(): OnbStep {
     const s = this.s;
-    return s.auth && s.biz && !s.skipped.includes('auth') && !s.skipped.includes('biz') ? 'customers' : 'phone';
+    return s.auth && s.biz && !s.skipped.includes('auth') && !s.skipped.includes('biz') ? 'customers' : this.phoneStep();
   }
   private async saveProfile(authOnly = this.s.redo === 'auth') {
     const s = this.s;
@@ -498,8 +503,8 @@ export class OnboardingFlow {
       bizItem: s.biz.bizItem || null,
       address: s.biz.address || null,
       email: s.biz.email || null,
-      signMethod: s.auth ? AUTH_SIGN_METHOD[s.auth] : 'cert',
-      certId: !s.auth || s.auth === 'cert' ? (s.certId ?? defaultCertId(s.certs)) : null,
+      signMethod: s.auth ? AUTH_SIGN_METHOD[s.auth] : null,
+      certId: s.auth === 'cert' ? (s.certId ?? defaultCertId(s.certs)) : null,
     }, authOnly);
   }
   private useDefaultCert() {
@@ -621,8 +626,10 @@ export class OnboardingFlow {
             return;
           }
           this.say('나중에 할게요');
-          this.useDefaultCert();
-          await this.afterAuth();
+          s.auth = null;
+          s.certId = null;
+          this.skip('auth');
+          await this.afterAuth(true);
           return;
         }
         if (a.choice === 'cert') {
@@ -691,7 +698,7 @@ export class OnboardingFlow {
         if (a.choice !== 'later') this.unskip('counterparties');
         else this.skip('counterparties');
         if (s.redo) this.endRedo();
-        else s.step = 'phone';
+        else s.step = this.phoneStep();
         return;
       case 'phone':
         this.say(a.choice === 'done' ? '연결했어요' : '나중에 할게요');
@@ -731,9 +738,4 @@ export function reaskModel(s: OnbState): OnbState {
 export function onboardingTodos(s: OnbState | null): Array<{ id: SkipItem; label: string; view: 'biz' | 'cps' }> {
   if (!s || s.step !== 'done') return [];
   return s.skipped.map((id) => ({ id, label: SKIP_LABEL[id], view: id === 'counterparties' ? 'cps' : 'biz' }));
-}
-
-export function certExpiringSoon(c: NpkiCert, today: string): boolean {
-  const d = (x: string) => Date.UTC(Number(x.slice(0, 4)), Number(x.slice(5, 7)) - 1, Number(x.slice(8, 10)));
-  return (d(c.expiresOn) - d(today)) / 86_400_000 <= CERT_EXPIRY_WARN_DAYS;
 }

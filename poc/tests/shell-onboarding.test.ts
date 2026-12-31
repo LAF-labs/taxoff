@@ -2,9 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { dayOffset } from '../apps/desktop/src/shell-model.ts';
 import { MockOnboardingPorts, MOCK_BIZ_CERT, MOCK_CONSENT_CONFIG } from '../apps/desktop/src/onboarding-mock.ts';
-import { AUTH_SIGN_METHOD, BIZ_NAME_NOTICE, BIZ_NOT_FOUND_NOTICE, certExpiringSoon, CONSENT_KINDS, CONSENT_NOTICES, ONB_CHOICES, OnboardingFlow, onboardingTodos, parseOnbState, type OnbAnswer, type OnbProfile } from '../apps/desktop/src/onboarding.ts';
+import { AUTH_SIGN_METHOD, BIZ_NAME_NOTICE, BIZ_NOT_FOUND_NOTICE, CONSENT_KINDS, CONSENT_NOTICES, ONB_CHOICES, OnboardingFlow, onboardingTodos, parseOnbState, type OnbAnswer, type OnbProfile } from '../apps/desktop/src/onboarding.ts';
 
 const NOW = () => new Date('2026-11-05T01:00:00Z');
 function make(o: Partial<ConstructorParameters<typeof MockOnboardingPorts>[0]> = {}) {
@@ -72,7 +71,6 @@ describe('온보딩: 한 번에 하나씩', () => {
     await flow.answer({ step: 'biz-confirm', choice: 'confirm' });
     assert.equal(flow.state.step, 'auth');
     assert.equal(flow.state.certs.length, 2);
-    assert.ok(certExpiringSoon(flow.state.certs[1]!, dayOffset(0)), '12일 뒤 만료는 경고');
   });
 
   it('등록증을 못 읽으면 번호 입력으로, 휴·폐업이면 확정하지 않는다(08 §4 O-02)', async () => {
@@ -237,7 +235,7 @@ describe('사업자번호는 처음 설정에서 건너뛸 수 없다, 기억이
     assert.deepEqual([saved[0]?.bizNo, saved[0]?.signMethod, saved[0]?.certId], [MOCK_BIZ_CERT.bizNo, 'cert', 'npki-1']);
   });
 
-  it('못 찾거나 실패하면 사업자번호 화면에 안내 한 줄, 비밀번호가 틀리면 그 화면 그대로, [그만두기]는 사업자번호 화면으로', async () => {
+  it('못 찾거나 실패하면 사업자번호 화면에 안내 한 줄, 비밀번호가 틀리면 그 화면 그대로, [취소]는 사업자번호 화면으로', async () => {
     for (const r of [{ result: 'none' }, { result: 'failed', code: 'busy' }] as const) {
       const { flow } = make();
       await walk(flow, [{ step: 'terms', choice: 'agree' }, { step: 'welcome', choice: 'forgot' }]);
@@ -360,7 +358,7 @@ describe('동의 화면 4종', () => {
     assert.deepEqual(
       ports.consents.map((c) => [c.kind, c.noticeKey, c.noticeVersion, c.choice, c.processorsVersion ?? null, c.at]),
       [
-        ['terms', 'consent.terms', 'terms-2026-12-21', 'agreed', null, '2026-11-05T01:00:00.000Z'],
+        ['terms', 'consent.terms', 'terms-2027-02-04', 'agreed', null, '2026-11-05T01:00:00.000Z'],
         ['model', 'consent.model', 'f06-pre.2', 'agreed', 'mock-2026-11-05', '2026-11-05T01:00:00.000Z'],
       ],
     );
@@ -406,7 +404,7 @@ describe('요약·첫 작업·이어 하기', () => {
       { step: 'terms', choice: 'agree' },
       { step: 'welcome', choice: 'upload' },
       { step: 'biz-confirm', choice: 'confirm' },
-      { step: 'auth', choice: 'later' },
+      { step: 'auth', choice: 'cert', certId: 'npki-1' },
     ]);
     assert.equal(flow.state.step, 'customers');
     assert.deepEqual(flow.state.tasks, ['H-01', 'H-03', 'H-04']);
@@ -414,6 +412,31 @@ describe('요약·첫 작업·이어 하기', () => {
     const f = new OnboardingFlow(old.ports, { ...flow.state, step: 'summary' }, NOW);
     await f.answer({ step: 'summary', choice: 'ok' });
     assert.equal(f.state.step, 'customers');
+  });
+
+  it('인증 방식에서 [나중에]는 공동인증서로 정하지 않는다: 고르지 않은 채로 저장하고, 로그인이 필요한 거래처 가져오기는 건너뛴다', async () => {
+    const { flow, saved } = make();
+    await walk(flow, [
+      { step: 'terms', choice: 'agree' },
+      { step: 'welcome', choice: 'upload' },
+      { step: 'biz-confirm', choice: 'confirm' },
+      { step: 'auth', choice: 'later' },
+    ]);
+    assert.deepEqual([flow.state.auth, flow.state.certId, flow.state.skipped], [null, null, ['auth']]);
+    assert.deepEqual(flow.missing(), ['auth']);
+    assert.equal(flow.state.step, 'phone', '거래처 가져오기 단계로 가지 않는다');
+    assert.deepEqual(saved.map((p) => [p.signMethod, p.certId]), [[null, null]]);
+    await walk(flow, [{ step: 'phone', choice: 'later' }, { step: 'first', choice: 'later' }]);
+    assert.equal(flow.state.step, 'done');
+    await flow.reopen('auth');
+    assert.equal(flow.state.step, 'auth');
+    await flow.answer({ step: 'auth', choice: 'later' });
+    assert.deepEqual([flow.state.step, flow.state.auth, flow.missing()], ['done', null, ['auth']], '다시 열어 [나중에]를 눌러도 그대로 고르지 않은 채다');
+    assert.equal(saved.length, 1);
+    await flow.reopen('auth');
+    await flow.answer({ step: 'auth', choice: 'simple' });
+    assert.deepEqual([flow.state.step, flow.state.auth, flow.missing()], ['done', 'simple', []]);
+    assert.deepEqual(saved.at(-1)!.signMethod, 'simple_auth');
   });
 
   it('마칠 때 프로필을 저장하고(건너뛴 사업자는 저장하지 않음, 고른 인증서 id 포함), 첫 작업은 입력창에 채우기만', async () => {

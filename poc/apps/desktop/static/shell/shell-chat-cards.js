@@ -3,7 +3,7 @@ import { pairErrText, pairLeftText, pairOnQr, pairTtlText, qrImg, SAS_LEN, sasBo
 import { pickModal, sheetHead } from './shell-ui.js';
 import { btn, dateKo, dayText, fmtBiz, h, icon, won } from './shell-views.js';
 
-const DONE_TEXT = { save: '저장했어요', print: '인쇄했어요', delete: '지웠어요', add: '추가했어요', change: '바꿨어요', received: '받았어요', part: '일부 받았어요', sent: '보냈어요', stored: '넣었어요', paired: '연결했어요', cancel: '취소했어요' };
+const DONE_TEXT = { save: '저장했어요', print: '인쇄했어요', delete: '지웠어요', add: '추가했어요', change: '바꿨어요', received: '받았어요', part: '일부 받았어요', merged: '합쳤어요', apart: '별개예요', sent: '보냈어요', stored: '넣었어요', paired: '연결했어요', cancel: '취소했어요' };
 const CERT_KIND = { corp: '사업자', personal: '개인' };
 const certName = (c) => [c.owner, CERT_KIND[c.kind]].filter(Boolean).join(' ');
 const CP_STATE = { active: '계속사업자', paused: '휴업' };
@@ -74,12 +74,13 @@ export function fileCard(f, { call, toast, errOf, onDeleted }) {
   return c.card;
 }
 
+const row = (label, value, cls) => h('div', { class: 'sx-cc-row' }, h('span', {}, label), h('span', cls ? { class: cls } : {}, value));
+
 export function cpAddCard(p, { call, toast, errOf, onAdded }) {
   const c = chatCard('cp_add', { iconName: 'building', title: p.name, sub: fmtBiz(p.bizNo) });
   const off = p.state === 'paused' || p.state === 'closed';
   const closed = p.closedOn ? `${Number(p.closedOn.slice(0, 4))}년 ${Number(p.closedOn.slice(5, 7))}월` : '';
   const stateText = p.state === null ? '확인 못 함' : p.state === 'closed' ? `폐업 ${closed}`.trim() : CP_STATE[p.state];
-  const row = (label, value, cls) => h('div', { class: 'sx-cc-row' }, h('span', {}, label), h('span', cls ? { class: cls } : {}, value));
   const rows = h('div', { class: 'sx-cc-rows' }, row('상태', stateText, off ? 'is-attention' : p.state === null ? 'is-none' : null), off ? null : row('받는 이메일', '없음', 'is-none'));
   const add = btn(off ? '그래도 추가' : '추가하기', null, off ? '' : 'sx-btn-primary', { 'data-act': 'cp-add-yes' });
   add.onclick = c.run(
@@ -99,7 +100,6 @@ export function cpAddCard(p, { call, toast, errOf, onAdded }) {
 
 export function emailCard(p, { call, toast, errOf, onSaved }) {
   const c = chatCard('email', { iconName: 'mail', title: p.target === 'cp' ? `${p.name} 받는 이메일` : `${p.name} 이메일`, sub: null });
-  const row = (label, value, cls) => h('div', { class: 'sx-cc-row' }, h('span', {}, label), h('span', cls ? { class: cls } : {}, value));
   const input = p.next ? null : emailInput({ name: 'email', value: p.now ?? '', required: true, 'data-cc-email': '' });
   const body = input ? field({ label: '이메일', input }) : h('div', { class: 'sx-cc-rows' }, row('지금', p.now ?? '없음', 'is-none'), row('바꿀 것', p.next, 'is-strong'));
   const change = btn('바꾸기', null, 'sx-btn-primary', { 'data-act': 'email-change' });
@@ -176,6 +176,52 @@ export function depositCard(p, { call, toast, errOf }) {
   return c.card;
 }
 
+const BILL_ROWS = 3;
+const gapText = (gap, fee) => (gap > 0 ? [fee ? '수수료' : '더 받을 돈', won(gap)] : gap < 0 ? ['더 들어온 돈', won(-gap)] : null);
+const billText = (day, more) => `${dayText(day)} ${more ? `외 ${more}장 ` : ''}계산서`;
+
+/** 앱이 먼저 묻는 입금 하나(ADR-111). x = 받을 돈의 asks() 한 줄 */
+export function depositAskCard(x, { call, toast, errOf, onDone }) {
+  const mixed = new Set(x.txns.map((t) => t.payer)).size > 1;
+  const from = (t) => (mixed ? t.payer : x.payer) ?? '입금';
+  const paid = `${x.txns.map((t) => dayText(t.day)).join(', ')} ${mixed ? '입금' : (x.payer ?? '입금')} ${won(x.amount)}`;
+  const split = x.txns.length > 1;
+  const c = chatCard('deposit_ask', { iconName: 'coin', title: x.name, sub: x.picks ? paid : null });
+  const yes = btn('합치기', null, 'sx-btn-primary', { 'data-act': 'deposit-ask-yes' });
+  const no = btn('별개예요', null, 'sx-btn-quiet', { 'data-act': 'deposit-ask-no' });
+  const picks = x.picks && pickRows(x.name, x.picks.map((p, i) => ({ id: i, title: p.name ?? billText(p.day, p.ids.length - 1), sub: [p.name && billText(p.day, p.ids.length - 1), gapText(p.gap, p.fee)?.join(' ')].filter(Boolean).join(', ') || null, tail: h('span', { class: 'sx-cc-amt' }, won(p.amount)), attrs: { 'data-deposit-bill': p.ids[0] } })), x.picks.findIndex((p) => p.first), () => {});
+  const bills = x.bills.length > BILL_ROWS ? [row(billText(x.bills[0].writtenOn, x.bills.length - 1), won(x.bills.reduce((n, v) => n + v.remaining, 0)))] : x.bills.map((v) => row(`${billText(v.writtenOn)}${v.remaining < v.total ? ' 남은 돈' : ''}`, won(v.remaining)));
+  const gap = gapText(x.gap, x.accept?.some((a) => a[2]));
+  const body = picks ? picks.el : h('div', { class: 'sx-cc-rows' }, ...x.txns.map((t) => row(`${dayText(t.day)} ${from(t)}`, won(t.amount), 'is-strong')), ...bills, gap && row(...gap));
+  const text = split ? `${x.txns.length === 2 ? '두' : '세'} 번에 나눠 들어온 것 같아요. 합칠까요?` : picks ? '어느 계산서와 합칠까요?' : '이 입금, 계산서와 합칠까요?';
+  const box = h('div', { class: 'sx-app', 'data-deposit-ask': '' }, h('p', {}, text), c.card);
+  const end = (state) => {
+    c.done(state, undefined, paid);
+    box.replaceChildren(c.card);
+    onDone();
+  };
+  yes.onclick = c.run(
+    async () => {
+      const p = picks && x.picks[picks.pick()];
+      const accept = p ? [[x.txns[0].id, p.ids, p.fee]] : x.accept;
+      await call('bank.acceptMany', { items: accept.map(([t, ids, f]) => `${t}>${ids.join(',')}>${f ? 1 : 0}`).join(';') });
+      end('merged');
+    },
+    toast,
+    errOf,
+  );
+  no.onclick = c.run(
+    async () => {
+      await call('bank.apart', { txnIds: x.txns.map((t) => t.id).join() });
+      end('apart');
+    },
+    toast,
+    errOf,
+  );
+  c.card.replaceChildren(c.head(), body, c.actions(yes, no));
+  return box;
+}
+
 /** 홈택스 로그인 고르기: 이 PC에서 쓸 수 있는 인증서와 간편인증 가운데 하나. 지금 쓰는 것을 미리 골라 둔다 */
 export function authPickCard(p, { call, toast, errOf, onPicked }) {
   const c = chatCard('auth', { iconName: 'shield', title: '홈택스 로그인', sub: null });
@@ -244,7 +290,7 @@ export function createCertSheet({ call, errText, rerender, onStored }) {
       { id: 'cert-sheet', head: sheetHead('cert-sheet', s.title, s.sub, close), attrs: { class: 'bk-sheet', 'data-cert-sheet': '' } },
       h('div', { class: s.err ? 'bk-idbox is-invalid' : 'bk-idbox' }, h('div', { class: 'bk-idrow' }, h('span', {}, '비밀번호'), fieldBox(input))),
       s.err ? h('p', { class: 'bk-sheet-err', role: 'alert' }, s.err) : null,
-      h('div', { class: 'bk-sheet-acts is-two' }, btn('취소', close, 'sx-btn-quiet', { 'data-act': 'cert-sheet-cancel' }), btn('넣기', () => void save(), 'sx-btn-approve', { 'data-act': 'cert-sheet-put' })),
+      h('div', { class: 'bk-sheet-acts is-two' }, btn('넣기', () => void save(), 'sx-btn-approve', { 'data-act': 'cert-sheet-put' }), btn('취소', close, 'sx-btn-quiet', { 'data-act': 'cert-sheet-cancel' })),
     );
     return s.node;
   }

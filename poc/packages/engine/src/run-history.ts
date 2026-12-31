@@ -15,8 +15,6 @@ export interface RunInputsSummary {
   amendOf?: string | null;
 }
 
-export type { RunHistoryAmend } from './amend-state.ts';
-
 export interface RunHistoryRow {
   runId: string;
   playbookId: string;
@@ -101,14 +99,27 @@ export function runInputsOf(db: Db, cipher: ColumnCipher, runId: string): (RunIn
 }
 
 export const RUN_HISTORY_MAX = 200;
+const PLAYBOOK_LIST_MAX = 100;
+const PLAYBOOK_ID_RE = /^[a-z0-9_.-]{1,80}$/;
+
+/** RPC로 받은 플레이북 목록. 없으면 거르지 않고, 모양이 다르면 거절한다 */
+export function playbookList(x: unknown): readonly string[] | null {
+  if (x === undefined) return null;
+  if (!Array.isArray(x) || x.length > PLAYBOOK_LIST_MAX || x.some((v) => typeof v !== 'string' || !PLAYBOOK_ID_RE.test(v))) throw new Error('bad_params');
+  return x as string[];
+}
 const INVOICE_PLAYBOOKS = "('hometax.invoice.issue', 'hometax.invoice.amend')";
 
-/** 최근 실행부터 limit건(기본 50, 상한 200). invoicesOnly면 세금계산서 발급·수정 실행 안에서 센다. 예행(run.rehearsal)은 발급 이력이 아니라서 뺀다. */
-export function runHistory(db: Db, cipher: ColumnCipher | null, limit = 50, issuedOnly = false, invoicesOnly = false): RunHistoryRow[] {
+/**
+ * 최근 실행부터 limit건(기본 50, 상한 200). invoicesOnly면 세금계산서 발급·수정 실행 안에서, playbooks를 주면 그 플레이북 실행 안에서 센다.
+ * 예행(run.rehearsal)은 발급 이력이 아니라서 뺀다.
+ */
+export function runHistory(db: Db, cipher: ColumnCipher | null, limit = 50, issuedOnly = false, invoicesOnly = false, playbooks: readonly string[] | null = null): RunHistoryRow[] {
   const n = Math.max(1, Math.min(RUN_HISTORY_MAX, Number.isInteger(limit) ? limit : 50));
+  const only = playbooks ? JSON.stringify(playbooks) : null;
   const runs = db
-    .prepare(`SELECT id, playbook_id, status, started_at, finished_at, inputs_json_enc FROM runs WHERE id NOT IN (SELECT run_id FROM run_events WHERE type = 'run.rehearsal') AND (? = 0 OR id IN (SELECT run_id FROM irreversible_log WHERE state = 'committed' AND verify_ref IS NOT NULL AND verify_ref <> '')) AND (? = 0 OR playbook_id IN ${INVOICE_PLAYBOOKS}) ORDER BY started_at DESC, rowid DESC LIMIT ?`)
-    .all(issuedOnly ? 1 : 0, invoicesOnly ? 1 : 0, n) as Array<Record<string, unknown>>;
+    .prepare(`SELECT id, playbook_id, status, started_at, finished_at, inputs_json_enc FROM runs WHERE id NOT IN (SELECT run_id FROM run_events WHERE type = 'run.rehearsal') AND (? = 0 OR id IN (SELECT run_id FROM irreversible_log WHERE state = 'committed' AND verify_ref IS NOT NULL AND verify_ref <> '')) AND (? = 0 OR playbook_id IN ${INVOICE_PLAYBOOKS}) AND (? IS NULL OR playbook_id IN (SELECT value FROM json_each(?))) ORDER BY started_at DESC, rowid DESC LIMIT ?`)
+    .all(issuedOnly ? 1 : 0, invoicesOnly ? 1 : 0, only, only, n) as Array<Record<string, unknown>>;
   return rowsOf(db, cipher, runs);
 }
 
@@ -133,6 +144,30 @@ export function issuedHistory(db: Db, cipher: ColumnCipher | null, counterpartyI
     }
   }
   return { rows: rowsOf(db, cipher, runs.slice(0, n)), complete: runs.length <= n };
+}
+
+export interface IssuedParties {
+  /** 발급한 매출 세금계산서가 있는 거래처 ID */
+  ids: ReadonlySet<string>;
+  /** 거래처에 이어지지 않은 계산서에 적힌 상호. 같은 이름의 거래처는 어느 곳이든 그 계산서의 주인일 수 있다 */
+  names: ReadonlySet<string>;
+}
+
+/**
+ * 발급한 매출 세금계산서가 있는 거래처들. 앱으로 낸 것(수정분 포함, 줄 수 상한 없음)과 앱 밖에서 낸 것(outside)을 함께 본다.
+ * 앱으로 낸 것 가운데 받는 곳을 읽지 못한 건이 하나라도 있으면 null이다. 다 읽지 못한 기록으로는 "발급한 적이 없다"고 말할 수 없다.
+ */
+export function issuedParties(db: Db, cipher: ColumnCipher | null, outside: { ids: Iterable<string>; names: Iterable<string> }): IssuedParties | null {
+  const ids = new Set(outside.ids);
+  const runs = db
+    .prepare(`SELECT id, inputs_json_enc FROM runs WHERE id NOT IN (SELECT run_id FROM run_events WHERE type = 'run.rehearsal') AND playbook_id IN ${INVOICE_PLAYBOOKS} AND id IN (SELECT run_id FROM irreversible_log WHERE state = 'committed' AND verify_ref IS NOT NULL AND verify_ref <> '')`)
+    .iterate() as Iterable<Record<string, unknown>>;
+  for (const r of runs) {
+    const o = openInputs(cipher, String(r.id), r.inputs_json_enc);
+    if (o?.kind !== 'invoice') return null;
+    ids.add(o.s.counterpartyId);
+  }
+  return { ids, names: new Set(outside.names) };
 }
 
 function rowsOf(db: Db, cipher: ColumnCipher | null, runs: Array<Record<string, unknown>>): RunHistoryRow[] {

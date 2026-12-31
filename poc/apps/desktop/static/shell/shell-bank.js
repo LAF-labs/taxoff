@@ -5,7 +5,7 @@
 import { atText, bigWon, btn, clockText, cpGroup, dayText, detailHead, emptyState, h, icon, iconBtn, josa, kstToday, listGroup, listRow, monthStep, note, num, pageBack, pageHero, pageTabs, replyOptions, shortWon, won as exactWon } from './shell-views.js';
 import { actions, modal } from './shell-ui.js';
 import { findBox, findIn } from './shell-lists.js';
-import { accountInput, amountInput, amountOf, checkFields, dateInput, field, keys, LIMITS, selectInput, textInput } from './fields.js';
+import { accountInput, amountInput, amountOf, checkFields, dateInput, field, fieldBox, keys, LIMITS, onScreen, selectInput, textInput } from './fields.js';
 
 const won = bigWon;
 const md = (iso) => dayText(iso) ?? '—';
@@ -45,7 +45,7 @@ const SOURCE_ERR = {
   'source.not_member': '인터넷뱅킹에 가입돼 있지 않아요.',
   'source.needs_register': '빠른조회 등록이 풀렸어요. 다시 연결해 주세요.',
   'source.needs_user': '계좌 비밀번호를 넣어야 해요. 다시 연결해 주세요.',
-  'source.login_unclear': '은행이 계좌를 확인해 주지 않아 멈췄어요. 거래내역 파일을 올려 주세요.',
+  'source.login_unclear': '입력한 정보가 맞지 않는 것 같아요. 다시 연결해 주세요.',
   'source.site_changed': '지금은 못 가져왔어요. 거래내역 파일을 올려 주세요.',
   'source.bank_busy': '다른 일을 하는 중이에요. 끝나면 다시 눌러 주세요.',
   'source.too_many_rows': '거래가 많아 다 못 가져왔어요. 거래내역 파일을 올려 주세요.',
@@ -82,9 +82,9 @@ export function owedByCp(unpaid) {
 
 /** main이 거절한 까닭이 칸 하나의 것이면 그 칸(data-field) 아래에 쓴다. 나머지는 폼 끝 한 줄. */
 const ERR_FIELD = { bad_amount: 'amount', bad_date: 'on', bad_account_number: 'number', duplicate_account: 'number', bad_bank: 'bank', bad_alias: 'alias', bad_holder: 'holder' };
-/** 화면 안 알림 한 줄(되돌리기 띠와 같은 모양): 아이콘 · 글(+ 작은 글) · 단추 0~2개. bad = 확인 필요 */
-const bar = (text, { bad = false, extra = null, action = null, ic = null, attrs = {} } = {}) =>
-  h('div', { class: `sx-note${bad ? ' is-attention' : ''}`, role: bad ? 'alert' : 'status', ...attrs }, icon(ic ?? (bad ? 'warn' : 'info')), h('div', {}, text, extra ? h('div', { class: 'sx-meta' }, extra) : null), action);
+/** 화면 안 알림 한 줄(되돌리기 띠와 같은 모양): 아이콘 · 글 · 단추 0~2개. bad = 확인 필요 */
+const bar = (text, { bad = false, action = null, attrs = {} } = {}) =>
+  h('div', { class: `sx-note${bad ? ' is-attention' : ''}`, role: bad ? 'alert' : 'status', ...attrs }, icon(bad ? 'warn' : 'info'), h('div', {}, text), action);
 /**
  * 폼 안에서 하나 고르기(v2.0: select 대신 답 후보 줄). 고른 줄은 실선 + 체크, 다시 눌러 바꿀 수 있다(저장 전이라 굳히지 않는다).
  * opts = [[값, 글]]. 많으면(거래처 수십 곳) 줄이 화면을 덮으므로 그때만 select를 쓴다.
@@ -108,7 +108,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     detail: null,
     form: null, // { kind: 'received'|'promise'|'exclude', ... }
     formErr: null, // { where: 'form'|'account'|'import', text } 폼 안에 보이는 까닭
-    notice: null, // { text, extra?, bad?, load?, fix?: 등록 할 일, retry?: [단추 글, 할 일] } 화면 위 알림 한 줄
+    notice: null, // { text, load?, fix?: 등록 할 일, retry?: [단추 글, 할 일] } 실패를 알리는 화면 위 한 줄
     preview: null, // 거래내역 미리보기(main)
     cols: null, // 열 고르기(사람이 고친 것)
     previewAccount: null,
@@ -121,16 +121,17 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     rpick: null, // 고른 입금의 후보 { id, i }
     undo: null, // { seq, text, until }
     busy: false,
-    invoiceResult: null,
     refreshing: {}, // 계좌 id → 최신화 진행(엔진 RefreshJob)
     q: '', // 거래처 찾기
-    filter: 'open', // 목록 거르기: open | overdue | review | done
+    filter: 'open', // 목록 거르기: open | overdue | review | hidden
     view: 'list', // 보기: cal(달력) | list(목록)
     month: null, // 달력 달(YYYY-MM)
     day: null, // 달력에서 고른 날
     logFor: null, // 기록을 펼친 건 id
+    got: null, // 받은 돈에서 고른 줄 id
+    gotLog: null, // 받은 돈에서 펼친 기록 { id, events }
     pickOther: null, // [다른 입금 고르기]를 연 건 id
-    side: 'recv', // recv(받을 돈) | pay(낼 돈)
+    side: 'recv', // recv(받을 돈) | got(받은 돈) | pay(낼 돈)
     cp: null, // 목록에서 고른 거래처 열쇠
     cpAll: false, // 거래처 표를 다 펼쳤는지
   };
@@ -139,7 +140,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
   const errMsg = (e) => BANK_ERR[errText(e)] ?? '처리하지 못했어요. 다시 해 주세요.';
   const tell = (text, o = {}) => (s.notice = { text, ...o });
   /** 실패는 그 폼 안(where)의 그 칸 아래, 칸을 모르면 폼 끝 한 줄, 폼이 없으면 화면 위 알림 한 줄로 */
-  const fail = (e, where) => (where ? (s.formErr = { where, text: errMsg(e), field: ERR_FIELD[errText(e)] ?? null }) : tell(errMsg(e), { bad: true }));
+  const fail = (e, where) => (where ? (s.formErr = { where, text: errMsg(e), field: ERR_FIELD[errText(e)] ?? null }) : tell(errMsg(e)));
   const formMsg = (where) => (s.formErr?.where === where && !s.formErr.field ? h('p', { class: 'form-msg is-bad', role: 'alert' }, s.formErr.text) : null);
   /** 그 폼 그 칸의 까닭(field의 error) */
   const errAt = (where, f) => (s.formErr?.where === where && s.formErr.field === f ? s.formErr.text : null);
@@ -171,9 +172,11 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       if (s.notice?.load) s.notice = null;
       for (const a of s.data?.accounts ?? []) if (a.refresh && !['done', 'failed'].includes(a.refresh.state) && !s.refreshing[a.id]) watchRefresh(a.id, a.refresh);
       if (s.sel) s.detail = await call('bank.receivable', { id: s.sel }).catch(() => null);
+      const logged = s.gotLog && gotRows().find((x) => x.id === s.gotLog.id);
+      s.gotLog = logged ? await readGotLog(logged).catch(() => null) : null;
     } catch (e) {
       const fix = errText(e) === 'profile_not_found' ? setupTodo('biz') : null;
-      tell(BANK_ERR[errText(e)] ?? LOAD_FAIL, { bad: true, load: true, fix, retry: ['다시 시도', refresh] });
+      tell(BANK_ERR[errText(e)] ?? LOAD_FAIL, { load: true, fix, retry: ['다시 시도', refresh] });
     } finally {
       s.loading = false;
     }
@@ -186,7 +189,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
   async function act(method, params, text, where) {
     if (s.busy) return null;
     s.busy = true;
-    if (s.notice?.bad) s.notice = null;
+    s.notice = null;
     s.formErr = null;
     let out = null;
     try {
@@ -229,7 +232,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
   const lostPreview = () => {
     s.preview = null;
     s.tab = 'unpaid';
-    tell(BANK_ERR.preview_expired, { bad: true, retry: ['파일 다시 올리기', pickStatement] });
+    tell(BANK_ERR.preview_expired, { retry: ['파일 다시 올리기', pickStatement] });
   };
   async function pickStatement() {
     try {
@@ -240,7 +243,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       s.previewAccount = p.suggestedAccountId ?? s.data?.accounts?.[0]?.id ?? null;
       s.tab = 'import';
       s.formErr = null;
-      if (s.notice?.bad) s.notice = null;
+      s.notice = null;
     } catch (e) {
       fail(e);
     }
@@ -256,6 +259,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     }
     rerender();
   }
+  const openSide = (k) => Object.assign(s, { side: k, cp: null, sel: null, detail: null, form: null, filter: 'open', day: null, got: null, gotLog: null });
   async function commitStatement() {
     if (!s.previewAccount) {
       s.formErr = { where: 'import', text: '어느 계좌의 거래내역인지 골라 주세요.' };
@@ -267,11 +271,12 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     try {
       const r = await call('bank.commitStatement', { token: s.preview.token, accountId: s.previewAccount, columns: s.cols });
       s.preview = null;
+      openSide('recv');
       s.tab = 'unpaid';
       s.view = 'list';
       s.filter = r.match.review || r.match.unknown ? 'review' : 'open';
-      // 넣은 결과는 화면에 남는 요약 한 줄(토스트로 사라지지 않게)
-      tell(`거래내역 ${r.newCount}줄을 넣었어요.`, { extra: [r.duplicateCount ? `이미 있던 ${r.duplicateCount}줄은 건너뛰었어요` : null, r.match.auto ? `앱이 ${r.match.auto}건을 맞췄어요` : null, r.match.review + r.match.unknown ? `맞춰 볼 입금이 ${r.match.review + r.match.unknown}건 있어요` : null].filter(Boolean).join('. ') || null });
+      s.notice = null;
+      toast(r.newCount ? `거래내역 ${r.newCount}줄을 넣었어요` : '새 거래가 없어요', 'done');
     } catch (e) {
       if (errText(e) === 'preview_expired') lostPreview();
       else fail(e, 'import');
@@ -280,13 +285,19 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     }
     await refresh();
   }
+  const importedText = (r) => {
+    const already = r.merged + r.purchase - r.purchaseCreated;
+    return [`새로 ${r.created + r.purchaseCreated}건을 더했어요`, already ? `${already}건은 이미 있었어요` : null].filter(Boolean).join('. ');
+  };
   async function pickInvoices() {
     try {
       const r = await call('bank.pickInvoices');
       if (!r) return;
-      s.invoiceResult = r;
-      if (!r.ok) tell('발급 목록 칸(작성일자/승인번호/합계금액)을 찾지 못했어요. 홈택스 [내려받기] 파일인지 확인해 주세요.', { bad: true });
-      else tell(`세금계산서 ${r.rows}건을 읽었어요.`, { extra: [`새로 ${r.created}건을 더했어요`, r.merged ? `${r.merged}건은 이미 있었어요` : null, r.purchase ? `매입 ${r.purchase}건은 아직 받지 않아요` : null].filter(Boolean).join('. ') });
+      if (!r.ok) tell('발급 목록 칸(작성일자/승인번호/합계금액)을 찾지 못했어요. 홈택스 [내려받기] 파일인지 확인해 주세요.');
+      else {
+        s.notice = null;
+        toast(`세금계산서 ${r.rows}건을 읽었어요. ${importedText(r)}`, 'done');
+      }
     } catch (e) {
       fail(e);
     }
@@ -305,6 +316,15 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     }
     return { pay: false, unpaid: d.unpaid ?? [], done: d.received ?? [], hidden: d.excluded ?? [], review: d.review ?? [], recent: d.recent ?? [], doneWord: '받은 돈', mark: '수금 처리', flow: '입금 내역', none: '아직 들어온 돈이 없어요.', allDone: '못 받은 돈이 없어요.' };
   };
+  const gotRows = () => s.data?.got?.rows ?? [];
+  const sumOf = (xs) => xs.reduce((t, x) => t + (x.method === 'offset' ? 0 : x.amount), 0);
+  const monthGot = (ym) => sumOf(gotRows().filter((x) => x.day.startsWith(ym)));
+  const monthSeen = (ym) => {
+    const seen = s.data?.got?.seen;
+    return !seen || seen.includes(ym) || ym > (s.data.summary?.today ?? kstToday()).slice(0, 7);
+  };
+  const UNSEEN = '확인 못 함';
+  const plus = (n, text) => (n < 0 ? text(n) : `+${text(n)}`);
   /** 거래처 묶음 열쇠(거래처를 모르면 이름으로) */
   const cpKey = (v) => v.counterpartyId ?? `name:${v.cpName ?? ''}`;
   const owedOnly = (list) => list.filter((v) => bucket(v) === 'owed');
@@ -333,7 +353,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
 
   const nothingYet = () => {
     const sd = side();
-    return !sd.unpaid.length && !sd.done.length && !sd.review.length;
+    return !sd.unpaid.length && !sd.done.length && !sd.review.length && !(s.side === 'got' && gotRows().length);
   };
 
   function nothingYetView() {
@@ -343,7 +363,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     const [title, sub] = !fetched
       ? sd.pay
         ? ['홈택스 자료를 받으면 낼 돈이 보여요', null]
-        : ['홈택스 자료를 받으면 받을 돈이 보여요', null]
+        : [`홈택스 자료를 받으면 ${s.side === 'got' ? '받은 돈' : '받을 돈'}이 보여요`, null]
       : sd.pay
         ? ['매입 세금계산서가 없어요', '세금계산서를 받으면 낼 날과 출금을 여기서 챙겨요.']
         : ['발급한 세금계산서가 없어요', '세금계산서를 발급하면 받을 날과 입금을 여기서 챙겨요.'];
@@ -355,14 +375,19 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
         { class: 'sx-actions' },
         fetched ? null : btn('홈택스 자료 받기', goReport, 'sx-btn-primary', { 'data-act': 'bank-hometax' }),
         sum.hasAccounts ? null : btn('계좌 연결', openConnect, fetched ? 'sx-btn-primary' : '', { 'data-act': 'bank-go-accounts' }),
+        accountsBtn(),
       ),
       { 'data-bank-empty': fetched ? 'none' : 'unfetched' },
     );
   }
 
+  /** 계좌가 없거나 아직 보일 돈이 없어도 계좌 관리로 가는 길은 늘 둔다. 파일로 쓸 계좌는 거기서만 더할 수 있다 */
+  const toAccounts = () => ((s.tab = 'accounts'), (s.sel = null), (s.detail = null), rerender());
+  const accountsBtn = () => btn('계좌 관리', toAccounts, 'sx-btn-quiet', { 'data-bank-tab': 'accounts' });
+
   function head() {
-    const pickSide = (k) => ((s.side = k), (s.cp = null), (s.sel = null), (s.detail = null), (s.form = null), (s.filter = 'open'), (s.day = null), rerender());
-    return pageTabs([['recv', '받을 돈'], ['pay', '낼 돈']], s.side, pickSide, s.data && s.tab === 'unpaid' && !nothingYet() ? viewSwitch() : null);
+    const pickSide = (k) => (openSide(k), rerender());
+    return pageTabs([['recv', '받을 돈'], ['got', '받은 돈'], ['pay', '낼 돈']], s.side, pickSide, ...(s.data && s.tab === 'unpaid' && !nothingYet() ? [...sourceActs(), viewSwitch()] : []));
   }
 
   function sourceActs() {
@@ -374,16 +399,16 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     const menu = h(
       'div',
       { class: 'bank-menu', role: 'menu', hidden: open ? null : '' },
-      accounts.length ? h('button', { type: 'button', role: 'menuitem', 'data-act': 'bank-statement', onclick: run(pickStatement) }, h('b', {}, '은행 거래내역 파일'), h('small', {}, '엑셀이나 CSV')) : null,
-      h('button', { type: 'button', role: 'menuitem', 'data-act': 'bank-invoices', onclick: run(pickInvoices) }, h('b', {}, '홈택스 발급목록 파일'), h('small', {}, '앱 밖에서 발급한 세금계산서')),
+      accounts.length ? h('button', { type: 'button', role: 'menuitem', 'data-act': 'bank-statement', onclick: run(pickStatement) }, h('b', {}, '은행 거래내역 파일')) : null,
+      h('button', { type: 'button', role: 'menuitem', 'data-act': 'bank-invoices', onclick: run(pickInvoices) }, h('b', {}, '홈택스 발급목록 파일')),
     );
-    const toAccounts = () => ((s.tab = 'accounts'), (s.sel = null), (s.detail = null), rerender());
     const right = !d
       ? []
       : [
           refreshBtn(accounts),
           !sum?.hasAccounts ? h('span', { class: 'bank-basis', 'data-bank-basis': '' }, '통장을 연결하면 보여요') : sum?.stale && sum.latestDay ? h('span', { class: 'bank-basis is-attention', 'data-bank-basis': '' }, `${md(sum.latestDay)}까지만 반영`) : null,
-          !sum?.hasAccounts ? btn('계좌 연결', openConnect, '', { 'data-act': 'bank-go-accounts' }) : btn('계좌 관리', toAccounts, 'sx-btn-quiet', { 'data-bank-tab': 'accounts' }),
+          sum?.hasAccounts ? null : btn('계좌 연결', openConnect, '', { 'data-act': 'bank-go-accounts' }),
+          accountsBtn(),
           h('div', { class: 'bank-menu-wrap ls-pop', 'data-pop': 'bank-file' }, btn('파일 올리기', () => pop.toggle('bank-file'), 'sx-btn-quiet', { 'aria-haspopup': 'menu', 'aria-expanded': String(open), 'data-act': 'bank-file-menu' }), menu),
         ];
     return right;
@@ -427,15 +452,9 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
   const viewSwitch = () =>
     h(
       'div',
-      { class: 'bank-seg', role: 'group', 'aria-label': '보기' },
+      { class: 'sx-seg', role: 'group', 'aria-label': '보기' },
       ['cal', 'list'].map((k) => h('button', { type: 'button', class: s.view === k ? 'is-on' : null, 'aria-pressed': String(s.view === k), 'data-bank-view': k, onclick: () => ((s.view = k), rerender()) }, k === 'cal' ? '달력' : '목록')),
     );
-
-  /** 이번 달(오늘 기준) 연결된 돈 */
-  const monthGot = (sd, ym) => {
-    const got = gotOf(sd);
-    return sd.recent.filter((t) => t.day.startsWith(ym)).reduce((a, t) => a + got(t), 0);
-  };
 
   function hero(sd, today) {
     const sum = s.data?.summary;
@@ -443,19 +462,29 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     const remaining = own?.unpaidTotal ?? 0;
     const overdue = own?.overdueTotal ?? 0;
     const unsure = own?.unconfirmedCount ?? 0;
-    const got = monthGot(sd, today.slice(0, 7));
+    const linked = gotOf(sd);
+    const got = sd.pay ? sd.recent.filter((t) => t.day.startsWith(today.slice(0, 7))).reduce((a, t) => a + linked(t), 0) : 0;
     return pageHero(
       remaining > 0 ? `${won(remaining)} 남았어요` : unsure > 0 ? `${sd.pay ? '낼 돈' : '받을 돈'} ${unsure}건, 입금 확인 전` : sd.allDone.replace(/\.$/, ''),
-      [overdue > 0 ? ['그중 기한 지남', won(overdue), 'late'] : null, sum?.hasAccounts || got ? [`이번 달 ${sd.doneWord}`, won(got)] : null].filter(Boolean),
-      ...sourceActs(),
+      [overdue > 0 ? ['그중 기한 지남', won(overdue), 'late'] : null, sd.pay && (sum?.hasAccounts || got) ? [`이번 달 ${sd.doneWord}`, won(got)] : null].filter(Boolean),
     );
+  }
+
+  function gotHero(today) {
+    const month = today.slice(0, 7);
+    const [y, m] = month.split('-').map(Number);
+    const lastMonth = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7);
+    const now = monthGot(month);
+    const before = monthGot(lastMonth);
+    const title = !monthSeen(month) ? `이번 달 받은 돈 ${UNSEEN}` : now ? `이번 달 ${won(now)} 받았어요` : '이번 달 받은 돈이 없어요';
+    const last = !monthSeen(lastMonth) ? UNSEEN : before || s.data?.summary?.hasAccounts ? won(before) : null;
+    return pageHero(title, last ? [['지난달', last]] : []);
   }
 
   // ---- 맞춰 볼 입금: 딱 맞음(미리 골라 둠) · 봐 주세요 · 모름. 고른 것을 한 번에 맞춘다 ----
 
   /** 입금 하나(나눠 들어온 묶음은 묶음 하나)가 한 줄. kind: exact(입금 들어옴, fee = 수수료 빼고) | split | cand | unknown. accept = [[입금 id, 건 id들, 차액 수수료]], 없으면 고를 수 없다 */
-  function matchItems() {
-    const d = s.data ?? {};
+  function matchItems(d = s.data ?? {}) {
     const unpaid = d.unpaid ?? [];
     const review = d.review ?? [];
     const byId = new Map(unpaid.map((v) => [v.id, v]));
@@ -489,6 +518,27 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     }
     return out.sort((x, y) => (x.day < y.day ? 1 : x.day > y.day ? -1 : 0));
   }
+  /** 대화에서 먼저 물을 입금(ADR-111). picks = 맞는 계산서가 둘 이상일 때만. 다른 입금이 이미 들어온 건은 그 입금부터 묻는다 */
+  async function asks() {
+    const d = await call('bank.overview');
+    const byId = new Map((d.unpaid ?? []).map((v) => [v.id, v]));
+    const free = (txnId) => (c) => c.receivableIds.every((id) => [undefined, txnId].includes(byId.get(id)?.arrival?.txnId));
+    const fits = new Map((d.recent ?? []).map((t) => [t.id, t.candidates.some((c) => c.held) ? [] : t.candidates.filter(free(t.id))]));
+    return matchItems({ ...d, review: (d.review ?? []).map((t) => ({ ...t, candidates: fits.get(t.id) })) })
+      .filter((x) => x.kind !== 'unknown')
+      .map((x) => {
+        const cs = x.kind === 'split' ? [] : fits.get(x.key).filter((c) => x.kind === 'cand' || c.fit === x.v.arrival.fit);
+        const first = x.kind === 'exact' ? cs.find((c) => c.receivableIds[0] === x.v.id) : cs[0];
+        const many = cs.length > 1 && !!first;
+        const same = many && new Set(cs.map((c) => c.cpName)).size === 1;
+        const picks = cs.map((c) => {
+          const amount = c.receivableIds.reduce((n, id) => n + byId.get(id).remaining, 0);
+          return { ids: c.receivableIds, name: same ? null : c.cpName, day: c.writtenOn, amount, gap: amount - x.amount, fee: c.fit === 'fee', first: c === first };
+        });
+        const key = JSON.stringify([x.txns.map((t) => [t.id, t.amount]), many ? picks.map((p) => [p.ids, p.amount]) : [x.accept, x.gap]]);
+        return { key, name: same ? first.cpName : x.name, payer: same ? first.otherPayer : x.payer, txns: x.txns, amount: x.amount, bills: x.bills, gap: x.gap, accept: x.accept, picks: many ? picks.sort((a, b) => (a.day < b.day ? -1 : 1)) : null };
+      });
+  }
   const ARRIVED_KINDS = new Set(['exact', 'split']);
   const isOn = (x) => !!x.accept && (s.checks.has(x.key) ? s.checks.get(x.key) : x.def);
   const setOn = (xs, on, one = false) => {
@@ -520,16 +570,16 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     return [x.payer ? [`${md(x.day)} ${x.payer} 입금`, 'payer'] : `${md(x.day)} 입금`, tail];
   };
   const openItem = (x) => () => ((s.mkey = x.key), (s.cp = null), (s.sel = null), (s.detail = null), (s.form = null), (s.assign = null), rerender());
-  const itemRow = (x, on, short = false) =>
+  const itemRow = (x, on, short = false, boxed = true) =>
     h(
       'div',
       { class: on ? 'bank-crow is-on' : 'bank-crow', role: 'listitem' },
-      x.accept ? chkBox(isOn(x) ? 'on' : 'off', `${x.name} 고르기`, () => setOn([x], !isOn(x), true)) : noBox(),
+      x.accept ? chkBox(isOn(x) ? 'on' : 'off', `${x.name} 고르기`, () => setOn([x], !isOn(x), true)) : boxed ? noBox() : null,
       listRow({ name: x.name, sub: itemSub(x, short), end: won(x.amount), on, onclick: openItem(x), attrs: { 'data-bank-match': x.key, 'data-bank-kind': x.kind } }),
     );
-  const checkGroup = (title, meta, xs, first) => {
+  const checkGroup = (title, xs, first) => {
     const st = stateOf(xs);
-    return h('div', { class: `pg-group bank-cgroup${first ? ' is-first' : ''}`, role: 'presentation' }, st ? chkBox(st, `${title} 모두 고르기`, () => setOn(xs, st !== 'on')) : noBox(), h('b', {}, title), h('span', {}, meta));
+    return h('div', { class: `pg-group bank-cgroup${first ? ' is-first' : ''}`, role: 'presentation' }, st ? chkBox(st, `${title} 모두 고르기`, () => setOn(xs, st !== 'on')) : noBox(), h('b', {}, title));
   };
   function bulkBar(xs) {
     const on = xs.filter(isOn);
@@ -601,7 +651,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
         ['어디 돈인지 몰라요', shown.filter((x) => x.kind === 'unknown')],
       ].filter(([, xs]) => xs.length);
       rows = shown.length
-        ? h('div', { class: 'bank-items pg-rows', role: 'list', 'data-bank-review': '' }, ...parts.flatMap(([title, xs], i) => [listGroup(title, `${xs.length}건`, i === 0), ...xs.map((x) => itemRow(x, x === on))]))
+        ? h('div', { class: 'bank-items pg-rows', role: 'list', 'data-bank-review': '' }, ...parts.flatMap(([title, xs], i) => [listGroup(title, i === 0), ...xs.map((x) => itemRow(x, x === on, false, !!st))]))
         : h('p', { class: 'bank-none bank-items-empty' }, q ? `'${s.q}' 입금이 없어요.` : '맞춰 볼 입금이 없어요.');
       right = on ? matchPane(on) : null;
       bulk = bulkBar(shown);
@@ -612,7 +662,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
         ? h(
             'div',
             { class: 'bank-items pg-rows', role: 'list' },
-            listGroup('숨김', `${shown.length}곳`, true),
+            listGroup('숨김', true),
             ...shown.map((g) => listRow({ name: g.name, sub: [`${md(g.items[0].writtenOn)} 발급`, `${g.items.length}건`], end: [won(g.remaining), 'dim'], on: on === g.key, onclick: () => openCp(g), attrs: { role: 'listitem', 'data-bank-cust': g.key, 'data-bank-row': g.items.length === 1 ? g.items[0].id : null, 'data-bank-status': 'excluded' } })),
           )
         : h('p', { class: 'bank-none bank-items-empty' }, q ? `'${s.q}' 거래처가 없어요.` : '숨긴 계산서가 없어요.');
@@ -636,11 +686,10 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       { class: 'bank-list pg-list', 'aria-label': s.filter === 'review' ? '맞춰 볼 입금' : s.filter === 'hidden' ? '숨긴 계산서' : '거래처' },
       h(
         'div',
-        { class: 'bank-chips', role: 'group', 'aria-label': '거르기' },
+        { class: 'ls-chips', role: 'group', 'aria-label': '거르기' },
         chip('open', '전체', all.length + arrivals.length, 'unpaid'),
         chip('overdue', '기한 지남', late.length, null),
         items.length || s.filter === 'review' ? chip('review', '맞춰 볼 입금', items.length, 'review') : null,
-        !sd.pay && sd.done.length ? h('button', { type: 'button', 'data-bank-tab': 'received', onclick: () => openReceived(sd.done) }, '받은 계산서', h('span', {}, ` ${sd.done.length}`)) : null,
         hiddenGroups.length || s.filter === 'hidden' ? chip('hidden', '숨김', sd.hidden.length, 'hidden', () => hiddenGroups[0] && openCp(hiddenGroups[0])) : null,
       ),
       top,
@@ -659,7 +708,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       const worst = g.items[0];
       const r = listRow({
         name: g.name,
-        sub: [rowSub(worst), `${g.items.length}건`],
+        sub: [rowSub(worst), g.items.length > 1 ? `${g.items.length}건` : null],
         end: g.bucket === 'owed' ? won(g.remaining) : [won(g.remaining), 'dim'],
         on: on === g.key,
         onclick: () => openCp(g),
@@ -676,8 +725,8 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       [late.length || arr.length || unknown.length ? '기다리는 중' : '전체', rest],
       ['입금 확인 전', unknown],
     ].filter(([, gs]) => gs.length);
-    const head = arr.length ? [checkGroup('입금 들어옴', `${new Set(arr.map((x) => x.name)).size}곳`, arr, true), ...arr.map((x) => itemRow(x, x === mOn, true))] : [];
-    return [...head, ...parts.flatMap(([title, gs], i) => [boxed ? h('div', { class: 'pg-group bank-cgroup', role: 'presentation' }, noBox(), h('b', {}, title), h('span', {}, `${gs.length}곳`)) : listGroup(title, `${gs.length}곳`, i === 0), ...gs.map(row)])];
+    const head = arr.length ? [checkGroup('입금 들어옴', arr, true), ...arr.map((x) => itemRow(x, x === mOn, true))] : [];
+    return [...head, ...parts.flatMap(([title, gs], i) => [boxed ? h('div', { class: 'pg-group bank-cgroup', role: 'presentation' }, noBox(), h('b', {}, title)) : listGroup(title, i === 0), ...gs.map(row)])];
   }
 
   function cpCard(g, sd) {
@@ -685,19 +734,18 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     const shown = s.cpAll ? g.items : g.items.slice(0, 8);
     const worst = g.items[0];
     return [
-      detailHead(g.name, won(g.remaining), invSub(worst), worst.overdue ? 'late' : null),
-      doneHere > 0 ? h('p', { class: 'bank-done', 'data-bank-cpcard': g.key }, `${sd.doneWord} ${won(doneHere)}`) : h('span', { hidden: '', 'data-bank-cpcard': g.key }),
+      h('div', { 'data-bank-cpcard': g.key }, detailHead(g.name, won(g.remaining), worst.overdue ? [invSub(worst), 'late'] : invSub(worst), doneHere > 0 ? `${sd.doneWord} ${won(doneHere)}` : null)),
       h(
         'div',
         { class: 'pg-lines', role: 'list', 'aria-label': '계산서' },
-        listGroup('계산서', `${g.items.length}장`, true),
+        listGroup('계산서', true),
         ...shown.map((v) => listRow({ name: v.item ?? '품목 없음', sub: [md(v.writtenOn), stat(v)], end: won(v.remaining), onclick: () => select(v.id, true), attrs: { role: 'listitem', 'data-bank-row': v.id, 'data-bank-status': v.status } })),
       ),
       g.items.length > shown.length ? btn(`나머지 ${g.items.length - shown.length}건 보기`, () => ((s.cpAll = true), rerender()), 'sx-btn-text bank-more', { 'data-act': 'bank-cp-all' }) : null,
     ];
   }
 
-  // ---- 달력 보기: 숫자 셋 → 달력(하루에 들어온 돈, 받기로 한 돈) + 고른 날 ----
+  // ---- 달력 보기: 달력(받을 돈은 받기로 한 돈, 받은 돈은 들어온 돈, 낼 돈은 둘 다) + 고른 날 ----
 
   function calView() {
     const d = s.data;
@@ -712,14 +760,18 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       rerender();
     };
     const dueOf = (v) => v.promisedOn ?? v.dueOn;
-    const got = gotOf(sd);
-    const owed = owedOnly(sd.unpaid);
-    const due = sd.unpaid.filter((v) => bucket(v) !== 'arrived');
+    const got = s.side === 'got';
+    const linked = gotOf(sd);
+    const owed = got ? [] : owedOnly(sd.unpaid);
+    const due = got ? [] : sd.unpaid.filter((v) => bucket(v) !== 'arrived');
     const sure = (v) => bucket(v) === 'owed';
-    const flows = sd.recent.filter((t) => got(t) > 0);
+    const toGot = (x) => () => ((s.view = 'list'), (s.q = ''), (s.got = x.id), rerender());
+    const flows = got
+      ? gotRows().filter((x) => x.method !== 'offset').map((x) => ({ day: x.day, amount: x.amount, name: gotName(x), sub: [x.otherPayer || x.from !== 'bank' ? gotHow(x) : null, x.confirmed ? null : UNSURE], onclick: toGot(x) }))
+      : sd.pay ? sd.recent.filter((t) => linked(t) > 0).map((t) => ({ day: t.day, amount: linked(t), name: t.payer ?? '이름 없음' })) : [];
     const inMap = new Map();
     const dueMap = new Map();
-    for (const t of flows) if (t.day.startsWith(ym)) inMap.set(t.day, (inMap.get(t.day) ?? 0) + got(t));
+    for (const t of flows) if (t.day.startsWith(ym)) inMap.set(t.day, (inMap.get(t.day) ?? 0) + t.amount);
     for (const v of due) {
       const k = dueOf(v);
       if (!k?.startsWith(ym)) continue;
@@ -728,7 +780,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     }
     const monthDue = owed.filter((v) => dueOf(v)?.startsWith(ym)).reduce((t, v) => t + v.remaining, 0);
     const monthUnsure = due.filter((v) => !sure(v) && dueOf(v)?.startsWith(ym)).length;
-    const monthText = !monthUnsure ? won(monthDue) : monthDue ? `${won(monthDue)}, 입금 확인 전 ${monthUnsure}건` : `${monthUnsure}건, 입금 확인 전`;
+    const monthText = got ? (monthSeen(ym) ? won(monthGot(ym)) : UNSEEN) : !monthUnsure ? won(monthDue) : monthDue ? `${won(monthDue)}, 입금 확인 전 ${monthUnsure}건` : `${monthUnsure}건, 입금 확인 전`;
     const monthOf = (n) => new Date(Date.UTC(y, m - 1 + n, 1)).getUTCMonth() + 1;
     const first = new Date(Date.UTC(y, m - 1, 1));
     const lead = (first.getUTCDay() + 6) % 7;
@@ -743,7 +795,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
           'button',
           { type: 'button', class: `bank-day${iso === today ? ' is-today' : ''}${pickDay === iso ? ' is-on' : ''}`, 'data-bank-day': iso, 'aria-pressed': String(pickDay === iso), onclick: () => ((s.day = iso), rerender()) },
           h('span', { class: 'bank-day-n' }, String(n)),
-          inMap.get(iso) ? h('span', { class: 'bank-day-v is-in' }, `+${man(inMap.get(iso))}`) : null,
+          inMap.get(iso) ? h('span', { class: 'bank-day-v is-in' }, plus(inMap.get(iso), man)) : null,
           dueMap.get(iso) ? h('span', { class: `bank-day-v${!dueMap.get(iso).sure ? ' is-unsure' : iso < today ? ' is-late' : ''}` }, man(dueMap.get(iso).sum)) : null,
         ),
       );
@@ -769,11 +821,11 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     const inList = pickDay ? flows.filter((t) => t.day === pickDay) : [];
     const past = pickDay && pickDay < today && dueList.some(sure);
     const dueSum = dueList.reduce((t, v) => t + v.remaining, 0);
-    const inSum = inList.reduce((t, x) => t + got(x), 0);
+    const inSum = sumOf(inList);
     const dueWord = sd.pay ? '낼 돈' : '받을 돈';
-    const inWord = sd.pay ? '나간 돈' : '들어온 돈';
+    const inWord = sd.pay ? '나간 돈' : '받은 돈';
     return [
-      hero(sd, today),
+      got ? gotHero(today) : hero(sd, today),
       h(
         'div',
         { class: 'pg-split' },
@@ -784,22 +836,21 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
             'div',
             { class: 'pg-list-hd' },
             monthStep(`${y}년 ${m}월`, { label: `${monthOf(-1)}월 보기`, onclick: shift(-1) }, { label: `${monthOf(1)}월 보기`, onclick: shift(1) }, 'bank-month'),
-            h('span', { class: 'pg-hero-sub' }, h('span', {}, h('span', { class: 'k' }, `${m}월에 ${dueWord}`), ' ', h('b', {}, monthText))),
+            h('span', { class: 'pg-hero-sub' }, h('span', {}, h('span', { class: 'k' }, `${m}월에 ${got ? inWord : dueWord}`), ' ', h('b', {}, monthText))),
           ),
           h('div', { class: 'bank-cal-hd' }, ...['월', '화', '수', '목', '금', '토', '일'].map((w) => h('span', {}, w))),
           h('div', { class: 'bank-cal-grid' }, ...weeks),
-          h('div', { class: 'bank-cal-key' }, h('span', { class: 'is-in' }, `+ ${inWord}`), h('span', {}, dueWord), h('span', { class: 'is-late' }, `기한 지난 돈`)),
         ),
         h(
           'section',
           { class: 'pg-detail', 'aria-label': pickDay ? md(pickDay) : '날짜' },
           pickDay
             ? [
-                detailHead(md(pickDay), dueSum ? won(dueSum) : inSum ? `+${won(inSum)}` : null, past && dueSum ? '기한 지남' : null, past && dueSum ? 'late' : null),
+                detailHead(md(pickDay), dueSum ? won(dueSum) : inSum ? plus(inSum, won) : null, past && dueSum ? ['기한 지남', 'late'] : null),
                 dueList.length
-                  ? h('div', { class: 'pg-lines', role: 'list', 'aria-label': dueWord }, listGroup(dueWord, `${dueList.length}건`, true), ...dueList.map((v) => listRow({ name: v.cpName ?? '거래처 미상', sub: [`${md(v.writtenOn)} 작성`, sure(v) ? null : '입금 확인 전'].filter(Boolean), end: sure(v) ? won(v.remaining) : [won(v.remaining), 'dim'], onclick: toCp(v), attrs: { role: 'listitem', 'data-bank-side-row': v.id } })))
+                  ? h('div', { class: 'pg-lines', role: 'list', 'aria-label': dueWord }, listGroup(dueWord, true), ...dueList.map((v) => listRow({ name: v.cpName ?? '거래처 미상', sub: [`${md(v.writtenOn)} 작성`, sure(v) ? null : '입금 확인 전'].filter(Boolean), end: sure(v) ? won(v.remaining) : [won(v.remaining), 'dim'], onclick: toCp(v), attrs: { role: 'listitem', 'data-bank-side-row': v.id } })))
                   : null,
-                inList.length ? h('div', { class: 'pg-lines', role: 'list', 'aria-label': inWord }, listGroup(inWord, `${inList.length}건`, !dueList.length), ...inList.map((t) => listRow({ name: t.payer ?? '이름 없음', end: `+${won(got(t))}`, attrs: { role: 'listitem' } }))) : null,
+                inList.length ? h('div', { class: 'pg-lines', role: 'list', 'aria-label': inWord }, listGroup(inWord, !dueList.length), ...inList.map((t) => listRow({ name: t.name, sub: t.sub, end: plus(t.amount, won), onclick: t.onclick, attrs: { role: 'listitem' } }))) : null,
                 !dueList.length && !inList.length ? h('p', { class: 'pg-none' }, '이날은 없어요.') : null,
               ]
             : h('p', { class: 'pg-none' }, '날짜를 골라 주세요.'),
@@ -817,7 +868,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       if (fn) await fn();
       else rerender();
     };
-    return bar(n.text, { bad: n.bad, extra: n.extra, ic: n.ic, action: btn(label, onclick, 'sx-btn-quiet', { 'data-act': fn ? 'bank-retry' : 'bank-notice-close' }), attrs: { 'data-bank-notice': n.bad ? 'bad' : 'info' } });
+    return bar(n.text, { bad: true, action: btn(label, onclick, 'sx-btn-quiet', { 'data-act': fn ? 'bank-retry' : 'bank-notice-close' }), attrs: { 'data-bank-notice': '' } });
   }
 
   function undoBar() {
@@ -829,7 +880,6 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     const o = s.offer;
     if (!o) return null;
     const close = () => ((s.offer = null), rerender());
-    if (o.conflict) return bar(`'${o.name}'는 다른 거래처 입금자 이름이기도 해서 기억하지 않았어요.`, { action: btn('닫기', close, 'sx-btn-quiet'), attrs: { 'data-bank-offer': '' } });
     return bar(`다음부터 '${o.name}' 입금은 ${josa(o.cpName ?? '이 거래처', '로')} 볼까요?`, {
       attrs: { 'data-bank-offer': '' },
       action: [
@@ -842,52 +892,81 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     });
   }
 
-  function openReceived(list) {
-    s.tab = 'received';
-    s.form = null;
-    if (list[0]) return void select(list[0].id, true);
-    s.sel = null;
-    s.detail = null;
+  // ---- 받은 돈: 들어온 돈 하나가 한 줄, 들어온 달로 묶는다 ----
+
+  const UNSURE = ['확인 전', 'attention'];
+  const gotName = (x) => x.cpName ?? '거래처 미상';
+  const gotHow = (x) => (x.from === 'receipt' ? '영수 계산서' : x.from === 'hand' ? METHOD_LABEL[x.method] ?? '기타' : x.otherPayer ? [`${x.otherPayer} 입금`, 'payer'] : '입금');
+  const gotWhen = (x) => {
+    const how = gotHow(x);
+    return Array.isArray(how) ? [`${md(x.day)} ${how[0]}`, how[1]] : `${md(x.day)} ${how}`;
+  };
+  const readGotLog = async (x) => {
+    const details = await Promise.all(x.bills.map((b) => call('bank.receivable', { id: b.id })));
+    const mine = (e) => (x.txnId ? e.txnId === x.txnId : x.allocIds.includes(e.allocId));
+    return { id: x.id, events: details.flatMap((d) => d.events.filter(mine)).sort((a, b) => a.seq - b.seq) };
+  };
+  async function toggleGotLog(x) {
+    try {
+      s.gotLog = s.gotLog?.id === x.id ? null : await readGotLog(x);
+    } catch (e) {
+      fail(e);
+    }
     rerender();
   }
 
-  function receivedView(list) {
-    if (!list.length) return emptyState('아직 받은 돈이 없어요.');
-    const year = (s.data?.summary?.today ?? '').slice(0, 4);
-    const monthLabel = (ym) => (ym.startsWith(year) ? `${Number(ym.slice(5))}월` : `${ym.slice(0, 4)}년 ${Number(ym.slice(5))}월`);
-    const rows = [];
-    let month = null;
-    for (const v of list) {
-      const ym = v.writtenOn.slice(0, 7);
-      if (ym !== month) {
-        rows.push(listGroup(monthLabel(ym), `${list.filter((x) => x.writtenOn.startsWith(ym)).length}장`, month === null));
-        month = ym;
-      }
-      rows.push(listRow({ name: v.cpName ?? '거래처 미상', sub: [`${md(v.writtenOn)} 발급`, v.via === 'auto' && v.otherPayer ? [`${v.otherPayer} 입금`, 'payer'] : statusText(v)], end: won(v.total), on: v.id === s.sel, onclick: () => select(v.id, true), attrs: { role: 'listitem', 'data-bank-row': v.id, 'data-bank-status': v.status } }));
-    }
-    return h('div', { class: 'pg-split' }, h('section', { class: 'pg-list', 'aria-label': '받은 계산서' }, h('div', { class: 'pg-rows', role: 'list' }, ...rows)), h('section', { class: 'pg-detail', 'aria-label': '상세' }, detailCard()));
+  function gotView() {
+    const today = s.data?.summary?.today ?? kstToday();
+    const all = gotRows();
+    if (!all.length) return emptyState('아직 받은 돈이 없어요', null);
+    const q = s.q.trim().toLowerCase();
+    const shown = findIn(all, q, (x) => [x.cpName, x.payer]);
+    const on = shown.find((x) => x.id === s.got) ?? shown[0] ?? null;
+    const months = Map.groupBy(shown, (x) => x.day.slice(0, 7));
+    const label = (ym) => (ym.startsWith(today.slice(0, 4)) ? `${Number(ym.slice(5))}월` : `${ym.slice(0, 4)}년 ${Number(ym.slice(5))}월`);
+    const row = (x) => listRow({ name: gotName(x), sub: [gotWhen(x), x.confirmed ? null : UNSURE], end: x.method === 'offset' ? [won(x.amount), 'dim'] : won(x.amount), on: x === on, onclick: () => ((s.got = x.id), rerender()), attrs: { role: 'listitem', 'data-bank-got': x.id } });
+    const rows = shown.length
+      ? h('div', { class: 'pg-rows', role: 'list' }, ...[...months].flatMap(([ym, xs], i) => [listGroup(label(ym), i === 0, monthSeen(ym) ? won(sumOf(xs)) : UNSEEN), ...xs.map(row)]))
+      : h('p', { class: 'bank-none bank-items-empty' }, `'${s.q}' 거래처가 없어요.`);
+    return [gotHero(today), h('div', { class: 'pg-split' }, h('section', { class: 'pg-list', 'aria-label': '받은 돈' }, find(), rows), h('section', { class: 'pg-detail', 'aria-label': '상세' }, on ? gotCard(on) : null))];
   }
+
+  function gotCard(x) {
+    if (!x.confirmed) return matchCard(matchItems().find((m) => m.key === x.txnId));
+    const log = s.gotLog?.id === x.id ? s.gotLog.events : null;
+    const detach = () => (x.txnId ? act('bank.detachTxn', { txnId: x.txnId }, '연결을 끊었어요') : act('bank.detach', { allocId: x.allocIds[0] }, '연결을 끊었어요'));
+    const from = x.from === 'bank' ? [x.payer ?? '이름 없음', [md(x.day), `${x.bank} ${x.accountLast4}`]] : [`${METHOD_LABEL[x.method] ?? '기타'}으로 받음`, [md(x.day)]];
+    return h(
+      'section',
+      { class: 'bank-pane', 'data-bank-detail': x.id, 'aria-label': `${gotName(x)} 받은 돈` },
+      paneHead(gotName(x), exactWon(x.amount), [gotWhen(x)]),
+      x.from === 'receipt' ? null : h('div', { class: 'sx-actions' }, btn(log ? '기록 닫기' : '기록', () => void toggleGotLog(x), '', { 'data-act': 'bank-log' })),
+      x.from === 'receipt' ? null : paneSection('입금', [h('div', { class: 'bank-got-from' }, paneRow(from[0], from[1], exactWon(x.amount)), detachBtn(detach))]),
+      paneSection('계산서', x.bills.map((b) => paneRow(b.item ?? '품목 없음', [`${md(b.writtenOn)} 발급`], exactWon(b.total), { 'data-bank-row': b.id }))),
+      log?.length ? h('div', { class: 'bank-log' }, ...log.map(logRow)) : null,
+    );
+  }
+
   /** 건 하나 열기. keep = 같은 건을 다시 눌러도 닫지 않는다(거래처 표에서 연다) */
   async function select(id, keep = false) {
     s.sel = s.sel === id && !keep ? null : id;
     s.form = null;
     s.formErr = null;
     s.detail = null;
-    if (s.sel) s.detail = await call('bank.receivable', { id: s.sel }).catch(() => (tell('이 건을 열지 못했어요.', { bad: true, retry: ['다시 시도', () => ((s.sel = null), select(id))] }), null));
+    if (s.sel) s.detail = await call('bank.receivable', { id: s.sel }).catch(() => (tell('이 건을 열지 못했어요.', { retry: ['다시 시도', () => ((s.sel = null), select(id))] }), null));
     rerender();
   }
 
-  /** 오른쪽 머리: 이름(줄 바꿈), 정확한 금액, 한 줄(parts, strong = 굵은 상태 글) */
-  const subLine = (parts, strong = false) => {
-    const ps = parts.filter(Boolean);
-    return ps.length ? h('span', { class: `pg-row-sub bank-pane-sub${strong ? ' is-strong' : ''}` }, ...ps.flatMap((x, i) => [i ? h('i', { class: 'pg-sep', 'aria-hidden': 'true' }) : null, Array.isArray(x) ? h('span', { class: `is-${x[1]}` }, x[0]) : h('span', {}, x)])) : null;
-  };
-  const paneHead = (name, amount, parts, strong = false) => h('div', { class: 'bank-pane-hd' }, h('span', { class: 'bank-pane-name' }, name), h('span', { class: 'bank-pane-amt' }, amount), subLine(parts, strong));
-  const paneSection = (title, meta, rows) => h('div', { class: 'bank-pane-sec', role: 'list', 'aria-label': title }, h('div', { class: 'bank-pane-sec-hd', role: 'presentation' }, h('b', {}, title), h('span', {}, meta)), ...rows);
+  const paneHead = (name, amount, parts) => detailHead(name, amount, ...parts);
+  const paneTotal = (amount) => h('div', { class: 'bank-pane-total' }, h('b', {}, '합계'), h('b', {}, exactWon(amount)));
+  const paneSection = (title, rows) => h('div', { class: 'pg-lines', role: 'list', 'aria-label': title }, listGroup(title, true), ...rows);
   const paneRow = (name, parts, amount, attrs = {}) =>
-    h('div', { class: 'bank-pane-row', role: 'listitem', ...attrs }, h('span', { class: 'bank-pane-row-main' }, h('span', { class: 'bank-pane-row-name' }, name), subLine(parts)), h('span', { class: 'bank-pane-row-amt' }, amount));
+    listRow({ name, sub: parts, end: amount, still: true, attrs: { role: 'listitem', ...attrs } });
   const dueOf = (v) => (v.promisedOn ?? v.dueOn ? `${md(v.promisedOn ?? v.dueOn)}까지` : '기한 없음');
-  const backTo = (g) => (g ? h('button', { type: 'button', class: 'bank-card-back', 'data-act': 'bank-cp-back', onclick: () => ((s.sel = null), (s.detail = null), (s.form = null), rerender()) }, `< ${g.name}`) : null);
+  const backTo = (g) => (g ? h('button', { type: 'button', class: 'bank-card-back', 'data-act': 'bank-cp-back', onclick: () => ((s.sel = null), (s.detail = null), (s.form = null), rerender()) }, icon('chevronLeft'), g.name) : null);
+
+  const logRow = (e) => h('div', { class: 'bank-log-row' }, h('span', {}, md(e.at.slice(0, 10))), h('span', {}, `${e.actor === 'auto' ? '앱이' : '사장님이'} ${ACTION_LABEL[e.action] ?? '고쳤어요'}`), e.undoOf === null && !e.undone && e.action !== 'undo' ? btn('되돌리기', () => act('bank.undo', { seq: e.seq }, '되돌렸어요'), 'sx-btn-quiet', { 'data-act': 'bank-event-undo' }) : null);
+  const detachBtn = (onclick) => h('button', { type: 'button', class: 'bank-dep2-x', 'aria-label': '연결 끊기', title: '연결 끊기', 'data-act': 'bank-detach', onclick }, icon('close'));
 
   /** 건 하나. g = 거래처 표에서 열었으면 그 거래처(위에 돌아가기) */
   function detailCard(g = null) {
@@ -918,7 +997,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
         rerender();
       }
     };
-    const formActs = (label, submit, attrs = {}) => h('div', { class: 'sx-actions' }, btn(label, submit, 'sx-btn-primary', attrs), btn('그만두기', close, 'sx-btn-quiet'));
+    const formActs = (label, submit, attrs = {}) => h('div', { class: 'sx-actions' }, btn(label, submit, 'sx-btn-primary', attrs), btn('취소', close, 'sx-btn-quiet'));
     let formEl = null;
     if (form?.kind === 'received') {
       // 칸 검사(금액 0·빈 값, 덜 넣은 날짜)를 먼저 하고, 맞으면 main에 보낸다
@@ -957,13 +1036,13 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     const suggIds = new Set(sugg.map((x) => x.t.id));
     const others = open ? d.attachable.filter((t) => !suggIds.has(t.id)).slice(0, 5) : [];
     const picking = s.pickOther === v.id;
-    const logRows = s.logFor === v.id ? d.events.map((e) => h('div', { class: 'bank-log-row' }, h('span', {}, md(e.at.slice(0, 10))), h('span', {}, `${e.actor === 'auto' ? '앱이' : '사장님이'} ${ACTION_LABEL[e.action] ?? '고쳤어요'}`), e.undoOf === null && !e.undone && e.action !== 'undo' ? btn('되돌리기', () => act('bank.undo', { seq: e.seq }, '되돌렸어요'), 'sx-btn-quiet', { 'data-act': 'bank-event-undo' }) : null)) : [];
+    const logRows = s.logFor === v.id ? d.events.map(logRow) : [];
     const due = v.status === 'received' ? statusText(v) : v.promisedOn ? `${md(v.promisedOn)} 예정` : v.overdue ? `${-v.dueIn}일 지남` : v.dueOn ? `${md(v.dueOn)}까지` : '기한 없음';
     const got = v.total - v.remaining;
     const paidBar = got > 0 && v.status !== 'received'
       ? h('div', { class: 'bank-paid', 'data-bank-paid': '' }, h('progress', { class: 'bank-paid-bar', max: String(v.total), value: String(got), 'aria-label': sd.pay ? '낸 만큼' : '받은 만큼' }), h('div', { class: 'bank-paid-k' }, h('span', {}, h('b', {}, won(got)), sd.pay ? ' 냄' : ' 받음'), h('span', {}, `합계 ${won(v.total)}`)))
       : null;
-    const x = (a) => h('button', { type: 'button', class: 'bank-dep2-x', 'aria-label': '연결 끊기', title: '연결 끊기', 'data-act': 'bank-detach', onclick: () => act('bank.detach', { allocId: a.id }, '연결을 끊었어요') }, icon('close'));
+    const x = (a) => detachBtn(() => act('bank.detach', { allocId: a.id }, '연결을 끊었어요'));
     const rows = [
       ...allocs.map((a) => depRow(md(a.txn ? a.txn.day : a.receivedOn), a.txn ? flowName(a.txn) : `${METHOD_LABEL[a.method] ?? '직접'}${sd.pay ? '으로 냄' : '으로 받음'}`, a.amount, x(a), { 'data-bank-alloc': a.id })),
       ...sugg.map(({ t, c }) =>
@@ -987,33 +1066,32 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     const unhide = async () => (await act('bank.exclude', { receivableId: v.id, reason: null }, `${v.cpName ?? '거래처'} 계산서를 다시 보이게 했어요`)) && leave();
     const log = d.events.length ? btn(s.logFor === v.id ? '기록 닫기' : '기록', () => ((s.logFor = s.logFor === v.id ? null : v.id), rerender()), '', { 'data-act': 'bank-log' }) : null;
     const acts = hidden
-      ? [btn('다시 보이기', unhide, 'sx-btn-primary', { 'data-act': 'bank-unhide' }), h('span', { class: 'bank-grow' }), log]
+      ? [btn('다시 보이기', unhide, 'sx-btn-primary', { 'data-act': 'bank-unhide' }), log]
       : [
           open ? btn(sd.pay ? '냈어요' : '받았어요', () => openForm({ kind: 'received', method: 'cash', amount: v.remaining, on: today }, '[data-field="amount"]'), 'sx-btn-primary', { 'data-act': 'bank-mark' }) : null,
           open ? btn('아직 기다려요', () => openForm({ kind: 'promise', on: v.promisedOn ?? today }, '[data-field="promise-on"]'), '', { 'data-act': 'bank-promise' }) : null,
           open && v.remaining > 0 && v.remaining <= 1000 && v.received > 0 ? btn('차액은 수수료', () => act('bank.closeFee', { receivableId: v.id }, '차액을 수수료로 닫았어요'), '', { 'data-act': 'bank-close-fee' }) : null,
-          h('span', { class: 'bank-grow' }),
           log,
           open ? btn('숨기기', hide, '', { 'data-act': 'bank-hide' }) : null,
         ];
     const pickBtn = others.length && !picking ? h('button', { type: 'button', class: 'sx-btn bank-pick-btn', 'data-act': 'bank-pick-other', onclick: () => ((s.pickOther = v.id), rerender()) }, rows.length ? `다른 ${flowWord} 고르기` : `${flowWord} 고르기`, icon('chevronRight')) : null;
     const title = g ? v.item || `${md(v.writtenOn)} 계산서` : (v.cpName ?? '거래처 미상');
-    const sub = hidden ? [`${md(v.writtenOn)} 발급`, v.excludedOn ? `${md(v.excludedOn)} 숨김` : '숨김'] : [`${md(v.writtenOn)} 발급`, v.overdue && v.status !== 'received' ? [due, 'late'] : due];
+    const what = g ? null : v.item;
+    const sub = hidden ? [what, `${md(v.writtenOn)} 발급`, v.excludedOn ? `${md(v.excludedOn)} 숨김` : '숨김'] : [what, `${md(v.writtenOn)} 발급`, v.overdue && v.status !== 'received' ? [due, 'late'] : due];
     return h(
       'section',
       { class: 'bank-pane', 'data-bank-detail': v.id, 'aria-label': `${v.cpName ?? '거래처 미상'} 계산서` },
       backTo(g),
       paneHead(title, exactWon(v.status === 'received' ? v.total : v.remaining), sub),
       paidBar,
-      formEl ? h('div', { class: 'bank-card-form' }, formEl) : h('div', { class: 'pg-acts bank-pane-acts' }, ...acts),
+      formEl ? h('div', { class: 'bank-card-form' }, formEl) : h('div', { class: 'sx-actions' }, ...acts),
       rows.length || others.length
-        ? paneSection(flowWord, rows.length ? `${rows.length}줄` : null, [
+        ? paneSection(flowWord, [
             ...rows,
             pickBtn,
             ...(picking ? others.map((t) => depRow(md(t.day), flowName(t), t.unallocated, btn('연결', () => attach(t, v), '', { 'data-act': 'bank-attach' }), { 'data-bank-attach': t.id })) : []),
           ])
         : null,
-      paneSection('계산서', '1장', [paneRow(v.item ?? '품목 없음', [md(v.writtenOn), dueOf(v)], exactWon(v.total), { 'data-bank-row': v.id })]),
       logRows.length ? h('div', { class: 'bank-log' }, ...logRows) : null,
     );
   }
@@ -1035,13 +1113,13 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       'section',
       { class: 'bank-pane', 'data-bank-detail': x.v.id, 'data-bank-match': x.key, 'aria-label': `${x.name} 입금` },
       backTo(g),
-      paneHead(x.name, exactWon(x.amount), status, true),
-      h('div', { class: 'pg-acts bank-pane-acts' }, btn('맞아요', yes, 'sx-btn-primary', { 'data-act': 'bank-arrived-yes' }), btn('아니에요', no, '', { 'data-act': 'bank-arrived-no' })),
-      paneSection('입금', `${x.txns.length}줄`, [
+      paneHead(x.name, exactWon(x.amount), status),
+      h('div', { class: 'sx-actions' }, btn('맞아요', yes, 'sx-btn-primary', { 'data-act': 'bank-arrived-yes' }), btn('아니에요', no, '', { 'data-act': 'bank-arrived-no' })),
+      paneSection('입금', [
         ...x.txns.map((t) => paneRow(t.payer ?? '이름 없음', [md(t.day), t.bank ? `${t.bank} ${t.accountLast4}` : null], exactWon(t.amount), { 'data-bank-txn': t.id })),
-        split ? h('div', { class: 'bank-pane-total' }, h('b', {}, '합계'), h('b', {}, exactWon(x.amount))) : null,
+        split ? paneTotal(x.amount) : null,
       ]),
-      paneSection('계산서', `${x.bills.length}장`, x.bills.map((v) => paneRow(v.item ?? '품목 없음', [md(v.writtenOn), dueOf(v)], exactWon(v.remaining), { 'data-bank-row': v.id }))),
+      paneSection('계산서', x.bills.map((v) => paneRow(v.item ?? '품목 없음', [md(v.writtenOn), dueOf(v)], exactWon(v.remaining), { 'data-bank-row': v.id }))),
     );
   }
 
@@ -1063,7 +1141,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
   function billsOf(c) {
     const byId = new Map((s.data?.unpaid ?? []).map((v) => [v.id, v]));
     const bills = c.receivableIds.map((id) => byId.get(id)).filter(Boolean);
-    return paneSection('계산서', `${c.receivableIds.length}장 합계 ${exactWon(c.total)}`, bills.map((v) => paneRow(v.item ?? '품목 없음', [md(v.writtenOn), dueOf(v)], exactWon(v.remaining), { 'data-bank-row': v.id })));
+    return paneSection('계산서', [...bills.map((v) => paneRow(v.item ?? '품목 없음', [md(v.writtenOn), dueOf(v)], exactWon(v.remaining), { 'data-bank-row': v.id })), bills.length > 1 ? paneTotal(c.total) : null]);
   }
   function reviewCard(t) {
     const cps = counterparties();
@@ -1073,7 +1151,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       const { cp: counterpartyId, remember } = g;
       s.assign = null;
       const r = await act('bank.assignTxn', { txnId: t.id, counterpartyId, remember: !!t.payer && remember }, '거래처를 정했어요');
-      if (r?.conflict) s.offer = { name: t.payer, conflict: true };
+      if (r?.conflict) toast(`'${t.payer}'는 다른 거래처 입금자 이름이기도 해서 기억하지 않았어요`);
       rerender();
     };
     const pick = t.candidates[Math.min(s.rpick?.id === t.id ? s.rpick.i : 0, t.candidates.length - 1)];
@@ -1091,7 +1169,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     return h(
       'section',
       { class: 'bank-pane', 'data-bank-txn': t.id, 'aria-label': `${t.payer ?? '이름 없는'} 입금` },
-      paneHead(t.payer ?? '이름 없는 입금', exactWon(t.unallocated), [`${md(t.day)} 입금`, t.bank ? `${t.bank} ${t.accountLast4}` : null], true),
+      paneHead(t.payer ?? '이름 없는 입금', exactWon(t.unallocated), [`${md(t.day)} 입금`, t.bank ? `${t.bank} ${t.accountLast4}` : null]),
       g
         ? h(
             'div',
@@ -1100,7 +1178,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
               ? field({ label: '거래처', input: selectInput([['', ''], ...cps.map((c) => [c.id, c.name])], { value: g.cp ?? '', compact: true, 'data-field': 'cp', onchange: (e) => ((g.cp = e.target.value || null), rerender()) }) })
               : h('div', { class: 'sx-field' }, h('span', { class: 'sx-field-label', id: `bank-assign-${t.id}` }, '어느 거래처 입금인가요?'), pickRows(cps.map((c) => [c.id, c.name]), g.cp, (k) => ((g.cp = k), rerender()), { 'data-field': 'cp', 'aria-labelledby': `bank-assign-${t.id}` })),
             t.payer ? h('label', { class: 'auth-row' }, h('input', { type: 'checkbox', 'data-field': 'remember', checked: g.remember, onchange: (e) => (g.remember = e.target.checked) }), h('span', { class: 'sx-body-sm' }, `다음부터 '${t.payer}' 입금은 이 거래처로`)) : null,
-            h('div', { class: 'pg-acts' }, btn('저장', save, 'sx-btn-primary', { 'data-act': 'bank-assign-save', disabled: !g.cp }), btn('취소', cancel, '')),
+            h('div', { class: 'sx-actions' }, btn('저장', save, 'sx-btn-primary', { 'data-act': 'bank-assign-save', disabled: !g.cp }), btn('취소', cancel, 'sx-btn-quiet')),
           )
         : pick
           ? [
@@ -1117,16 +1195,16 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
               ),
               h(
                 'div',
-                { class: 'pg-acts' },
+                { class: 'sx-actions' },
                 btn('맞아요', () => accept(t, pick), 'sx-btn-primary', { 'data-act': 'bank-accept' }),
                 pick.fit === 'fee' ? btn('맞아요(차액 수수료)', () => accept(t, pick, true), '', { 'data-act': 'bank-accept-fee' }) : null,
                 pick.receivableIds.length === 1 ? btn('아니요', () => act('bank.reject', { txnId: t.id, receivableId: pick.receivableIds[0] }, '이 건이 아니라고 했어요'), '', { 'data-act': 'bank-reject' }) : null,
                 ...(lone ? others : []),
               ),
-              lone ? null : h('div', { class: 'pg-acts' }, ...others),
+              lone ? null : h('div', { class: 'sx-actions' }, ...others),
               pick.receivableIds.length > 1 ? billsOf(pick) : null,
             ]
-          : h('div', { class: 'pg-acts' }, ...others),
+          : h('div', { class: 'sx-actions' }, ...others),
     );
   }
 
@@ -1152,13 +1230,15 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       const j = await call('bank.refreshStatus', { accountId: id }).catch(() => null);
       if (!j || j.state === 'done' || j.state === 'failed') {
         delete s.refreshing[id];
-        if (j?.state === 'done') tell(j.result?.newCount ? `새 거래 ${j.result.newCount}줄을 넣었어요.` : '새 거래가 없어요.', { extra: j.result?.match?.auto ? `자동으로 맞춘 입금 ${j.result.match.auto}건` : null });
-        else if (j?.state === 'failed') {
+        if (j?.state === 'done') {
+          s.notice = null;
+          toast(j.result?.newCount ? `새 거래 ${j.result.newCount}줄을 넣었어요` : '새 거래가 없어요', 'done');
+        } else if (j?.state === 'failed') {
           if (j.code === 'source.too_soon') toast(soonText(j.retryAt));
-          else if (j.code === 'source.daily_limit') tell(DAILY_TEXT);
-          else if (['source.bank_busy', 'source.site_changed', 'source.pw_locked', 'source.not_member', 'source.too_many_rows', 'source.login_unclear'].includes(j.code)) tell(sourceErrText(j.code), { bad: true });
-          else if (['source.pw_wrong', 'source.needs_register', 'source.needs_user'].includes(j.code)) tell(sourceErrText(j.code), { bad: true, retry: ['다시 연결', () => reconnectInChat(s.data.accounts.find((a) => a.id === id))] });
-          else tell(sourceErrText(j.code), { bad: true, retry: ['다시 시도', () => startRefresh(id)] });
+          else if (j.code === 'source.daily_limit') toast(DAILY_TEXT);
+          else if (['source.bank_busy', 'source.site_changed', 'source.pw_locked', 'source.not_member', 'source.too_many_rows'].includes(j.code)) tell(sourceErrText(j.code));
+          else if (['source.pw_wrong', 'source.needs_register', 'source.needs_user', 'source.login_unclear'].includes(j.code)) tell(sourceErrText(j.code), { retry: ['다시 연결', () => reconnectInChat(s.data.accounts.find((a) => a.id === id))] });
+          else tell(sourceErrText(j.code), { retry: ['다시 시도', () => startRefresh(id)] });
         }
         await refresh();
         return;
@@ -1187,7 +1267,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       const r = await act('bank.addAccount', { bank: a.bank, number: a.number, alias: a.alias || undefined }, undefined, 'account');
       if (r) {
         s.adding = null;
-        tell(r.bank ? `${r.bank} 끝 ${r.last4} 계좌를 등록했어요.` : '계좌를 등록했어요.', { ic: 'check' });
+        toast(r.bank ? `${r.bank} 끝 ${r.last4} 계좌를 등록했어요` : '계좌를 등록했어요', 'done');
       }
       rerender();
     };
@@ -1211,7 +1291,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
                 rerender();
                 focusLater('[data-bank-account-form] [data-field="number"]');
               }, 'sx-btn-primary', { 'data-act': 'bank-consent' }),
-              btn('그만두기', cancel, 'sx-btn-quiet'),
+              btn('취소', cancel, 'sx-btn-quiet'),
             ),
           )
         : h(
@@ -1221,7 +1301,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
             field({ label: '계좌번호', error: errAt('account', 'number'), input: accountInput({ value: a.number, 'data-field': 'number', oninput: (e) => (a.number = e.target.value) }) }),
             field({ label: '부르는 이름(선택)', error: errAt('account', 'alias'), input: textInput({ value: a.alias, max: LIMITS.accountAlias, spellcheck: 'false', placeholder: '예: 주거래 국민', 'data-field': 'alias', oninput: (e) => (a.alias = e.target.value) }) }),
             formMsg('account'),
-            h('div', { class: 'sx-actions' }, btn('저장', save, 'sx-btn-primary', { 'data-act': 'bank-account-save' }), btn('그만두기', cancel, 'sx-btn-quiet')),
+            h('div', { class: 'sx-actions' }, btn('저장', save, 'sx-btn-primary', { 'data-act': 'bank-account-save' }), btn('취소', cancel, 'sx-btn-quiet')),
           );
     const addBtn = (kind) => btn('파일로 쓸 계좌 추가', openAdd, kind, { 'data-act': 'bank-account-add' });
     /** [지우기]를 한 번 누르면 그 줄이 확인 줄로 바뀐다(창 confirm은 셸 창에서 막혀 있다) */
@@ -1230,7 +1310,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       const yes = async () => {
         s.confirmDel = null;
         if (await act('bank.deleteAccount', { id: x.id })) {
-          tell(`${x.bank} 끝 ${x.last4} 계좌와 그 거래내역을 지웠어요.`, { ic: 'check' });
+          toast(`${x.bank} 끝 ${x.last4} 계좌와 그 거래내역을 지웠어요`, 'done');
           rerender();
         }
       };
@@ -1238,7 +1318,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
         'div',
         { class: 'bank-acct-confirm', onkeydown: keys(null, no) },
         h('div', {}, h('div', {}, `${x.bank} 끝 ${x.last4} 계좌와 그 거래내역을 지울까요?`), h('div', { class: 'sx-meta' }, '그 입금으로 받음이 된 건은 못 받음으로 돌아가요.')),
-        h('div', { class: 'sx-actions' }, btn('지우기', yes, 'sx-btn-primary', { 'data-act': 'bank-account-delete-yes' }), btn('그만두기', no, 'sx-btn-quiet', { 'data-act': 'bank-account-delete-no' })),
+        h('div', { class: 'sx-actions' }, btn('지우기', yes, 'sx-btn-primary', { 'data-act': 'bank-account-delete-yes' }), btn('취소', no, 'sx-btn-quiet', { 'data-act': 'bank-account-delete-no' })),
       );
     };
     const row = (x) => {
@@ -1295,10 +1375,10 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     };
     const roleSel = (i, name) => {
       const cur = Object.entries(s.cols).find(([r, v]) => r !== 'headerRow' && v === i)?.[0] ?? '';
-      return h(
-        'select',
-        {
-          class: 'doc-in',
+      return fieldBox(
+        selectInput([['', '쓰지 않음'], ...Object.entries(ROLE_LABEL)], {
+          value: cur,
+          compact: true,
           'data-col': String(i),
           'aria-label': `${name} 열은 무엇인가요`,
           onchange: async (e) => {
@@ -1306,9 +1386,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
             if (e.target.value) s.cols[e.target.value] = i;
             await repreview();
           },
-        },
-        h('option', { value: '' }, '쓰지 않음'),
-        ...Object.entries(ROLE_LABEL).map(([r, label]) => h('option', { value: r, selected: cur === r }, label)),
+        }),
       );
     };
     return h(
@@ -1329,23 +1407,16 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
         ),
       ),
       formMsg('import'),
-      h('div', { class: 'sx-actions' }, btn(s.busy ? '넣는 중…' : '넣고 맞추기', commitStatement, 'sx-btn-primary', { 'data-act': 'bank-commit', disabled: !p.ok || s.busy }), btn('그만두기', cancel, 'sx-btn-quiet')),
+      h('div', { class: 'sx-actions' }, btn(s.busy ? '넣는 중…' : '넣고 맞추기', commitStatement, 'sx-btn-primary', { 'data-act': 'bank-commit', disabled: !p.ok || s.busy }), btn('취소', cancel, 'sx-btn-quiet')),
       h('p', { class: 'sx-meta' }, '파일은 이 PC에서만 읽어요. 고른 칸은 같은 모양의 파일에 다시 써요.'),
     );
-  }
-
-  function goAccounts() {
-    s.tab = 'accounts';
-    s.sel = null;
-    s.detail = null;
-    openAdd();
   }
 
   function view() {
     const d = s.data;
     const home = s.tab === 'unpaid';
     const back = () => ((s.tab = 'unpaid'), (s.filter = 'open'), (s.sel = null), (s.detail = null), (s.confirmDel = null), rerender());
-    const subTitle = { received: '받은 계산서', accounts: '계좌 관리', import: '올린 파일' }[s.tab];
+    const subTitle = { accounts: '계좌 관리', import: '올린 파일' }[s.tab];
     const body = [
       home ? head() : pageBack('받을 돈', back, subTitle, s.tab === 'accounts' && d?.accounts?.length ? btn('거래내역 올리기', pickStatement, 'sx-btn-quiet', { 'data-act': 'bank-statement' }) : null),
       // 처음 불러오기에 실패하면 화면 가운데 [다시 시도] 하나(알림 줄과 같은 말을 두 번 쓰지 않는다)
@@ -1359,14 +1430,13 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
         : null,
       d && home
         ? [
-            nothingYet() ? nothingYetView() : s.view === 'cal' ? calView() : listView(),
+            nothingYet() ? nothingYetView() : s.view === 'cal' ? calView() : s.side === 'got' ? gotView() : listView(),
           ]
         : null,
-      d && s.tab === 'received' ? receivedView(d.received) : null,
       d && s.tab === 'accounts' ? accountsTab() : null,
       s.tab === 'import' ? importTab() : null,
     ];
-    return h('section', { class: `rail-screen bank-screen pg-screen${s.connect && d && home ? ' is-connecting' : ''}`, 'data-view': 'bank', 'data-screen': 'D-09' }, h('div', { class: 'pg-col' }, ...body));
+    return h('section', { class: 'rail-screen bank-screen pg-screen', 'data-view': 'bank', 'data-screen': 'D-09' }, h('div', { class: 'pg-col' }, ...body));
   }
 
   // ---- 거래처 상세: 계좌·입금자 이름·결제 조건 ----
@@ -1391,10 +1461,15 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       id: 'cp-ask',
       title: `${josa(name, '을')} 지울까요?`,
       body: [what === 'bank.deleteAlias' ? '입금을 알아볼 때 이 이름을 쓰지 않아요.' : '입금을 알아볼 때 이 계좌를 쓰지 않아요.'],
-      acts: actions(btn('지우기', () => void yes(), 'sx-btn-primary sx-btn-lg', { 'data-act': 'bank-cp-ask-yes' }), btn('취소', closeCpAsk, 'sx-btn-lg', { 'data-act': 'bank-cp-ask-back' })),
+      acts: actions(btn('지우기', () => void yes(), 'sx-btn-primary', { 'data-act': 'bank-cp-ask-yes' }), btn('취소', closeCpAsk, 'sx-btn-quiet', { 'data-act': 'bank-cp-ask-back' })),
       onClose: closeCpAsk,
     });
   }
+  /** 폼을 열었거나 거절되어 다시 그렸을 때 칸에 포커스를 둔다. 어느 칸에서든 글을 치는 중이면(그 사이 화면이 다시 그려져도) 포커스를 옮기지 않는다 */
+  const focusFirst = (input) =>
+    setTimeout(() => {
+      if (!document.activeElement?.matches?.('input, textarea, select')) onScreen(input).focus();
+    }, 0);
   function cpSection(c) {
     const box = h('div', { class: 'cp-bank', 'data-bank-cp': c.id });
     // 상세 패널은 보는 자리다. 더하는 폼은 [더하기]에서 골랐을 때만 연다(빈 폼을 늘 펼쳐 두지 않는다, v2.0).
@@ -1403,7 +1478,11 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     let vals = cpAdd?.id === c.id ? cpAdd.vals : {};
     let formErr = null;
     let pickingTerms = false;
-    const draw = (info) => {
+    /**
+     * into = 그릴 상자. 사람이 누른 것(저장, 닫기, 고르기)은 화면에 있는 상자에 그린다(글을 치는 중에 화면이 다시 그려졌으면 이 상자가 아니라 옛 상자가 화면에 남아 있다).
+     * 처음 그릴 때와 뒤에서 다시 읽은 것은 제 상자에만 그려, 화면에 남은 폼에서 치던 글을 건드리지 않는다.
+     */
+    const draw = (info, into = onScreen(box)) => {
       const accounts = info?.accounts ?? [];
       const aliases = info?.aliases ?? [];
       const terms = info?.terms;
@@ -1433,13 +1512,15 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       const formLine = () => (formErr && !formErr.field ? h('p', { class: 'form-msg is-bad', role: 'alert' }, formErr.text) : null);
       const saved = () => ((cpAdd = null), (adding = null), (formErr = null), (vals = {}), reload());
       let form = null;
+      /** 저장할 값은 화면의 폼에서 읽는다(글을 치는 중에 화면이 다시 그려졌으면 그릴 때 만든 칸에는 그때까지 친 값만 있다) */
+      const typed = (name) => onScreen(form).querySelector(`[data-field="${name}"]`)?.value ?? '';
       if (adding === 'account') {
         const bankSel = selectInput(BANKS.map((b) => [b, b]), { value: vals.bank, name: 'bank', compact: true, 'data-field': 'cp-bank', onchange: (e) => (vals.bank = e.target.value) });
         const num_ = accountInput({ value: vals.number, name: 'account', compact: true, 'data-field': 'cp-number', oninput: (e) => (vals.number = e.target.value) });
         const holder = textInput({ value: vals.holder, max: LIMITS.holder, name: 'holder', compact: true, 'data-field': 'cp-holder', oninput: (e) => (vals.holder = e.target.value) });
         const submit = async () => {
-          if (!checkFields([num_, holder])) return;
-          const r = await call('bank.addCpAccount', { counterpartyId: c.id, bank: bankSel.value, number: num_.value, holder: holder.value || undefined }).catch((e) => (fail(e, '저장하지 못했어요. 계좌번호를 확인해 주세요.'), null));
+          if (!checkFields(form)) return;
+          const r = await call('bank.addCpAccount', { counterpartyId: c.id, bank: typed('cp-bank'), number: typed('cp-number'), holder: typed('cp-holder') || undefined }).catch((e) => (fail(e, '저장하지 못했어요. 계좌번호를 확인해 주세요.'), null));
           if (!r) return draw(cpCache.get(c.id));
           toast(r.holderOffer ? `저장했어요. 예금주 '${r.holderOffer}' 이름으로 온 입금도 이 거래처로 봐요.` : '저장했어요. 이 PC에만 저장돼요.', 'done');
           saved();
@@ -1452,14 +1533,14 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
           field({ label: '예금주(선택)', input: holder, error: errAt('holder') }),
           formLine(),
           h('p', { class: 'sx-meta' }, '거래처 계좌번호와 예금주는 입금을 알아보는 데만 써요. 이 PC에만 저장돼요.'),
-          h('div', { class: 'sx-actions' }, btn('저장', submit, 'sx-btn-primary', { 'data-act': 'bank-cp-account-add' }), btn('그만두기', close, 'sx-btn-quiet')),
+          h('div', { class: 'sx-actions' }, btn('저장', submit, 'sx-btn-primary', { 'data-act': 'bank-cp-account-add' }), btn('취소', close, 'sx-btn-quiet')),
         );
-        setTimeout(() => (errAt('holder') ? holder : num_).focus(), 0);
+        focusFirst(errAt('holder') ? holder : num_);
       } else if (adding === 'alias') {
         const alias = textInput({ value: vals.alias, max: LIMITS.payer, required: '입금자 이름을 넣어 주세요.', name: 'alias', compact: true, 'data-field': 'cp-alias', oninput: (e) => (vals.alias = e.target.value) });
         const submit = async () => {
-          if (!checkFields([alias])) return;
-          const ok = await call('bank.addAlias', { counterpartyId: c.id, name: alias.value }).then(() => true, (e) => (fail(e, '저장하지 못했어요. 이름을 확인해 주세요.'), false));
+          if (!checkFields(form)) return;
+          const ok = await call('bank.addAlias', { counterpartyId: c.id, name: typed('cp-alias') }).then(() => true, (e) => (fail(e, '저장하지 못했어요. 이름을 확인해 주세요.'), false));
           if (!ok) return draw(cpCache.get(c.id));
           saved();
         };
@@ -1468,9 +1549,9 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
           { class: 'cp-form', 'data-bank-cp-form': 'alias', onkeydown: keys(submit, close) },
           field({ label: '통장에 찍히는 입금자 이름', input: alias, error: errAt('alias') }),
           formLine(),
-          h('div', { class: 'sx-actions' }, btn('저장', submit, 'sx-btn-primary', { 'data-act': 'bank-cp-alias-add' }), btn('그만두기', close, 'sx-btn-quiet')),
+          h('div', { class: 'sx-actions' }, btn('저장', submit, 'sx-btn-primary', { 'data-act': 'bank-cp-alias-add' }), btn('취소', close, 'sx-btn-quiet')),
         );
-        setTimeout(() => alias.focus(), 0);
+        focusFirst(alias);
       }
       const popName = `cp-add-${c.id}`;
       const menuOn = pop.open() === popName;
@@ -1492,26 +1573,20 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       const accountRow = (a) => h('div', { class: 'cp-row', 'data-bank-cp-account': a.id }, h('span', { class: 'cp-row-main' }, `${a.bank ?? ''} 끝 ${a.last4}`), h('span', { class: 'cp-row-meta' }, a.holder ? `예금주 ${a.holder}` : ''), del('bank.deleteCpAccount', a.id, `${a.bank ?? ''} 끝 ${a.last4}`));
       const aliasRow = (a) => h('div', { class: 'cp-row', 'data-bank-alias': a.id }, h('span', { class: 'cp-row-main' }, a.nameRaw), h('span', { class: 'cp-row-meta' }, a.source === 'manual' ? '직접 입력' : a.source === 'learned' ? '확인에서 배움' : '계좌 예금주'), del('bank.deleteAlias', a.id, a.nameRaw));
       const empty = !accounts.length && !aliases.length && !form;
-      box.replaceChildren(
+      into.replaceChildren(
         cpGroup('계좌와 입금자 이름', form ? null : addBtn, {}, accounts.map(accountRow), aliases.map(aliasRow), empty ? h('p', { class: 'pg-none' }, '등록한 계좌와 입금자 이름이 없어요') : null, form),
         h('section', { class: 'cp-group', 'aria-label': '받기로 한 날' }, h('div', { class: 'cp-group-body' }, termsRow)),
       );
     };
-    const reload = async () => {
+    const reload = async (into) => {
       const info = await call('bank.cpBanking', { counterpartyId: c.id }).catch(() => null);
       cpCache.set(c.id, info);
       if (info) cpFresh.add(c.id);
-      draw(info);
+      draw(info, into);
     };
-    draw(cpCache.get(c.id));
-    if (!cpFresh.has(c.id)) void reload();
+    draw(cpCache.get(c.id), box);
+    if (!cpFresh.has(c.id)) void reload(box);
     return box;
-  }
-
-  async function addFile() {
-    if (!s.data) await load();
-    if (s.data?.accounts?.length) return pickStatement();
-    goAccounts();
   }
 
   function show({ cp = null, filter = null, tab = 'unpaid' } = {}) {
@@ -1519,5 +1594,10 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     rerender();
   }
 
-  return { load, view, cpSection, cpAskModal, closeCpAsk, ledgerChanged: () => cpFresh.clear(), show, addFile, state: s, icon };
+  function addFileAccount() {
+    show({ tab: 'accounts' });
+    openAdd();
+  }
+
+  return { load, view, addFileAccount, cpSection, cpAskModal, closeCpAsk, ledgerChanged: () => cpFresh.clear(), show, asks };
 }

@@ -37,7 +37,7 @@ export const MAX_STEP_EXECUTIONS = 2_000;
 /**
  * 재시도·onFail 없이 곧바로 멈추는 실패 코드(D16 처리 열). 보고 코드는 스텝 code로 바꾸지 않고 원래 코드다.
  * - step.commit_shadow: 클릭 안 함, 핸드오프(보안 이벤트).
- * - step.irreversible_unguarded·step.secret_field: 플레이북 결함(정적 검증 V-03g·V-04·V-20을 지나친 것). 재시도해도 같으므로 중단(PROPOSED_D16).
+ * - step.irreversible_unguarded·step.secret_field: 플레이북 결함(정적 검증 V-03g·V-04·V-20을 지나친 것). 재시도해도 같으므로 중단.
  * - 정책 집행기(M2-4 B) 거부: 차단 신호·쿨다운·실행당 상한·정지는 중단(D16 portal.blocked "중단+쿨다운"),
  *   추가 인증·캡차·대기열은 핸드오프(사람이 풀고 이어 간다).
  */

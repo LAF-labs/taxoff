@@ -154,10 +154,10 @@ describe('정적·구성 경계', () => {
     const H = cardHeight(4);
     assert.equal(H, CARD.padY * 2 + CARD.head + CARD.headGap + CARD.total + CARD.sub + CARD.amountGap + 4 * CARD.row + CARD.irrGap + CARD.irr + CARD.btnGap + CARD.btn);
     assert.equal(SHELL.barHeight, H);
-    assert.deepEqual([CARD.stop, CARD.apart, CARD.btn], [112, 48, 44], '디자인 시스템 ApprovalCard 치수');
+    assert.deepEqual([CARD.stop, CARD.apart, CARD.btn], [112, 48, 48], '디자인 시스템 ApprovalCard 치수');
     for (const w of [520, 600, 1220]) {
       const t = cardTargets(w, H);
-      assert.deepEqual(t.stop, { x: CARD.padX, y: H - CARD.padY - CARD.btn, width: 112, height: 44 }, '[중지]는 왼쪽 아래');
+      assert.deepEqual(t.stop, { x: CARD.padX, y: H - CARD.padY - CARD.btn, width: 112, height: 48 }, '[중지]는 왼쪽 아래');
       assert.equal(t.approve.x - (t.stop.x + t.stop.width), 48, '두 버튼 사이는 앱 상수 간격');
       assert.equal(t.approve.x + t.approve.width, w - CARD.padX, '[동작]은 남은 폭 전부');
       assert.ok(!inBox(t.approve, t.stop.x + t.stop.width / 2, t.stop.y + t.stop.height / 2) && !inBox(t.stop, t.approve.x + 1, t.approve.y + 1), '영역이 겹치지 않는다');
@@ -194,7 +194,7 @@ describe('정적·구성 경계', () => {
     assert.deepEqual(summarize(base({ counterpartEmail: 'a‮@x.example' })), { reason: 'unsafe', label: '받는 이메일' });
     assert.deepEqual(summarize(base({}, [{ fieldKey: 'counterpartName', value: 'B상사' }])), { reason: 'duplicate' });
     assert.equal(overflowLine(lines, 600), null);
-    assert.equal(overflowLine(lines, 420), '안내', '비가역 한 줄도 폭 어림에 든다');
+    assert.equal(overflowLine(lines, 420), '합계', '가장 먼저 넘친 줄을 알린다');
     const long = summarize(base({ counterpartEmail: 'a@회사이름이아주아주아주긴곳.한국', totalAmount: '1100000000', supplyAmount: '1000000000', taxAmount: '100000000' }), '2026-11-03') as SummaryLine[];
     assert.equal(overflowLine(long, barBounds(1280, 820).width), '받는 이메일');
     assert.equal(overflowLine(long, barBounds(1280, 820, true).width), null);

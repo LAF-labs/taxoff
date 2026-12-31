@@ -19,7 +19,8 @@ function simpleIdentity(v: unknown): SimpleAuthIdentity | null {
   const d = { provider: r.provider, name: typeof r.name === 'string' ? r.name.trim() : r.name, birth: r.birth, phone: r.phone, ...(r.carrier === undefined ? {} : { carrier: r.carrier }) } as SimpleAuthIdentity;
   return checkIdentity(d) === null ? d : null;
 }
-const RESUME_MAX_CHARS = 64 * 1024;
+const RESUME_MAX_CHARS = 1024 * 1024;
+const BULK_LIST_KEY = 'shell.bulk_list.';
 const DOC_REFRESH_KEY = 'docs.refresh';
 const NOTIFY_KEY = 'notify.prefs';
 const BOARD_SEEN_KEY = 'board.seen';
@@ -240,12 +241,16 @@ export class DataService {
         if (typeof p.value !== 'string' || p.value.length > RESUME_MAX_CHARS) throw new DataError('bad_resume');
         return void this.db.prepare('INSERT INTO settings(key, value_json) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json').run(RESUME_KEY, p.value);
       }
-      case 'resume.take':
-        return this.db.transaction(() => {
-          const v = this.db.prepare('SELECT value_json FROM settings WHERE key = ?').pluck().get(RESUME_KEY) as string | undefined;
-          this.db.prepare('DELETE FROM settings WHERE key = ?').run(RESUME_KEY);
-          return v ?? null;
-        })();
+      case 'resume.load':
+        return this.db.prepare('SELECT value_json FROM settings WHERE key = ?').pluck().get(RESUME_KEY) ?? null;
+      case 'bulkList.save': {
+        const key = BULK_LIST_KEY + str(p.id, 'bad_bulk_list');
+        if (p.list === null) return void this.db.prepare('DELETE FROM settings WHERE key = ?').run(key);
+        return void this.db.prepare('INSERT INTO settings(key, value_json) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json').run(key, str(p.list, 'bad_bulk_list'));
+      }
+      case 'bulkList.load':
+        this.db.prepare("DELETE FROM settings WHERE key GLOB ? AND json_extract(value_json, '$.at') < ?").run(`${BULK_LIST_KEY}*`, p.since as number);
+        return this.db.prepare("SELECT value_json FROM settings WHERE key GLOB ? ORDER BY json_extract(value_json, '$.at')").pluck().all(`${BULK_LIST_KEY}*`);
       case 'chat.append':
         return this.chatLog.append(p.side as ChatSide, p.text as string, p.at as number, p.card ?? null);
       case 'chat.page':
@@ -299,10 +304,8 @@ export class DataService {
         return this.onboarding.load(profileKind(p.profileKind));
       case 'onboarding.save':
         return this.onboarding.save({ profileKind: profileKind(p.profileKind), profileId: nullableId(p.profileId), step: str(p.step, 'bad_step'), state: p.state });
-      case 'onboarding.clear':
-        return this.onboarding.clear(profileKind(p.profileKind));
       case 'profile.setSignMethod':
-        if (p.signMethod !== 'cert' && p.signMethod !== 'simple_auth') throw new DataError('bad_sign_method');
+        if (p.signMethod !== 'cert' && p.signMethod !== 'simple_auth' && p.signMethod !== null) throw new DataError('bad_sign_method');
         return this.profiles.setSignMethod(profileKind(p.profileKind), p.signMethod);
       case 'profile.setPortalLoginId':
         if (p.loginId !== null && typeof p.loginId !== 'string') throw new DataError('bad_login_id');

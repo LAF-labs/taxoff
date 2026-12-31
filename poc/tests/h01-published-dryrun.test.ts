@@ -237,6 +237,14 @@ describe('게시본 H-01 건조 실행: 사람 대기 재개(B3)', { concurrency
     const o = await dryRun({ signMethod: 'simple_auth', loggedIn: true, issueKey: '01JFQ2M7Z8K3W5X9Y4B6C1D0EA', tabDies: (fx) => fx.inner.posts() > 0 });
     assert.deepEqual([st(o).status, o.posts, o.ledger, o.again], ['in_doubt', 1, ['s21:in_doubt:1'], 'ledger.issue_open'], show(o));
   });
+  it('서명 차례에 홈택스 창이 없어지면 사람을 더 기다리지 않고 결과 모름으로 끝난다', async () => {
+    let turn = false;
+    const o = await dryRun({
+      signMethod: 'simple_auth', loggedIn: true, patches: { s21: PUSH_SHORT }, human: (fx) => void (fx.state.signDelayMs = 60_000), verifyMaxMs: 3_000,
+      onHandoff: () => (turn = true), tabDies: () => turn,
+    });
+    assert.deepEqual([st(o).status, o.posts, o.signs, o.turn], ['in_doubt', 0, 0, ['abort']], show(o));
+  });
   it('승인 전에 탭이 죽으면 탭이 닫힌 것과 똑같이 끝나고, 발급 기록을 남기지 않는다', async () => {
     const o = await dryRun({ signMethod: 'simple_auth', loggedIn: true, approve: false, tabDies: (fx) => fx.state.loggedIn });
     assert.deepEqual([st(o).status, st(o).code, o.posts, o.ledger], ['failed', 'browser.closed', 0, []], show(o));

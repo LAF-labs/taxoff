@@ -147,7 +147,7 @@ export async function main(argv) {
   const sources = [...SOURCES, ...o.with];
   if (o.dryRun) {
     publish(['dry-run', '--registry', o.registry, ...base, ...sources]);
-    say(`\ndry-run 끝(운영에 쓰지 않음). 운영 게시: node scripts/h01-republish.mjs ${o.version}`);
+    say(`\ndry-run 끝(운영에 쓰지 않음). 운영 게시: node scripts/h01-republish.mjs ${argv.filter((a, i) => a !== '--dry-run' && a !== '--work' && argv[i - 1] !== '--work').join(' ')}`);
     return 0;
   }
 

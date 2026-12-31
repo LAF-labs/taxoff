@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { canonicalJson, canonicalWithout, timestampBody } from '@sax/engine/core';
+import { canonicalWithout, timestampBody } from '@sax/engine/core';
 import { rootChangeContent, type ReleaseManifest, type Role } from '../verify.ts';
 
 /** 의식에서 서명하는 문서 종류. trust_root = 루트 메타데이터(핀 키·keyId → 보유자 역할 표, D09 §8.2). */
@@ -104,5 +104,3 @@ export const confirmCode = (sha: string) => sha.slice(0, 32).match(/.{4}/g)!.joi
 
 /** 묶음 서명(Touch ID 한 번)의 확인 코드: 줄마다 `keyId 입력sha256`을 \n으로 이은 바이트의 confirmCode. 도우미가 같은 식으로 다시 셈해 Touch ID 창에 보인다. */
 export const batchCode = (items: ReadonlyArray<{ keyId: string; sha256: string }>) => confirmCode(sha256(Buffer.from(items.map((i) => `${i.keyId} ${i.sha256}`).join('\n'), 'utf8')));
-
-export { canonicalJson };

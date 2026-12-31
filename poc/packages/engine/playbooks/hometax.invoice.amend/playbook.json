@@ -1,7 +1,7 @@
 {
  "ir": 2,
  "id": "hometax.invoice.amend",
- "version": "1.2.0",
+ "version": "1.3.1",
  "portal": "hometax",
  "profileKinds": [
   "business"
@@ -80,6 +80,10 @@
    "required": false
   },
   "emailDomain": {
+   "type": "string",
+   "required": false
+  },
+  "tax": {
    "type": "string",
    "required": false
   }
@@ -919,6 +923,106 @@
    }
   },
   {
+   "id": "s72f",
+   "type": "branch",
+   "on": {
+    "inputPresent": "tax"
+   },
+   "cases": {
+    "true": "s72g"
+   },
+   "default": "s72c"
+  },
+  {
+   "id": "s72g",
+   "type": "readback",
+   "fields": [
+    "newFormSupplyAmount"
+   ]
+  },
+  {
+   "id": "s72h",
+   "type": "repeat",
+   "max": 10,
+   "until": {
+    "readbackEquals": {
+     "fieldKey": "newFormSupplyAmount",
+     "ref": "$inputs.amounts.supply"
+    }
+   },
+   "steps": [
+    {
+     "id": "s72i",
+     "type": "wait",
+     "for": "idle",
+     "timeoutMs": 3000
+    },
+    {
+     "id": "s72j",
+     "type": "readback",
+     "fields": [
+      "newFormSupplyAmount"
+     ]
+    }
+   ],
+   "code": "assert.input_mismatch",
+   "onFail": {
+    "retry": 0,
+    "then": "abort"
+   }
+  },
+  {
+   "id": "s72k",
+   "type": "fill",
+   "target": "hometax.amend.new.item1.tax",
+   "value": "$inputs.tax",
+   "keyEvents": true
+  },
+  {
+   "id": "s72l",
+   "type": "press",
+   "key": "Tab",
+   "target": "hometax.amend.new.item1.tax"
+  },
+  {
+   "id": "s72m",
+   "type": "readback",
+   "fields": [
+    "newFormTotalAmount"
+   ]
+  },
+  {
+   "id": "s72n",
+   "type": "repeat",
+   "max": 10,
+   "until": {
+    "readbackEquals": {
+     "fieldKey": "newFormTotalAmount",
+     "ref": "$inputs.amounts.total"
+    }
+   },
+   "steps": [
+    {
+     "id": "s72o",
+     "type": "wait",
+     "for": "idle",
+     "timeoutMs": 3000
+    },
+    {
+     "id": "s72p",
+     "type": "readback",
+     "fields": [
+      "newFormTotalAmount"
+     ]
+    }
+   ],
+   "code": "assert.input_mismatch",
+   "onFail": {
+    "retry": 0,
+    "then": "abort"
+   }
+  },
+  {
    "id": "s72c",
    "type": "readback",
    "fields": [
@@ -1006,6 +1110,106 @@
    "onFail": {
     "retry": 0,
     "then": "handoff"
+   }
+  },
+  {
+   "id": "s75g",
+   "type": "branch",
+   "on": {
+    "inputPresent": "tax"
+   },
+   "cases": {
+    "true": "s75h"
+   },
+   "default": "s75f"
+  },
+  {
+   "id": "s75h",
+   "type": "readback",
+   "fields": [
+    "formSupplyAmount"
+   ]
+  },
+  {
+   "id": "s75i",
+   "type": "repeat",
+   "max": 10,
+   "until": {
+    "readbackEquals": {
+     "fieldKey": "formSupplyAmount",
+     "ref": "$inputs.amounts.supply"
+    }
+   },
+   "steps": [
+    {
+     "id": "s75j",
+     "type": "wait",
+     "for": "idle",
+     "timeoutMs": 3000
+    },
+    {
+     "id": "s75k",
+     "type": "readback",
+     "fields": [
+      "formSupplyAmount"
+     ]
+    }
+   ],
+   "code": "assert.input_mismatch",
+   "onFail": {
+    "retry": 0,
+    "then": "abort"
+   }
+  },
+  {
+   "id": "s75l",
+   "type": "fill",
+   "target": "hometax.invoice.form.item1.tax",
+   "value": "$inputs.tax",
+   "keyEvents": true
+  },
+  {
+   "id": "s75m",
+   "type": "press",
+   "key": "Tab",
+   "target": "hometax.invoice.form.item1.tax"
+  },
+  {
+   "id": "s75n",
+   "type": "readback",
+   "fields": [
+    "formTotalAmount"
+   ]
+  },
+  {
+   "id": "s75o",
+   "type": "repeat",
+   "max": 10,
+   "until": {
+    "readbackEquals": {
+     "fieldKey": "formTotalAmount",
+     "ref": "$inputs.amounts.total"
+    }
+   },
+   "steps": [
+    {
+     "id": "s75p",
+     "type": "wait",
+     "for": "idle",
+     "timeoutMs": 3000
+    },
+    {
+     "id": "s75q",
+     "type": "readback",
+     "fields": [
+      "formTotalAmount"
+     ]
+    }
+   ],
+   "code": "assert.input_mismatch",
+   "onFail": {
+    "retry": 0,
+    "then": "abort"
    }
   },
   {
@@ -1303,7 +1507,8 @@
    "onFail": {
     "retry": 0,
     "then": "handoff"
-   }
+   },
+   "expectConfirm": "amend.confirmOverOriginal"
   },
   {
    "id": "s30",

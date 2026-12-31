@@ -58,7 +58,7 @@ function mk(list: number | null, o: { client?: ReturnType<typeof server>['client
     client: o.client === undefined ? srv.client : o.client,
     device: async (): Promise<IssueLockDevice | null> => {
       if (dev.throws) throw new Error('identity');
-      return dev.list ? { deviceId: 'd1', desktops: dev.list, auth: async () => ({}), clearToken: () => void dev.cleared++ } : null;
+      return dev.list ? { desktops: dev.list, auth: async () => ({}), clearToken: () => void dev.cleared++ } : null;
     },
     now: () => now,
     timers: { every: (ms, fn) => (assert.equal(ms, ISSUE_LOCK_RENEW_MS), ticks.push(fn), () => void (stops++, ticks.splice(ticks.indexOf(fn), 1))) },
@@ -326,7 +326,7 @@ describe('발급 잠금: 배선(소스 검사)', () => {
     assert.match(ir, /const lock = kind === 'invoice' \? i\.issueLock : undefined;/);
     assert.match(ir, /preGate: async \(g\): Promise<ActResult> => \{\s*const safe = [^\n]*\s*if \(!safe\.ok\) return safe;\s*if \(this\.stopRequested\) return \{ ok: false, code: 'run\.aborted' \};\s*if \(kind !== 'cert'\) return this\.takeIssueLock\(clock\);\s*const listed = await gateBaseline\(g, this\.stopAbort\.signal\)/);
     assert.match(ir, /\.\.\.\(kind === 'cert' \? \{\} : \{\s*baseline: async \(g: StepOf<'gate'>, signal: AbortSignal\): Promise<ActResult> => \{\s*const r = await gateBaseline\(g, signal\);/);
-    assert.match(ir, /const gateBaseline = async \(g: StepOf<'gate'>, signal: AbortSignal\): Promise<ActResult> => \{\s*const result = await takeBaseline\(verifyDeps, ir, g, signal\);/);
+    assert.match(ir, /const gateBaseline = async \(g: StepOf<'gate'>, signal: AbortSignal\): Promise<ActResult> => \{\s*const result = await readAgain\(signal, \(\) => takeBaseline\(verifyDeps, ir, g, signal\)\);/);
   });
 
   it('잠금 코드는 다른 발급 길로 넘어가지 않고(stop), 재시도 없이 사람 차례다(handoff)', async () => {

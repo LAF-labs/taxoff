@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, afterEach, before, describe, it } from 'node:test';
 import { DataService, BizVerifier, connectRunBrowser, cbor, jcs, cardHash, recomputeActionHash, gateSelfCheck, fixturePortal, HOMETAX_PORTAL, portalProblems, RunService, ariaValue, normalizeField, canonicalEmail, type GatePortMessage, type GateRequest, type LocalApproval, type PortalConfig, type RunEvent } from '@sax/engine';
-import { FileCipher, GateRepo, Ledger, openDatabase, RunJournal, RunRepo, type Db } from '@sax/db';
+import { AmendRepo, FileCipher, GateRepo, Ledger, openDatabase, RunJournal, RunRepo, type Db } from '@sax/db';
 import { Egress } from '@sax/net';
 import { FileEventLog } from '@sax/platform';
 import type { Page } from 'playwright-core';
@@ -98,6 +98,23 @@ describe('원장(D03 §4, ADR-021)', () => {
     assert.deepEqual([g.state('qa'), g.state('qb'), g.state('qc')], ['expired', 'expired', 'consumed']);
     assert.equal(new Ledger(db).get('IR', 's21')!.state, 'in_doubt');
     assert.equal(runs.status('rr'), 'interrupted');
+  });
+
+  it('기동 시 정리: 발급 확정까지 적고 꺼진 수정분은 원장의 승인번호로 마무리한다', () => {
+    new RunRepo(db).create({ id: 'ra', playbookId: 'p', playbookVersion: '1', packageDigest: 'd', profileId: 'x', trigger: 'local', inputsHash: 'i' });
+    const amends = new AmendRepo(db);
+    amends.open({ runId: 'ra', intentId: 'IA', originalApprovalNo: '20261201-10000001-00000001', what: 'deal_cancelled', blockKey: 'full_cancel', issueDate: '2026-12-28', supply: -1000, tax: -100, item: '유지보수', cpBizNo: '2148651233' });
+    const g = new GateRepo(db);
+    g.open('qd', 'ra');
+    g.decide('qd', 'approved', 'local');
+    const l = new Ledger(db);
+    l.consumeAndArm('qd', { intentId: 'IA', stepId: 's21', runId: 'ra', businessKey: 'bk3', playbookId: 'p', inputsHash: 'i', packageDigest: 'd', actionHash: 'a', deviceId: 'dv', cpBizNoHmac: 'h8', recipientEmailHmac: null });
+    l.dispatched('IA', 's21');
+    l.resolve('IA', 's21', 'committed', null, '20261228-10000001-00000002');
+    const data = new DataService(db, new BizVerifier(new Egress()), new FileCipher(new Uint8Array(32)));
+    new RunService({ engine: 'h01', db, data, ledgerKey: new Uint8Array(32), portal: HOMETAX_PORTAL, log: new FileEventLog(null, 't'), page: () => Promise.reject(new Error('no')), postGate: () => {} });
+    const row = amends.byRun('ra')!;
+    assert.deepEqual([row.state, row.approvalNo], ['committed', '20261228-10000001-00000002']);
   });
 
   it('마이그레이션 v2: HMAC 열, 원장 쓰기는 synchronous=FULL', () => {
@@ -337,5 +354,54 @@ describe('H-01 실행(가짜 페이지, 금고 중계 위 Playwright)', () => {
     const ins = runs.inspect(runId);
     assert.equal(ins.ledger, 'committed');
     assert.ok(ins.journal.indexOf('ledger.armed') < ins.journal.indexOf('vault.leak_suspected'));
+  });
+
+  it('승인 뒤 디스크가 가득 차 장부에 적지 못해도 실행은 확인 필요로 끝나 다시 확인되고, 다음 실행을 시작할 수 있다', async () => {
+    const runId = start(cpC, 180_000);
+    const req = await gateFor(runId);
+    db.exec(`CREATE TRIGGER disk_full BEFORE UPDATE ON irreversible_log BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`);
+    try {
+      assert.deepEqual(runs.answer(approval(req)), { ok: true });
+      assert.equal((await endOf(runId)).status, 'in_doubt');
+    } finally {
+      db.exec('DROP TRIGGER disk_full');
+    }
+    assert.equal(runs.inspect(runId).ledger, 'armed');
+    await runs.reverify();
+    assert.equal(runs.inspect(runId).ledger, 'in_doubt');
+    const again = start(cpC, 190_000);
+    await gateFor(again);
+    runs.stop(again);
+    assert.equal((await endOf(again)).status, 'stopped');
+  });
+
+  it('디스크가 가득 차 끝을 적지 못한 실행은 다음 실행을 시작할 때 먼저 정리한다', async () => {
+    const runId = start(cpC, 185_000);
+    const req = await gateFor(runId);
+    db.exec(`CREATE TRIGGER disk_full BEFORE UPDATE ON irreversible_log BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`);
+    try {
+      assert.deepEqual(runs.answer(approval(req)), { ok: true });
+      assert.equal((await endOf(runId)).status, 'in_doubt');
+    } finally {
+      db.exec('DROP TRIGGER disk_full');
+    }
+    const again = start(cpC, 195_000);
+    assert.equal(runs.inspect(runId).ledger, 'in_doubt');
+    await gateFor(again);
+    runs.stop(again);
+    assert.equal((await endOf(again)).status, 'stopped');
+  });
+
+  it('한 건이 나가는 동안 거래처를 지우고 맞는 번호로 다시 넣으면, 그 거래처의 다음 건은 지운 번호로 나가지 않는다', async () => {
+    const posts = fx.posts();
+    const first = start(cpC, 200_000);
+    const req = await gateFor(first);
+    data.counterparties.delete(cpC);
+    const { id } = data.counterparties.create({ ...C, bizNo: '2208162517' });
+    assert.deepEqual(runs.answer(approval(req)), { ok: true });
+    assert.equal((await endOf(first)).status, 'success');
+    assert.deepEqual(data.counterparties.list().filter((c) => c.name === C.name).map((c) => c.id), [id], '지운 거래처는 돌아오지 않는다');
+    assert.throws(() => start(cpC, 210_000), /counterparty_missing/);
+    assert.equal(fx.posts(), posts + 1);
   });
 });

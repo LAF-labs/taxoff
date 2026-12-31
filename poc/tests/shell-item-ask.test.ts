@@ -109,6 +109,18 @@ describe('카드에서 품목·받는 이메일 고치기, 품목 없이는 준�
     const u = runs.updateDraft(d.id, { item: ' 디자인  용역 ', email: '' });
     assert.deepEqual([u.item, u.itemGuessed, u.email.value], ['디자인 용역', false, '']);
   });
+  it('금액 칸을 열었다가 그대로 바꾸기를 눌러도 수량, 단가, 세액은 그대로다', () => {
+    const { runs } = make();
+    const lined = runs.createDraft(WITH_ITEM, 120_000, null, '원두', { quantity: 10, unitPrice: 12_000 });
+    const split = runs.createDraft(WITH_ITEM, 100_000, 'included', '원두');
+    const seen = (id: string) => (({ amount, supply, tax, total, quantity, unitPrice }) => ({ amount, supply, tax, total, quantity, unitPrice }))(runs.get(id)!);
+    for (const d of [lined, split]) {
+      const before = seen(d.id);
+      runs.updateDraft(d.id, { amountText: String(d.amount) });
+      assert.deepEqual(seen(d.id), before);
+    }
+    assert.equal(runs.updateDraft(lined.id, { amountText: '130000' }).quantity, undefined, '금액을 고치면 맞지 않는 수량과 단가를 뺀다');
+  });
   it('품목이 빈 초안은 [발급하기]를 받지 않고(item_required) 카드가 그대로 남는다. 넣으면 엔진에 그 품목으로 시작', async () => {
     const { host, runs } = make();
     const d = runs.createDraft(NO_ITEM, 1000, null);
@@ -176,7 +188,7 @@ describe('배선', () => {
     assert.match(v, /btn\(noAmount \? '발급하기' : `\$\{won\(run\.total\)\} 발급하기`, \(\) => act\.prepare\(run\.id\), 'sx-btn-primary', \{ 'data-act': 'prepare', disabled: noItem \|\| noAmount \|\| !!run\.issueDateHeld \}\)/);
     assert.match(v, /valBtn\('품목', `\$\{noItem \? '비어 있음' : run\.item\}`, \(\) => act\.editFields\(run\.id, 'item'\), \{ act: 'fields-edit', cls: noItem \? 'is-missing'/);
     const shell = read('apps/desktop/static/shell/shell.js');
-    assert.match(shell, /putRun\(await call\('draft\.update', \{ id, item: String\(item\), email: String\(email\), remark: String\(remark \?\? ''\) \}\)\);/);
+    assert.match(shell, /putRun\(await call\('draft\.update', \{ id, \.\.\.\(kept \? \{\} : \{ item: String\(item\) \}\), email: String\(email\), remark: String\(remark \?\? ''\) \}\)\);/);
   });
   it('카드 거래처 값: 장부(state.cps)에서 고르고 draft.update counterpartyId로 main이 바꾼다', () => {
     const v = read('apps/desktop/static/shell/shell-views.js');

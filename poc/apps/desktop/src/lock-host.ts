@@ -88,6 +88,7 @@ export class LockHost {
   #mismatch = false;
   #repin = false;
   #change = false;
+  #then: (() => void) | null = null;
 
   constructor(o: LockHostPorts) {
     this.#o = o;
@@ -100,11 +101,6 @@ export class LockHost {
   get locked(): boolean {
     const s = this.#s;
     return this.#repin || this.#change || (!!s && s.guarded && !(s.open && s.scope === 'screen'));
-  }
-
-  /** 이 PC 잠금 열쇠에 PIN이 아직 없다(가입에서 만든다). */
-  get needsPin(): boolean {
-    return !!this.#s && !this.#s.pin;
   }
 
   /** 잠금 사본이 묶인 기기 번호와 지금 잠겨 있는지. */
@@ -320,10 +316,12 @@ export class LockHost {
     this.#step = 'start';
   }
 
-  async startChange(): Promise<void> {
+  /** 지금 PIN을 맞히면 새 PIN을 만든다. then이 있으면 PIN은 그대로 두고 그 일을 한다. */
+  async startChange(then: (() => void) | null = null): Promise<void> {
     const s = this.#s;
     if (this.locked || !s?.pin || !s.open || s.scope !== 'screen') return;
     this.#change = true;
+    this.#then = then;
     await this.openPin();
     if (!this.#pin) {
       this.#endChange();
@@ -352,6 +350,12 @@ export class LockHost {
     if (!this.#pin || d.reqId !== this.#pin.reqId) return;
     if (d.ok === true) {
       if (!this.#change) return;
+      const then = this.#then;
+      if (then) {
+        this.#endChange();
+        this.#push();
+        return then();
+      }
       this.#closePin();
       this.#repin = true;
       this.#step = 'repin';

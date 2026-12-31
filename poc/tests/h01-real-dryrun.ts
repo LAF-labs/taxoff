@@ -13,7 +13,7 @@ import { clearOfMidnight } from './day-end.ts';
 import { startHarness, untilIdle } from './harness.ts';
 import { kstToday, startHometaxFake, type FakeInvoice, type FakeKnobs, type HometaxFake } from './hometax-fake.ts';
 import type { FakeReportData } from './hometax-fake-report.ts';
-import { amendStart, type AmendValues } from '@sax/chat-core';
+import { amendStart, splitVat, type AmendValues } from '@sax/chat-core';
 
 export const AMEND_ORIGINAL: FakeInvoice = {
   etan: '20261117-10000001-00000001', wrtDt: kstToday(), dmnrTxprDscmNo: '214-86-51233', tnmNm: '에이상사', rprsFnm: '이대표', lsatNm: '유지보수',
@@ -73,7 +73,7 @@ export function issuedToday(n: number): FakeInvoice[] {
   }));
 }
 
-const PDF: PdfPort = {
+export const PDF: PdfPort = {
   print: async () => ({ ok: true, fileId: 'a'.repeat(32) }),
   original: async () => ({ ok: false, reason: 'unused' }),
   armDownload: async () => ({ armed: false, reason: 'n/a' }),
@@ -89,14 +89,19 @@ export interface Scenario {
   bizNo?: string;
   email?: string | null;
   supply?: number;
+  /** 부가세 포함 금액이면 준다. 공급가액과 세액은 splitVat로 나눈다. */
+  included?: number;
   human?: (fx: HometaxFake) => void;
   /** 시작 전부터 홈택스 발급 목록에 있는 계산서. */
   listed?: FakeInvoice[];
+  onStart?: (x: { fx: HometaxFake; runs: RunService }) => void;
   approve?: boolean;
+  approvals?: number;
   /** 승인 카드가 뜬 뒤 승인하기 직전에 한 번 부른다. */
   onGate?: (fx: HometaxFake) => void;
   maxMs?: number;
   verifyMaxMs?: number;
+  verifyMinMs?: number;
   secret?: IrPackage['secret'];
   patchIssue?: (files: PackageFiles) => void;
   ladder?: LadderScenario;
@@ -145,6 +150,8 @@ export interface Outcome {
   handoffs: string[];
   steps: string[];
   gate: boolean;
+  /** 띄운 승인 카드마다 같은 건 표시($dup.businessKey) */
+  dup: Array<string | null>;
   fx: HometaxFake;
   actions: string[];
   ladder?: LadderOutcome;
@@ -177,7 +184,7 @@ export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
     let targetId = '';
     const base = fixturePortal(fx.origin);
     const portal = { ...base, verify: { ...base.verify, maxMs: sc.verifyMaxMs ?? 25_000, intervalMs: 300 } };
-    const ir: IrPackage = { pkg, lookupPackages: lookups, fixtureGrant: fixtureOriginGrant(pkg), verifyTiming: { minElapsedMs: 600, lookups: 2, maxMs: sc.verifyMaxMs ?? 25_000 }, pdf: PDF, ...(sc.amend ? { report: new VaultReportPort({ vault: h.client, targetId: () => targetId }) } : {}), ...(sc.secret ? { secret: sc.secret } : {}), ...(sc.locate ? { locate: sc.locate } : {}), ...(sc.bulk ? { bulk: new VaultBulkPort({ vault: h.client, targetId: () => targetId }) } : {}), ...(sc.report ? { report: new VaultReportPort({ vault: h.client, targetId: () => targetId }) } : {}) };
+    const ir: IrPackage = { pkg, lookupPackages: lookups, fixtureGrant: fixtureOriginGrant(pkg), verifyTiming: { minElapsedMs: sc.verifyMinMs ?? 600, lookups: 2, maxMs: sc.verifyMaxMs ?? 25_000 }, pdf: PDF, ...(sc.amend ? { report: new VaultReportPort({ vault: h.client, targetId: () => targetId }) } : {}), ...(sc.secret ? { secret: sc.secret } : {}), ...(sc.locate ? { locate: sc.locate } : {}), ...(sc.bulk ? { bulk: new VaultBulkPort({ vault: h.client, targetId: () => targetId }) } : {}), ...(sc.report ? { report: new VaultReportPort({ vault: h.client, targetId: () => targetId }) } : {}) };
     const issue = sc.amend || sc.report ? loadReal(fx.origin, teetHost) : null;
     const issueIr: IrPackage = issue ? { ...ir, pkg: issue.pkg, lookupPackages: issue.lookups, fixtureGrant: fixtureOriginGrant(issue.pkg) } : ir;
     sc.beforeRun?.(db);
@@ -199,7 +206,8 @@ export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
     } as never);
     const runs = restart();
     runs.on('event', (e: RunEvent) => events.push(e));
-    const draft = { counterpartyId: cp, supply: sc.supply ?? 1000, tax: Math.floor((sc.supply ?? 1000) / 10), itemName: '테스트', ...(email === null ? { email: null } : {}) };
+    const { supply, tax } = sc.included ? splitVat(sc.included, 'included') : splitVat(sc.supply ?? 1000, 'separate');
+    const draft = { counterpartyId: cp, supply, tax, itemName: '테스트', ...(email === null ? { email: null } : {}) };
     const lc = sc.ladder;
     const issueKey = parseIssueKey(ulid())!;
     const ledger = new Ledger(db);
@@ -230,8 +238,9 @@ export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
       runs.start({ runId: 'r1', ...draft } as never);
       recordRunInputs(db, INPUTS, 'r1', { counterpartyId: cp, supply: draft.supply, tax: draft.tax, issueDate: kstToday(), item: draft.itemName });
     }
+    sc.onStart?.({ fx, runs });
     const t0 = Date.now();
-    let approved = false;
+    let approved = 0;
     const human = sc.human ?? defaultHuman;
     const answersTurns = sc.human === undefined || sc.answerTurns === true;
     let answered = 0;
@@ -261,9 +270,9 @@ export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
         answered = turns.length;
         await sc.onTurn({ fx, runs, n: ++formTurns, db, restart, page: rb.page, phase: turn.phase });
       }
-      const g = gm.find((m) => m.t === 'gate.request');
-      if (g && !approved && sc.approve !== false && g.t === 'gate.request') {
-        approved = true;
+      const g = gm.filter((m) => m.t === 'gate.request')[approved];
+      if (g && approved < (sc.approvals ?? 1) && sc.approve !== false) {
+        approved++;
         sc.onGate?.(fx);
         const q = g.req;
         runs.answer({ v: 2, runId: q.runId, gateStepId: q.gateStepId, reqId: q.reqId, approvalNonce: q.approvalNonce, actionHash: q.actionHash, exp: Date.now() + 120_000, presence: 'click', mac: 'not-verified-in-phase1' });
@@ -293,7 +302,7 @@ export async function realDryRun(sc: Scenario = {}): Promise<Outcome> {
     await rb.browser.close().catch(() => {});
     sc.afterRun?.(db);
     const found = events.find((e) => e.type === 'found');
-    return { end: events.find((e) => e.type === 'end') as Outcome['end'], ...(found ? { found } : {}), journal, eventTypes: events.map((e) => e.type), handoffs: events.flatMap((e) => (e.type === 'handoff' ? [`${e.phase}:${e.code ?? ''}`] : [])), steps, ...(lo ? { ladder: lo } : {}), gate: gm.some((m) => m.t === 'gate.request'), ...(amendDay ? { today: amendDay } : {}), fx, actions: fx.requests().map((r) => r.actionId ?? `perm:${r.screenId}`) };
+    return { end: events.find((e) => e.type === 'end') as Outcome['end'], ...(found ? { found } : {}), journal, eventTypes: events.map((e) => e.type), handoffs: events.flatMap((e) => (e.type === 'handoff' ? [`${e.phase}:${e.code ?? ''}`] : [])), steps, ...(lo ? { ladder: lo } : {}), gate: gm.some((m) => m.t === 'gate.request'), dup: gm.flatMap((m) => (m.t === 'gate.request' ? [m.req.fields.find((x) => x.fieldKey === '$dup.businessKey')?.value ?? null] : [])), ...(amendDay ? { today: amendDay } : {}), fx, actions: fx.requests().map((r) => r.actionId ?? `perm:${r.screenId}`) };
   } finally {
     db.close();
     await h.close();

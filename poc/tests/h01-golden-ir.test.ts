@@ -28,7 +28,7 @@ describe('IR 조율기만의 길(가짜 H-01 페이지): 다시 승인, 발급 �
       assert.ok(!first.fields.some((f) => f.fieldKey === '$dup.priorNotCommitted'), '첫 카드에는 없다');
       assert.equal(runs.answer(approval(first)).ok, false, '첫 승인 근거를 다시 써도 두 번째 게이트는 열리지 않는다');
       assert.deepEqual(runs.answer(approval(again)), { ok: true });
-    }, { knob: { set: () => (fx.knobs.failIssue = true), reset: () => (fx.knobs.failIssue = false) } });
+    }, { firstGateMs: 60_000, knob: { set: () => (fx.knobs.failIssue = true), reset: () => (fx.knobs.failIssue = false) } });
     assert.deepEqual([o.status, o.ledger, o.posts, o.approvalNo], ['success', 'committed', 2, true], JSON.stringify(o));
     assert.equal(o.steps.filter((x) => x === 's20').length, 2, '게이트 두 번');
     assert.equal(o.steps.filter((x) => x === 's21').length, 2, '제출 두 번(각각 새 승인 뒤)');

@@ -229,6 +229,17 @@ describe('증명서 실행의 끝(ADR-104)', () => {
     assert.deepEqual([runs.get(run.id)!.certEnd, host.starts.length, again()], [{ kind: 'missing', again: true }, 1, []]);
   });
 
+  it('찾아 받기 전이나 받는 중에 앱이 또 꺼져도 그 증명서 카드는 다음에 켤 때 돌아온다', async (c) => {
+    c.mock.timers.enable({ apis: ['setTimeout'] });
+    const runs = new ShellRuns(new FakeHost() as never, { counterparties: () => [], auth: () => '공동인증서', certAlone: async () => 'ready' } as never);
+    const kept = () => pendingWork(runs.list(), () => false, () => undefined, (r) => runs.followed(r.id)).certs.map((x) => [x.code, x.madeAt]);
+    runs.restoreCerts([{ from: 'run-old', madeAt: 1, code: 'H-09', inputs: { purpose: '대출', submitTo: '금융기관' } }]);
+    assert.deepEqual(kept(), [['H-09', 1]], '받기 전');
+    c.mock.timers.tick(6_000);
+    await tick();
+    assert.deepEqual([runs.list().at(-1)!.checkOnly, kept()], ['restart', [['H-09', 1]]], '받는 중');
+  });
+
   it('[중지]한 증명서, 거절된 증명서, 받을 신청이 없던 증명서는 다시 켠 뒤에 찾지 않는다', async () => {
     for (const e of [{ status: 'stopped', code: 'run.stopped_after_apply' }, { status: 'completed_with_issues', code: 'cert.not_issued', approvalNo: '1' }, { status: 'failed', code: 'cert.not_applied' }, { status: 'success', approvalNo: '1', documentId: 'd' }]) {
       const t = await started();

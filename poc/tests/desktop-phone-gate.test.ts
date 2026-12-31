@@ -415,7 +415,7 @@ describe('라이브 세션: 등록 → 발급 명령 → 폰 승인', () => {
     let link: PhoneLink;
     const issue: PhoneIssue = new PhoneIssue({
       counterparty: (ref) => (ref === CP.id ? CP : null),
-      createDraft: (cp, supply, item) => {
+      createDraft: (cp, supply, _vat, item) => {
         const r = { id: 'run-1', status: 'draft', counterparty: { id: cp.id, name: cp.name, bizNo: cp.bizNo }, item, supply, total: supply + supply / 10, steps: [], result: null } as unknown as RunView;
         runs.set(r.id, r);
         return r;
