@@ -21,7 +21,6 @@ const FIELDS = [
   ['주소', 'address'],
   ['이메일', 'email'],
 ];
-const BIZ_TEXT_KEYS = ['name', 'rep', 'bizType', 'bizItem', 'address', 'email'];
 const INPUT = {
   name: (o) => textInput({ ...o, max: LIMITS.name, required: '상호를 넣어 주세요.' }),
   bizNo: (o) => bizNoInput({ ...o, required: true }),
@@ -41,21 +40,18 @@ export function bizProfileCard(ctx) {
 function viewCard(ctx) {
   const { b } = ctx;
   const has = !!b.bizNo;
-  const filled = BIZ_TEXT_KEYS.filter((k) => (k === 'name' ? has && !b.nameMissing : !!b[k]));
-  const mixed = !!b.fromHometax?.length && filled.some((k) => !b.fromHometax.includes(k));
-  const ht = (k) => (mixed && b.fromHometax.includes(k) ? { tag: '홈택스에서 가져옴' } : {});
   return setGroup(setHead('사업자 정보', btn(has ? '수정' : '등록', ctx.onEdit, 'sx-btn-quiet', { 'data-act': 'biz-edit' })), h(
     'article',
     { class: 'sx-card', 'data-biz-card': 'view' },
     kv(
       [
-        ['상호', has && !b.nameMissing ? b.name : null, ht('name')],
+        ['상호', has && !b.nameMissing ? b.name : null],
         ['사업자번호', fmtBiz(b.bizNo), { mono: true }],
-        ['대표자', b.rep || null, ht('rep')],
-        ['업태', b.bizType || null, ht('bizType')],
-        ['종목', b.bizItem || null, ht('bizItem')],
-        ['주소', b.address || null, ht('address')],
-        ['이메일', b.email || null, ht('email')],
+        ['대표자', b.rep || null],
+        ['업태', b.bizType || null],
+        ['종목', b.bizItem || null],
+        ['주소', b.address || null],
+        ['이메일', b.email || null],
       ],
     ),
     has && b.nameMissing ? note(BIZ_NAME_MISSING_NOTE, true) : null,
