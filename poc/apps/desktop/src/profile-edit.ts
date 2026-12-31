@@ -81,7 +81,7 @@ export class ProfileEditor {
         bizItem: next.bizItem || null,
         address: next.address || null,
         email: next.email || null,
-        signMethod: cur?.signMethod ?? 'cert',
+        signMethod: cur ? cur.signMethod : 'cert',
         keepSession: cur?.keepSession ?? false,
       });
       this.unverified = null;

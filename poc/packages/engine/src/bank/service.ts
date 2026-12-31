@@ -1274,14 +1274,32 @@ export class BankService {
     return [...by.values()];
   }
 
+  /**
+   * 앱 밖에서 낸 매출 세금계산서(outsideSales와 같은 줄, 줄 수 상한 없음)를 받은 거래처 ID들과, 거래처에 이어지지 않은 줄에 적힌 상호들.
+   * 대화가 고칠 계산서의 거래처를 추릴 때 엔진 안에서 바로 읽는다.
+   */
+  soldOutside(profileId: string): { ids: Set<string>; names: Set<string> } {
+    const ids = new Set<string>();
+    const names = new Set<string>();
+    for (const v of this.outsideLines(this.profile(profileId)).lines) {
+      if (!v.counterpartyKey.includes(':')) ids.add(v.counterpartyKey);
+      else if (v.cpName) names.add(v.cpName);
+    }
+    return { ids, names };
+  }
+
+  /** 앱 밖(홈택스에서 직접, 종이)에서 낸 매출 세금계산서 줄. 앱에서 낸 것, 손으로 적은 것, 수정 줄은 뺀다 */
+  private outsideLines(pid: string) {
+    const recv = new Map(this.repo.receivables(pid, 'sale').map((r) => [r.id, r]));
+    return { recv, lines: this.ledgerInput(pid).invoices.filter((v) => v.kind === 'sale' && !v.fromLedger && !v.id.startsWith(AMEND_LINE) && !recv.get(v.id)?.runId) };
+  }
+
   /** 앱 밖(홈택스에서 직접, 종이)에서 낸 매출 세금계산서 새것부터 OUTSIDE_SALES_MAX줄. 앱에서 낸 것은 발급 기록(db.query.runs.issued)에 있다. complete가 false면 더 오래된 줄이 있다 */
   private outsideSales(pid: string, counterpartyId: unknown): { rows: OutsideSale[]; complete: boolean } {
     const id = counterpartyId === undefined || counterpartyId === null ? null : typeof counterpartyId === 'string' ? counterpartyId : fail('bad_counterparty');
-    const recv = new Map(this.repo.receivables(pid, 'sale').map((r) => [r.id, r]));
+    const { recv, lines } = this.outsideLines(pid);
     const amends = amendStates(this.db);
-    const all = this.ledgerInput(pid).invoices
-      .filter((v) => v.kind === 'sale' && !v.fromLedger && !v.id.startsWith(AMEND_LINE) && !recv.get(v.id)?.runId && (id === null || v.counterpartyKey === id))
-      .sort((a, b) => b.writtenOn.localeCompare(a.writtenOn) || a.id.localeCompare(b.id));
+    const all = lines.filter((v) => id === null || v.counterpartyKey === id).sort((a, b) => b.writtenOn.localeCompare(a.writtenOn) || a.id.localeCompare(b.id));
     const rows = all.slice(0, OUTSIDE_SALES_MAX).map((v): OutsideSale => {
       const r = recv.get(v.id);
       const tax = v.tax ?? null;

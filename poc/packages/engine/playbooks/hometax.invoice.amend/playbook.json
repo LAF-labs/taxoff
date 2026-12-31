@@ -1,7 +1,7 @@
 {
  "ir": 2,
  "id": "hometax.invoice.amend",
- "version": "1.3.0",
+ "version": "1.3.1",
  "portal": "hometax",
  "profileKinds": [
   "business"
@@ -1507,7 +1507,8 @@
    "onFail": {
     "retry": 0,
     "then": "handoff"
-   }
+   },
+   "expectConfirm": "amend.confirmOverOriginal"
   },
   {
    "id": "s30",

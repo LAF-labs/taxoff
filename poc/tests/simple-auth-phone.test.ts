@@ -7,7 +7,7 @@ import { describe, it } from 'node:test';
 import { checkIdentity, OACX_PROVIDERS } from '@sax/platform';
 import { encodeEnvelope, issueCmd, makeEnvelope, ulid, type CmdAckBody, type RunEventBody } from '@sax/remote';
 import { kstToday } from '../apps/desktop/src/approval-gate.ts';
-import { CmdLog, parseSimpleAnswer, PhoneIssue, type PhoneSink } from '../apps/desktop/src/phone-issue.ts';
+import { CmdLog, eventOf, parseSimpleAnswer, PhoneIssue, SIMPLE_USER_TURN, type PhoneSink } from '../apps/desktop/src/phone-issue.ts';
 import { interpret } from '../apps/desktop/src/shell-model.ts';
 import { ShellRuns, SIMPLE_SENT } from '../apps/desktop/src/shell-runs.ts';
 import type { Counterparty, RunView } from '../apps/desktop/src/shell-model.ts';
@@ -88,6 +88,37 @@ describe('PhoneIssue 간편인증', () => {
     fail = true;
     assert.equal(await p.human('p', sink, { runId: ack.runId, reqId: hr.reqId, value: 'sa1:done' }), false);
     assert.ok(sink.sent.some((x) => x.type === 'run.event' && (x.body as RunEventBody).code === 'login.simple_failed'));
+  });
+});
+
+describe('간편인증 사장님의 홈택스 로그인 차례를 폰에 알리기', () => {
+  it('인증서 실패가 아니라 간편인증 사장님의 로그인 차례면 다른 코드(login.simple_user)로 보내고, 폰에서 간편인증 정보를 받을 수 있게 human.request도 연다', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sa-user-'));
+    const runs = new Map<string, RunView>();
+    const base = (o: Partial<RunView>) => ({ id: 'run-1', doc: 'H-01', cert: null, status: 'preparing', createdAt: '', counterparty: { id: CP.id, name: CP.name, bizNo: CP.bizNo }, email: { value: '' }, amount: 1, vat: 'separate', vatGuessed: false, supply: 100_000, tax: 10_000, total: 110_000, item: '과일', steps: [], ...o }) as RunView;
+    const login = (simpleUser: boolean) => base({ status: 'turn', handoff: { phase: 'login', afterGate: false, kind: 'login', code: 'login.simple_auth', ...(simpleUser ? { simpleUser: true as const } : {}) } });
+    assert.equal(SIMPLE_USER_TURN, 'login.simple_user');
+    assert.deepEqual([eventOf(login(true), 'r', 'c', NOW).code, eventOf(login(false), 'r', 'c', NOW).code], [SIMPLE_USER_TURN, 'login.simple_auth']);
+    const p = new PhoneIssue({
+      counterparty: () => CP,
+      createDraft: () => (runs.set('run-1', base({ status: 'draft' })), runs.get('run-1')!),
+      prepare: async () => {},
+      anyActive: () => false,
+      get: (id) => runs.get(id),
+      cmds: new CmdLog(path.join(dir, 'c.json')),
+      simpleAuth: async () => {},
+      now: () => NOW,
+    });
+    const sink = new Sink();
+    p.attach('p', sink);
+    const ack = (await p.handle('p', sink, issueCmd(ulid(NOW), { counterpartyRef: CP.id, supply: 100_000, tax: 10_000, item: '과일', day: kstToday(NOW) }))) as CmdAckBody;
+    runs.set('run-1', login(true));
+    p.update(runs.get('run-1')!);
+    const ev = sink.sent.filter((x) => x.type === 'run.event').at(-1)!.body as RunEventBody;
+    assert.deepEqual([ev.event, ev.code], ['turn', SIMPLE_USER_TURN]);
+    assert.ok(encodeEnvelope(makeEnvelope('run.event', ev, { pairId: ulid(), from: 'desktop', seq: 1 })), '스키마 통과');
+    const hr = sink.sent.find((x) => x.type === 'human.request')!.body as { runId: string; kind: string; prompt: string };
+    assert.deepEqual([hr.runId, hr.kind, hr.prompt], [ack.runId, 'manual', 'simple_auth']);
   });
 });
 

@@ -90,7 +90,7 @@ export function createBilling(ctx) {
     else if (sub?.status === 'active') rows.push(['상태', '구독 중'], ['다음 결제', `${sub.renewAt ? day(sub.renewAt) : '-'}, ${won(sub.amountKrw)}`]);
     else if (sub?.status === 'canceled' && e.state === 'paid') rows.push(['상태', '해지함'], ['쓸 수 있는 날', `${e.until ? day(e.until) : '-'}까지, 더 결제되지 않아요`]);
     else rows.push([sub?.status === 'canceled' ? '구독' : '무료', '끝났어요']);
-    return h('div', { 'data-billing-status': sub?.status ?? e.state }, kv([['요금', '월 19,900원(부가세 포함)'], ...rows]));
+    return h('div', { 'data-billing-status': sub?.status ?? e.state }, kv([['요금', '월 19,900원'], ...rows]));
   }
 
   function actions(v) {
@@ -116,10 +116,10 @@ export function createBilling(ctx) {
       'article',
       { class: 'sx-card', 'data-usage': String(u.percent) },
       kv([
-        ['이번 주 남은 대화', `${left}%`],
-        ['다시 채워지는 날', resetDay(u.resetAt)],
+        ['남은 사용량', `${left}%`],
+        ['사용량 초기화', resetDay(u.resetAt)],
       ]),
-      h('div', { class: 'sx-progress', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(left), 'aria-label': `이번 주 남은 대화 ${left}%` }, fill),
+      h('div', { class: 'sx-progress', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(left), 'aria-label': `남은 사용량 ${left}%` }, fill),
     );
   }
 

@@ -45,7 +45,7 @@ const SOURCE_ERR = {
   'source.not_member': '인터넷뱅킹에 가입돼 있지 않아요.',
   'source.needs_register': '빠른조회 등록이 풀렸어요. 다시 연결해 주세요.',
   'source.needs_user': '계좌 비밀번호를 넣어야 해요. 다시 연결해 주세요.',
-  'source.login_unclear': '은행이 계좌를 확인해 주지 않아 멈췄어요. 거래내역 파일을 올려 주세요.',
+  'source.login_unclear': '입력한 정보가 맞지 않는 것 같아요. 다시 연결해 주세요.',
   'source.site_changed': '지금은 못 가져왔어요. 거래내역 파일을 올려 주세요.',
   'source.bank_busy': '다른 일을 하는 중이에요. 끝나면 다시 눌러 주세요.',
   'source.too_many_rows': '거래가 많아 다 못 가져왔어요. 거래내역 파일을 올려 주세요.',
@@ -375,10 +375,15 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
         { class: 'sx-actions' },
         fetched ? null : btn('홈택스 자료 받기', goReport, 'sx-btn-primary', { 'data-act': 'bank-hometax' }),
         sum.hasAccounts ? null : btn('계좌 연결', openConnect, fetched ? 'sx-btn-primary' : '', { 'data-act': 'bank-go-accounts' }),
+        accountsBtn(),
       ),
       { 'data-bank-empty': fetched ? 'none' : 'unfetched' },
     );
   }
+
+  /** 계좌가 없거나 아직 보일 돈이 없어도 계좌 관리로 가는 길은 늘 둔다. 파일로 쓸 계좌는 거기서만 더할 수 있다 */
+  const toAccounts = () => ((s.tab = 'accounts'), (s.sel = null), (s.detail = null), rerender());
+  const accountsBtn = () => btn('계좌 관리', toAccounts, 'sx-btn-quiet', { 'data-bank-tab': 'accounts' });
 
   function head() {
     const pickSide = (k) => (openSide(k), rerender());
@@ -397,13 +402,13 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       accounts.length ? h('button', { type: 'button', role: 'menuitem', 'data-act': 'bank-statement', onclick: run(pickStatement) }, h('b', {}, '은행 거래내역 파일')) : null,
       h('button', { type: 'button', role: 'menuitem', 'data-act': 'bank-invoices', onclick: run(pickInvoices) }, h('b', {}, '홈택스 발급목록 파일')),
     );
-    const toAccounts = () => ((s.tab = 'accounts'), (s.sel = null), (s.detail = null), rerender());
     const right = !d
       ? []
       : [
           refreshBtn(accounts),
           !sum?.hasAccounts ? h('span', { class: 'bank-basis', 'data-bank-basis': '' }, '통장을 연결하면 보여요') : sum?.stale && sum.latestDay ? h('span', { class: 'bank-basis is-attention', 'data-bank-basis': '' }, `${md(sum.latestDay)}까지만 반영`) : null,
-          !sum?.hasAccounts ? btn('계좌 연결', openConnect, '', { 'data-act': 'bank-go-accounts' }) : btn('계좌 관리', toAccounts, 'sx-btn-quiet', { 'data-bank-tab': 'accounts' }),
+          sum?.hasAccounts ? null : btn('계좌 연결', openConnect, '', { 'data-act': 'bank-go-accounts' }),
+          accountsBtn(),
           h('div', { class: 'bank-menu-wrap ls-pop', 'data-pop': 'bank-file' }, btn('파일 올리기', () => pop.toggle('bank-file'), 'sx-btn-quiet', { 'aria-haspopup': 'menu', 'aria-expanded': String(open), 'data-act': 'bank-file-menu' }), menu),
         ];
     return right;
@@ -1211,8 +1216,8 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
         } else if (j?.state === 'failed') {
           if (j.code === 'source.too_soon') toast(soonText(j.retryAt));
           else if (j.code === 'source.daily_limit') toast(DAILY_TEXT);
-          else if (['source.bank_busy', 'source.site_changed', 'source.pw_locked', 'source.not_member', 'source.too_many_rows', 'source.login_unclear'].includes(j.code)) tell(sourceErrText(j.code));
-          else if (['source.pw_wrong', 'source.needs_register', 'source.needs_user'].includes(j.code)) tell(sourceErrText(j.code), { retry: ['다시 연결', () => reconnectInChat(s.data.accounts.find((a) => a.id === id))] });
+          else if (['source.bank_busy', 'source.site_changed', 'source.pw_locked', 'source.not_member', 'source.too_many_rows'].includes(j.code)) tell(sourceErrText(j.code));
+          else if (['source.pw_wrong', 'source.needs_register', 'source.needs_user', 'source.login_unclear'].includes(j.code)) tell(sourceErrText(j.code), { retry: ['다시 연결', () => reconnectInChat(s.data.accounts.find((a) => a.id === id))] });
           else tell(sourceErrText(j.code), { retry: ['다시 시도', () => startRefresh(id)] });
         }
         await refresh();
@@ -1569,5 +1574,10 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     rerender();
   }
 
-  return { load, view, cpSection, cpAskModal, closeCpAsk, ledgerChanged: () => cpFresh.clear(), show };
+  function addFileAccount() {
+    show({ tab: 'accounts' });
+    openAdd();
+  }
+
+  return { load, view, addFileAccount, cpSection, cpAskModal, closeCpAsk, ledgerChanged: () => cpFresh.clear(), show };
 }

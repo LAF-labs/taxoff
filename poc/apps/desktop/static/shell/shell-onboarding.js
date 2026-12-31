@@ -409,6 +409,11 @@ const SCREEN = {
         left: [title(`거래처 ${c.total}곳을`, '가져왔어요'), line('발급할 때 이름만 말하면 돼요'), cta(btn('다음', () => reply('done'), 'sx-btn-primary', { 'data-onb': 'cps-next' }))],
         right: right(`홈택스 거래처 ${c.total}곳을 가져왔어요`, shown.map(row), c.total > shown.length ? `외 ${c.total - shown.length}곳` : null),
       };
+    if (c.state === 'done' && c.kept > 0)
+      return {
+        left: [title('새로 가져온', '거래처가 없어요'), line(`거래처 ${c.kept}곳은 그대로 있어요`), cta(btn('다음', () => reply('done'), 'sx-btn-primary', { 'data-onb': 'cps-next' }))],
+        right: right('새로 가져온 거래처가 없어요', [bone(), bone(), bone()]),
+      };
     if (c.state === 'done')
       return {
         left: [title('홈택스에 등록한', '거래처가 없어요'), line('발급하면 받는 곳이 거래처로 들어와요'), cta(btn('다음', () => reply('done'), 'sx-btn-primary', { 'data-onb': 'cps-next' }))],

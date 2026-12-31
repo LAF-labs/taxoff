@@ -22,7 +22,6 @@ export interface Profile {
   email: string;
   auth: string;
   nameMissing?: boolean;
-  fromHometax?: Array<'name' | 'rep' | 'bizType' | 'bizItem' | 'address' | 'email'>;
   placeholder?: boolean;
 }
 

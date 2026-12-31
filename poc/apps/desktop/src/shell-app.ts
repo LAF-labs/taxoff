@@ -3,7 +3,7 @@ import { rmSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { type ChatCard, type ChatLogPage, type ChatSide, type Counterparty as DbCounterparty, type PayrollLine, type PortalProfileKey, type Profile as DbProfile } from '@sax/db';
+import { type ChatCard, type ChatLogPage, type ChatSide, type Counterparty as DbCounterparty, type PayrollLine, type Profile as DbProfile } from '@sax/db';
 import type { OpenSite, Vat } from '@sax/chat-core';
 import type { EnginePortal } from '@sax/engine/protocol';
 import { gateSelfCheck } from '@sax/engine/gate';
@@ -71,7 +71,7 @@ import { BATCH_AUTO_NOTE, BATCH_CHANGED_NOTE, CERT_ISSUE_NOTE, DOC_REFRESH_NOTE,
 import { prepareQueue } from './prepare-queue.ts';
 import { AgentChat, type AgentPhase, type AuthChoices } from './agent-chat.ts';
 import { AGENT_HISTORY_LIMIT, agentPorts } from './agent-wiring.ts';
-import { DOC_TYPE_CHOICES, type DocPhoneRow, type DocumentView, type ReportResult, type RunHistoryRow, type StepParams, type StepResult } from '@sax/engine';
+import { CHAT_AGENT_DONE_TEXT, DOC_TYPE_CHOICES, type DocPhoneRow, type DocumentView, type ReportResult, type RunHistoryRow, type StepParams, type StepResult } from '@sax/engine';
 import { emptyNotifyPrefs, type NotifyKey, type NotifyPrefs } from '@sax/engine/notify-prefs';
 import { bundleCss, tokensCss } from './shell-tokens.ts';
 import { cancelPick, importPdf, pickFileBytes, sandboxPdfOcr, type DocOcr } from './vault-import.ts';
@@ -277,13 +277,9 @@ export interface Shell {
   close(): Promise<void>;
 }
 
-
-const SHELL_BIZ_KEY: Record<PortalProfileKey, NonNullable<Profile['fromHometax']>[number]> = { displayName: 'name', repName: 'rep', bizType: 'bizType', bizItem: 'bizItem', address: 'address', email: 'email' };
-
 function profileView(p: DbProfile): Profile {
   const unnamed = p.kind === 'business' && nameMissing(p);
-  const fromHometax = p.fromPortal.map((k) => SHELL_BIZ_KEY[k]);
-  return { kind: p.kind, name: unnamed ? NO_BUSINESS.name : p.displayName, ...(unnamed ? { nameMissing: true } : {}), ...(fromHometax.length ? { fromHometax } : {}), bizNo: p.bizNo ?? undefined, rep: p.repName ?? undefined, bizType: p.bizType ?? undefined, bizItem: p.bizItem ?? undefined, address: p.address ?? undefined, email: p.email ?? '', auth: p.signMethod ? SIGN_LABEL[p.signMethod] : NO_AUTH };
+  return { kind: p.kind, name: unnamed ? NO_BUSINESS.name : p.displayName, ...(unnamed ? { nameMissing: true } : {}), bizNo: p.bizNo ?? undefined, rep: p.repName ?? undefined, bizType: p.bizType ?? undefined, bizItem: p.bizItem ?? undefined, address: p.address ?? undefined, email: p.email ?? '', auth: p.signMethod ? SIGN_LABEL[p.signMethod] : NO_AUTH };
 }
 
 function counterpartyView(c: DbCounterparty, items: Record<string, string>, saved?: string): Counterparty {
@@ -1728,7 +1724,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
     log.event('main.agent_phone_approve', { on, phones: pairs.length });
     return undefined;
   };
-  const bankWebConnect = async (p: Record<string, unknown>) => (await bank.call('bank.consent', { version: BANK_CONSENT_VERSION }), host.rpc('bankWeb.connect', { bank: p.bank, account: p.account, accountId: p.accountId }));
+  const bankWebConnect = async (p: Record<string, unknown>) => (await bank.call('bank.consent', { version: BANK_CONSENT_VERSION }), host.rpc('bankWeb.connect', { bank: p.bank, account: p.account, accountId: p.accountId, mistyped: p.mistyped }));
   const bankWebRegister = (p: Record<string, unknown>) => host.rpc('bankWeb.register', { bank: p.bank, account: p.account, method: p.method, loginId: p.loginId });
   const bankChatDeps = (withTabs: boolean): BankChatDeps => ({
     tabs: () => {
@@ -2947,7 +2943,12 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
   const handlers: ShellHandlers = {
     'bankChat.start': () => {
       needGesture(3_000);
-      return bankStart(bankChatDeps(false), null);
+      return bankStart(bankChatDeps(false), null).then((start) => {
+        keepChat('me', '은행 연결해줘');
+        const text = CHAT_AGENT_DONE_TEXT.bank_pick!;
+        keepChat('app', text);
+        return { ...start, text };
+      });
     },
     'bankWeb.connect': bankWebConnect,
     'bankWeb.register': bankWebRegister,

@@ -78,6 +78,31 @@ describe('수정세금계산서 패키지: 가짜 홈택스 건조 실행(ADR-05
     await assert.rejects(o, /amend\.already_replaced/);
   });
 
+  it('늘려 고친 계산서를 남김없이 줄이면 홈택스가 "감소금액이 당초분의 공급가액을 초과합니다"라고 묻는다. 그 물음에는 확인으로 답하고 한 장을 발급한다', async () => {
+    const more = { ...AMEND_ORIGINAL, etan: '20261201-10000077-00000071', wrtDt: kstToday(), isnDt: kstToday(), totaAmtStr: '550,000', sumSplCftStr: '500,000', sumTxamtStr: '50,000', amendOf: AMEND_ORIGINAL.etan };
+    const o = await realDryRun({ loggedIn: true, listed: [more], amend: { what: 'amount_changed', values: { supply: 0, tax: 0 }, prior: (db) => {
+      const repo = new AmendRepo(db);
+      repo.open({ runId: 'r0', intentId: 'i0', originalApprovalNo: AMEND_ORIGINAL.etan, what: 'amount_changed', blockKey: null, issueDate: kstToday(), supply: 500_000, tax: 50_000, item: '유지보수', cpBizNo: '2148651233' });
+      repo.finish('r0', 'committed', more.etan);
+    } } });
+    assert.equal(o.end?.status, 'success', show(o));
+    assert.deepEqual(amends(o).filter((i) => i.etan !== more.etan).map((i) => [i.sumSplCftStr, i.sumTxamtStr]), [['-3,800,000', '-380,000']]);
+    assert.deepEqual(commits(o), ['ATEETBAA002C04', 'ATEETBAA002C05', 'ATEETBAA002C08']);
+    assert.ok(o.journal.includes('commit.confirm_accepted') && !o.journal.includes('dialog.dismissed'), show(o));
+  });
+
+  it('수정 발급에서 앱이 모르는 물음이 뜨면 닫고, 서명 창을 기다리지 않고 발급목록을 본 뒤 발급 안 됨으로 끝낸다. 확인 못 함으로 남지 않는다', async () => {
+    let ledger: Array<{ state: string; reason: string | null }> = [];
+    const o = await realDryRun({
+      loggedIn: true, knobs: { amendAsk: '입력한 내용으로 발급하시겠습니까?' }, amend: { what: 'amount_changed', values: { supply: 3_000_000, tax: 300_000 } },
+      afterRun: (db) => (ledger = db.prepare('SELECT state, reason FROM irreversible_log ORDER BY rowid').all() as typeof ledger),
+    });
+    assert.deepEqual(commits(o), [], show(o));
+    assert.deepEqual(amends(o), []);
+    assert.ok(o.journal.includes('dialog.dismissed') && o.journal.includes('submit.confirm_declined') && !o.journal.includes('signflow.open_missing') && !o.journal.includes('commit.confirm_accepted'), show(o));
+    assert.deepEqual([ledger[0], ledger.every((r) => r.state === 'not_committed')], [{ state: 'not_committed', reason: 'verify' }, true], JSON.stringify(ledger));
+  });
+
   it('작성일자를 되읽지 못해 멈추면 로그인이 아니라 내용 넣기 차례를 사장님께 넘긴다', async () => {
     const o = await realDryRun({ loggedIn: true, handoffCapMs: 500, amend: { what: 'deal_cancelled' }, patchIssue: (f) => void (f.selectors.entries['hometax.amend.form.writeDate']!.inputType = 'text') });
     assert.deepEqual([o.end?.code, o.handoffs, o.gate], ['run.handoff_timeout', ['input:step.readback_mismatch'], false], show(o));

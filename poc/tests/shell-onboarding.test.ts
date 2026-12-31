@@ -404,7 +404,7 @@ describe('요약·첫 작업·이어 하기', () => {
       { step: 'terms', choice: 'agree' },
       { step: 'welcome', choice: 'upload' },
       { step: 'biz-confirm', choice: 'confirm' },
-      { step: 'auth', choice: 'later' },
+      { step: 'auth', choice: 'cert', certId: 'npki-1' },
     ]);
     assert.equal(flow.state.step, 'customers');
     assert.deepEqual(flow.state.tasks, ['H-01', 'H-03', 'H-04']);
@@ -412,6 +412,31 @@ describe('요약·첫 작업·이어 하기', () => {
     const f = new OnboardingFlow(old.ports, { ...flow.state, step: 'summary' }, NOW);
     await f.answer({ step: 'summary', choice: 'ok' });
     assert.equal(f.state.step, 'customers');
+  });
+
+  it('인증 방식에서 [나중에]는 공동인증서로 정하지 않는다: 고르지 않은 채로 저장하고, 로그인이 필요한 거래처 가져오기는 건너뛴다', async () => {
+    const { flow, saved } = make();
+    await walk(flow, [
+      { step: 'terms', choice: 'agree' },
+      { step: 'welcome', choice: 'upload' },
+      { step: 'biz-confirm', choice: 'confirm' },
+      { step: 'auth', choice: 'later' },
+    ]);
+    assert.deepEqual([flow.state.auth, flow.state.certId, flow.state.skipped], [null, null, ['auth']]);
+    assert.deepEqual(flow.missing(), ['auth']);
+    assert.equal(flow.state.step, 'phone', '거래처 가져오기 단계로 가지 않는다');
+    assert.deepEqual(saved.map((p) => [p.signMethod, p.certId]), [[null, null]]);
+    await walk(flow, [{ step: 'phone', choice: 'later' }, { step: 'first', choice: 'later' }]);
+    assert.equal(flow.state.step, 'done');
+    await flow.reopen('auth');
+    assert.equal(flow.state.step, 'auth');
+    await flow.answer({ step: 'auth', choice: 'later' });
+    assert.deepEqual([flow.state.step, flow.state.auth, flow.missing()], ['done', null, ['auth']], '다시 열어 [나중에]를 눌러도 그대로 고르지 않은 채다');
+    assert.equal(saved.length, 1);
+    await flow.reopen('auth');
+    await flow.answer({ step: 'auth', choice: 'simple' });
+    assert.deepEqual([flow.state.step, flow.state.auth, flow.missing()], ['done', 'simple', []]);
+    assert.deepEqual(saved.at(-1)!.signMethod, 'simple_auth');
   });
 
   it('마칠 때 프로필을 저장하고(건너뛴 사업자는 저장하지 않음, 고른 인증서 id 포함), 첫 작업은 입력창에 채우기만', async () => {

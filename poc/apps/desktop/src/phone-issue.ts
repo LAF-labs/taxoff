@@ -90,7 +90,12 @@ export function eventOf(r: RunView, runId: string, cmdId: string, at: number, ap
 }
 
 const TURN_CODE = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+){1,3}$/;
-const SIMPLE_ASK_TURNS: ReadonlySet<string> = new Set(['login.simple_auth', 'login.simple_ask']);
+/**
+ * 간편인증 사장님의 홈택스 로그인 차례. 플레이북은 인증서 로그인 실패와 같은 코드(login.simple_auth)로 넘기지만 뜻이 다르다.
+ * 폰은 이 코드로 인증서 실패 글 대신 "간편인증으로 홈택스에 로그인해 주세요"를 보인다(PC 카드와 같다).
+ */
+export const SIMPLE_USER_TURN = 'login.simple_user';
+const SIMPLE_ASK_TURNS: ReadonlySet<string> = new Set(['login.simple_auth', 'login.simple_ask', SIMPLE_USER_TURN]);
 const CERT_TURN: ReadonlySet<string> = new Set([...SIMPLE_ASK_TURNS, 'login.simple_sent']);
 const SA_REQ = /^sa1:req:([a-z]{2,10})(?:-(s|k|l|sa|ka|la))?:(\d{8}):(01\d{8,9}):([^:]{1,20})$/;
 export function parseSimpleAnswer(v: unknown): { op: 'request'; d: { provider: string; birth: string; phone: string; name: string; carrier?: string } } | { op: 'complete' } | null {
@@ -108,6 +113,7 @@ export function parseAddressAnswer(v: unknown): { op: 'find'; search: string } |
 
 function turnCode(h: NonNullable<RunView['handoff']>, r?: RunView): string {
   if (h.code === 'login.simple_sent' && r?.simpleAuth && /^[a-z]{2,10}$/.test(r.simpleAuth.provider)) return `login.simple_sent.${r.simpleAuth.provider}`;
+  if (h.code === 'login.simple_auth' && h.simpleUser) return SIMPLE_USER_TURN;
   if (h.code && TURN_CODE.test(h.code) && h.code.length <= 40) return h.code;
   return `turn.${h.kind ?? 'other'}`;
 }

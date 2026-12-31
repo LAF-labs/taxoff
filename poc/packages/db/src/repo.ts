@@ -285,7 +285,7 @@ export class ProfileRepo {
       biz_item: input.bizItem ?? null,
       address: input.address ?? null,
       email: input.email ?? null,
-      sign_method: input.signMethod ?? existing?.signMethod ?? 'cert',
+      sign_method: input.signMethod ?? (existing ? existing.signMethod : 'cert'),
       keep_session: input.keepSession ? 1 : 0,
       portal_login_id: input.portalLoginId === undefined ? (existing?.portalLoginId ?? null) : input.portalLoginId === null ? null : normalizeLoginId(input.portalLoginId),
       created_at: existing?.createdAt ?? t,
@@ -308,7 +308,8 @@ export class ProfileRepo {
     return this.get(id);
   }
 
-  setSignMethod(kind: ProfileKind, signMethod: NonNullable<SignMethod>): Profile | null {
+  /** null은 사장님이 아직 고르지 않았다는 뜻이다. 그때는 발급 전에 고르게 한다 */
+  setSignMethod(kind: ProfileKind, signMethod: SignMethod): Profile | null {
     this.db.prepare('UPDATE profiles SET sign_method = ?, updated_at = ? WHERE kind = ?').run(signMethod, now(), kind);
     return this.byKind(kind);
   }

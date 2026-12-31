@@ -503,8 +503,8 @@ export class OnboardingFlow {
       bizItem: s.biz.bizItem || null,
       address: s.biz.address || null,
       email: s.biz.email || null,
-      signMethod: s.auth ? AUTH_SIGN_METHOD[s.auth] : 'cert',
-      certId: !s.auth || s.auth === 'cert' ? (s.certId ?? defaultCertId(s.certs)) : null,
+      signMethod: s.auth ? AUTH_SIGN_METHOD[s.auth] : null,
+      certId: s.auth === 'cert' ? (s.certId ?? defaultCertId(s.certs)) : null,
     }, authOnly);
   }
   private useDefaultCert() {
@@ -626,8 +626,10 @@ export class OnboardingFlow {
             return;
           }
           this.say('나중에 할게요');
-          this.useDefaultCert();
-          await this.afterAuth();
+          s.auth = null;
+          s.certId = null;
+          this.skip('auth');
+          await this.afterAuth(true);
           return;
         }
         if (a.choice === 'cert') {
