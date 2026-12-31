@@ -417,6 +417,12 @@ describe('현금흐름 조회(엔진, 실제 DB)', () => {
     const b = await call<{ rows: OutsideSale[] }>('db.query.bank.outsideSales', { counterpartyId: cpB });
     assert.deepEqual(b.rows.map((r) => [r.counterpartyId, r.total]), [[cpB, 440_000]]);
     assert.ok((BANK_READ_QUERIES as readonly string[]).includes('db.query.bank.outsideSales'));
+    const sold = svc.soldOutside(pid);
+    const linked = all.rows.flatMap((r) => (r.counterpartyId ? [r.counterpartyId] : []));
+    assert.deepEqual([...sold.ids].sort(), [...new Set(linked)].sort(), '거래처에 이어진 줄은 그 거래처 ID로');
+    assert.deepEqual([...sold.names].sort(), [...new Set(all.rows.flatMap((r) => (r.counterpartyId ? [] : [r.counterparty!])))].sort(), '이어지지 않은 줄은 적힌 상호로');
+    assert.ok(sold.ids.has(cpB) && !sold.names.has('비상사'));
+    assert.throws(() => svc.soldOutside('nope'), /profile_not_found/);
   });
 
   it('앱 밖 매출에는 승인번호와, 홈택스에서 직접 낸 수정분으로 본 수정 상태가 붙는다', async () => {

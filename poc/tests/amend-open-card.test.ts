@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, it } from 'node:test';
 import { CounterpartyRepo, openDatabase, ProfileRepo, syntheticBizNo, type Db } from '@sax/db';
-import { ChatAgent, gatewayChatAgentModel, type StepParams } from '@sax/engine';
+import { ChatAgent, gatewayChatAgentModel, type IssuedParties, type StepParams } from '@sax/engine';
 import { BundleCatalog } from '@sax/model';
 import { Egress } from '@sax/net';
 import { AgentChat } from '../apps/desktop/src/agent-chat.ts';
@@ -36,6 +36,8 @@ let mock: GatewayMock;
 let cps: Counterparty[];
 let profileId: string;
 let plan: Step[] = [];
+/** 발급한 계산서가 있는 거래처를 엔진에 알려 주는 길. 두지 않으면 엔진은 모른다(전처럼 모두 묻는다) */
+let sold: (() => IssuedParties | null) | undefined;
 
 before(async () => {
   dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'sax-amend-open-'));
@@ -56,7 +58,7 @@ after(async () => {
 
 interface Issued { cp: number; at: string; no: string; supply: number; tax: number; amend?: object; amendOf?: string }
 function app(issuedOn: [string, string] = ['2026-12-07', '2026-12-01'], today: Issued[] = [], outside: object[] = [], sole = false) {
-  const engine = new ChatAgent(db, { model: gatewayChatAgentModel(new Egress({ env: {}, testOrigins: { gateway: mock.origin }, gateway: { auth: { headers: async () => ({ authorization: 'DPoP device-token', dpop: 'proof' }) }, bundles: catalog.allowEntries() } })), now: () => NOW, closeOnCards: true });
+  const engine = new ChatAgent(db, { model: gatewayChatAgentModel(new Egress({ env: {}, testOrigins: { gateway: mock.origin }, gateway: { auth: { headers: async () => ({ authorization: 'DPoP device-token', dpop: 'proof' }) }, bundles: catalog.allowEntries() } })), now: () => NOW, closeOnCards: true, ...(sold ? { issuedParties: sold } : {}) });
   const host = Object.assign(new EventEmitter(), { rpc: async () => ({}) });
   const runs = new ShellRuns(host as never, { counterparties: () => cps, auth: () => '', soleProprietor: () => sole });
   const books: { now?: AmendSource } = {};
@@ -92,7 +94,7 @@ function app(issuedOn: [string, string] = ['2026-12-07', '2026-12-01'], today: I
     runs.updateAmend(card!.id, { what: 'amount_changed' });
     return card!;
   };
-  return { say, cards, open, runs, books };
+  return { say, cards, open, runs, books, chat, plan: (steps: Step[]) => (plan = steps) };
 }
 
 it('열린 수정 카드가 있을 때 "10원 줄여 줘"는 거래처를 묻지 않고 그 카드의 금액을 바꾼다', async () => {
@@ -457,4 +459,126 @@ it('열린 수정 카드가 있을 때 다시 취소해 달라고 하면 모델�
   assert.ok(r.kind === 'agent');
   assert.deepEqual(r.show.map((x) => [x.type, 'run' in x ? (x.run as { id: string }).id : 'runId' in x ? x.runId : null]), [['card', card.id]]);
   assert.equal(t.runs.get(card.id)!.amend!.view.stage, 'which');
+});
+
+/** 같은 이름의 거래처를 하나 더 두고 돌린 뒤 지운다. 다른 시험은 가람유통이 한 곳이라고 본다 */
+async function twins(run: (twin: Counterparty) => Promise<void>) {
+  const c = new CounterpartyRepo(db).create({ name: '가람유통', bizNo: syntheticBizNo(83), email: 'tax9@example.com' });
+  const twin: Counterparty = { id: c.id, name: '가람유통', bizNo: c.bizNo!, rep: '', email: '', item: '용역', status: 'status:01', checkedOn: '2026-12-23', lastIssuedOn: null };
+  cps.push(twin);
+  try {
+    await run(twin);
+  } finally {
+    cps.splice(cps.indexOf(twin), 1);
+    new CounterpartyRepo(db).delete(c.id);
+  }
+}
+type Asked = { ask: { kind: string; chips: Array<{ text: string; counterpartyId: string }> } };
+const nameNow = (b: Item) => /\[NAME_\d+\]/.exec(nowText(b).split('사용자: ')[1]!)![0];
+
+it('같은 이름이 두 곳이라 어느 곳인지 되물은 뒤에도 "방금 발급한"과 말한 금액이 남는다. 모델이 금액을 다시 넘기지 않아도 같다', async () => {
+  await twins(async () => {
+    for (const again of [false, true]) {
+      const t = app(undefined, TODAY);
+      const asked = (await t.say('방금 발급한 가람유통 세금계산서 금액을 90원으로 고쳐 줘', (b) => amend({ counterparty: name1(b), amount: amt(b) }), () => ask('counterparty'))) as unknown as Asked;
+      assert.deepEqual([asked.ask.kind, asked.ask.chips.length, t.cards().length], ['counterparty', 2, 0]);
+      const chip = asked.ask.chips.find((c) => c.counterpartyId === cps[0]!.id)!;
+      t.plan([(b) => amend({ counterparty: nameNow(b), amount: again ? /\[AMT_\d+\]/.exec(userText(b))![0] : null }), () => did('고칠 계산서를 띄워 뒀어요.')]);
+      await t.chat.turn(chip.text, chip.counterpartyId);
+      assert.deepEqual(seen(t), [{ stage: 'which', no: '4', said: 90, what: null }], `금액을 다시 넘김: ${again}`);
+      t.runs.updateAmend(t.cards()[0]!.id, { pick: 0 });
+      const v = t.runs.updateAmend(t.cards()[0]!.id, { what: 'wrong_entry' }).amend!;
+      assert.deepEqual([v.values!.supply, v.values!.tax, v.view.ready], [90, 9, true]);
+    }
+  });
+});
+
+it('어느 곳인지 되물은 뒤 고르면, 앞말에서 말한 사유가 계산서를 고른 뒤 골라져 있다', async () => {
+  await twins(async () => {
+    const t = app();
+    const asked = (await t.say('가람유통 거래가 취소됐어. 계산서 취소해줘', (b) => amend({ counterparty: nameNow(b) }), () => ask('counterparty'))) as unknown as Asked;
+    const chip = asked.ask.chips.find((c) => c.counterpartyId === cps[0]!.id)!;
+    t.plan([(b) => amend({ counterparty: nameNow(b) }), () => did('고칠 계산서를 띄워 뒀어요.')]);
+    await t.chat.turn(chip.text, chip.counterpartyId);
+    const [card] = t.cards();
+    assert.deepEqual([card!.amend!.view.stage, card!.amend!.what], ['which', null]);
+    t.runs.updateAmend(card!.id, { pick: 0 });
+    assert.deepEqual([card!.amend!.view.stage, card!.amend!.what], ['values', 'deal_cancelled']);
+  });
+});
+
+it('되물은 뒤 고르지 않고 다른 거래처의 계산서를 부르면 앞말의 금액과 "방금 발급한"을 가져오지 않는다', async () => {
+  await twins(async () => {
+    const t = app(undefined, TODAY);
+    await t.say('방금 발급한 가람유통 세금계산서 금액을 90원으로 고쳐 줘', (b) => amend({ counterparty: name1(b), amount: amt(b) }), () => ask('counterparty'));
+    await t.say('나래상사 계산서 고쳐줘', (b) => amend({ counterparty: nameNow(b) }), () => did('고칠 계산서를 띄워 뒀어요.'));
+    const [card] = t.cards();
+    assert.equal(card!.counterparty.name, '나래상사');
+    assert.deepEqual(seen(t), [{ stage: 'which', no: '2', said: null, what: null }]);
+  });
+});
+
+it('고치거나 취소할 때 같은 이름 가운데 발급한 적이 있는 곳이 하나면 그 한 곳만 보이고 맞는지 묻는다. 고르면 말한 금액과 "방금 발급한"이 남은 카드가 뜬다', async () => {
+  await twins(async () => {
+    sold = () => ({ ids: new Set([cps[0]!.id, cps[1]!.id]), names: new Set() });
+    try {
+      const t = app(undefined, TODAY);
+      const r = (await t.say('방금 발급한 가람유통 세금계산서 금액을 90원으로 고쳐 줘', (b) => amend({ counterparty: name1(b), amount: amt(b) }), () => ask('counterparty'))) as unknown as Asked & { text: string; ask: { noAdd?: true } };
+      assert.deepEqual([r.text, r.ask.chips.map((c) => c.counterpartyId), r.ask.noAdd, t.cards().length], ['혹시 이 거래처인가요?', [cps[0]!.id], true, 0]);
+      t.plan([(b) => amend({ counterparty: nameNow(b) }), () => did('고칠 계산서를 띄워 뒀어요.')]);
+      await t.chat.turn(r.ask.chips[0]!.text, r.ask.chips[0]!.counterpartyId);
+      assert.equal(t.cards()[0]!.counterparty.id, cps[0]!.id);
+      assert.deepEqual(seen(t), [{ stage: 'which', no: '4', said: 90, what: null }]);
+
+      const no = app(undefined, TODAY);
+      await no.say('가람유통 계산서 취소해줘', (b) => amend({ counterparty: nameNow(b) }), () => ask('counterparty'));
+      const all = (await no.say('아니 거기 말고', (b) => amend({ counterparty: /\[NAME_\d+\]/.exec(userText(b))![0] }), () => ask('counterparty'))) as unknown as Asked;
+      assert.deepEqual([all.ask?.chips.length, no.cards().length], [2, 0], '남은 한 곳을 마다하면 같은 이름의 거래처를 다시 모두 보인다');
+    } finally {
+      sold = undefined;
+    }
+  });
+});
+
+it('발급한 적이 있는 곳이 둘 이상이면 그곳들만 고르게 하고 "새 거래처 추가"는 보이지 않는다. 발급은 전처럼 모두 보이고 새 거래처도 더할 수 있다', async () => {
+  await twins(async (twin) => {
+    const third = new CounterpartyRepo(db).create({ name: '가람유통', bizNo: syntheticBizNo(84), email: 'tax8@example.com' });
+    cps.push({ ...twin, id: third.id, bizNo: third.bizNo! });
+    sold = () => ({ ids: new Set([cps[0]!.id, twin.id]), names: new Set() });
+    try {
+      const t = app(undefined, TODAY);
+      const r = (await t.say('가람유통 계산서 취소해줘', (b) => amend({ counterparty: nameNow(b) }), () => ask('counterparty'))) as unknown as Asked & { text: string; ask: { noAdd?: true } };
+      assert.deepEqual([r.text, r.ask.chips.map((c) => c.counterpartyId), r.ask.noAdd], ['가람유통이 두 곳이에요. 어느 곳인가요?', [cps[0]!.id, twin.id], true]);
+      const again = (await t.say('아무 데나', () => ask('counterparty'))) as unknown as Asked & { ask: { noAdd?: true } };
+      assert.deepEqual([again.ask.chips.length, again.ask.noAdd], [2, true], '고르지 않아 다시 물을 때도 같은 곳들이다');
+      const fresh = app(undefined, TODAY);
+      const issue = (await fresh.say('가람유통 5만원 끊어줘', (b) => draftOf({ counterparty: nameNow(b), amount: amt(b) }), () => ask('counterparty'))) as unknown as Asked & { ask: { noAdd?: true } };
+      assert.deepEqual([issue.ask.chips.length, issue.ask.noAdd], [3, undefined]);
+    } finally {
+      sold = undefined;
+      cps.splice(cps.findIndex((c) => c.id === third.id), 1);
+      new CounterpartyRepo(db).delete(third.id);
+    }
+  });
+});
+
+it('발급 기록을 다 읽지 못했거나, 거래처에 이어지지 않은 같은 상호의 계산서가 있거나, 발급한 곳이 하나도 없으면 전처럼 모두 묻는다', async () => {
+  await twins(async (twin) => {
+    const cases: Array<[string, () => IssuedParties | null]> = [
+      ['모름', () => null],
+      ['이어지지 않은 계산서', () => ({ ids: new Set([cps[0]!.id]), names: new Set(['가람 유통']) })],
+      ['아무 데도 없음', () => ({ ids: new Set([cps[1]!.id]), names: new Set() })],
+      ['둘 다 있음', () => ({ ids: new Set([cps[0]!.id, twin.id]), names: new Set() })],
+    ];
+    try {
+      for (const [name, f] of cases) {
+        sold = f;
+        const t = app(undefined, TODAY);
+        const r = (await t.say('가람유통 계산서 취소해줘', (b) => amend({ counterparty: nameNow(b) }), () => ask('counterparty'))) as unknown as Asked & { ask: { noAdd?: true } };
+        assert.deepEqual([r.ask.chips.map((c) => c.counterpartyId), r.ask.noAdd, t.cards().length], [[cps[0]!.id, twin.id], true, 0], name);
+      }
+    } finally {
+      sold = undefined;
+    }
+  });
 });

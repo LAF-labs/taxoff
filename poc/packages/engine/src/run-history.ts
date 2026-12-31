@@ -146,6 +146,30 @@ export function issuedHistory(db: Db, cipher: ColumnCipher | null, counterpartyI
   return { rows: rowsOf(db, cipher, runs.slice(0, n)), complete: runs.length <= n };
 }
 
+export interface IssuedParties {
+  /** 발급한 매출 세금계산서가 있는 거래처 ID */
+  ids: ReadonlySet<string>;
+  /** 거래처에 이어지지 않은 계산서에 적힌 상호. 같은 이름의 거래처는 어느 곳이든 그 계산서의 주인일 수 있다 */
+  names: ReadonlySet<string>;
+}
+
+/**
+ * 발급한 매출 세금계산서가 있는 거래처들. 앱으로 낸 것(수정분 포함, 줄 수 상한 없음)과 앱 밖에서 낸 것(outside)을 함께 본다.
+ * 앱으로 낸 것 가운데 받는 곳을 읽지 못한 건이 하나라도 있으면 null이다. 다 읽지 못한 기록으로는 "발급한 적이 없다"고 말할 수 없다.
+ */
+export function issuedParties(db: Db, cipher: ColumnCipher | null, outside: { ids: Iterable<string>; names: Iterable<string> }): IssuedParties | null {
+  const ids = new Set(outside.ids);
+  const runs = db
+    .prepare(`SELECT id, inputs_json_enc FROM runs WHERE id NOT IN (SELECT run_id FROM run_events WHERE type = 'run.rehearsal') AND playbook_id IN ${INVOICE_PLAYBOOKS} AND id IN (SELECT run_id FROM irreversible_log WHERE state = 'committed' AND verify_ref IS NOT NULL AND verify_ref <> '')`)
+    .iterate() as Iterable<Record<string, unknown>>;
+  for (const r of runs) {
+    const o = openInputs(cipher, String(r.id), r.inputs_json_enc);
+    if (o?.kind !== 'invoice') return null;
+    ids.add(o.s.counterpartyId);
+  }
+  return { ids, names: new Set(outside.names) };
+}
+
 function rowsOf(db: Db, cipher: ColumnCipher | null, runs: Array<Record<string, unknown>>): RunHistoryRow[] {
   const ended = db.prepare(`SELECT payload_json FROM run_events WHERE run_id = ? AND type = 'run.ended' ORDER BY seq DESC LIMIT 1`).pluck();
   const gated = db.prepare(`SELECT 1 FROM run_events WHERE run_id = ? AND type = 'gate.requested' LIMIT 1`).pluck();

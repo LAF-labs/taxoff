@@ -5,8 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
-import { openDatabase, ProfileRepo, RunRepo, syntheticBizNo } from '@sax/db';
-import { playbookList, runHistory, type RunHistoryRow } from '@sax/engine';
+import { ColumnCipher, openDatabase, ProfileRepo, RunRepo, syntheticBizNo } from '@sax/db';
+import { issuedParties, playbookList, RUN_HISTORY_MAX, runHistory, type RunHistoryRow } from '@sax/engine';
 import { pastDoc, pastDocs, pastRun, pastRuns, readPastDocs, readPastRuns } from '../apps/desktop/src/run-history.ts';
 
 const UNSURE = '홈택스 자료를 받으면 앱이 알아서 정리해요. 정리될 때까지 다시 발급하지 마세요.';
@@ -219,6 +219,37 @@ describe('지난 증명서 실행(앱을 다시 켠 뒤 활동 기록)', () => {
   });
 });
 
+
+describe('발급한 세금계산서가 있는 거래처(고칠 계산서의 거래처를 추릴 때)', () => {
+  it('앱으로 낸 것은 줄 수 상한 없이 받는 곳을 모으고 앱 밖에서 낸 것과 합친다. 받는 곳을 읽지 못한 건이 있으면 모른다(null)', () => {
+    const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'sax-parties-'));
+    try {
+      const db = openDatabase(path.join(dir, 'db.sqlite'), new Uint8Array(randomBytes(32)));
+      const cipher = new ColumnCipher(new Uint8Array(randomBytes(32)));
+      const profileId = new ProfileRepo(db).upsert({ kind: 'business', displayName: '하늘상회', bizNo: syntheticBizNo(1), corpNo: null, repName: '김하늘', bizType: null, bizItem: null, address: null, email: null, signMethod: null }).id;
+      const runs = new RunRepo(db);
+      const issue = (id: string, cp: string | null, state: string, playbookId = 'hometax.invoice.issue') => {
+        runs.create({ id, playbookId, playbookVersion: '1', packageDigest: 'd', profileId, trigger: 'local', inputsHash: 'i' });
+        if (cp) db.prepare('UPDATE runs SET inputs_json_enc = ? WHERE id = ?').run(cipher.seal(JSON.stringify({ v: 1, counterpartyId: cp, supply: 100, tax: 10 }), `runs.inputs_json_enc|${id}`), id);
+        db.prepare(`INSERT INTO irreversible_log (intent_id, step_id, attempt, run_id, business_key, playbook_id, inputs_hash, package_digest, action_hash, state, armed_at, device_id, verify_ref)
+          VALUES (?, 's1', 1, ?, ?, ?, 'ih', 'pd', 'ah', ?, '2026-11-11T09:00:00Z', 'dev', ?)`).run(`i-${id}`, id, `bk-${id}`, playbookId, state, state === 'committed' ? `20261111-41000012-${id.padStart(8, '0')}` : null);
+      };
+      for (let n = 0; n < RUN_HISTORY_MAX + 5; n++) issue(String(n), `cp-${n % 3}`, 'committed');
+      issue('9001', 'cp-amend', 'committed', 'hometax.invoice.amend');
+      issue('9002', 'cp-doubt', 'in_doubt');
+      issue('9003', 'cp-never', 'not_committed');
+      const got = issuedParties(db, cipher, { ids: ['cp-out'], names: ['밖상사'] });
+      assert.deepEqual([...got!.ids].sort(), ['cp-0', 'cp-1', 'cp-2', 'cp-amend', 'cp-out']);
+      assert.deepEqual([...got!.names], ['밖상사']);
+      assert.equal(issuedParties(db, null, { ids: [], names: [] }), null, '봉인을 열 수 없으면 모른다');
+      issue('9004', null, 'committed');
+      assert.equal(issuedParties(db, cipher, { ids: [], names: [] }), null, '받는 곳을 적지 않은 발급 건이 있으면 모른다');
+      db.close();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 describe('엔진 실행 이력을 플레이북으로 좁히기', () => {
   it('플레이북 목록을 주면 그 안에서 최근부터 센다. 뒤에 한 세금계산서 실행에 밀려 빠지지 않는다', () => {

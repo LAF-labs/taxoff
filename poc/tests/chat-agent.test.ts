@@ -1289,7 +1289,7 @@ describe('protocol·entry 배선', () => {
     const others = new Set<string>([...READ_QUERIES, ...COMMANDS, ...MAIN_ONLY]);
     assert.ok(!others.has('chat.step') && !others.has('chat.route') && !others.has('chat.usage'));
     const entry = fs.readFileSync(path.join(root, 'packages/engine/src/entry.ts'), 'utf8');
-    assert.match(entry, /chatAgent = new ChatAgent\(db, \{ model: gatewayChatAgentModel\(egress\), closeOnCards: true \}\);/);
+    assert.match(entry, /chatAgent = new ChatAgent\(db, \{\n\s+model: gatewayChatAgentModel\(egress\),\n\s+closeOnCards: true,\n\s+issuedParties: \(profileId\) => \{\n\s+try \{\n\s+return issuedParties\(db, cipher, soldBank\.soldOutside\(profileId\)\);\n\s+\} catch \{\n\s+return null;/);
     assert.match(entry, /if \(CHAT_AGENT\.has\(method\)\) \{\n\s+if \(!chatAgent\) throw new Error\('db_not_ready'\);\n\s+return chatAgent\.handle\(method, params\);/);
   });
 
