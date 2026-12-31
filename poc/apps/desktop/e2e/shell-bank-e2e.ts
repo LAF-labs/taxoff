@@ -78,7 +78,7 @@ async function flow() {
   check('연결 칸: 파일만, 자동 연결 전엔 [최신화] 없음', (await count('[data-bank-account] [data-bank-link="file_only"]')) === 1 && (await count('[data-act="bank-refresh"]')) === 0);
 
   const ap = (i: number) => `20261005-41000000-${String(10000000 + i)}`;
-  queue.push(enc(`작성일자,승인번호,발급일자,공급자사업자등록번호,상호,대표자명,공급받는자사업자등록번호,상호,대표자명,합계금액,공급가액,세액,품목명\n${daysAgo(8)},${ap(1)},${daysAgo(8)},1234567890,하늘상회,김하늘,${a.bizNo},${a.name},대표,"3,300,000","3,000,000","300,000",컨설팅\n${daysAgo(35)},${ap(2)},${daysAgo(35)},1234567890,하늘상회,김하늘,${b.bizNo},${b.name},대표,"1,100,000","1,000,000","100,000",납품\n`));
+  queue.push(enc(`작성일자,승인번호,발급일자,공급자사업자등록번호,상호,대표자명,공급받는자사업자등록번호,상호,대표자명,합계금액,공급가액,세액,품목명\n${daysAgo(40)},${ap(1)},${daysAgo(40)},1234567890,하늘상회,김하늘,${a.bizNo},${a.name},대표,"3,300,000","3,000,000","300,000",컨설팅\n${daysAgo(35)},${ap(2)},${daysAgo(35)},1234567890,하늘상회,김하늘,${b.bizNo},${b.name},대표,"1,100,000","1,000,000","100,000",납품\n`));
   gesture();
   await sleep(30);
   await click('[data-act="bank-invoices"]');
