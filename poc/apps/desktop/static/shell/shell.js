@@ -2529,7 +2529,7 @@ function cpsView() {
         : null,
       state.cps.length
         ? [
-            pageHead('거래처', btn('거래처 추가', () => add(''), 'sx-btn-primary', { 'data-act': 'cp-add' })),
+            pageHead('거래처', btn('홈택스에서 가져오기', () => reopenSetup('customers'), 'sx-btn-quiet', { 'data-act': 'cp-import' }), btn('거래처 추가', () => add(''), 'sx-btn-primary', { 'data-act': 'cp-add' })),
             h(
               'div',
               { class: 'pg-split' },
