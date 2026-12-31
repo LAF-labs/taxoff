@@ -1653,7 +1653,7 @@ async function wireShell(opts: ShellOptions, fixture: FixtureMode | null, key: U
           return name ? bizFind.run(name) : { result: 'failed', code: 'no_cert_name' };
         },
       };
-  const onbPorts = onboardingPorts(onbExternal, onbStore, refresh);
+  const onbPorts = { ...onboardingPorts(onbExternal, onbStore, refresh), pairing: opts.remote?.pairing !== false };
   const cpBook = new CounterpartyBook(
     (m, p) => host.rpc(m, p),
     fixture

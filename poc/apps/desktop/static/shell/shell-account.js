@@ -80,7 +80,7 @@ export function loginScreen(ctx) {
     { class: `onb acct-screen${still ? ' is-still' : ''}`, role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'acct-title', 'data-account-login': v.step, 'data-acct-screen': screen },
     h('div', { class: 'onb-top' }, h('div', { class: 'onb-brand' }, mark(), '택스오프'), ctx.onClose ? btn('닫기', ctx.onClose, 'sx-btn-quiet', { 'data-act': 'account-close' }) : null),
     h('div', { class: 'onb-stage' }, h('div', { class: 'onb-left' }, ...body.filter(Boolean)), side),
-    signup ? flowDots(screen, true) : null,
+    signup ? flowDots(screen, true, v.pairable !== false) : null,
   );
 }
 

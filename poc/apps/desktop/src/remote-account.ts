@@ -153,10 +153,11 @@ export class DesktopAccount {
   }
 
   view(): AccountView {
-    if (!this.#o.client) return { step: 'unavailable', error: null, phones: 0 };
-    if (this.#id && this.#o.passed?.() !== false) return { step: 'signed_in', error: null, phones: this.#id.phones, ...(this.#o.pairing === false ? { pairable: false as const } : {}) };
-    if (this.#working) return { step: 'working', error: null, phones: 0 };
-    return { step: 'signed_out', error: this.#error, phones: 0 };
+    const pairable = this.#o.pairing === false ? { pairable: false as const } : {};
+    if (!this.#o.client) return { step: 'unavailable', error: null, phones: 0, ...pairable };
+    if (this.#id && this.#o.passed?.() !== false) return { step: 'signed_in', error: null, phones: this.#id.phones, ...pairable };
+    if (this.#working) return { step: 'working', error: null, phones: 0, ...pairable };
+    return { step: 'signed_out', error: this.#error, phones: 0, ...pairable };
   }
 
   get identity(): RemoteIdentity | null {
