@@ -697,7 +697,7 @@ function renderRail() {
   const update = state.update
     ? h('button', { type: 'button', class: 'rail-update', 'data-act': 'update-install', title: '업데이트', onclick: () => void installUpdate() }, h('span', { class: 'rail-ic' }, icon('update')), h('span', { class: 'rail-label' }, '업데이트'))
     : null;
-  const pair = state.account?.step === 'signed_in' && !state.phonePaired && !onbActive()
+  const pair = state.account?.step === 'signed_in' && pairable() && !state.phonePaired && !onbActive()
     ? h('button', { type: 'button', class: 'rail-update', 'data-act': 'rail-pair', title: '폰 연결', onclick: () => PAIR_ACT.open() }, h('span', { class: 'rail-ic' }, icon('phone')), h('span', { class: 'rail-label' }, '폰 연결'))
     : null;
   $('#rail').replaceChildren(...[h('i'), ...RAIL.filter((r) => !r[3] || r[3]()).map(item), h('i'), update, pair, item(['settings', '설정', 'settings'])].filter(Boolean));
@@ -801,6 +801,7 @@ function bizReady(b) {
   appendThread(h('div', { class: 'sx-app', 'data-biz-ready': '' }, h('p', {}, `${b.name || '사업자'} 등록을 마쳤어요. 이제 이렇게 물어보면 돼요.`), replyOptions(NEXT_ASKS.map((t) => ({ label: t, onPick: () => sendPrompt(t), act: 'biz-next', lock: false })))));
 }
 const onbAct = {
+  pairable: () => pairable(),
   reply: async (step, choice, extra = {}) => {
     try {
       const r = await call('onboarding.reply', { step, choice, ...extra });
@@ -928,6 +929,7 @@ function renderOnboarding() {
   const target = (keep && view.querySelector(keep)) || view.querySelector('[aria-invalid="true"]') || (view.classList.contains('is-still') ? null : view.querySelector('.onb-left input, .onb-art input, .onb-cta .sx-btn-primary'));
   target?.focus({ preventScroll: true, focusVisible: false });
 }
+const pairable = () => state.account?.pairable !== false;
 const onbActive = () => !!state.onb && state.onb.step !== 'done';
 /** 처음 설정의 폰 단계: 들어오면 QR을 바로 띄우고, 나가면 남은 연결 화면을 닫는다 */
 function onbPairStep(was) {
@@ -2288,7 +2290,7 @@ function docAskModal() {
   return modal({
     id: 'doc-delete',
     title: `${josa(ask.name, '을')} 삭제할까요?`,
-    body: ['이 PC와 폰에서 지워요.'],
+    body: [state.phonePaired ? '이 PC와 폰에서 지워요.' : '이 PC에서 지워요.'],
     acts: actions(btn('삭제', () => void deleteDoc(ask.id), 'sx-btn-primary', { 'data-act': 'doc-delete-yes' }), btn('취소', closeDocAsk, 'sx-btn-quiet', { 'data-act': 'doc-delete-no' })),
     onClose: closeDocAsk,
     attrs: { 'data-doc-delete': ask.id },
@@ -2920,8 +2922,9 @@ const devices = createDevices({
     render();
   },
   relogin,
+  pairable,
   openPair: () => PAIR_ACT.open(),
-  pairRow: () => (state.account?.pairable === false ? null : pairRow()),
+  pairRow: () => (pairable() ? pairRow() : null),
   signOut,
 });
 async function bankConnect() {

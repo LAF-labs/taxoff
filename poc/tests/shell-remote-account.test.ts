@@ -169,7 +169,7 @@ describe('데스크톱 계정: PASS로 받은 세션 → 첫 PC 등록 → 기�
     assert.equal(v.step, 'signed_in');
     assert.equal(v.pairable, false);
     const read = (f: string) => fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
-    assert.match(read('apps/desktop/static/shell/shell.js'), /pairRow: \(\) => \(state\.account\?\.pairable === false \? null : pairRow\(\)\)/);
+    assert.match(read('apps/desktop/static/shell/shell.js'), /pairRow: \(\) => \(pairable\(\) \? pairRow\(\) : null\)/);
     assert.match(read('apps/desktop/src/shell-app.ts'), /if \(opts\.remote\?\.pairing === false\) throw new Error\('pair_unavailable'\);/);
   });
 

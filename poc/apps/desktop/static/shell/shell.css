@@ -370,9 +370,8 @@ body[data-platform='darwin'] .onb-top { padding-left: 92px; }
 .onb-amt { font-size: var(--text-body); line-height: var(--line-body); font-weight: 600; font-variant-numeric: tabular-nums; }
 .onb-wire { position: relative; flex: 1; height: 10px; }
 .onb-travel { position: absolute; left: 0; top: 0; width: 10px; height: 10px; border-radius: var(--radius-full); background: var(--accent); box-shadow: 0 0 0 6px var(--accent-soft); animation: onb-travel 3.2s cubic-bezier(.5, 0, .3, 1) infinite; }
-.onb-phone { position: relative; flex: none; width: 230px; height: 430px; box-sizing: border-box; border-radius: var(--radius-xl); background: var(--canvas); box-shadow: 0 0 0 1px var(--line), 0 0 0 8px var(--surface-overlay), 0 0 0 9px var(--line), var(--shadow-overlay); padding: var(--space-7) var(--space-4) var(--space-4); display: flex; flex-direction: column; gap: var(--space-2); }
-.onb-phone::before { content: ''; position: absolute; top: 12px; left: 50%; width: 72px; height: 22px; margin-left: calc(var(--space-6) * -1); border-radius: var(--radius-md); background: var(--ink); }
-.onb-phone-h { font-size: var(--text-body); line-height: var(--line-body); font-weight: 600; padding: 0 var(--space-2) var(--space-2); }
+.onb-mcard.is-box { flex: none; width: 230px; box-sizing: border-box; gap: var(--space-2); padding: var(--space-5) var(--space-4); }
+.onb-box-h { font-size: var(--text-body); line-height: var(--line-body); font-weight: 600; padding: 0 var(--space-2) var(--space-2); }
 .onb-prow { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3); border-radius: var(--radius-md); font-size: var(--text-sub); line-height: var(--line-sub); overflow: hidden; }
 .onb-prow > span { display: flex; flex-direction: column; min-width: 0; }
 .onb-prow b { font-weight: 600; }

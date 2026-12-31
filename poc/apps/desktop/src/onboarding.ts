@@ -252,6 +252,7 @@ export interface OnboardingPorts {
   recordConsent(rec: AppConsentRecord): Promise<void>;
   saveProfile(p: OnbProfile, authOnly?: boolean): Promise<void>;
   save(s: OnbState): Promise<void>;
+  pairing?: boolean;
 }
 
 export interface OnbAnswer {
@@ -285,7 +286,9 @@ export class OnboardingFlow {
   constructor(ports: OnboardingPorts, initial: OnbState | null = null, now: () => Date = () => new Date()) {
     this.ports = ports;
     this.now = now;
-    this.s = initial ? reaskModel({ ...initialOnbState(), ...structuredClone(initial) }) : initialOnbState();
+    const saved = initial ? { ...initialOnbState(), ...structuredClone(initial) } : initialOnbState();
+    this.s = reaskModel(saved.step === 'phone' ? { ...saved, step: this.phoneStep() } : saved);
+    if (this.s.resumeStep === 'phone') this.s.resumeStep = this.phoneStep();
   }
 
   get state(): OnbState {
@@ -481,9 +484,12 @@ export class OnboardingFlow {
     if (s.redo) this.endRedo();
     else s.step = this.afterSetup();
   }
+  private phoneStep(): OnbStep {
+    return this.ports.pairing === false ? 'first' : 'phone';
+  }
   private afterSetup(): OnbStep {
     const s = this.s;
-    return s.auth && s.biz && !s.skipped.includes('auth') && !s.skipped.includes('biz') ? 'customers' : 'phone';
+    return s.auth && s.biz && !s.skipped.includes('auth') && !s.skipped.includes('biz') ? 'customers' : this.phoneStep();
   }
   private async saveProfile(authOnly = this.s.redo === 'auth') {
     const s = this.s;
@@ -690,7 +696,7 @@ export class OnboardingFlow {
         if (a.choice !== 'later') this.unskip('counterparties');
         else this.skip('counterparties');
         if (s.redo) this.endRedo();
-        else s.step = 'phone';
+        else s.step = this.phoneStep();
         return;
       case 'phone':
         this.say(a.choice === 'done' ? '연결했어요' : '나중에 할게요');

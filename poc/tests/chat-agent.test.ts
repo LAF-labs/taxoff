@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
-import { amendAmountSaid, draftDate, kstDate, ledgerFigures, parseQuantity, rememberedVat, saidAgain, vatSaid, type ChatBoard } from '@sax/chat-core';
+import { CHAT_AGENT_TOOLS, amendAmountSaid, draftDate, kstDate, ledgerFigures, parseQuantity, rememberedVat, saidAgain, vatSaid, type ChatBoard } from '@sax/chat-core';
 import { AgentMemoryRepo, CounterpartyRepo, openDatabase, ProfileRepo, syntheticBizNo, type Db, type TaxKind } from '@sax/db';
 import { CHAT_ADVICE_TEXT, CHAT_AGENT_ASK_TEXT, CHAT_AGENT_BLOCKED_TEXT, CHAT_AGENT_CANNOT_TEXT, CHAT_AGENT_DONE_TEXT, CHAT_AGENT_HINT, CHAT_AGENT_FALLBACK_TEXT, CHAT_AGENT_INPUT_MAX_BYTES, CHAT_AGENT_NUMBER_TEXT, CHAT_AGENT_THIS_MONTH_TEXT, CHAT_AGENT_TRANSCRIPT_TURNS, CHAT_AGENT_UNCHECKED_TEXT, ChatAgent, gatewayChatAgentModel, parseKrw, type DomainCall, type ScreenFrame, type StepResult, type ToolOutput } from '@sax/engine';
 import { CHAT_AGENT_COMMANDS, COMMANDS, MAIN_ONLY, READ_QUERIES } from '@sax/engine/protocol';
@@ -970,17 +970,6 @@ describe('chat.step 기억 노트와 이 PC 안 값(ADR-088)', () => {
     const refresh = await say(a, new FakePc(), '사업자등록증명 석 달마다 새로 떼 줘');
     assert.deepEqual(refresh.calls.map((c) => c.tool === 'setting_set' && [c.setting, c.value, c.doc]), [['doc_refresh', 'on', 'H-03']]);
     assert.equal(await statusOf(a, '등본 석 달마다 떼 줘', () => fc('setting_set', { setting: 'doc_refresh', value: 'on', doc: '주민등록등본' })), 'no_script');
-    script(() => fc('setting_set', { setting: 'phone_approve', value: 'on', doc: null }), () => reply({ kind: 'did', text: '켰어요.' }));
-    assert.deepEqual((await say(a, new FakePc(), '폰으로 승인하게 해 줘')).calls.map((c) => c.tool === 'setting_set' && [c.setting, c.value, c.doc]), [['phone_approve', 'on', undefined]]);
-    const noPhone = new (class extends FakePc {
-      override exec(c: DomainCall): ToolOutput {
-        return c.tool === 'setting_set' ? { ref: null, status: 'no_phone', fields: null, needs: null } : super.exec(c);
-      }
-    })();
-    const asked = responds().length;
-    script(() => fc('setting_set', { setting: 'phone_approve', value: 'on', doc: null }), () => reply({ kind: 'cannot', text: '할 수 없어요.', reason: 'other' }));
-    const paired = await say(a, noPhone, '폰 승인 켜');
-    assert.deepEqual([paired.reply.kind, paired.reply.text, paired.reply.filtered, responds().length - asked], ['did', '폰이 아직 연결돼 있지 않아요. 폰부터 연결해 주세요.', 'closed', 1]);
 
     const promise = (o: object) => (b: Item) => fc('expected_date_set', { counterparty: toks(nowLine(b), 'NAME')[0], date_month_offset: null, date_day: null, ...o });
     assert.equal(await statusOf(a, 'A상사 1일에 준대', promise({ date_month_offset: 0, date_day: '1' })), 'bad_date');
@@ -1099,10 +1088,10 @@ describe('chat.step 기억 노트와 이 PC 안 값(ADR-088)', () => {
     assert.deepEqual([pw.calls.map(({ callId: _, ...c }) => c), pw.reply.text], [[{ tool: 'card', kind: 'cert_password' }], '지금은 간편인증으로 로그인해서 인증서 비밀번호는 필요 없어요.']);
   });
 
-  it('card phone_pair: 카드로 넘기고 앱이 쓴 글로 닫는다', async () => {
-    script(() => fc('card', { kind: 'phone_pair', doc: null, month_offset: null, counterparty: null, biz_no: null, email: null, note: null }));
-    const r = await say(agent(), new FakePc(), '폰 연결해 줘');
-    assert.deepEqual([r.calls.map(({ callId: _, ...c }) => c), r.reply.text], [[{ tool: 'card', kind: 'phone_pair' }], '폰 연결']);
+  it('폰 앱을 내지 않는 동안 대화 도구 표에 폰 연결과 폰 승인이 없다(ADR-110)', () => {
+    const values = (tool: string, arg: string) => (CHAT_AGENT_TOOLS.find((t) => t.name === tool)!.parameters.properties as Record<string, { enum: readonly string[] }>)[arg]!.enum;
+    assert.ok(!values('card', 'kind').includes('phone_pair'));
+    assert.ok(!values('setting_set', 'setting').includes('phone_approve'));
   });
 
   it('알림함: [상황]에 발급 제안 거래처와 서류 이름이 오고, invoice_again은 그 거래처 하나로 넘기며 한 번에 같은 거래처를 두 번 부르면 한 번만 한다', async () => {
