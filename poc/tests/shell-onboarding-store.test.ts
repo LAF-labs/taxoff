@@ -109,6 +109,40 @@ describe('온보딩 저장소: 엔진 명령으로 DB에', () => {
     assert.deepEqual([(await list()).signMethod, (await list()).certName], ['simple_auth', null]);
   });
 
+  it('인증 방식을 [나중에]로 넘기면 프로필의 발급 인증은 비어 있고, 사업자 정보를 다시 저장해도 공동인증서로 바뀌지 않는다. 고르면 그때 들어간다', async () => {
+    const flow = flowOn(new EngineOnboardingStore(rpc));
+    await walk(flow, [...UPTO_AUTH, { step: 'auth', choice: 'later' }]);
+    assert.equal(flow.state.step, 'phone');
+    const list = async () => ((await svc.handle('db.query.profiles.list', {})) as Profile[]).find((x) => x.kind === 'business')!;
+    const p = await list();
+    assert.deepEqual([p.signMethod, p.certName], [null, null]);
+    await svc.handle('profile.upsert', { kind: 'business', displayName: '고친상사', bizNo: p.bizNo, corpNo: null, repName: p.repName, bizType: null, bizItem: null, address: null, email: null, signMethod: p.signMethod, keepSession: false });
+    assert.deepEqual([(await list()).displayName, (await list()).signMethod], ['고친상사', null], '다시 저장해도 고르지 않은 채다');
+    await walk(flow, [{ step: 'phone', choice: 'later' }, { step: 'first', choice: 'later' }]);
+    await flow.reopen('auth');
+    await flow.answer({ step: 'auth', choice: 'cert', certId: 'npki-1' });
+    assert.deepEqual([(await list()).signMethod, (await list()).certName], ['cert', '가나다컴퍼니()0001234567891']);
+    assert.equal(await svc.handle('profile.setSignMethod', { profileKind: 'business', signMethod: 'card' }).then(() => 'ok', (e: Error) => e.message), 'bad_sign_method');
+  });
+
+  it('이미 고른 인증은 [나중에]로 지워지지 않는다: 바꾸기에서 [나중에]를 눌러도, 처음 설정을 새로 밟으며 [나중에]를 눌러도 프로필의 인증과 인증서 이름이 그대로다', async () => {
+    const list = async () => ((await svc.handle('db.query.profiles.list', {})) as Profile[]).find((x) => x.kind === 'business')!;
+    const flow = flowOn(new EngineOnboardingStore(rpc));
+    await walk(flow, [...UPTO_AUTH, { step: 'auth', choice: 'simple' }, { step: 'customers', choice: 'later' }, { step: 'phone', choice: 'later' }, { step: 'first', choice: 'later' }]);
+    await flow.reopen('auth');
+    await flow.answer({ step: 'auth', choice: 'later' });
+    assert.deepEqual([flow.state.step, flow.state.auth, flow.missing(), (await list()).signMethod], ['done', 'simple', [], 'simple_auth']);
+    await flow.reopen('auth');
+    await flow.answer({ step: 'auth', choice: 'cert', certId: 'npki-1' });
+    assert.deepEqual([(await list()).signMethod, (await list()).certName], ['cert', '가나다컴퍼니()0001234567891']);
+
+    db.prepare('DELETE FROM onboarding_state').run();
+    const again = flowOn(new EngineOnboardingStore(rpc));
+    await walk(again, [...UPTO_AUTH, { step: 'auth', choice: 'later' }]);
+    assert.deepEqual([again.state.auth, again.missing()], [null, ['auth']]);
+    assert.deepEqual([(await list()).signMethod, (await list()).certName], ['cert', '가나다컴퍼니()0001234567891'], '있던 프로필의 인증은 그대로 둔다');
+  });
+
   it('이어 하기: 껐다 켜면(새 저장소) 멈춘 질문부터, 앞의 동의는 다시 묻지 않는다', async () => {
     const a = flowOn(new EngineOnboardingStore(rpc));
     await walk(a, UPTO_AUTH);

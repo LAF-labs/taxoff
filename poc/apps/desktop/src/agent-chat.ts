@@ -293,7 +293,7 @@ type ChatCardShow =
   | { type: 'feedback'; note: string };
 type AgentShow = { type: 'card'; runId: string } | ChatCardShow | { type: 'g24'; doc: G24Doc } | ({ type: 'screen' } & ScreenGo) | ({ type: 'bank' } & Exclude<BankStart, { state: 'unsupported' }>) | { type: 'table'; table: ResultKind; title: string; rows: TableRow[]; sources?: TableSource[]; month?: string; asOf?: string | null };
 export type AgentTurnResult =
-  | { kind: 'agent'; text: string; show: AgentShow[]; ask: null | { kind: AgentAsk; chips: AskChip[] }; filtered: AgentReply['filtered']; setup?: true; unknown?: { name: string } }
+  | { kind: 'agent'; text: string; show: AgentShow[]; ask: null | { kind: AgentAsk; chips: AskChip[]; noAdd?: true }; filtered: AgentReply['filtered']; setup?: true; unknown?: { name: string } }
   | { kind: 'unavailable'; code: string; text: string; retry: boolean; relogin?: true; cause?: string }
   | { kind: 'reaction'; reaction: ReactionId };
 
@@ -323,6 +323,8 @@ interface Session {
   refOfRun: Map<string, string>;
   runOfRef: Map<string, string>;
   said?: string;
+  /** 바로 앞 말에 어느 거래처인지 되물었으면 그 말과 보인 거래처들. 고른 답에는 사유와 장 수가 없어 그 말에서 읽는다 */
+  cpAsk?: { said: string; ids: string[] };
   g24: G24Doc[];
   screens: ScreenGo[];
   replacing: Set<string>;
@@ -505,6 +507,7 @@ export class AgentChat {
         r = await step({ continue: { outputs } });
       }
       const shown = this.shown(s, r.reply, created);
+      s.cpAsk = shown.kind === 'agent' && shown.ask?.kind === 'counterparty' ? { said: said.text, ids: shown.ask.chips.flatMap((c) => (c.counterpartyId ? [c.counterpartyId] : [])) } : undefined;
       return setup && shown.kind === 'agent' ? { ...shown, setup: true } : shown;
     } catch (e) {
       const err = e as { code?: unknown; message?: unknown } | null;
@@ -1064,9 +1067,10 @@ export class AgentChat {
     const item = call.item === null ? null : cleanItem(call.item);
     if (item) said.item = item;
     if (call.issued && call.issued !== JUST_ISSUED) said.issued = call.issued;
-    const many = saysMany(s.said ?? '');
+    const asked = call.counterpartyId !== null && s.cpAsk?.ids.includes(call.counterpartyId) ? s.cpAsk.said : '';
+    const many = saysMany(s.said ?? '') ?? saysMany(asked);
     if (many !== undefined) said.many = many;
-    const what = saysWhy(s.said ?? '');
+    const what = saysWhy(s.said ?? '') ?? saysWhy(asked);
     if (what) said.what = what;
     return said;
   }
@@ -1187,7 +1191,7 @@ export class AgentChat {
       kind: 'agent',
       text: reply.ask && !chips.length ? askWithoutPick(said, reply.ask, CHAT_AGENT_ASK_TEXT) : said,
       show,
-      ask: reply.ask && !(reply.ask === 'vat' && created.length > 0) ? { kind: reply.ask, chips } : null,
+      ask: reply.ask && !(reply.ask === 'vat' && created.length > 0) ? { kind: reply.ask, chips, ...(reply.fixing ? { noAdd: true as const } : {}) } : null,
       filtered: reply.filtered,
       ...(unknown ? { unknown } : {}),
     };

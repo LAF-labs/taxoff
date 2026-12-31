@@ -1549,7 +1549,7 @@ function renderAgent(r, again) {
   if (r.unknown) box.append(cpAskForm(r.unknown.name, again));
   if (r.ask) {
     const opts = r.ask.chips.map((c) => ({ label: c.label, onPick: () => sendPrompt(c.text, c.counterpartyId), attrs: { 'data-agent-chip': r.ask.kind } }));
-    if (r.ask.kind === 'counterparty' && !r.unknown) opts.push({ label: '새 거래처 추가', onPick: () => addCpFromAsk(''), act: 'ask-cp-add', lock: false });
+    if (r.ask.kind === 'counterparty' && !r.unknown && !r.ask.noAdd) opts.push({ label: '새 거래처 추가', onPick: () => addCpFromAsk(''), act: 'ask-cp-add', lock: false });
     if (opts.length) box.append(replyOptions(opts));
   }
   appendThread(box);
@@ -2529,7 +2529,7 @@ function cpsView() {
         : null,
       state.cps.length
         ? [
-            pageHead('거래처', btn('거래처 추가', () => add(''), 'sx-btn-primary', { 'data-act': 'cp-add' })),
+            pageHead('거래처', btn('홈택스에서 가져오기', () => reopenSetup('customers'), 'sx-btn-quiet', { 'data-act': 'cp-import' }), btn('거래처 추가', () => add(''), 'sx-btn-primary', { 'data-act': 'cp-add' })),
             h(
               'div',
               { class: 'pg-split' },
