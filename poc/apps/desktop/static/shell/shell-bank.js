@@ -484,8 +484,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
   // ---- 맞춰 볼 입금: 딱 맞음(미리 골라 둠) · 봐 주세요 · 모름. 고른 것을 한 번에 맞춘다 ----
 
   /** 입금 하나(나눠 들어온 묶음은 묶음 하나)가 한 줄. kind: exact(입금 들어옴, fee = 수수료 빼고) | split | cand | unknown. accept = [[입금 id, 건 id들, 차액 수수료]], 없으면 고를 수 없다 */
-  function matchItems() {
-    const d = s.data ?? {};
+  function matchItems(d = s.data ?? {}) {
     const unpaid = d.unpaid ?? [];
     const review = d.review ?? [];
     const byId = new Map(unpaid.map((v) => [v.id, v]));
@@ -518,6 +517,27 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       else out.push({ ...base, kind: 'cand', c, bills: c.receivableIds.map((id) => byId.get(id)).filter(Boolean), name: (one ? c.cpName : null) ?? t.payer ?? '이름 없는 입금', payer: one && c.cpName ? c.otherPayer : null, gap: one ? left(c.receivableIds) - t.unallocated : 0, named: c.named, accept: one ? [[t.id, c.receivableIds, c.fit === 'fee']] : null });
     }
     return out.sort((x, y) => (x.day < y.day ? 1 : x.day > y.day ? -1 : 0));
+  }
+  /** 대화에서 먼저 물을 입금(ADR-111). picks = 맞는 계산서가 둘 이상일 때만. 다른 입금이 이미 들어온 건은 그 입금부터 묻는다 */
+  async function asks() {
+    const d = await call('bank.overview');
+    const byId = new Map((d.unpaid ?? []).map((v) => [v.id, v]));
+    const free = (txnId) => (c) => c.receivableIds.every((id) => [undefined, txnId].includes(byId.get(id)?.arrival?.txnId));
+    const fits = new Map((d.recent ?? []).map((t) => [t.id, t.candidates.some((c) => c.held) ? [] : t.candidates.filter(free(t.id))]));
+    return matchItems({ ...d, review: (d.review ?? []).map((t) => ({ ...t, candidates: fits.get(t.id) })) })
+      .filter((x) => x.kind !== 'unknown')
+      .map((x) => {
+        const cs = x.kind === 'split' ? [] : fits.get(x.key).filter((c) => x.kind === 'cand' || c.fit === x.v.arrival.fit);
+        const first = x.kind === 'exact' ? cs.find((c) => c.receivableIds[0] === x.v.id) : cs[0];
+        const many = cs.length > 1 && !!first;
+        const same = many && new Set(cs.map((c) => c.cpName)).size === 1;
+        const picks = cs.map((c) => {
+          const amount = c.receivableIds.reduce((n, id) => n + byId.get(id).remaining, 0);
+          return { ids: c.receivableIds, name: same ? null : c.cpName, day: c.writtenOn, amount, gap: amount - x.amount, fee: c.fit === 'fee', first: c === first };
+        });
+        const key = JSON.stringify([x.txns.map((t) => [t.id, t.amount]), many ? picks.map((p) => [p.ids, p.amount]) : [x.accept, x.gap]]);
+        return { key, name: same ? first.cpName : x.name, payer: same ? first.otherPayer : x.payer, txns: x.txns, amount: x.amount, bills: x.bills, gap: x.gap, accept: x.accept, picks: many ? picks.sort((a, b) => (a.day < b.day ? -1 : 1)) : null };
+      });
   }
   const ARRIVED_KINDS = new Set(['exact', 'split']);
   const isOn = (x) => !!x.accept && (s.checks.has(x.key) ? s.checks.get(x.key) : x.def);
@@ -1579,5 +1599,5 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     openAdd();
   }
 
-  return { load, view, addFileAccount, cpSection, cpAskModal, closeCpAsk, ledgerChanged: () => cpFresh.clear(), show };
+  return { load, view, addFileAccount, cpSection, cpAskModal, closeCpAsk, ledgerChanged: () => cpFresh.clear(), show, asks };
 }

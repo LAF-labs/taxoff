@@ -179,10 +179,10 @@ export class BankHost {
       const last = o.received.filter(theirs).reduce<string | null>((d, v) => (v.lastReceivedOn && (!d || v.lastReceivedOn > d) ? v.lastReceivedOn : d), null);
       return last ? { receivedOn: last } : 'none';
     }
-    const hinted = new Set(o.review.flatMap((t) => t.candidates.flatMap((c) => c.receivableIds)));
+    const hinted = new Set(o.review.flatMap((t) => t.candidates.flatMap((c) => (c.held ? [] : c.receivableIds))));
     const r = open.find((v) => v.arrival) ?? open.find((v) => hinted.has(v.id)) ?? open.reduce((a, b) => (b.writtenOn < a.writtenOn ? b : a));
     const { attachable } = await this.call<{ attachable: TxnView[] }>('db.query.bank.receivable', { id: r.id });
-    const fitOf = (t: TxnView) => t.candidates.find((c) => c.fit !== 'lump' && c.receivableIds.includes(r.id));
+    const fitOf = (t: TxnView) => t.candidates.find((c) => !c.held && c.fit !== 'lump' && c.receivableIds.includes(r.id));
     const rank = (t: TxnView) => (t.id === r.arrival?.txnId ? 2 : fitOf(t) ? 1 : 0);
     const deposits = [...attachable].sort((a, b) => rank(b) - rank(a)).slice(0, DEPOSIT_ROWS).map((t) => {
       const c = fitOf(t);
@@ -404,6 +404,7 @@ export function bankShellHandlers(b: BankHost, after: () => void): Handlers {
     'bank.detach': (p) => changed(b.call('bank.detach', { allocId: p.allocId })),
     'bank.detachTxn': (p) => changed(b.call('bank.detachTxn', { txnId: p.txnId })),
     'bank.reject': (p) => changed(b.call('bank.reject', { txnId: p.txnId, receivableId: p.receivableId })),
+    'bank.apart': (p) => changed(b.call('bank.apart', { txnIds: p.txnIds.split(',').filter(Boolean) })),
     'bank.markReceived': (p) => changed(b.call('bank.markReceived', { receivableId: p.receivableId, method: p.method, amount: p.amount, on: p.on, memo: p.memo })),
     'bank.closeFee': (p) => changed(b.call('bank.closeFee', { receivableId: p.receivableId })),
     'bank.ignoreTxn': (p) => changed(b.call('bank.ignoreTxn', { txnId: p.txnId, reason: p.reason })),

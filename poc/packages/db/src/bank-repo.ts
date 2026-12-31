@@ -722,6 +722,11 @@ export class BankRepo {
     return this.db.prepare("SELECT action FROM receivable_events WHERE txn_id = ? AND action IN ('assign_alone', 'assign_fits', 'attach') ORDER BY seq DESC LIMIT 1").pluck().get(txnId) === 'assign_alone';
   }
 
+  /** 사람이 별개라고 한 입금(ADR-111). 그 뒤에 거래처를 정하거나 건에 붙였으면(되돌린 것은 빼고) 아니다 */
+  apartTxns(profileId: string): Set<string> {
+    return new Set(this.db.prepare("SELECT e.txn_id FROM receivable_events e WHERE e.profile_id = ? AND e.action = 'apart' AND e.txn_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM receivable_events x WHERE x.txn_id = e.txn_id AND x.seq > e.seq AND x.action IN ('assign', 'alias_learned', 'attach') AND NOT EXISTS (SELECT 1 FROM receivable_events u WHERE u.profile_id = x.profile_id AND u.undo_of = x.seq))").pluck().all(profileId) as string[]);
+  }
+
   event(profileId: string, seq: number): ReceivableEvent | null {
     const r = this.db.prepare('SELECT * FROM receivable_events WHERE profile_id = ? AND seq = ?').get(profileId, seq) as Row | undefined;
     return r ? toEvent(r) : null;
