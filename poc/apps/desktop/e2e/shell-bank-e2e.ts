@@ -78,7 +78,7 @@ async function flow() {
   check('연결 칸: 파일만, 자동 연결 전엔 [최신화] 없음', (await count('[data-bank-account] [data-bank-link="file_only"]')) === 1 && (await count('[data-act="bank-refresh"]')) === 0);
 
   const ap = (i: number) => `20261005-41000000-${String(10000000 + i)}`;
-  queue.push(enc(`작성일자,승인번호,발급일자,공급자사업자등록번호,상호,대표자명,공급받는자사업자등록번호,상호,대표자명,합계금액,공급가액,세액,품목명\n${daysAgo(40)},${ap(1)},${daysAgo(40)},1234567890,하늘상회,김하늘,${a.bizNo},${a.name},대표,"3,300,000","3,000,000","300,000",컨설팅\n${daysAgo(35)},${ap(2)},${daysAgo(35)},1234567890,하늘상회,김하늘,${b.bizNo},${b.name},대표,"1,100,000","1,000,000","100,000",납품\n`));
+  queue.push(enc(`작성일자,승인번호,발급일자,공급자사업자등록번호,상호,대표자명,공급받는자사업자등록번호,상호,대표자명,합계금액,공급가액,세액,품목명\n${daysAgo(40)},${ap(1)},${daysAgo(40)},1234567890,하늘상회,김하늘,${a.bizNo},${a.name},대표,"3,000,000","2,727,273","272,727",컨설팅\n${daysAgo(35)},${ap(2)},${daysAgo(35)},1234567890,하늘상회,김하늘,${b.bizNo},${b.name},대표,"1,100,000","1,000,000","100,000",납품\n`));
   gesture();
   await sleep(30);
   await click('[data-act="bank-invoices"]');
@@ -88,10 +88,10 @@ async function flow() {
 
   queue.push(enc(`<html><head><meta charset="utf-8"></head><body><table><tr><td>계좌번호 : 999-88-7776665</td></tr><tr><th>거래일시</th><th>적요</th><th>기재내용</th><th>찾으신금액</th><th>맡기신금액</th><th>잔액</th></tr>
 <tr><td>${daysAgo(41).replace(/-/g, '.')} 09:00:00</td><td>출금</td><td>관리비</td><td>100,000</td><td>0</td><td>2,000,000</td></tr>
-<tr><td>${daysAgo(9).replace(/-/g, '.')} 10:00:00</td><td>타행</td><td>김철수</td><td>0</td><td>3,300,000</td><td>5,300,000</td></tr>
-<tr><td>${daysAgo(8).replace(/-/g, '.')} 11:00:00</td><td>이체</td><td>${b.name}</td><td>0</td><td>1,100,000</td><td>6,400,000</td></tr>
-<tr><td>${daysAgo(7).replace(/-/g, '.')} 09:00:00</td><td>결산</td><td>이자</td><td>0</td><td>777</td><td>6,400,777</td></tr>
-<tr><td>${daysAgo(6).replace(/-/g, '.')} 10:00:00</td><td>타행</td><td>모르는분</td><td>0</td><td>50,000</td><td>6,450,777</td></tr></table></body></html>`));
+<tr><td>${daysAgo(9).replace(/-/g, '.')} 10:00:00</td><td>타행</td><td>김철수</td><td>0</td><td>3,000,000</td><td>5,000,000</td></tr>
+<tr><td>${daysAgo(8).replace(/-/g, '.')} 11:00:00</td><td>이체</td><td>${b.name}</td><td>0</td><td>1,100,000</td><td>6,100,000</td></tr>
+<tr><td>${daysAgo(7).replace(/-/g, '.')} 09:00:00</td><td>결산</td><td>이자</td><td>0</td><td>777</td><td>6,100,777</td></tr>
+<tr><td>${daysAgo(6).replace(/-/g, '.')} 10:00:00</td><td>타행</td><td>모르는분</td><td>0</td><td>50,000</td><td>6,150,777</td></tr></table></body></html>`));
   gesture();
   await sleep(30);
   await click('[data-act="bank-file-menu"]');

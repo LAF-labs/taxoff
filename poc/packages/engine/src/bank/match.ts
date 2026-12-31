@@ -96,6 +96,7 @@ const NEAR_DAYS = 90;
 const NAMED_DAYS = 400;
 const ADVANCE_DAYS = 7;
 const RECEIPT_NEAR_DAYS = 5;
+const VAT_PARTS = 11;
 
 function inWindow(day: string, back = NEAR_DAYS): (r: MatchReceivable) => boolean {
   const lo = addDays(day, -back);
@@ -331,7 +332,7 @@ function candidatesFor(txn: MatchTxn, receivables: MatchReceivable[], sig: Map<s
  * 자동 확정(§6.3): 사람이 확인한 강한 이름에 같은 금액 건이 하나이거나, 이름이 없어도 그날까지 쓴 건 중 같은 금액이 하나뿐일 때.
  * 이름이 다른 거래처를 가리키거나, 합이 같은 묶음이 있거나, 뒤 입금으로 줄어든 남은 돈이면 닫지 않는다.
  */
-function autoOf(txn: MatchTxn, all: Candidate[], named: Map<string, NameSignal>, cps: Map<string, CpIndex>, recv: readonly MatchReceivable[], rejected: ReadonlySet<string>): { receivableId: string; signal: NameSignal | 'amount' } | null {
+function autoOf(txn: MatchTxn, all: Candidate[], named: Map<string, NameSignal>, cps: Map<string, CpIndex>, recv: readonly MatchReceivable[], rejected: ReadonlySet<string>, side: Side): { receivableId: string; signal: NameSignal | 'amount' } | null {
   if (all.some((c) => c.fit === 'sum' || c.fit === 'lump')) return null;
   const settle = (id: string, signal: NameSignal | 'amount') => {
     const paidThrough = recv.find((r) => r.id === id)?.paidThrough;
@@ -353,7 +354,8 @@ function autoOf(txn: MatchTxn, all: Candidate[], named: Map<string, NameSignal>,
   if (txn.askOnly || guessed(txn, named, cp)) return null;
   if (!named.has(cp) && paysOther(txn, cp)) return null;
   const nameless = !payerVariants(txn.payer).some((p) => p.length >= 2);
-  if (!named.has(cp) && (pool.length !== 1 || (!nameless && txn.unallocated % 10_000 === 0))) return null;
+  const giftLike = txn.unallocated % 10_000 === 0 && (side === 'out' || txn.unallocated % VAT_PARTS !== 0);
+  if (!named.has(cp) && (pool.length !== 1 || rejected.size || (!nameless && giftLike))) return null;
   const nearest = pool.reduce((a, b) => (dueGap(b, txn.day) < dueGap(a, txn.day) || (dueGap(b, txn.day) === dueGap(a, txn.day) && b.writtenOn < a.writtenOn) ? b : a));
   return settle(nearest.id, named.get(cp) ?? 'amount');
 }
@@ -436,11 +438,17 @@ export function runMatch(input: MatchInput): MatchResult {
     return lo;
   };
   const auto: AutoMatch[] = [];
+  const samePayer = new Map<string, MatchTxn[]>();
+  for (const t of txns) {
+    const n = normalizePayerName(t.payer);
+    if (n.length >= 2) samePayer.set(n, [...(samePayer.get(n) ?? []), t]);
+  }
   const take = (t: MatchTxn, r: MatchReceivable, amount: number, signal: NameSignal | 'amount') => {
     auto.push({ txnId: t.id, receivableId: r.id, amount, signal });
     setRemaining(r, r.remaining - amount);
     r.paidThrough = r.paidThrough && r.paidThrough > t.day ? r.paidThrough : t.day;
     t.unallocated -= amount;
+    for (const x of samePayer.get(normalizePayerName(t.payer)) ?? []) x.leansTo = [...new Set([...(x.leansTo ?? []), r.cpKey])];
   };
   const onlyName = (t: MatchTxn, cpKey: string): NameSignal | null => {
     const named = sigOf(t);
@@ -475,7 +483,7 @@ export function runMatch(input: MatchInput): MatchResult {
       if (t.unallocated <= 0 || t.released) continue;
       const pool = poolOf(t);
       const cands = candidatesFor(t, pool, sigOf(t), rejectedOf(t), tol, side);
-      const a = autoOf(t, cands, sigOf(t), cps, pool, rejectedOf(t));
+      const a = autoOf(t, cands, sigOf(t), cps, pool, rejectedOf(t), side);
       if (a && oneFits(t, byId.get(a.receivableId)!)) {
         take(t, byId.get(a.receivableId)!, t.unallocated, a.signal);
         continue;
