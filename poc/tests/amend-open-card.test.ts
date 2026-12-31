@@ -582,3 +582,37 @@ it('발급 기록을 다 읽지 못했거나, 거래처에 이어지지 않은 �
     }
   });
 });
+
+it('고쳐 달라는 말에 모델이 발급 기록부터 찾아봐도 발급한 곳만 묻고 "새 거래처 추가"를 보이지 않는다. 기록만 보자는 말은 전처럼 모두 묻는다', async () => {
+  await twins(async () => {
+    sold = () => ({ ids: new Set([cps[0]!.id, cps[1]!.id]), names: new Set() });
+    try {
+      const history = (b: Item) => fc('invoice_history', { counterparty: nameNow(b) });
+      const t = app();
+      const r = (await t.say('가람유통 12월 7일 세금계산서 취소해 줘', history, () => ask('counterparty'))) as unknown as Asked & { text: string; ask: { noAdd?: true } };
+      assert.deepEqual([r.text, r.ask.chips.map((c) => c.counterpartyId), r.ask.noAdd, t.cards().length], ['혹시 이 거래처인가요?', [cps[0]!.id], true, 0]);
+      t.plan([history, (b) => amend({ invoice: (JSON.parse(String((b.replay as Item[]).at(-1)!.output)) as { ref: string }).ref }), () => did('고칠 계산서를 띄워 뒀어요.')]);
+      await t.chat.turn(r.ask.chips[0]!.text, r.ask.chips[0]!.counterpartyId);
+      assert.equal(t.cards()[0]!.counterparty.id, cps[0]!.id);
+      assert.deepEqual(seen(t), [{ stage: 'which', no: '1', said: null, what: null }]);
+
+      const named = (b: Item) => fc('invoice_history', { counterparty: /\[NAME_\d+\]/.exec(userText(b))![0] });
+      const no = app();
+      await no.say('가람유통 12월 7일 세금계산서 취소해 줘', history, () => ask('counterparty'));
+      const again = (await no.say('아니 거기 말고', named, () => ask('counterparty'))) as unknown as Asked & { ask: { noAdd?: true } };
+      assert.deepEqual([again.ask.chips.length, again.ask.noAdd, no.cards().length], [2, true, 0], '남은 한 곳을 마다하면 같은 이름의 거래처를 다시 모두 보이고, 고치는 중이라 "새 거래처 추가"는 여전히 없다');
+
+      const yes = app();
+      await yes.say('가람유통 12월 7일 세금계산서 취소해 줘', history, () => ask('counterparty'));
+      yes.plan([named, (b) => amend({ invoice: (JSON.parse(String((b.replay as Item[]).at(-1)!.output)) as { ref: string }).ref }), () => did('고칠 계산서를 띄워 뒀어요.')]);
+      await yes.chat.turn('응 맞아');
+      assert.equal(yes.cards()[0]?.counterparty.id, cps[0]!.id, '물은 한 곳이 맞다고 글로 답해도 그 거래처의 계산서를 띄운다');
+
+      const look = app();
+      const all = (await look.say('가람유통 발급 기록 보여줘', history, () => ask('counterparty'))) as unknown as Asked & { ask: { noAdd?: true } };
+      assert.deepEqual([all.ask.chips.length, all.ask.noAdd], [2, undefined]);
+    } finally {
+      sold = undefined;
+    }
+  });
+});
