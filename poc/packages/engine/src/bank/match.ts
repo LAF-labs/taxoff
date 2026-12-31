@@ -54,9 +54,18 @@ export interface Candidate {
   reason: string;
 }
 
+export interface HandPaid {
+  cpKey: string;
+  writtenOn: string;
+  dueOn: string | null;
+  amount: number;
+  on: string;
+}
+
 export interface MatchInput {
   counterparties: MatchCounterparty[];
   receivables: MatchReceivable[];
+  handPaid?: readonly HandPaid[];
   txns: MatchTxn[];
   rejects: Set<string>;
   feeTolerance?: number;
@@ -96,9 +105,8 @@ const NEAR_DAYS = 90;
 const NAMED_DAYS = 400;
 const ADVANCE_DAYS = 7;
 const RECEIPT_NEAR_DAYS = 5;
-const VAT_PARTS = 11;
 
-function inWindow(day: string, back = NEAR_DAYS): (r: MatchReceivable) => boolean {
+function inWindow(day: string, back = NEAR_DAYS): (r: Pick<MatchReceivable, 'writtenOn' | 'dueOn' | 'receiptOn'>) => boolean {
   const lo = addDays(day, -back);
   const hi = addDays(day, 30);
   return (r) => r.writtenOn <= hi && (r.dueOn ?? r.writtenOn) >= lo && nearReceipt(r.receiptOn, day);
@@ -158,7 +166,7 @@ function payerNames(raw: string | null): string[] {
 }
 
 const fresh = (r: MatchReceivable, day: string) => !r.paidThrough || r.paidThrough <= day;
-const dueGap = (r: MatchReceivable, day: string) => Math.abs(Date.parse(r.dueOn ?? r.writtenOn) - Date.parse(day));
+const dueGap = (r: Pick<MatchReceivable, 'dueOn' | 'writtenOn'>, day: string) => Math.abs(Date.parse(r.dueOn ?? r.writtenOn) - Date.parse(day));
 
 const LATIN: Record<string, string> = { a: '에이', b: '비', c: '씨', d: '디', e: '이', f: '에프', g: '지', h: '에이치', i: '아이', j: '제이', k: '케이', l: '엘', m: '엠', n: '엔', o: '오', p: '피', q: '큐', r: '알', s: '에스', t: '티', u: '유', v: '브이', w: '더블유', x: '엑스', y: '와이', z: '제트' };
 const readLatin = (x: string) => x.replace(/[a-z]/g, (ch) => LATIN[ch]!);
@@ -354,10 +362,25 @@ function autoOf(txn: MatchTxn, all: Candidate[], named: Map<string, NameSignal>,
   if (txn.askOnly || guessed(txn, named, cp)) return null;
   if (!named.has(cp) && paysOther(txn, cp)) return null;
   const nameless = !payerVariants(txn.payer).some((p) => p.length >= 2);
-  const giftLike = txn.unallocated % 10_000 === 0 && (side === 'out' || txn.unallocated % VAT_PARTS !== 0);
-  if (!named.has(cp) && (pool.length !== 1 || rejected.size || (!nameless && giftLike))) return null;
+  if (!named.has(cp) && (pool.length !== 1 || rejected.size || (side === 'out' && !nameless && txn.unallocated % 10_000 === 0))) return null;
   const nearest = pool.reduce((a, b) => (dueGap(b, txn.day) < dueGap(a, txn.day) || (dueGap(b, txn.day) === dueGap(a, txn.day) && b.writtenOn < a.writtenOn) ? b : a));
   return settle(nearest.id, named.get(cp) ?? 'amount');
+}
+
+function heldByHand(txns: readonly MatchTxn[], handPaid: readonly HandPaid[], sigOf: (t: MatchTxn) => ReadonlyMap<string, NameSignal>): Set<string> {
+  const held = new Set<string>();
+  const left = new Set(handPaid);
+  for (const t of txns) {
+    if (!t.unclassified) continue;
+    const sig = sigOf(t);
+    const near = inWindow(t.day);
+    const fits = [...left].filter((h) => h.amount === t.unallocated && (sig.size ? sig.has(h.cpKey) : !paysOther(t, h.cpKey)) && near(h) && t.day <= addDays(h.on, RECEIPT_NEAR_DAYS));
+    if (!fits.length) continue;
+    const h = fits.reduce((a, b) => (dueGap(b, t.day) < dueGap(a, t.day) ? b : a));
+    left.delete(h);
+    held.add(t.id);
+  }
+  return held;
 }
 
 const SPLIT_AHEAD_DAYS = 30;
@@ -437,6 +460,7 @@ export function runMatch(input: MatchInput): MatchResult {
     }
     return lo;
   };
+  const held = heldByHand(txns, input.handPaid ?? [], sigOf);
   const auto: AutoMatch[] = [];
   const samePayer = new Map<string, MatchTxn[]>();
   for (const t of txns) {
@@ -480,7 +504,7 @@ export function runMatch(input: MatchInput): MatchResult {
   do {
     before = auto.length;
     for (const t of txns) {
-      if (t.unallocated <= 0 || t.released) continue;
+      if (t.unallocated <= 0 || t.released || held.has(t.id)) continue;
       const pool = poolOf(t);
       const cands = candidatesFor(t, pool, sigOf(t), rejectedOf(t), tol, side);
       const a = autoOf(t, cands, sigOf(t), cps, pool, rejectedOf(t), side);
@@ -508,7 +532,7 @@ export function runMatch(input: MatchInput): MatchResult {
     }
     for (const r of byWritten) {
       if (r.remaining <= 0) continue;
-      const parts = partsFor(r).filter((t) => !t.released);
+      const parts = partsFor(r).filter((t) => !t.released && !held.has(t.id));
       const hits = parts.length > SPLIT_POOL ? [] : splitsOf(parts, r.remaining);
       if (hits.length !== 1 || hits[0]!.some((t) => setsOf(t, r.cpKey) > 0)) continue;
       const elsewhere = recvByCp.get(r.cpKey)!.some((o) => {
@@ -529,7 +553,7 @@ export function runMatch(input: MatchInput): MatchResult {
     if (side !== 'in') continue;
     const cs = arrived.size ? candidatesFor(t, poolOf(t, arrived), sigOf(t), rejectedOf(t), tol, side) : cands;
     const c = cs[0];
-    if (!c?.signal || t.askOnly || guessed(t, sigOf(t), c.cpKey) || !ARRIVAL_FITS.has(c.fit)) continue;
+    if (!c?.signal || t.askOnly || held.has(t.id) || guessed(t, sigOf(t), c.cpKey) || !ARRIVAL_FITS.has(c.fit)) continue;
     if (c.receivableIds.some((id) => byId.get(id)!.writtenOn > addDays(t.day, ADVANCE_DAYS))) continue;
     if (cs.some((x) => x.cpKey !== c.cpKey && x.fit === c.fit && x.strength === c.strength)) continue;
     if (c.fit === 'exact' ? !oneFits(t, byId.get(c.receivableIds[0]!)!) : setsOf(t, c.cpKey) !== (c.fit === 'sum' ? 1 : 0)) continue;

@@ -10,7 +10,7 @@ import { SOURCE_NEEDS_USER, SourceError, type SourceProgress, type SourceRow, ty
 import { analyzeCashFlow, cashFlowMonths, classifyTxns, coveredThrough, HUMAN_CATEGORIES, isOwnerAccount, isPayout, isReturned, lastDay, neededThrough, onInvoices, paidPairs, rangesCover, shiftMonth, type CashFlowMonth, type CashFlowResult, type CfAccount, type CfCardTxn, type CfInvoice, type CfTxn, type HometaxKind, type HumanCategory } from './cashflow.ts';
 import { coveredTo, partnerStep, syncPlan, syncDue, SYNC_KINDS, type SyncRecord } from './hometax-sync.ts';
 import { analyzeReport, periodEnd, REPORT_WINDOWS, reportLines, reportMonthOk, vatDue, type LeftOut, type ReportLineRow, type ReportInput, type ReportPurchase, type VatRegime, type ReportResult, type ReportSales, type ReportWindow, type VatDue } from './report.ts';
-import { addDays, FEE_TOLERANCE, nearReceipt, otherPayer, runMatch, type Arrival, type Candidate, type SplitSuggestion, type MatchCounterparty, type MatchReceivable, type MatchTxn, type Side } from './match.ts';
+import { addDays, FEE_TOLERANCE, nearReceipt, otherPayer, runMatch, type Arrival, type Candidate, type HandPaid, type SplitSuggestion, type MatchCounterparty, type MatchReceivable, type MatchTxn, type Side } from './match.ts';
 
 export class BankError extends Error {
   readonly code: string;
@@ -71,6 +71,7 @@ const BANK_FILE_MAX = 15 * 1024 * 1024;
 const ROWS_MAX = 20_000;
 const ACCEPT_MAX = 500;
 const METHODS: readonly AllocMethod[] = ['account', 'cash', 'other_account', 'offset', 'other'];
+const NOT_IN_BANK: ReadonlySet<AllocMethod> = new Set(['other_account', 'offset', 'fee']);
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 
 /** 건 종류 → 맞출 입출금 방향. sale = 받을 돈(입금), purchase = 낼 돈(출금) */
@@ -1350,7 +1351,11 @@ export class BankService {
     const dayOf = new Map(rows.map((t) => [t.id, t.day]));
     const used = new Map<string, number>();
     const paidThrough = new Map<string, string>();
+    const recvOf = new Map(recvs.map((r) => [r.id, r]));
+    const handPaid: HandPaid[] = [];
     for (const a of this.repo.liveAllocs(pid)) {
+      const marked = !a.txnId && a.decidedBy === 'manual' && !NOT_IN_BANK.has(a.method) ? recvOf.get(a.receivableId) : undefined;
+      if (marked && !marked.excludedAt && a.receivedOn) handPaid.push({ cpKey: this.cpKeyOf(marked), writtenOn: marked.writtenOn, dueOn: marked.promisedOn ?? this.dueOf(marked, terms, def), amount: a.amount, on: a.receivedOn });
       if (a.txnId) used.set(a.txnId, (used.get(a.txnId) ?? 0) + a.amount);
       const day = (a.txnId ? dayOf.get(a.txnId) : null) ?? a.receivedOn;
       if (day && day > (paidThrough.get(a.receivableId) ?? '')) paidThrough.set(a.receivableId, day);
@@ -1393,7 +1398,7 @@ export class BankService {
     const txns: MatchTxn[] = rows
       .filter((t) => !t.ignoredAt && cls.counted.has(t.id))
       .map((t) => ({ id: t.id, day: t.day, amount: t.amount, unallocated: t.amount - (used.get(t.id) ?? 0), payer: t.payer, counterAccountHmac: t.counterAccountHmac, assignedCpKey: t.assignedCounterpartyId, unclassified: (cls.unclassified.has(t.id) && !(t.direction === 'in' && isReturned(t.payer))) || cutPayouts.has(t.id), released: released.has(t.id), askOnly: cutPayouts.has(t.id), listedAs: [...(listed.get(payerOf.get(t.id)!) ?? [])], leansTo: [...(leansTo.get(payerOf.get(t.id)!) ?? [])] }));
-    return { recvs, receivables, txns, cps: [...cpMap.values()], rejects: this.repo.rejects(pid) };
+    return { recvs, receivables, handPaid, txns, cps: [...cpMap.values()], rejects: this.repo.rejects(pid) };
   }
 
   private memo = new Map<string, { version: string; day: string; value: unknown }>();
@@ -1460,7 +1465,7 @@ export class BankService {
 
   private rematchKind(pid: string, kind: Kind, cls: TxnClasses): MatchRun {
     const input = this.matchInput(pid, kind, cls);
-    const res = runMatch({ counterparties: input.cps, receivables: input.receivables, txns: input.txns, rejects: input.rejects, feeTolerance: FEE_TOLERANCE, side: SIDE[kind] });
+    const res = runMatch({ counterparties: input.cps, receivables: input.receivables, handPaid: input.handPaid, txns: input.txns, rejects: input.rejects, feeTolerance: FEE_TOLERANCE, side: SIDE[kind] });
     const at = this.at();
     this.db.transaction(() => {
       for (const a of res.auto) {
