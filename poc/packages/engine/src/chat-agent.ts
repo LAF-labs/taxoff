@@ -947,7 +947,7 @@ export class ChatAgent {
       lines.push(`알림함 = ${JSON.stringify({ ref: inbox.ref, status: 'ok', fields: inbox.kinds.map((k) => `inbox.${k}`), needs: null })} (${[...kinds, ...(inbox.more ? ['그 밖에 더 있음'] : [])].join('; ')})`);
     }
     const link = (v: boolean | null, on: string, off: string) => (v === null ? `${on.split(' ')[0]} 확인 못 함` : v ? on : off);
-    lines.push(`연결: ${[link(board.links.bank, '통장 연결됨', '통장 연결 안 됨'), link(board.links.issue, '발급 설정 됨', '발급 설정 안 됨')].join(', ')}`);
+    lines.push(`연결: ${[link(board.links.bank, '통장 연결됨', '통장 연결 안 됨'), link(board.links.issue, '발급 설정 됨', '발급 설정 안 됨'), ...(board.links.phone ? ['폰 연결됨(끊기와 발급 승인 끄기는 devices 기기)'] : [])].join(', ')}`);
     const tabs = [...(board.tabs.front ? [`${TAB_SITE_LABEL[board.tabs.front]}(앞 탭)`] : []), ...board.tabs.behind.map((t) => TAB_SITE_LABEL[t])];
     if (tabs.length) lines.push(`열린 탭: ${tabs.join(', ')}`);
     lines.push(`오늘 한 일: ${board.done.length ? board.done.map((d) => (d.kind === 'cert' ? `${doc(d.doc)} 발급` : `${name(d.counterpartyId)} 세금계산서 발급`)).join('; ') : '없음'}${board.doneMore ? '; 그 밖에 더 있음' : ''}`);

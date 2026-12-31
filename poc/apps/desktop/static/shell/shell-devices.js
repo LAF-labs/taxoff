@@ -15,9 +15,10 @@ const ERR = {
   gesture_required: GESTURE_TEXT,
   account_required: '먼저 로그인해 주세요.',
   busy: '처리 중이에요. 잠시 뒤에 다시 해 주세요.',
-  'device.not_phone': '이 PC와 연결된 폰이 아니에요. 폰에서 [PC와 연결]로 다시 연결해 주세요.',
 };
-export const devicesErrText = (code) => ERR[code] ?? (String(code).startsWith('net.') ? '연결하지 못했어요. 인터넷 연결을 확인해 주세요.' : '잠시 뒤에 다시 해 주세요.');
+const NOT_PHONE = '이 PC와 연결된 폰이 아니에요.';
+export const devicesErrText = (code, pairable) =>
+  code === 'device.not_phone' ? (pairable ? `${NOT_PHONE} 폰에서 [PC와 연결]로 다시 연결해 주세요.` : NOT_PHONE) : (ERR[code] ?? (String(code).startsWith('net.') ? '연결하지 못했어요. 인터넷 연결을 확인해 주세요.' : '잠시 뒤에 다시 해 주세요.'));
 
 const kindName = (d) => (d.role === 'desktop' ? (d.platform === 'macos' ? 'Mac' : d.platform === 'windows' ? 'Windows PC' : 'PC') : d.platform === 'ios' ? 'iPhone' : d.platform === 'android' ? 'Android 폰' : '폰');
 
@@ -30,7 +31,7 @@ const dayText = (at, now) => {
   return `${t.getFullYear() === n.getFullYear() ? '' : `${t.getFullYear()}년 `}${t.getMonth() + 1}월 ${t.getDate()}일`;
 };
 
-export function deviceSub(d, now) {
+export function deviceSub(d, now, pairable) {
   if (d.state === 'pending') return '연결하는 중';
   if (d.state === 'suspended') {
     if (d.deleteAfter === null) return '쓸 수 없게 막아 뒀어요';
@@ -39,7 +40,7 @@ export function deviceSub(d, now) {
   }
   if (d.self) return d.name || kindName(d);
   if (d.live === 'on') return '지금 연결됨';
-  if (d.live === 'relink') return '다시 연결 필요';
+  if (d.live === 'relink') return pairable ? '다시 연결 필요' : '지금은 다시 연결할 수 없어요';
   return Number.isFinite(d.lastSeenAt) ? `${dayText(d.lastSeenAt, now)} 마지막 접속` : `${dayText(d.registeredAt, now)} 연결`;
 }
 
@@ -94,7 +95,7 @@ export function createDevices(ctx) {
         ctx.toast(`${d.name || kindName(d)} 연결을 끊었어요`, 'done');
       } catch (e) {
         s.confirm = null;
-        s.msg = devicesErrText(code(e));
+        s.msg = devicesErrText(code(e), ctx.pairable());
       }
     });
 
@@ -107,7 +108,7 @@ export function createDevices(ctx) {
         ctx.toast(on ? `${name}에서 발급을 승인할 수 있어요` : `${name}의 발급 승인을 껐어요`, 'done');
       } catch (e) {
         s.pxConfirm = null;
-        s.msg = devicesErrText(code(e));
+        s.msg = devicesErrText(code(e), ctx.pairable());
       }
     });
 
@@ -119,7 +120,7 @@ export function createDevices(ctx) {
         s.confirm = null;
       } catch (e) {
         s.confirm = null;
-        s.msg = devicesErrText(code(e));
+        s.msg = devicesErrText(code(e), ctx.pairable());
       }
     });
 
@@ -150,7 +151,7 @@ export function createDevices(ctx) {
     const name = d.self ? '이 PC' : d.name || kindName(d);
     const px = d.role === 'mobile' && d.state === 'active' ? d.approval : undefined;
     const asked = px === 'asked';
-    const sub = [asked ? '발급 승인을 켜 달라고 해요' : null, deviceSub(d, Date.now())];
+    const sub = [asked ? '발급 승인을 켜 달라고 해요' : null, deviceSub(d, Date.now(), ctx.pairable())];
     const attrs = { 'data-device': d.deviceId, 'data-device-state': d.state, ...(d.self ? { 'data-device-self': '' } : {}) };
     const pxAct = px === 'on' || px === 'paused' || asked ? pxSwitch(d, px) : null;
     let act = null;
@@ -205,7 +206,7 @@ export function createDevices(ctx) {
         h(
           'article',
           { class: 'sx-card', 'data-device-list': s.loading ? 'loading' : 'error' },
-          h('p', { class: 'sx-body-sm is-muted' }, s.loading ? '기기 목록을 불러오는 중이에요' : `기기 목록을 불러오지 못했어요. ${devicesErrText(s.err)}`),
+          h('p', { class: 'sx-body-sm is-muted' }, s.loading ? '기기 목록을 불러오는 중이에요' : `기기 목록을 불러오지 못했어요. ${devicesErrText(s.err, ctx.pairable())}`),
           s.loading ? null : h('div', { class: 'sx-actions' }, btn('다시 불러오기', () => void load(), 'sx-btn-quiet', { 'data-act': 'device-reload' })),
         ),
         msg,
