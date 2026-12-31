@@ -68,6 +68,8 @@ export interface FakeKnobs extends FakeReportKnobs {
   maintenance: boolean;
   /** 건별발급 화면에서 다른 메뉴를 누르면 떠날지 묻는다(취소하면 그대로 있다). 실화면이 묻는지는 모른다. */
   leaveAsk: boolean;
+  /** 수정발급 미리보기의 [발급하기]가 이 글로 한 번 더 묻는다(취소하면 아무것도 보내지 않는다). 앱이 모르는 물음을 흉내 낸다. */
+  amendAsk?: string;
   /** 일괄발급: 이 줄(1부터)의 공급받는자가 폐업이라 [일괄발급] 때 줄 확인창이 뜬다(취소하면 그 줄이 빠진다). */
   bulkClosedRow: number;
   /** 일괄발급: 변환할 때 이 줄(1부터)의 공급가액을 1원 바꾼다(변환 목록 대조가 잡아야 한다). */
@@ -426,6 +428,10 @@ ${REPORT_CLIENT}
       const close = () => w.remove();
       $(Q + 'btnCancelView2').onclick = close; $(Q + 'btnCancelView').onclick = close;
       $(Q + 'btnProcessView').onclick = async () => {
+        /** 실화면(2026-12-30): 줄이는 금액이 당초분 공급가액보다 크면 발급 전에 묻는다. [취소]면 확인 창을 띄우지 않고 아무것도 보내지 않는다. */
+        const cut = -Number(String(top.spl).replace(/[^0-9-]/g, ''));
+        if (C.amend.what === 'amount_changed' && C.amend.dir === 'decrease' && cut > C.amend.origSpl && !confirm('감소금액이 당초분의 공급가액을 초과합니다.\n발급하시겠습니까?')) return;
+        if (C.amendAsk && !confirm(C.amendAsk)) return;
         close();
         await act('ATEETBAA002R04', 'UTEETBAA01', {});
         await perm('UTEETZZA89');
@@ -640,7 +646,7 @@ ${REPORT_CLIENT}
     for (const b of buttons) $(id + '_wframe_' + b[0]).onclick = () => { w.remove(); if (b[2]) b[2](); };
   }
   function amendForm(orig, what, rsn, dir) {
-    C.amend = { etan: orig.etan, what, dir };
+    C.amend = { etan: orig.etan, what, dir, origSpl: Number(digits(orig.sumSplCftStr)) };
     C.amendSheet = null; C.amendTop = null;
     issueScreen();
     const v = (id) => $(P + id);
@@ -971,7 +977,7 @@ export async function startHometaxFake(o: Partial<FakeKnobs> & { loggedIn?: bool
       state.lastScreen = { screen, at: Date.now() };
       const today = knobs.today ?? kstToday();
       if (screen === 'issue') state.issueDay = today;
-      return send(res, 200, 'text/html; charset=utf-8', page({ screen, teet: teetOrigin, uuid: 100 + Math.floor(Math.random() * 900), notice: knobs.certNoticePopup, mainNotice: knobs.mainNotice, renderDelayMs: knobs.renderDelayMs, formInitMs: Math.min(800, knobs.renderDelayMs), today, sumDelayMs: knobs.sumDelayMs, loggedIn: state.loggedIn, tamperPreview: knobs.tamperPreview, fieldLabels: knobs.fieldLabels, syncConfirmAlert: knobs.syncConfirmAlert, bulkClosedRow: knobs.bulkClosedRow, reportEmptyAlert: knobs.reportEmptyAlert, reportAlert: knobs.reportAlert, reportPagerStuck: knobs.reportPagerStuck, reportLateInit: knobs.reportLateInit, reportSumOff: knobs.reportSumOff, noAmendLink: knobs.noAmendLink, leaveAsk: knobs.leaveAsk }));
+      return send(res, 200, 'text/html; charset=utf-8', page({ screen, teet: teetOrigin, uuid: 100 + Math.floor(Math.random() * 900), notice: knobs.certNoticePopup, mainNotice: knobs.mainNotice, renderDelayMs: knobs.renderDelayMs, formInitMs: Math.min(800, knobs.renderDelayMs), today, sumDelayMs: knobs.sumDelayMs, loggedIn: state.loggedIn, tamperPreview: knobs.tamperPreview, fieldLabels: knobs.fieldLabels, syncConfirmAlert: knobs.syncConfirmAlert, bulkClosedRow: knobs.bulkClosedRow, reportEmptyAlert: knobs.reportEmptyAlert, reportAlert: knobs.reportAlert, reportPagerStuck: knobs.reportPagerStuck, reportLateInit: knobs.reportLateInit, reportSumOff: knobs.reportSumOff, noAmendLink: knobs.noAmendLink, leaveAsk: knobs.leaveAsk, amendAsk: knobs.amendAsk }));
     }
     if (u.pathname === '/MagicLine4XML/ML4Web/Child.html') return send(res, 200, 'text/html; charset=utf-8', CHILD(origin, knobs.certs, knobs.realLoginNav, knobs.certPwType, knobs.drives));
     if (u.pathname === '/_fx/certpw') {

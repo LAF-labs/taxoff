@@ -11,7 +11,7 @@ import { AMEND_HOMETAX, AMEND_READY, AMEND_WHATS } from '../../packages/chat-cor
  * 손으로 고치지 말고 이 파일을 고친 뒤 `node --conditions=development scripts/gen-amend-playbook.ts`로 다시 만든다.
  */
 export const AMEND_ID = 'hometax.invoice.amend';
-export const AMEND_VERSION = '1.3.0';
+export const AMEND_VERSION = '1.3.1';
 const VERIFIED = '2026-11-24';
 const FORM_VERIFIED = '2026-11-25';
 /** 수정발급 1단계 주소. 상위 메뉴(tm2lIdx)는 건별발급과 같은 4601000000이다. 메뉴 링크는 접힌 메뉴 안에 숨어 있어 누를 수 없다(2026-12-22 실화면). */
@@ -255,7 +255,11 @@ export function amendPackage(): PackageFiles {
     } as Step,
     { id: 's19e', type: 'assert', cond: { readbackEquals: { fieldKey: 'issueDate', ref: '$inputs.issueDate' } }, code: 'assert.issue_date_mismatch', onFail: { retry: 0, then: 'abort' } } as Step,
     { id: 's20', type: 'gate', card: 'amend.confirm', authorizes: ['s21'], waitMs: 600000 } as Step,
-    byId('s21'),
+    /**
+     * 줄이는 금액이 당초분 공급가액보다 크면(늘려 고친 계산서를 남김없이 줄일 때) 홈택스가 [발급하기] 뒤에 한 번 더 묻는다(2026-12-30 실화면).
+     * 그 물음만 수락한다. 금액은 사장님이 승인 카드에서 이미 본 값이다. 다른 물음은 닫고, 발급목록에 새 건이 없으면 발급 안 됨으로 끝낸다(ADR-063 결정 4).
+     */
+    { ...byId('s21'), expectConfirm: 'amend.confirmOverOriginal' } as Step,
     {
       id: 's30', type: 'verify',
       lookup: {
@@ -296,6 +300,7 @@ export function amendPackage(): PackageFiles {
   const strings: Record<string, string> = {
     'amend.title': '전자세금계산서 수정발급',
     'amend.confirm': '수정세금계산서를 발급할까요?',
+    'amend.confirmOverOriginal': '^감소금액이 당초분의 공급가액을 초과합니다\\. ?발급하시겠습니까\\?$',
     'form.supplierInBody': '등록번호\\s*[0-9]{3}-[0-9]{2}-[0-9]{5}',
     ...Object.fromEntries(STRINGS.map((k) => {
       if (!Object.hasOwn(h01.strings, k)) throw new Error(`H-01에 글이 없다: ${k}`);
