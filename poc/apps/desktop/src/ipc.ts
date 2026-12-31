@@ -212,7 +212,7 @@ export const SHELL_METHODS = {
   'profile.edit': { fields: { t: 'object', required: true, fields: ONB_ANSWER.fields.fields }, confirmUnverified: { t: 'boolean' } },
   'profile.readCert': {},
   'bankChat.start': {},
-  'bankWeb.connect': { bank: { t: 'enum', of: WEB_BANKS, required: true }, account: { t: 'string', max: 16, required: true } },
+  'bankWeb.connect': { bank: { t: 'enum', of: WEB_BANKS, required: true }, account: { t: 'string', max: 16, required: true }, mistyped: { t: 'string', max: 128 } },
   'bankWeb.register': { bank: { t: 'enum', of: WEB_BANKS, required: true }, account: { t: 'string', max: 16, required: true }, method: { t: 'enum', of: ['idpw'], required: true }, loginId: { t: 'string', max: 40, required: true } },
   ...BANK_SHELL_METHODS,
   ...PACK_SHELL_METHODS,
