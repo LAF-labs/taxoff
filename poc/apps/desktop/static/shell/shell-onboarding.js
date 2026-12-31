@@ -67,8 +67,9 @@ const factArt = (label, ...kids) => artWith(' is-fact', label, kids);
 const CPS_PW_ERR = { empty: '공동인증서 비밀번호를 넣어 주세요.', password: '비밀번호가 맞지 않아요. 다시 넣어 주세요.' };
 const FLOW = ['talk', 'money', 'docs', 'pass', 'pin', 'biz', 'cert', 'cps', 'phone', 'ready'];
 const FLOW_AT = { confirm: 'biz', find: 'biz', pin2: 'pin' };
-export const flowDots = (key, signup) => {
-  const flow = signup ? FLOW : FLOW.flatMap((k) => (k === 'pass' ? ['terms'] : k === 'pin' ? [] : [k]));
+export const flowDots = (key, signup, pairable) => {
+  const steps = pairable ? FLOW : FLOW.filter((k) => k !== 'phone');
+  const flow = signup ? steps : steps.flatMap((k) => (k === 'pass' ? ['terms'] : k === 'pin' ? [] : [k]));
   const at = flow.indexOf(FLOW_AT[key] ?? key);
   return h('div', { class: 'onb-dots', 'aria-hidden': 'true' }, ...flow.map((_, n) => h('i', { class: `${n === at ? 'is-at' : ''}${n <= at ? ' is-past' : ''}`.trim() || null })));
 };
@@ -90,7 +91,7 @@ export function onboardingView(o, act) {
     { class: `onb${still ? ' is-still' : ''}`, 'data-onboarding': o.step, 'data-onb-step': o.step, 'data-onb-screen': key, 'aria-label': '처음 설정' },
     h('div', { class: 'onb-top' }, h('div', { class: 'onb-brand' }, mark(), '택스오프'), isIntro ? btn('건너뛰기', () => ((intro = 3), act.rerender()), 'sx-btn-quiet', { 'data-onb': 'skip' }) : null),
     h('div', { class: 'onb-stage' }, h('div', { class: 'onb-left' }, ...left), right),
-    o.redo ? null : flowDots(o.step === 'biz-find' ? 'find' : key, act.signup),
+    o.redo ? null : flowDots(o.step === 'biz-find' ? 'find' : key, act.signup, act.pairable()),
   );
 }
 
@@ -167,18 +168,18 @@ const SCREEN = {
   },
 
   docs: (o, u, act) => ({
-    left: [title('증명서도 말하면', '폰으로 보내 드려요'), line('사업자등록증명을 바로 발급해요'), introNav(act)],
+    left: [title('증명서도 말하면', '바로 발급해 드려요'), line('발급한 서류는 문서함에 모아 둬요'), introNav(act)],
     right: art(
-      'PC에서 발급한 사업자등록증명이 폰 문서함에 바로 들어와요',
+      '발급한 사업자등록증명이 문서함에 바로 들어와요',
       h(
         'div',
         { class: 'onb-mock is-docs' },
-        mcard('is-pc', hd('doneCircle', '사업자등록증명 발급 완료'), kv([['발급일', '11월 30일'], ['보낸 곳', '내 폰']])),
+        mcard('is-pc', hd('doneCircle', '사업자등록증명 발급 완료'), kv([['발급일', '11월 30일'], ['보관한 곳', '문서함']])),
         h('div', { class: 'onb-wire' }, h('i', { class: 'onb-travel' })),
         h(
           'div',
-          { class: 'onb-phone' },
-          h('div', { class: 'onb-phone-h' }, '문서함'),
+          { class: 'onb-mcard is-box' },
+          h('div', { class: 'onb-box-h' }, '문서함'),
           ...[['사업자등록증명', '11월 30일', true], ['부가세 과세표준증명', '11월 12일'], ['동네마트 세금계산서', '11월 8일'], ['한빛식품 세금계산서', '10월 28일']].map(([name, d, fresh]) => h('div', { class: `onb-prow${fresh ? ' k-new' : ''}` }, ic('doc'), h('span', {}, fresh ? h('b', {}, name) : h('span', {}, name), h('span', { class: 'd' }, d)))),
         ),
       ),

@@ -24,7 +24,7 @@ describe('제품 배선: 어느 클라우드에 붙는가', () => {
     assert.equal(r.keys, vaultDesktopKeys);
     assert.equal(r.cloud?.relayHost, 'rooms.tax.laf-co.com');
     assert.equal(r.cloud?.insecureLocal, false);
-    assert.equal(r.pairing, true);
+    assert.equal(r.pairing, false);
   });
   it('설치본은 SAX_CLOUD_DEV를 무시하고 운영으로 간다', () => {
     assert.deepEqual(cloudTarget({ isPackaged: true, env: { SAX_CLOUD_DEV: 'localhost:8787' } }), { env: 'prod' });

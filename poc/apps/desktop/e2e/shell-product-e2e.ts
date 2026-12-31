@@ -142,7 +142,7 @@ async function main() {
   check('[맞습니다] → O-03 발급 인증', await until('auth', async () => (await onbStep()) === 'auth'));
   await press('[data-auth=simple]');
   await press('[data-onb=next-auth]');
-  for (const st of ['phone', 'first'] as const) {
+  for (const st of loginMode ? (['phone', 'first'] as const) : (['first'] as const)) {
     await until(st, async () => (await onbStep()) === st);
     await press('[data-onb=later]');
   }
