@@ -1570,33 +1570,36 @@ function renderAgent(r, again) {
   renderQuick();
 }
 
-const depositAsk = { stale: true, sig: null, box: null };
+const depositAsk = { stale: true, resting: false, sig: null, box: null };
 const NEXT_ASK_MS = 1_000;
-/** 확실하지 않은 입금을 먼저 묻는다(ADR-111). 대화가 비어 있을 때 한 번에 하나. 두 번 누른 것이 다음 카드에 닿지 않게 조금 쉬고 잇는다 */
 const otherCardOpen = () => {
   const last = chat.thread?.lastElementChild;
   return !!last && last !== depositAsk.box && !!last.querySelector('[data-chat-card]:not([data-chat-card=doc], [data-chat-card=report], :has([data-card-done]))');
 };
+/** 확실하지 않은 입금을 먼저 묻는다(ADR-111). 대화가 비어 있을 때 한 번에 하나. 두 번 누른 것이 다음 카드에 닿지 않게 조금 쉬고 잇는다 */
 const canAskDeposit = () => state.view === 'chat' && state.profile === 'business' && !loginGate() && !onbActive() && !state.lock?.locked && !state.sending && !state.composing && !state.asking && !cardWork() && !otherCardOpen() && !state.boot.profiles.business.placeholder;
 async function askDeposit() {
   if (state.profile !== 'business') {
     depositAsk.box?.remove();
     return void Object.assign(depositAsk, { stale: true, sig: null, box: null });
   }
-  if (!depositAsk.stale || !canAskDeposit()) return;
+  if (!depositAsk.stale || depositAsk.resting || !canAskDeposit()) return;
   depositAsk.stale = false;
   const xs = await bankUi.asks().catch(() => null);
   const answering = !!depositAsk.box?.isConnected && !depositAsk.box.querySelector('[data-act=deposit-ask-no]:enabled');
   if (!xs || answering || !canAskDeposit()) return void (depositAsk.stale = true);
-  const sigs = xs.map((x) => JSON.stringify(x));
-  if (depositAsk.box?.isConnected && sigs.includes(depositAsk.sig)) return;
-  depositAsk.box?.remove();
-  Object.assign(depositAsk, { sig: sigs[0] ?? null, box: null });
-  if (!xs.length) return;
   const nextAsk = () => {
-    Object.assign(depositAsk, { stale: true, sig: null, box: null });
+    Object.assign(depositAsk, { stale: true, resting: false, sig: null, box: null });
     void askDeposit();
   };
+  if (depositAsk.box?.isConnected) {
+    if (xs.some((x) => x.key === depositAsk.sig)) return;
+    depositAsk.box.remove();
+    depositAsk.resting = true;
+    return void setTimeout(nextAsk, NEXT_ASK_MS);
+  }
+  if (!xs.length) return;
+  depositAsk.sig = xs[0].key;
   depositAsk.box = depositAskCard(xs[0], { call, toast, errOf: (e) => human(e, BANK_ERR), onDone: () => setTimeout(nextAsk, NEXT_ASK_MS) });
   appendThread(depositAsk.box);
 }

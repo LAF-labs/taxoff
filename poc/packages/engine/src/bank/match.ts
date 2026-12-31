@@ -453,8 +453,9 @@ export function runMatch(input: MatchInput): MatchResult {
   const side = input.side ?? 'in';
   const tol = side === 'out' ? 0 : (input.feeTolerance ?? FEE_TOLERANCE);
   const recv = input.receivables.map((r) => ({ ...r }));
-  const txns = input.txns.filter((t) => !t.apart).sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : a.id < b.id ? -1 : 1)).map((t) => ({ ...t }));
-  const sigs = new Map(txns.map((t) => [t.id, nameSignals(t, cps)]));
+  const rows = [...input.txns].sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : a.id < b.id ? -1 : 1)).map((t) => ({ ...t }));
+  const txns = rows.filter((t) => !t.apart);
+  const sigs = new Map(rows.map((t) => [t.id, nameSignals(t, cps)]));
   const sigOf = (t: MatchTxn) => sigs.get(t.id)!;
   const fits = new Map(txns.map((t) => [t.id, inWindow(t.day, NEAR_DAYS, ASK_AHEAD_DAYS[side])]));
   const byId = new Map(recv.map((r) => [r.id, r]));
@@ -488,7 +489,7 @@ export function runMatch(input: MatchInput): MatchResult {
     if (named.size === 1) soleCp.set([...named.keys()][0]!, [...(soleCp.get([...named.keys()][0]!) ?? []), t]);
     else if (!named.size && t.unclassified) nameless.push(t);
   }
-  const held = heldByHand(txns, input.handPaid ?? [], sigOf, rejectedOf, side);
+  const held = heldByHand(rows, input.handPaid ?? [], sigOf, rejectedOf, side);
   const auto: AutoMatch[] = [];
   const take = (t: MatchTxn, r: MatchReceivable, amount: number, signal: NameSignal | 'amount') => {
     auto.push({ txnId: t.id, receivableId: r.id, amount, signal });
@@ -566,7 +567,7 @@ export function runMatch(input: MatchInput): MatchResult {
       for (const t of hits[0]!) take(t, r, t.unallocated, onlyName(t, r.cpKey)!);
     }
   } while (auto.length > before);
-  const candidates = new Map<string, Candidate[]>(input.txns.flatMap((t) => (t.apart && t.unallocated > 0 ? [[t.id, []]] : [])));
+  const candidates = new Map<string, Candidate[]>(rows.flatMap((t) => (t.apart && t.unallocated > 0 ? [[t.id, []]] : [])));
   const arrived = new Map<string, Arrival>();
   for (const t of txns) {
     if (t.unallocated <= 0) continue;
@@ -600,7 +601,7 @@ export function runMatch(input: MatchInput): MatchResult {
       if (r.remaining <= 0 || arrived.has(r.id)) continue;
       const lo = addDays(r.writtenOn, -ASK_AHEAD_DAYS[side]);
       const hi = addDays(r.dueOn ?? r.writtenOn, NEAR_DAYS);
-      const ok = (t: MatchTxn) => t.unallocated > 0 && t.unallocated < r.remaining && fits.get(t.id)!(r) && (!sigOf(t).size || sigOf(t).has(r.cpKey)) && fresh(r, t.day) && !paysOther(t, r.cpKey) && !taken.has(t.id) && !held.has(t.id) && !rejectedOf(t).has(r.id) && !candidates.get(t.id)?.some((c) => c.fit === 'exact');
+      const ok = (t: MatchTxn) => t.unallocated > 0 && t.unallocated < r.remaining && fits.get(t.id)!(r) && (!sigOf(t).size || sigOf(t).has(r.cpKey)) && fresh(r, t.day) && !paysOther(t, r.cpKey) && !taken.has(t.id) && !held.has(t.id) && !rejectedOf(t).has(r.id) && !candidates.get(t.id)?.some((c) => c.fit === 'exact' && byId.get(c.receivableIds[0]!)!.writtenOn <= addDays(t.day, AHEAD_DAYS));
       const hits = new Map([soleCp.get(r.cpKey) ?? [], ...senders].flatMap((ts) => splitsOf(nearest(ts, r.writtenOn, lo, hi, ok), r.remaining)).map((ts) => [ts.map((t) => t.id).join(), ts]));
       if (hits.size) found.set(r, [...hits.values()]);
     }

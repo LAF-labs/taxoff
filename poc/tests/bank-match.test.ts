@@ -248,6 +248,8 @@ describe('맞추기 규칙(09 §6, 순수 함수)', () => {
     assert.deepEqual(go('2026-11-24', '2026-12-24').splits, []);
     const strangers = Array.from({ length: 14 }, (_, i) => tx(`s${i}`, '2026-09-01', 10_000 + i, `손님${i}`));
     const crowded = runMatch({ counterparties: [cp('A', { name: '노란목공' })], receivables: [{ id: 'r1', cpKey: 'A', writtenOn: '2026-10-29', dueOn: '2026-11-28', remaining: 6_600_000 }], txns: [...strangers, tx('t1', '2026-11-24', 6_000_000, '박영희'), tx('t2', '2026-11-26', 600_000, '박영희')], rejects: new Set() });
+    const later = runMatch({ counterparties: [cp('A', { name: '노란목공' })], receivables: [{ id: 'r1', cpKey: 'A', writtenOn: '2026-10-29', dueOn: '2026-11-28', remaining: 6_600_000 }, { id: 'r2', cpKey: 'A', writtenOn: '2026-12-01', dueOn: '2026-12-31', remaining: 600_000 }], txns: [tx('t1', '2026-10-03', 6_000_000, '노란목공'), tx('t2', '2026-10-05', 600_000, '노란목공')], rejects: new Set() });
+    assert.deepEqual(later.splits.map((x) => x.receivableId), ['r1'], '한 달 넘게 뒤에 쓴 같은 금액 계산서가 묶음을 가리지 않는다');
     assert.deepEqual(crowded.splits.map((x) => x.txnIds), [['t1', 't2']], '앞서 들어온 다른 사람의 돈이 많아도 찾는다');
   });
 
@@ -275,6 +277,8 @@ describe('맞추기 규칙(09 §6, 순수 함수)', () => {
     assert.deepEqual(both.auto.map((a) => [a.txnId, a.receivableId]), [['t1', 'sep']]);
     const one = go([tx('t2', '2026-10-12', 1_320_000, '노란목공')]);
     assert.deepEqual([one.auto.length, one.candidates.get('t2')!.map((c) => [c.receivableIds[0], c.held])], [0, [['sep', true]]]);
+    const split = runMatch({ counterparties: [cp('A', { name: '노란목공' })], receivables: [{ id: 'sep', cpKey: 'A', writtenOn: '2026-09-01', dueOn: '2026-10-01', remaining: 1_320_000 }], handPaid: [hand], txns: [tx('t1', '2026-09-11', 1_320_000, '노란목공'), { ...tx('t2', '2026-10-12', 1_320_000, '노란목공'), apart: true }], rejects: new Set() });
+    assert.deepEqual(split.auto.map((a) => [a.txnId, a.receivableId]), [['t1', 'sep']], '별개라고 한 입금도 적은 건의 돈으로 센다');
     const denied = go([tx('t2', '2026-10-12', 1_320_000, '노란목공')], ['oct|t2']);
     assert.deepEqual([denied.auto.length, [...denied.arrived.keys()]], [0, ['sep']], '한 건을 아니라고 한 입금은 다른 건을 닫지 않고 묻는다');
     const own = go([tx('t1', '2026-09-11', 1_320_000, '노란목공')]);

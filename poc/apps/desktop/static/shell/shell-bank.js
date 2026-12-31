@@ -518,21 +518,25 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     }
     return out.sort((x, y) => (x.day < y.day ? 1 : x.day > y.day ? -1 : 0));
   }
-  /** 대화에서 먼저 물을 입금(ADR-111). picks = 맞는 계산서가 둘 이상일 때만 */
+  /** 대화에서 먼저 물을 입금(ADR-111). picks = 맞는 계산서가 둘 이상일 때만. 다른 입금이 이미 들어온 건은 그 입금부터 묻는다 */
   async function asks() {
     const d = await call('bank.overview');
-    const left = new Map((d.unpaid ?? []).map((v) => [v.id, v.remaining]));
-    const seen = new Map((d.recent ?? []).map((t) => [t.id, t]));
-    return matchItems(d)
-      .filter((x) => x.kind !== 'unknown' && !seen.get(x.txns[0].id).candidates.some((c) => c.held))
+    const byId = new Map((d.unpaid ?? []).map((v) => [v.id, v]));
+    const free = (txnId) => (c) => c.receivableIds.every((id) => [undefined, txnId].includes(byId.get(id)?.arrival?.txnId));
+    const fits = new Map((d.recent ?? []).map((t) => [t.id, t.candidates.some((c) => c.held) ? [] : t.candidates.filter(free(t.id))]));
+    return matchItems({ ...d, review: (d.review ?? []).map((t) => ({ ...t, candidates: fits.get(t.id) })) })
+      .filter((x) => x.kind !== 'unknown')
       .map((x) => {
-        const all = x.kind === 'split' ? [] : seen.get(x.key).candidates;
-        const cs = x.kind === 'exact' ? all.filter((c) => c.fit === x.v.arrival.fit) : all;
+        const cs = x.kind === 'split' ? [] : fits.get(x.key).filter((c) => x.kind === 'cand' || c.fit === x.v.arrival.fit);
         const first = x.kind === 'exact' ? cs.find((c) => c.receivableIds[0] === x.v.id) : cs[0];
         const many = cs.length > 1 && !!first;
         const same = many && new Set(cs.map((c) => c.cpName)).size === 1;
-        const picks = cs.map((c) => ({ ids: c.receivableIds, name: same ? null : c.cpName, day: c.writtenOn, amount: c.receivableIds.reduce((n, id) => n + left.get(id), 0), fee: c.fit === 'fee', first: c === first }));
-        return { name: same ? first.cpName : x.name, payer: same ? first.otherPayer : x.payer, txns: x.txns, amount: x.amount, bills: x.bills, gap: x.gap, accept: x.accept, picks: many ? picks.sort((a, b) => (a.day < b.day ? -1 : 1)) : null };
+        const picks = cs.map((c) => {
+          const amount = c.receivableIds.reduce((n, id) => n + byId.get(id).remaining, 0);
+          return { ids: c.receivableIds, name: same ? null : c.cpName, day: c.writtenOn, amount, gap: amount - x.amount, fee: c.fit === 'fee', first: c === first };
+        });
+        const key = JSON.stringify([x.txns.map((t) => [t.id, t.amount]), many ? picks.map((p) => [p.ids, p.amount]) : [x.accept, x.gap]]);
+        return { key, name: same ? first.cpName : x.name, payer: same ? first.otherPayer : x.payer, txns: x.txns, amount: x.amount, bills: x.bills, gap: x.gap, accept: x.accept, picks: many ? picks.sort((a, b) => (a.day < b.day ? -1 : 1)) : null };
       });
   }
   const ARRIVED_KINDS = new Set(['exact', 'split']);
