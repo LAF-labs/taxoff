@@ -1499,10 +1499,10 @@ export class ChatAgent {
     };
     const several = new Set<unknown>();
     const looked = new Set<unknown>();
-    /** fixing: 고치거나 취소할 계산서의 거래처를 정하는 중이다. 모델이 고치기 전에 발급 기록부터 찾아볼 때도 같다 */
+    /** fixing: 고치거나 취소할 계산서의 거래처를 정하는 중이다. 모델이 고치기 전에 발급 기록부터 찾아볼 때도, 그 물음에 답하는 다음 말에서도 같다 */
     const cp = (v: unknown): string | null => {
       const all = pickCounterparty(s.red, { user: turn.user, message: turn.message, said: [...s.transcript.map((t) => t.user), turn.user].join('\n'), drafting: c.name === 'invoice_draft' || c.name === 'invoice_again' || c.name === 'invoice_amend', ask: s, ...(c.name === 'invoice_draft' ? { open: turn.frameRefs.values() } : {}) }, v, recs);
-      const fixing = c.name === 'invoice_amend' || (c.name === 'invoice_history' && asksFix(turn.user));
+      const fixing = c.name === 'invoice_amend' || (c.name === 'invoice_history' && (asksFix(turn.user) || (s.asked === 'counterparty' && s.fixing)));
       const p = fixing && all && 'choices' in all ? this.withInvoices(s, all, recs) : all;
       const only = p && ('id' in p ? p.id : p.choices.length === 1 ? p.choices[0]! : null);
       if (only && s.denied.has(only)) return null;
