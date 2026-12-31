@@ -1352,18 +1352,19 @@ export class BankService {
     const used = new Map<string, number>();
     const paidThrough = new Map<string, string>();
     const recvOf = new Map(recvs.map((r) => [r.id, r]));
+    const { byCard, receiptOn } = this.paidOutside(pid, kind, recvs);
+    const inBank = (r: Receivable) => !r.excludedAt && r.total > 0 && r.receipt !== '영수' && !byCard.has(r.id);
     const handPaid: HandPaid[] = [];
     for (const a of this.repo.liveAllocs(pid)) {
       const marked = !a.txnId && a.decidedBy === 'manual' && !NOT_IN_BANK.has(a.method) ? recvOf.get(a.receivableId) : undefined;
-      if (marked && !marked.excludedAt && a.receivedOn) handPaid.push({ cpKey: this.cpKeyOf(marked), writtenOn: marked.writtenOn, dueOn: marked.promisedOn ?? this.dueOf(marked, terms, def), amount: a.amount, on: a.receivedOn });
+      if (marked && inBank(marked) && a.receivedOn) handPaid.push({ id: marked.id, cpKey: this.cpKeyOf(marked), writtenOn: marked.writtenOn, dueOn: marked.promisedOn ?? this.dueOf(marked, terms, def), receiptOn: receiptOn.get(marked.id) ?? null, amount: a.amount, on: a.receivedOn });
       if (a.txnId) used.set(a.txnId, (used.get(a.txnId) ?? 0) + a.amount);
       const day = (a.txnId ? dayOf.get(a.txnId) : null) ?? a.receivedOn;
       if (day && day > (paidThrough.get(a.receivableId) ?? '')) paidThrough.set(a.receivableId, day);
     }
     const credit = this.creditsOf(pid, recvs, paid, true);
-    const { byCard, receiptOn } = this.paidOutside(pid, kind, recvs);
     const receivables: MatchReceivable[] = recvs
-      .filter((r) => !r.excludedAt && r.total > 0 && r.receipt !== '영수' && !byCard.has(r.id))
+      .filter(inBank)
       .map((r) => ({ id: r.id, cpKey: this.cpKeyOf(r), writtenOn: r.writtenOn, dueOn: r.promisedOn ?? this.dueOf(r, terms, def), remaining: r.total - (paid.get(r.id) ?? 0) - (credit.get(r.id) ?? 0), paidThrough: paidThrough.get(r.id) ?? null, receiptOn: receiptOn.get(r.id) ?? null }));
     const released = this.repo.releasedTxns(pid);
     const listed = new Map<string, Set<string>>();
@@ -1556,7 +1557,7 @@ export class BankService {
       payer: t.payer, memo: t.memo, ignoredReason: t.ignoredReason, assignedCounterpartyId: t.assignedCounterpartyId,
       candidates: cands.map((c) => {
         const v = views.get(c.receivableIds[0]!);
-        return { receivableIds: c.receivableIds, cpName: v?.cpName ?? null, otherPayer: otherPayer(t.payer, v?.cpName ?? null), fit: c.fit, named: !!c.signal && c.signal !== 'longer', amounts: c.amounts, feeGap: c.feeGap, reason: c.reason, writtenOn: v?.writtenOn ?? '', total: c.receivableIds.reduce((s, id) => s + (views.get(id)?.total ?? 0), 0) };
+        return { receivableIds: c.receivableIds, cpName: v?.cpName ?? null, otherPayer: otherPayer(t.payer, v?.cpName ?? null), fit: c.fit, named: !!c.signal && c.signal !== 'longer' && !c.held, amounts: c.amounts, feeGap: c.feeGap, reason: c.reason, writtenOn: v?.writtenOn ?? '', total: c.receivableIds.reduce((s, id) => s + (views.get(id)?.total ?? 0), 0) };
       }),
     };
   }
@@ -1634,7 +1635,7 @@ export class BankService {
   overview(pid: string) {
     const b = this.memoized('overview', pid, () => this.overviewBody(pid));
     return {
-      consent: b.consent, summary: b.summary, unpaid: b.unpaid, received: b.received, excluded: b.excluded, review: b.review, recent: b.recent, splits: b.splits, got: b.got,
+      consent: b.consent, summary: b.summary, unpaid: b.unpaid, received: b.received, excluded: b.excluded, review: b.review, recent: b.recent, splits: b.splits, noAsk: b.noAsk, got: b.got,
       accounts: this.accounts(pid), defaultTerms: b.defaultTerms, payables: b.payables,
     };
   }
@@ -1650,6 +1651,7 @@ export class BankService {
     };
     return {
       consent: this.consentOf(pid), summary: this.summaryOf(pid, s.list, s.review, o.list, o.review, m.splits), unpaid: s.unpaid, received: s.received, excluded: s.excluded, review: s.review, recent: s.recent, splits: m.splits.map((x) => ({ ...x, otherPayer: lastPayer(x) })),
+      noAsk: [...new Set([...[...this.repo.rejects(pid)].map((k) => k.slice(k.lastIndexOf('|') + 1)), ...[...m.candidates].flatMap(([id, cs]) => (cs.some((c) => c.held) ? [id] : []))])],
       got: { rows: this.gotMoney(pid, s.list, s.recent), seen: this.seenMonths(pid) },
       defaultTerms: this.defaultTerms(pid),
       payables: { unpaid: o.unpaid, paid: o.received, excluded: o.excluded, review: o.review, recent: o.recent, defaultTerms: this.defaultTerms(pid, 'purchase') },

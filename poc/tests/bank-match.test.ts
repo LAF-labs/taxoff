@@ -135,16 +135,17 @@ describe('맞추기 규칙(09 §6, 순수 함수)', () => {
   const cp = (key: string, o: Partial<Parameters<typeof runMatch>[0]['counterparties'][number]> = {}) => ({ key, name: null, rep: null, aliases: [], holders: [], accountHmacs: [], humanConfirmed: false, ...o });
   const tx = (id: string, day: string, amount: number, payer: string | null) => ({ id, day, amount, unallocated: amount, payer, counterAccountHmac: null, assignedCpKey: null, unclassified: true });
 
-  it('이름이 없어도 그날까지 쓴 건 중 같은 금액이 하나면 자동. 처음 보는 이름이어도 같다(낼 돈은 만 원 단위가 아닐 때만). 같은 금액이 둘, 계산서보다 먼저 온 돈, 다른 거래처 이름, 내 계좌 사이·이자 같은 줄은 묻는다', () => {
+  it('받을 돈은 이름이 없거나 처음 보는 이름이면 늘 묻는다. 낼 돈은 이름이 없어도 그날까지 쓴 건 중 같은 금액이 하나면 자동. 처음 보는 이름은 만 원 단위가 아닐 때만. 같은 금액이 둘, 계산서보다 먼저 낸 돈, 다른 거래처 이름, 내 계좌 사이·이자 같은 줄은 묻는다', () => {
     const r1 = { id: 'r1', cpKey: 'A', writtenOn: '2026-10-05', dueOn: '2026-11-04', remaining: 3_300_000 };
-    const run = (receivables: Array<typeof r1>, t: ReturnType<typeof tx>) => runMatch({ counterparties: [cp('A', { name: 'A상사' }), cp('B', { name: '비상사' })], receivables, txns: [t], rejects: new Set() });
+    const run = (receivables: Array<typeof r1>, t: ReturnType<typeof tx>, side: 'in' | 'out' = 'out') => runMatch({ counterparties: [cp('A', { name: 'A상사' }), cp('B', { name: '비상사' })], receivables, txns: [t], rejects: new Set(), side });
+    for (const payer of [null, '김철수']) for (const remaining of [3_300_000, 3_303_000]) {
+      const ask = run([{ ...r1, remaining }], tx('t1', '2026-11-03', remaining, payer), 'in');
+      assert.deepEqual([ask.auto.length, ask.arrived.size, ask.candidates.get('t1')!.map((c) => c.receivableIds[0])], [0, 0, ['r1']], `${payer} ${remaining}`);
+    }
+    for (const [day, n] of [['2026-08-06', 1], ['2026-08-05', 0]] as const) assert.equal(run([r1], tx('t1', day, 3_300_000, '이서빈'), 'in').candidates.get('t1')!.length, n, `계산서보다 먼저 ${day}에 들어온 돈`);
     assert.deepEqual(run([r1], tx('t1', '2026-11-03', 3_300_000, null)).auto, [{ txnId: 't1', receivableId: 'r1', amount: 3_300_000, signal: 'amount' }]);
-    assert.deepEqual(run([r1], tx('t1', '2026-11-03', 3_300_000, '김철수')).auto, [{ txnId: 't1', receivableId: 'r1', amount: 3_300_000, signal: 'amount' }], '처음 보는 이름이어도 금액과 날짜가 맞으면 받음');
-    assert.equal(runMatch({ counterparties: [cp('A', { name: 'A상사' })], receivables: [r1], txns: [tx('t1', '2026-11-03', 3_300_000, '김철수')], rejects: new Set(), side: 'out' }).auto.length, 0, '낼 돈은 전처럼 묻는다');
-    const two = (rejects: string[], ...txns: Array<ReturnType<typeof tx>>) => runMatch({ counterparties: [cp('A', { name: 'A상사' }), cp('B', { name: '비상사' })], receivables: [r1, { ...r1, id: 'r2', cpKey: 'B', writtenOn: '2026-11-05', dueOn: '2026-12-05' }], txns, rejects: new Set(rejects) }).auto.map((a) => [a.txnId, a.receivableId]);
-    assert.deepEqual(two([], tx('t1', '2026-10-20', 3_300_000, '김철수'), tx('t2', '2026-11-20', 3_300_000, '김철수')), [['t1', 'r1']], '한 번에 넣어도 같은 입금자의 돈으로 다른 거래처 건까지 닫지 않는다');
-    assert.deepEqual(two([], tx('t1', '2026-10-20', 3_300_000, '김철수'), tx('t2', '2026-11-20', 3_300_000, '박영희')), [['t1', 'r1'], ['t2', 'r2']]);
-    assert.deepEqual(two(['r1|t1'], tx('t1', '2026-11-20', 3_300_000, '김철수')), [], '한 건을 아니라고 한 입금은 남은 건이 하나여도 묻는다');
+    assert.equal(run([r1], tx('t1', '2026-11-03', 3_300_000, '김철수')).auto.length, 0, '처음 보는 이름의 만 원 단위 금액은 가족·지인 송금일 수 있어 묻는다');
+    assert.equal(run([{ ...r1, remaining: 3_303_000 }], tx('t1', '2026-11-03', 3_303_000, '김철수')).auto.length, 1, '처음 보는 이름도 끝자리까지 같으면');
     assert.equal(run([r1, { ...r1, id: 'r2', cpKey: 'B', writtenOn: '2026-10-20' }], tx('t1', '2026-11-03', 3_300_000, null)).auto.length, 0);
     assert.equal(run([r1, { ...r1, id: 'r2', writtenOn: '2026-11-10' }], tx('t1', '2026-11-03', 3_300_000, null)).auto[0]!.receivableId, 'r1', '입금 뒤에 쓴 건은 세지 않는다');
     assert.equal(run([{ ...r1, writtenOn: '2026-11-10' }], tx('t1', '2026-11-03', 3_300_000, null)).auto.length, 0);
@@ -152,12 +153,15 @@ describe('맞추기 규칙(09 §6, 순수 함수)', () => {
     assert.equal(run([r1], { ...tx('t1', '2026-11-03', 3_300_000, null), unclassified: false }).auto.length, 0);
   });
 
-  it('자동 확정: 강한 이름 + 같은 금액 + 창 안 + 후보 하나 + 사람이 확정한 적 있음. 같은 거래처의 같은 금액 건이 둘이면 기한이 가까운 건', () => {
+  it('자동 확정: 강한 이름 + 같은 금액 + 창 안 + 후보 하나 + 사람이 확정한 적 있음. 같은 거래처의 같은 금액 건이 둘이면 받을 돈은 묻고 낼 돈은 기한이 가까운 건', () => {
     const base = { counterparties: [cp('A', { name: 'A상사', aliases: ['김철수'], humanConfirmed: true })], rejects: new Set<string>() };
     const one = runMatch({ ...base, receivables: [{ id: 'r1', cpKey: 'A', writtenOn: '2026-10-05', dueOn: '2026-11-04', remaining: 500_000 }], txns: [tx('t1', '2026-11-03', 500_000, '김철수')] });
     assert.deepEqual(one.auto, [{ txnId: 't1', receivableId: 'r1', amount: 500_000, signal: 'alias' }]);
-    const two = runMatch({ ...base, receivables: [{ id: 'r1', cpKey: 'A', writtenOn: '2026-10-05', dueOn: '2026-11-04', remaining: 500_000 }, { id: 'r2', cpKey: 'A', writtenOn: '2026-10-20', dueOn: '2026-11-19', remaining: 500_000 }], txns: [tx('t1', '2026-11-03', 500_000, '김철수')] });
-    assert.deepEqual(two.auto.map((a) => a.receivableId), ['r1']);
+    const two = (side: 'in' | 'out') => runMatch({ ...base, side, receivables: [{ id: 'r1', cpKey: 'A', writtenOn: '2026-10-05', dueOn: '2026-11-04', remaining: 500_000 }, { id: 'r2', cpKey: 'A', writtenOn: '2026-10-20', dueOn: '2026-11-19', remaining: 500_000 }], txns: [tx('t1', '2026-11-03', 500_000, '김철수')] });
+    assert.deepEqual(two('out').auto.map((a) => a.receivableId), ['r1']);
+    assert.deepEqual([two('in').auto.length, two('in').candidates.get('t1')!.map((c) => c.receivableIds[0])], [0, ['r1', 'r2']]);
+    const early = (day: string) => runMatch({ ...base, receivables: [{ id: 'r1', cpKey: 'A', writtenOn: '2026-10-05', dueOn: '2026-11-04', remaining: 500_000 }], txns: [tx('t1', day, 500_000, '김철수')] });
+    assert.deepEqual([early('2026-09-28').auto.length, early('2026-09-27').auto.length, early('2026-09-27').candidates.get('t1')!.length], [1, 0, 1], '계산서보다 7일 넘게 먼저 들어온 돈은 이름이 맞아도 묻는다');
   });
 
   it('자동 확정은 다른 맞는 묶음이 없을 때만(§6.3 4·5): 같은 금액 한 장과 합이 같은 두 장, 뒤에 들어온 돈을 먼저 붙여 줄어든 남은 돈', () => {
@@ -175,14 +179,19 @@ describe('맞추기 규칙(09 §6, 순수 함수)', () => {
     assert.equal(left('2026-11-01').auto.length, 1, '앞서 받은 돈의 나머지는 그대로 자동');
   });
 
-  it('상호가 한 거래처를 가리키면 같은 금액·수수료를 뺀 돈·합산·나눠 낸 돈은 자동. 이름이 약하면 후보, 창 밖·뗀 짝은 미지정', () => {
+  it('상호가 한 거래처를 가리키면 같은 금액은 자동. 받을 돈의 수수료를 뺀 돈·합산·나눠 낸 돈은 묻고, 낼 돈은 자동. 이름이 약하면 후보, 창 밖·뗀 짝은 미지정', () => {
     const cps = [cp('A', { name: '(주)에이상사', humanConfirmed: true })];
     const recv = [{ id: 'r1', cpKey: 'A', writtenOn: '2026-10-05', dueOn: '2026-11-04', remaining: 1_000_000 }, { id: 'r2', cpKey: 'A', writtenOn: '2026-10-20', dueOn: '2026-11-19', remaining: 2_000_000 }];
-    const run = (txns: Array<ReturnType<typeof tx>>, rejects = new Set<string>()) => runMatch({ counterparties: cps, receivables: recv, rejects, txns });
+    const run = (txns: Array<ReturnType<typeof tx>>, rejects = new Set<string>(), side: 'in' | 'out' = 'in') => runMatch({ counterparties: cps, receivables: recv, rejects, txns, side });
     assert.deepEqual(run([tx('t1', '2026-11-03', 1_000_000, '에이상사')]).auto.map((a) => a.signal), ['name']);
-    assert.deepEqual(run([tx('t2', '2026-11-03', 999_500, '에이상사')]).auto.map((a) => [a.receivableId, a.feeGap]), [['r1', 500]]);
-    assert.deepEqual(run([tx('t3', '2026-11-05', 3_000_000, '에이상사')]).auto.map((a) => a.receivableId), ['r1', 'r2']);
-    assert.deepEqual(run([tx('t6', '2026-11-05', 1_200_000, '에이상사'), tx('t7', '2026-11-20', 800_000, '에이상사')]).auto.map((a) => [a.txnId, a.receivableId]), [['t6', 'r2'], ['t7', 'r2']]);
+    const fee = run([tx('t2', '2026-11-03', 999_500, '에이상사')]);
+    assert.deepEqual([fee.auto.length, [...fee.arrived].map(([id, a]) => [id, a.candidate.fit, a.candidate.feeGap])], [0, [['r1', 'fee', 500]]]);
+    const lump = [tx('t3', '2026-11-05', 3_000_000, '에이상사')];
+    assert.deepEqual([run(lump).auto.length, [...run(lump).arrived.keys()]], [0, ['r1', 'r2']]);
+    assert.deepEqual(run(lump, undefined, 'out').auto.map((a) => a.receivableId), ['r1', 'r2']);
+    const parts = [tx('t6', '2026-11-05', 1_200_000, '에이상사'), tx('t7', '2026-11-20', 800_000, '에이상사')];
+    assert.deepEqual([run(parts).auto.length, run(parts).splits], [0, [{ named: true, receivableId: 'r2', txnIds: ['t6', 't7'] }]]);
+    assert.deepEqual(run(parts, undefined, 'out').auto.map((a) => [a.txnId, a.receivableId]), [['t6', 'r2'], ['t7', 'r2']]);
     const weak = run([tx('t8', '2026-11-03', 999_500, '에이상')]);
     assert.equal(weak.auto.length, 0);
     assert.deepEqual([weak.candidates.get('t8')![0]!.fit, weak.candidates.get('t8')![0]!.feeGap], ['fee', 500]);
@@ -190,7 +199,7 @@ describe('맞추기 규칙(09 §6, 순수 함수)', () => {
     assert.deepEqual(run([tx('t5', '2026-11-03', 1_000_000, '모르는분')], new Set(['r1|t5'])).candidates.get('t5'), [], '뗀 짝은 다시 내지 않는다');
   });
 
-  it('여러 건을 한 번에 낸 돈은 맞는 묶음이 하나뿐일 때만 닫는다(받을 돈·낼 돈 같다). 떨어진 달끼리도 맞거나, 큰 건의 일부일 수 있거나, 건이 많아 다 못 보면 닫지 않는다', () => {
+  it('여러 건을 한 번에 낸 돈은 맞는 묶음이 하나뿐일 때만 낼 돈은 닫고 받을 돈은 입금 들어옴으로 묻는다. 떨어진 달끼리도 맞거나, 큰 건의 일부일 수 있거나, 건이 많아 다 못 보면 닫지 않는다', () => {
     const open = (...amounts: number[]) => amounts.map((remaining, i) => {
       const day = new Date(Date.UTC(2026, 6, 5 + i * 9)).toISOString().slice(0, 10);
       return { id: `r${i}`, cpKey: 'A', writtenOn: day, dueOn: day, remaining };
@@ -201,7 +210,8 @@ describe('맞추기 규칙(09 §6, 순수 함수)', () => {
         return { auto: o.auto.map((x) => x.receivableId), arrived: [...o.arrived.keys()], candidates: o.candidates.get('t')?.length ?? 0 };
       };
       const none = (r: ReturnType<typeof run>) => assert.deepEqual([r.auto, r.arrived, r.candidates > 0], [[], [], true], side);
-      assert.deepEqual(run(open(110_000, 220_000, 300_000), 330_000).auto, ['r0', 'r1']);
+      const sum = run(open(110_000, 220_000, 300_000), 330_000);
+      assert.deepEqual(side === 'in' ? [sum.auto, sum.arrived] : [sum.arrived, sum.auto], [[], ['r0', 'r1']]);
       none(run(open(110_000, 220_000, 440_000, 220_000), 330_000));
       none(run(open(110_000, 220_000, 220_000, 110_000), 330_000));
       const part = run(open(110_000, 220_000, 1_100_000), 330_000);
@@ -214,11 +224,11 @@ describe('맞추기 규칙(09 §6, 순수 함수)', () => {
       assert.deepEqual(run([...regular, { ...regular[0]!, id: 'two', remaining: regular[3]!.remaining + regular[5]!.remaining }], regular[3]!.remaining + regular[5]!.remaining).auto, [], '다 못 더할 때 두 건 묶음이 있으면 닫지 않는다');
       const nameless = (receivables: Array<ReturnType<typeof open>[number]>, amount: number, payer: string | null) => runMatch({ counterparties: [cp('A', { name: '가람상사' }), cp('B', { name: '나래상사' })], receivables, txns: [tx('t', '2026-10-20', amount, payer)], rejects: new Set(), side }).auto.map((x) => x.receivableId);
       const [a, b, both] = open(330_000, 223_300, 553_300);
-      assert.deepEqual(nameless([both!], 553_300, null), ['r2']);
+      assert.deepEqual(nameless([both!], 553_300, null), side === 'in' ? [] : ['r2']);
       for (const payer of [null, '홍길동']) for (const cpKey of ['A', 'B']) assert.deepEqual(nameless([{ ...a!, cpKey }, { ...b!, cpKey }, both!], 553_300, payer), [], '이름 없는 돈은 어느 거래처든 두 건 묶음이 맞으면 닫지 않는다');
       assert.deepEqual(nameless([both!, { ...both!, id: 'old', cpKey: 'B', writtenOn: '2026-01-05', dueOn: '2026-02-04' }], 553_300, null), [], '이름 없는 돈은 오래된 건까지 그 금액이 하나뿐일 때만 닫는다');
       assert.deepEqual(run(open(330_000), 330_000).auto, ['r0'], '한 건을 한 번에 낸 돈은 그대로 닫는다');
-      assert.deepEqual(run(open(330_000, 330_000, 330_000), 330_000).auto.length, 1);
+      assert.deepEqual(run(open(330_000, 330_000, 330_000), 330_000).auto.length, side === 'in' ? 0 : 1);
     }
   });
 
@@ -232,6 +242,22 @@ describe('맞추기 규칙(09 §6, 순수 함수)', () => {
     assert.deepEqual(runMatch({ counterparties: cps, receivables: [r1], txns, rejects: new Set(['r1|t2']) }).splits, [], '뗀 짝은 다시 묶지 않는다');
   });
 
+  it('계산서보다 먼저 두 번에 나눠 들어온 돈은 60일 전까지 묶어서 묻는다', () => {
+    const go = (writtenOn: string, dueOn: string) => runMatch({ counterparties: [cp('A', { name: '노란목공' })], receivables: [{ id: 'r1', cpKey: 'A', writtenOn, dueOn, remaining: 6_600_000 }], txns: [tx('t1', '2026-09-24', 6_000_000, '주식회사 노란목공'), tx('t2', '2026-09-26', 600_000, '주식회사 노란목공')], rejects: new Set() });
+    assert.deepEqual([go('2026-10-29', '2026-11-28').auto.length, go('2026-10-29', '2026-11-28').splits.map((x) => x.txnIds)], [0, [['t1', 't2']]]);
+    assert.deepEqual(go('2026-11-24', '2026-12-24').splits, []);
+  });
+
+  it('직접 받았다고 적은 건의 입금: 적은 날의 입금을 그 건의 돈으로 보고, 아니라고 한 짝은 빼고, 한꺼번에 고르기에서 뺀다', () => {
+    const hand = { id: 'oct', cpKey: 'A', writtenOn: '2026-10-01', dueOn: '2026-10-31', amount: 1_320_000, on: '2026-10-12' };
+    const go = (txns: Array<ReturnType<typeof tx>>, rejects: string[] = []) => runMatch({ counterparties: [cp('A', { name: '노란목공' })], receivables: [{ id: 'sep', cpKey: 'A', writtenOn: '2026-09-01', dueOn: '2026-10-01', remaining: 1_320_000 }], handPaid: [hand], txns, rejects: new Set(rejects) });
+    const both = go([tx('t1', '2026-09-11', 1_320_000, '노란목공'), tx('t2', '2026-10-12', 1_320_000, '노란목공')]);
+    assert.deepEqual(both.auto.map((a) => [a.txnId, a.receivableId]), [['t1', 'sep']]);
+    const one = go([tx('t2', '2026-10-12', 1_320_000, '노란목공')]);
+    assert.deepEqual([one.auto.length, one.candidates.get('t2')!.map((c) => [c.receivableIds[0], c.held])], [0, [['sep', true]]]);
+    assert.deepEqual(go([tx('t2', '2026-10-12', 1_320_000, '노란목공')], ['oct|t2']).auto.map((a) => a.receivableId), ['sep']);
+  });
+
   it('남의 돈으로 닫지 않는다: 상호보다 긴 이름은 후보만, 아는 다른 거래처의 돈은 금액이 같아도 후보로도 내지 않고, 똑같이 맞는 두 거래처는 고르지 않는다', () => {
     const r = { id: 'r1', cpKey: 'A', writtenOn: '2026-11-01', dueOn: '2026-12-01', remaining: 1_234_500 };
     const go = (payer: string, more: { listedAs?: string[]; leansTo?: string[] } = {}, cps = [cp('A', { name: '한빛상사', rep: '김민수' })], rs = [r]) => {
@@ -239,7 +265,8 @@ describe('맞추기 규칙(09 §6, 순수 함수)', () => {
       return [m.auto.length, m.arrived.size, (m.candidates.get('t') ?? []).length];
     };
     for (const payer of ['한빛상사물류', '한빛상사건설', '한빛상사 강남점']) assert.deepEqual(go(payer), [0, 0, 1], payer);
-    for (const payer of ['한빛상', '한빛상사', '한빛상사김민수', '한빛상사 11월분', '한빛상사 12월', '한빛상사 물품대금', '한빛상사공사대금', '한빛상사 부가세', '처음보는곳']) assert.equal(go(payer)[0], 1, payer);
+    for (const payer of ['한빛상', '한빛상사', '한빛상사김민수', '한빛상사 11월분', '한빛상사 12월', '한빛상사 물품대금', '한빛상사공사대금', '한빛상사 부가세']) assert.equal(go(payer)[0], 1, payer);
+    assert.deepEqual(go('처음보는곳'), [0, 0, 1]);
     assert.deepEqual(go('한빛상', { listedAs: ['B'] }), [0, 0, 1], '다른 거래처의 상호 그대로면 잘린 이름으로 닫지 않는다');
     assert.deepEqual(go('한빛상사', {}, undefined, [{ ...r, writtenOn: '2026-12-01', dueOn: '2026-12-31' }]), [0, 0, 1], '3주 뒤에 쓴 계산서는 후보로만 낸다');
     assert.deepEqual(go('나래기획', { listedAs: ['B'] }), [0, 0, 0]);
@@ -545,7 +572,7 @@ describe('자동 확정·입금 들어옴과 입금 순서(09 §6.3)', () => {
   let svc: BankService;
   const me = syntheticBizNo(70);
   const call = <T>(m: string, p: Record<string, unknown> = {}) => svc.handle(m, { profileId: pid, ...p }) as Promise<T>;
-  type Overview = { unpaid: ReceivableView[]; received: ReceivableView[]; review: TxnView[] };
+  type Overview = { unpaid: ReceivableView[]; received: ReceivableView[]; review: TxnView[]; noAsk: string[] };
 
   before(() => {
     dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'sax-order-'));
@@ -573,21 +600,23 @@ describe('자동 확정·입금 들어옴과 입금 순서(09 §6.3)', () => {
     assert.deepEqual(o.unpaid.map((v) => [v.remaining, v.status]), [[75_000, 'arrived']], '닫지 않고 입금 들어옴으로 두어 사람이 본다');
   });
 
-  it('직접 받았다고 적은 건의 입금은 같은 거래처의 다른 건을 닫지 않고 묻는다. 적은 건 하나에 입금 하나만 그렇게 본다', async () => {
+  it('직접 받았다고 적은 건의 입금은 같은 거래처의 다른 건을 닫지 않고, 대화에서 묻지도 않는다. 적은 건 하나에 입금 하나만 그렇게 본다', async () => {
     const acct = (await call<{ id: string }>('bank.addAccount', { bank: '국민', number: '123-45-678902' })).id;
     const inv = (i: number, writtenOn: string) => ({ approvalNo: approval(230 + i), writtenOn, supplierBizNo: me, buyerBizNo: syntheticBizNo(74), buyerName: '노란목공', total: 1_320_000, tax: 120_000, receipt: '청구' });
     await call('bank.importInvoices', { rows: [inv(1, '2026-09-01'), inv(2, '2026-10-01'), inv(3, '2026-11-01')] });
     const mine = async () => {
       const o = await call<Overview>('db.query.bank.overview');
-      return { left: o.unpaid.filter((v) => v.cpName === '노란목공').map((v) => v.writtenOn), asks: o.review.filter((x) => x.payer === '노란목공').map((x) => x.day) };
+      const asks = o.review.filter((x) => x.payer === '노란목공');
+      return { left: o.unpaid.filter((v) => v.cpName === '노란목공').map((v) => v.writtenOn), asks: asks.map((x) => x.day), quiet: asks.every((x) => o.noAsk.includes(x.id)) };
     };
-    const oct = (await call<Overview>('db.query.bank.overview')).unpaid.find((v) => v.cpName === '노란목공' && v.writtenOn === '2026-10-01')!;
-    await call('bank.markReceived', { receivableId: oct.id, method: 'cash', on: '2026-10-12' });
+    const byMonth = async (month: string) => (await call<Overview>('db.query.bank.overview')).unpaid.find((v) => v.cpName === '노란목공' && v.writtenOn.startsWith(month))!.id;
+    await call('bank.markReceived', { receivableId: await byMonth('2026-10'), method: 'cash', on: '2026-10-12' });
     const t = (day: string) => ({ occurredAt: `${day} 10:00`, day, direction: 'in', amount: 1_320_000, balance: null, payer: '노란목공', memo: '타행이체' });
     await call('bank.importTxns', { accountId: acct, period: { from: '2026-09-01', to: '2026-11-05' }, rows: [t('2026-10-12')] });
-    assert.deepEqual(await mine(), { left: ['2026-09-01', '2026-11-01'], asks: ['2026-10-12'] });
+    assert.deepEqual(await mine(), { left: ['2026-09-01', '2026-11-01'], asks: ['2026-10-12'], quiet: true });
+    await call('bank.exclude', { receivableId: await byMonth('2026-09'), reason: '숨김' });
     await call('bank.importTxns', { accountId: acct, period: { from: '2026-11-06', to: '2026-12-07' }, rows: [t('2026-11-11')] });
-    assert.deepEqual(await mine(), { left: ['2026-09-01'], asks: ['2026-10-12'] });
+    assert.deepEqual((await mine()).left, []);
   });
 
   it('매달 같은 금액을 내는 거래처는 그날까지 쓴 같은 금액 건이 하나라 달마다 그달 건으로 받는다', async () => {
@@ -671,7 +700,7 @@ describe('입금 들어옴(09 §6.3 개정 2026-12-08)', () => {
   let svc: BankService;
   const me = syntheticBizNo(60);
   const call = <T>(m: string, p: Record<string, unknown> = {}) => svc.handle(m, { profileId: pid, ...p }) as Promise<T>;
-  type Overview = { summary: { unpaidTotal: number; reviewCount: number }; unpaid: ReceivableView[]; received: ReceivableView[]; review: TxnView[]; excluded: ReceivableView[]; splits: Array<{ receivableId: string; txnIds: string[] }> };
+  type Overview = { summary: { unpaidTotal: number; reviewCount: number }; unpaid: ReceivableView[]; received: ReceivableView[]; review: TxnView[]; noAsk: string[]; excluded: ReceivableView[]; splits: Array<{ receivableId: string; txnIds: string[] }> };
 
   before(() => {
     dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'sax-arrived-'));
@@ -684,7 +713,7 @@ describe('입금 들어옴(09 §6.3 개정 2026-12-08)', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  it('같은 금액은 이름 없이 받음, 수수료를 빼고 들어온 돈은 상호 앞부분이 맞으면 입금 들어옴. 리포트 통장과 모르는 입금도 같은 판단을 쓴다. [아니에요]면 다시 받을 돈', async () => {
+  it('이름과 금액이 맞으면 받음, 수수료를 빼고 들어온 돈은 상호 앞부분이 맞으면 입금 들어옴, 처음 보는 이름은 묻는다. 리포트 통장과 모르는 입금도 같은 판단을 쓴다. [아니에요]면 다시 받을 돈이고 다시 묻지 않는다', async () => {
     await call('bank.consent', { version: '09-v1' });
     const acct = (await call<{ id: string }>('bank.addAccount', { bank: '우리', number: '1002-123-451234' })).id;
     const inv = (i: number, name: string, writtenOn: string, total: number) => ({ approvalNo: approval(100 + i), writtenOn, supplierBizNo: me, buyerBizNo: syntheticBizNo(60 + i), buyerName: name, total, tax: Math.round(total / 11), receipt: '청구' });
@@ -692,9 +721,10 @@ describe('입금 들어옴(09 §6.3 개정 2026-12-08)', () => {
     const t = (day: string, amount: number, payer: string) => ({ occurredAt: `${day} 10:00`, day, direction: 'in', amount, balance: null, payer, memo: '타행이체' });
     await call('bank.importTxns', { accountId: acct, period: { from: '2026-11-01', to: '2026-12-07' }, rows: [t('2026-12-03', 3_300_000, '에이상사'), t('2026-12-05', 1_352_500, '가나식'), t('2026-12-06', 993_000, '김모름')] });
     let o = await call<Overview>('db.query.bank.overview');
-    assert.deepEqual(Object.fromEntries(o.unpaid.map((v) => [v.cpName, v.status])), { 가나식자재: 'arrived' }, '에이상사와 처음 보는 이름의 다물산은 받음');
-    assert.equal(o.summary.unpaidTotal, 0);
-    assert.deepEqual(o.review, []);
+    assert.deepEqual(Object.fromEntries(o.unpaid.map((v) => [v.cpName, v.status])), { 가나식자재: 'arrived', 다물산: 'unpaid' }, '에이상사만 바로 받음');
+    assert.equal(o.summary.unpaidTotal, 993_000);
+    assert.deepEqual([o.review.map((x) => x.payer), o.noAsk], [['김모름'], []]);
+    await call('bank.accept', { txnId: o.review[0]!.id, receivableIds: [o.unpaid.find((v) => v.cpName === '다물산')!.id] });
     const rep = await call<{ bankLines: { in: Record<string, { amount: number } | undefined> } }>('db.query.bank.report', { month: '2026-12', months: 1 });
     assert.equal(rep.bankLines.in.receivable?.amount, 5_645_500, '리포트 통장 들어온 돈: 받을 돈 갈래');
     const cf = await call<{ month: { unknown: { inTotal: number } } }>('db.query.bank.cashflow', { month: '2026-12' });
@@ -704,6 +734,7 @@ describe('입금 들어옴(09 §6.3 개정 2026-12-08)', () => {
     o = await call<Overview>('db.query.bank.overview');
     assert.equal(o.unpaid.find((v) => v.cpName === '가나식자재')!.status, 'unpaid');
     assert.equal(o.summary.unpaidTotal, 1_353_000);
+    assert.deepEqual(o.noAsk, [g.arrival!.txnId]);
   });
 
   it('한 번에 맞추기: 입금 들어옴과 나눠 들어온 입금을 한 번에 붙이고, 되돌리면 모두 풀린다. 숨긴 건은 숨긴 날과 함께 숨김 목록에', async () => {

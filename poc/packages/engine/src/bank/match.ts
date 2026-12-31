@@ -52,12 +52,10 @@ export interface Candidate {
   amounts: number[];
   feeGap: number;
   reason: string;
+  held?: boolean;
 }
 
-export interface HandPaid {
-  cpKey: string;
-  writtenOn: string;
-  dueOn: string | null;
+export interface HandPaid extends Pick<MatchReceivable, 'id' | 'cpKey' | 'writtenOn' | 'dueOn' | 'receiptOn'> {
   amount: number;
   on: string;
 }
@@ -104,11 +102,13 @@ export const addDays = (iso: string, d: number) => new Date(Date.parse(`${iso}T0
 const NEAR_DAYS = 90;
 const NAMED_DAYS = 400;
 const ADVANCE_DAYS = 7;
+const AHEAD_DAYS = 30;
+const ASK_AHEAD_DAYS: Record<Side, number> = { in: 60, out: AHEAD_DAYS };
 const RECEIPT_NEAR_DAYS = 5;
 
-function inWindow(day: string, back = NEAR_DAYS): (r: Pick<MatchReceivable, 'writtenOn' | 'dueOn' | 'receiptOn'>) => boolean {
+function inWindow(day: string, back = NEAR_DAYS, ahead = AHEAD_DAYS): (r: Pick<MatchReceivable, 'writtenOn' | 'dueOn' | 'receiptOn'>) => boolean {
   const lo = addDays(day, -back);
-  const hi = addDays(day, 30);
+  const hi = addDays(day, ahead);
   return (r) => r.writtenOn <= hi && (r.dueOn ?? r.writtenOn) >= lo && nearReceipt(r.receiptOn, day);
 }
 
@@ -285,22 +285,22 @@ const guessed = (txn: MatchTxn, sig: ReadonlyMap<string, NameSignal>, cpKey: str
 };
 const paysOther = (txn: MatchTxn, cpKey: string) => [txn.listedAs, txn.leansTo].some((ks) => !!ks?.length && !ks.includes(cpKey));
 
-function openFor(txn: MatchTxn, receivables: readonly MatchReceivable[], rejected: ReadonlySet<string>, back = NEAR_DAYS): MatchReceivable[] {
-  const fits = inWindow(txn.day, back);
+function openFor(txn: MatchTxn, receivables: readonly MatchReceivable[], rejected: ReadonlySet<string>, back = NEAR_DAYS, ahead = AHEAD_DAYS): MatchReceivable[] {
+  const fits = inWindow(txn.day, back, ahead);
   return receivables.filter((r) => r.remaining > 0 && fits(r) && !rejected.has(r.id));
 }
 
 const FIT_RANK: Record<AmountFit, number> = { exact: 6, fee: 5, sum: 4, lump: 3, partial: 2, over: 1 };
 
 /** 줄 하나의 후보(사람이 뗀 짝 제외). 앞이 가장 그럴듯함 */
-function candidatesFor(txn: MatchTxn, receivables: MatchReceivable[], sig: Map<string, NameSignal>, rejected: ReadonlySet<string>, tol = FEE_TOLERANCE, side: Side = 'in'): Candidate[] {
+function candidatesFor(txn: MatchTxn, receivables: MatchReceivable[], sig: Map<string, NameSignal>, rejected: ReadonlySet<string>, tol = FEE_TOLERANCE, side: Side = 'in', ahead = AHEAD_DAYS): Candidate[] {
   const amt = txn.unallocated;
   const isOut = side === 'out';
   const texts = isOut ? SIGNAL_TEXT_OUT : SIGNAL_TEXT;
   const who = isOut ? '받는 분' : '입금자';
   if (amt <= 0) return [];
-  const near = inWindow(txn.day);
-  const open = openFor(txn, receivables, rejected, NAMED_DAYS).filter((r) => sig.has(r.cpKey) || near(r));
+  const near = inWindow(txn.day, NEAR_DAYS, ahead);
+  const open = openFor(txn, receivables, rejected, NAMED_DAYS, ahead).filter((r) => sig.has(r.cpKey) || near(r));
   const byCp = new Map<string, MatchReceivable[]>();
   for (const r of open) byCp.set(r.cpKey, [...(byCp.get(r.cpKey) ?? []), r]);
   const out: Candidate[] = [];
@@ -337,7 +337,8 @@ function candidatesFor(txn: MatchTxn, receivables: MatchReceivable[], sig: Map<s
 }
 
 /**
- * 자동 확정(§6.3): 사람이 확인한 강한 이름에 같은 금액 건이 하나이거나, 이름이 없어도 그날까지 쓴 건 중 같은 금액이 하나뿐일 때.
+ * 자동 확정(§6.3). 받을 돈: 이름이 가리키는 거래처에 같은 금액 건이 하나뿐일 때만. 나머지는 사람에게 묻는다.
+ * 낼 돈: 사람이 확인한 강한 이름에 같은 금액 건이 하나이거나, 이름이 없어도 그날까지 쓴 건 중 같은 금액이 하나뿐일 때.
  * 이름이 다른 거래처를 가리키거나, 합이 같은 묶음이 있거나, 뒤 입금으로 줄어든 남은 돈이면 닫지 않는다.
  */
 function autoOf(txn: MatchTxn, all: Candidate[], named: Map<string, NameSignal>, cps: Map<string, CpIndex>, recv: readonly MatchReceivable[], rejected: ReadonlySet<string>, side: Side): { receivableId: string; signal: NameSignal | 'amount' } | null {
@@ -349,41 +350,45 @@ function autoOf(txn: MatchTxn, all: Candidate[], named: Map<string, NameSignal>,
   const exact = all.filter((c) => c.fit === 'exact');
   const c = exact.length === 1 ? exact[0]! : null;
   const strongCps = [...named].filter(([, s]) => STRENGTH[s] === 3).map(([k]) => k);
-  if (c?.signal && c.strength === 3 && strongCps.length === 1 && strongCps[0] === c.cpKey && cps.get(c.cpKey)?.cp.humanConfirmed) return settle(c.receivableIds[0]!, c.signal);
+  const ahead = addDays(txn.day, ADVANCE_DAYS);
+  const late = side === 'in' && !!c && recv.some((r) => r.id === c.receivableIds[0] && r.writtenOn > ahead);
+  if (!late && c?.signal && c.strength === 3 && strongCps.length === 1 && strongCps[0] === c.cpKey && cps.get(c.cpKey)?.cp.humanConfirmed) return settle(c.receivableIds[0]!, c.signal);
   if (!txn.unclassified) return null;
   const near = inWindow(txn.day);
-  const ahead = addDays(txn.day, ADVANCE_DAYS);
   const same = openFor(txn, recv, rejected, NAMED_DAYS).filter((r) => r.remaining === txn.unallocated);
   const byName = same.filter((r) => named.has(r.cpKey) && r.writtenOn <= ahead);
   const pool = byName.length ? byName : same.filter((r) => near(r) && r.writtenOn <= txn.day);
   const keys = new Set(pool.map((r) => r.cpKey));
   if (keys.size !== 1 || [...named.keys()].some((k) => !keys.has(k))) return null;
   const cp = pool[0]!.cpKey;
+  if (side === 'in' && (!named.has(cp) || pool.length !== 1)) return null;
   if (txn.askOnly || guessed(txn, named, cp)) return null;
   if (!named.has(cp) && paysOther(txn, cp)) return null;
   const nameless = !payerVariants(txn.payer).some((p) => p.length >= 2);
-  if (!named.has(cp) && (pool.length !== 1 || rejected.size || (side === 'out' && !nameless && txn.unallocated % 10_000 === 0))) return null;
+  if (!named.has(cp) && (pool.length !== 1 || (!nameless && txn.unallocated % 10_000 === 0))) return null;
   const nearest = pool.reduce((a, b) => (dueGap(b, txn.day) < dueGap(a, txn.day) || (dueGap(b, txn.day) === dueGap(a, txn.day) && b.writtenOn < a.writtenOn) ? b : a));
   return settle(nearest.id, named.get(cp) ?? 'amount');
 }
 
-function heldByHand(txns: readonly MatchTxn[], handPaid: readonly HandPaid[], sigOf: (t: MatchTxn) => ReadonlyMap<string, NameSignal>): Set<string> {
-  const held = new Set<string>();
-  const left = new Set(handPaid);
-  for (const t of txns) {
-    if (!t.unclassified) continue;
+function heldByHand(txns: readonly MatchTxn[], handPaid: readonly HandPaid[], sigOf: (t: MatchTxn) => ReadonlyMap<string, NameSignal>, rejectedOf: (t: MatchTxn) => ReadonlySet<string>, side: Side): Set<string> {
+  const pairs = txns.flatMap((t) => {
+    if (!t.unclassified || t.unallocated <= 0) return [];
     const sig = sigOf(t);
-    const near = inWindow(t.day);
-    const fits = [...left].filter((h) => h.amount === t.unallocated && (sig.size ? sig.has(h.cpKey) : !paysOther(t, h.cpKey)) && near(h) && t.day <= addDays(h.on, RECEIPT_NEAR_DAYS));
-    if (!fits.length) continue;
-    const h = fits.reduce((a, b) => (dueGap(b, t.day) < dueGap(a, t.day) ? b : a));
-    left.delete(h);
-    held.add(t.id);
+    const near = inWindow(t.day, NEAR_DAYS, ASK_AHEAD_DAYS[side]);
+    return handPaid
+      .filter((h) => h.amount === t.unallocated && (sig.size ? sig.has(h.cpKey) : !paysOther(t, h.cpKey)) && near(h) && t.day <= addDays(h.on, RECEIPT_NEAR_DAYS) && !rejectedOf(t).has(h.id))
+      .map((h) => ({ id: t.id, h, far: t.day === h.on ? -1 : dueGap(h, t.day) }));
+  });
+  const held = new Set<string>();
+  const used = new Set<HandPaid>();
+  for (const { id, h } of pairs.sort((a, b) => a.far - b.far)) {
+    if (held.has(id) || used.has(h)) continue;
+    held.add(id);
+    used.add(h);
   }
   return held;
 }
 
-const SPLIT_AHEAD_DAYS = 30;
 const SPLIT_POOL = 12;
 
 function splitsOf(parts: MatchTxn[], amount: number): MatchTxn[][] {
@@ -417,7 +422,7 @@ export function runMatch(input: MatchInput): MatchResult {
   const txns = [...input.txns].sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : a.id < b.id ? -1 : 1)).map((t) => ({ ...t }));
   const sigs = new Map(txns.map((t) => [t.id, nameSignals(t, cps)]));
   const sigOf = (t: MatchTxn) => sigs.get(t.id)!;
-  const fits = new Map(txns.map((t) => [t.id, inWindow(t.day)]));
+  const fits = new Map(txns.map((t) => [t.id, inWindow(t.day, NEAR_DAYS, ASK_AHEAD_DAYS[side])]));
   const byId = new Map(recv.map((r) => [r.id, r]));
   const recvAt = new Map(recv.map((r, i) => [r.id, i]));
   const recvByCp = new Map<string, MatchReceivable[]>();
@@ -460,19 +465,13 @@ export function runMatch(input: MatchInput): MatchResult {
     }
     return lo;
   };
-  const held = heldByHand(txns, input.handPaid ?? [], sigOf);
+  const held = heldByHand(txns, input.handPaid ?? [], sigOf, rejectedOf, side);
   const auto: AutoMatch[] = [];
-  const samePayer = new Map<string, MatchTxn[]>();
-  for (const t of txns) {
-    const n = normalizePayerName(t.payer);
-    if (n.length >= 2) samePayer.set(n, [...(samePayer.get(n) ?? []), t]);
-  }
   const take = (t: MatchTxn, r: MatchReceivable, amount: number, signal: NameSignal | 'amount') => {
     auto.push({ txnId: t.id, receivableId: r.id, amount, signal });
     setRemaining(r, r.remaining - amount);
     r.paidThrough = r.paidThrough && r.paidThrough > t.day ? r.paidThrough : t.day;
     t.unallocated -= amount;
-    for (const x of samePayer.get(normalizePayerName(t.payer)) ?? []) x.leansTo = [...new Set([...(x.leansTo ?? []), r.cpKey])];
   };
   const onlyName = (t: MatchTxn, cpKey: string): NameSignal | null => {
     const named = sigOf(t);
@@ -480,7 +479,7 @@ export function runMatch(input: MatchInput): MatchResult {
     return s && named.size === 1 && STRENGTH[s] >= 2 ? s : null;
   };
   const openOf = (t: MatchTxn, cpKey: string) => {
-    const hi = addDays(t.day, 30);
+    const hi = addDays(t.day, AHEAD_DAYS);
     return (recvByCp.get(cpKey) ?? []).filter((r) => r.remaining > 0 && r.writtenOn <= hi && !rejectedOf(t).has(r.id));
   };
   const setsOf = (t: MatchTxn, cpKey: string) => setsFor(openOf(t, cpKey), t.unallocated);
@@ -496,7 +495,7 @@ export function runMatch(input: MatchInput): MatchResult {
     return same.length === 1 && [...recvByCp.keys()].every((k) => alone(t, k));
   };
   const partsFor = (r: MatchReceivable) => {
-    const lo = addDays(r.writtenOn, -SPLIT_AHEAD_DAYS);
+    const lo = addDays(r.writtenOn, -AHEAD_DAYS);
     return (soleCp.get(r.cpKey) ?? []).filter((t) => t.unallocated > 0 && t.unallocated < r.remaining && t.day >= lo && fresh(r, t.day) && !rejectedOf(t).has(r.id) && onlyName(t, r.cpKey));
   };
   const byWritten = [...recv].sort((a, b) => (a.writtenOn < b.writtenOn ? -1 : a.writtenOn > b.writtenOn ? 1 : 0));
@@ -512,7 +511,7 @@ export function runMatch(input: MatchInput): MatchResult {
         take(t, byId.get(a.receivableId)!, t.unallocated, a.signal);
         continue;
       }
-      if (cands.some((c) => c.fit === 'exact')) continue;
+      if (side === 'in' || cands.some((c) => c.fit === 'exact')) continue;
       const key = [...sigOf(t).keys()][0];
       if (!key || !onlyName(t, key)) continue;
       const settled = (c: Candidate) => c.receivableIds.every((id) => fresh(byId.get(id)!, t.day));
@@ -530,7 +529,7 @@ export function runMatch(input: MatchInput): MatchResult {
         setRemaining(r, 0);
       }
     }
-    for (const r of byWritten) {
+    for (const r of side === 'in' ? [] : byWritten) {
       if (r.remaining <= 0) continue;
       const parts = partsFor(r).filter((t) => !t.released && !held.has(t.id));
       const hits = parts.length > SPLIT_POOL ? [] : splitsOf(parts, r.remaining);
@@ -548,10 +547,10 @@ export function runMatch(input: MatchInput): MatchResult {
   const arrived = new Map<string, Arrival>();
   for (const t of txns) {
     if (t.unallocated <= 0) continue;
-    const cands = candidatesFor(t, poolOf(t), sigOf(t), rejectedOf(t), tol, side);
-    candidates.set(t.id, cands.slice(0, 3));
+    const cands = candidatesFor(t, poolOf(t), sigOf(t), rejectedOf(t), tol, side, ASK_AHEAD_DAYS[side]);
+    candidates.set(t.id, cands.slice(0, 3).map((c) => (held.has(t.id) ? { ...c, held: true } : c)));
     if (side !== 'in') continue;
-    const cs = arrived.size ? candidatesFor(t, poolOf(t, arrived), sigOf(t), rejectedOf(t), tol, side) : cands;
+    const cs = arrived.size ? candidatesFor(t, poolOf(t, arrived), sigOf(t), rejectedOf(t), tol, side, ASK_AHEAD_DAYS[side]) : cands;
     const c = cs[0];
     if (!c?.signal || t.askOnly || held.has(t.id) || guessed(t, sigOf(t), c.cpKey) || !ARRIVAL_FITS.has(c.fit)) continue;
     if (c.receivableIds.some((id) => byId.get(id)!.writtenOn > addDays(t.day, ADVANCE_DAYS))) continue;
@@ -566,9 +565,9 @@ export function runMatch(input: MatchInput): MatchResult {
     const found = new Map<MatchReceivable, MatchTxn[][]>();
     for (const r of recv) {
       if (r.remaining <= 0 || arrived.has(r.id)) continue;
-      const lo = addDays(r.writtenOn, -SPLIT_AHEAD_DAYS);
+      const lo = addDays(r.writtenOn, -ASK_AHEAD_DAYS[side]);
       const hi = addDays(r.dueOn ?? r.writtenOn, NEAR_DAYS);
-      const ok = (t: MatchTxn) => t.unallocated > 0 && t.unallocated < r.remaining && t.day >= lo && fits.get(t.id)!(r) && fresh(r, t.day) && !paysOther(t, r.cpKey) && !taken.has(t.id) && !rejectedOf(t).has(r.id) && !candidates.get(t.id)?.some((c) => c.fit === 'exact');
+      const ok = (t: MatchTxn) => t.unallocated > 0 && t.unallocated < r.remaining && t.day >= lo && fits.get(t.id)!(r) && fresh(r, t.day) && !paysOther(t, r.cpKey) && !taken.has(t.id) && !held.has(t.id) && !rejectedOf(t).has(r.id) && !candidates.get(t.id)?.some((c) => c.fit === 'exact');
       const named = soleCp.get(r.cpKey) ?? [];
       const parts: MatchTxn[] = [];
       for (let i = 0, j = namelessFrom(lo); parts.length < SPLIT_POOL && (i < named.length || (j < nameless.length && nameless[j]!.day <= hi)); ) {

@@ -1,5 +1,5 @@
 import { g24Card, g24Panel } from './shell-g24.js';
-import { authPickCard, certPwCard, cpAddCard, createCertSheet, depositCard, emailCard, feedbackCard, fileCard, phoneCard, phonePaint, phoneRelease, pinCard, pinChanged } from './shell-chat-cards.js';
+import { authPickCard, certPwCard, cpAddCard, createCertSheet, depositAskCard, depositCard, emailCard, feedbackCard, fileCard, phoneCard, phonePaint, phoneRelease, pinCard, pinChanged } from './shell-chat-cards.js';
 import { introDone, onboardingView, showOnbError } from './shell-onboarding.js';
 import { accountErrText, loginScreen, wipeScreen } from './shell-account.js';
 import { pairButton, pairErrText, pairLeftText, pairModal, pairOpen, pairStage, pairTtlText } from './shell-pair.js';
@@ -1567,6 +1567,29 @@ function renderAgent(r, again) {
   }
   for (const x of r.show) if (x.type === 'g24') startG24(x.doc, r.via, r.sent);
   renderQuick();
+}
+
+const depositAsk = { stale: true, sig: null, box: null };
+const NEXT_ASK_MS = 1_000;
+/** 확실하지 않은 입금을 먼저 묻는다(ADR-111). 대화가 비어 있을 때 한 번에 하나. 두 번 누른 것이 다음 카드에 닿지 않게 조금 쉬고 잇는다 */
+const canAskDeposit = () => state.view === 'chat' && !loginGate() && !onbActive() && !state.lock?.locked && !state.sending && !state.composing && !state.asking && !cardWork() && !state.boot.profiles.business.placeholder;
+async function askDeposit() {
+  if (!depositAsk.stale || !canAskDeposit()) return;
+  depositAsk.stale = false;
+  const xs = await bankUi.asks().catch(() => null);
+  const answering = !!depositAsk.box?.isConnected && !depositAsk.box.querySelector('[data-act=deposit-ask-no]:enabled');
+  if (!xs || answering || !canAskDeposit()) return void (depositAsk.stale = true);
+  const sigs = xs.map((x) => JSON.stringify(x));
+  if (depositAsk.box?.isConnected && sigs.includes(depositAsk.sig)) return;
+  depositAsk.box?.remove();
+  Object.assign(depositAsk, { sig: sigs[0] ?? null, box: null });
+  if (!xs.length) return;
+  const nextAsk = () => {
+    Object.assign(depositAsk, { stale: true, sig: null, box: null });
+    void askDeposit();
+  };
+  depositAsk.box = depositAskCard(xs[0], { call, toast, errOf: (e) => human(e, BANK_ERR), onDone: () => setTimeout(nextAsk, NEXT_ASK_MS) });
+  appendThread(depositAsk.box);
 }
 
 function closeSimple() {
@@ -3605,6 +3628,7 @@ async function go(v) {
     else if (state.panel && state.panel.kind !== 'run' && state.panel.kind !== 'g24') openPanel(null);
   }
   render();
+  if (v === 'chat') void askDeposit();
 }
 
 function render() {
@@ -4090,6 +4114,8 @@ window.sax.onEvent((ev) => {
   if (ev.type === 'ledger') {
     bankUi.ledgerChanged();
     reloadMonthSum();
+    depositAsk.stale = true;
+    void askDeposit();
     void loadCps();
     if (state.view === 'bank') void bankUi.load().then(() => state.view === 'bank' && render());
     if (state.view === 'report') void reportUi.load();
@@ -4114,6 +4140,7 @@ window.sax.onEvent((ev) => {
     if (!state.lock?.locked && state.view === 'settings' && state.setTab === 'devices') render();
     renderModal();
     void askAndNotice();
+    void askDeposit();
     return resumeAsk();
   }
   if (ev.type === 'pin-changed') return void (pinChanged() || toast('PIN을 바꿨어요', 'done'));
@@ -4305,6 +4332,7 @@ setInterval(() => {
   renderToday();
   renderRail();
   void askAndNotice();
+  void askDeposit();
 }, 60_000);
 
 function setBarHeight(px) {
@@ -4334,6 +4362,7 @@ async function boot() {
   render();
   document.body.dataset.ready = '1';
   void askAndNotice();
+  void askDeposit();
   void loadMonthSum();
 }
 

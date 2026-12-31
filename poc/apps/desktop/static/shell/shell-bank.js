@@ -484,8 +484,7 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
   // ---- 맞춰 볼 입금: 딱 맞음(미리 골라 둠) · 봐 주세요 · 모름. 고른 것을 한 번에 맞춘다 ----
 
   /** 입금 하나(나눠 들어온 묶음은 묶음 하나)가 한 줄. kind: exact(입금 들어옴, fee = 수수료 빼고) | split | cand | unknown. accept = [[입금 id, 건 id들, 차액 수수료]], 없으면 고를 수 없다 */
-  function matchItems() {
-    const d = s.data ?? {};
+  function matchItems(d = s.data ?? {}) {
     const unpaid = d.unpaid ?? [];
     const review = d.review ?? [];
     const byId = new Map(unpaid.map((v) => [v.id, v]));
@@ -518,6 +517,24 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
       else out.push({ ...base, kind: 'cand', c, bills: c.receivableIds.map((id) => byId.get(id)).filter(Boolean), name: (one ? c.cpName : null) ?? t.payer ?? '이름 없는 입금', payer: one && c.cpName ? c.otherPayer : null, gap: one ? left(c.receivableIds) - t.unallocated : 0, named: c.named, accept: one ? [[t.id, c.receivableIds, c.fit === 'fee']] : null });
     }
     return out.sort((x, y) => (x.day < y.day ? 1 : x.day > y.day ? -1 : 0));
+  }
+  /** 대화에서 먼저 물을 입금(ADR-111). picks = 맞는 계산서가 둘 이상일 때만 */
+  async function asks() {
+    const d = await call('bank.overview');
+    const left = new Map((d.unpaid ?? []).map((v) => [v.id, v.remaining]));
+    const seen = new Map((d.recent ?? []).map((t) => [t.id, t]));
+    const skip = new Set(d.noAsk ?? []);
+    return matchItems(d)
+      .filter((x) => x.kind !== 'unknown' && !x.txns.some((t) => skip.has(t.id)))
+      .map((x) => {
+        const all = x.kind === 'split' ? [] : seen.get(x.key).candidates;
+        const cs = x.kind === 'exact' ? all.filter((c) => c.fit === 'exact') : all;
+        const first = x.kind === 'exact' ? cs.find((c) => c.receivableIds[0] === x.v.id) : cs[0];
+        const many = cs.length > 1 && !!first;
+        const same = many && new Set(cs.map((c) => c.cpName)).size === 1;
+        const picks = cs.map((c) => ({ ids: c.receivableIds, name: same ? null : c.cpName, day: c.writtenOn, amount: c.receivableIds.reduce((n, id) => n + left.get(id), 0), fee: c.fit === 'fee', first: c === first }));
+        return { name: same ? first.cpName : x.name, payer: same ? first.otherPayer : x.payer, txns: x.txns, amount: x.amount, bills: x.bills, gap: x.gap, accept: x.accept, picks: many ? picks.sort((a, b) => (a.day < b.day ? -1 : 1)) : null };
+      });
   }
   const ARRIVED_KINDS = new Set(['exact', 'split']);
   const isOn = (x) => !!x.accept && (s.checks.has(x.key) ? s.checks.get(x.key) : x.def);
@@ -1579,5 +1596,5 @@ export function createBankScreen({ call, toast, rerender: draw, errText, counter
     openAdd();
   }
 
-  return { load, view, addFileAccount, cpSection, cpAskModal, closeCpAsk, ledgerChanged: () => cpFresh.clear(), show };
+  return { load, view, addFileAccount, cpSection, cpAskModal, closeCpAsk, ledgerChanged: () => cpFresh.clear(), show, asks };
 }
